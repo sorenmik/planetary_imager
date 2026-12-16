@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QComboBox, QLabel, QMainWindow, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSplitter, QTabWidget,
-    QToolBar,
+    QToolBar, QToolButton,
 )
 
 from ..capture.engine import CaptureEngine
@@ -19,6 +19,7 @@ from ..hardware.mount import Mount
 from .live_view import LiveView, Overlays
 from .panels import (
     AdcPanel, CapturePanel, CollimationPanel, FocusPanel, MosaicPanel, MountPanel, SequencePanel, SimulatorPanel,
+    copy_tips_to_labels, tip,
 )
 
 log = logging.getLogger(__name__)
@@ -85,11 +86,25 @@ class MainWindow(QMainWindow):
         self.rec_btn.setCheckable(True)
         self.rec_btn.setStyleSheet("QPushButton:checked { background: #a22; color: white; }")
         refresh = QPushButton("⟳")
-        refresh.setToolTip("Rescan ZWO cameras")
+        refresh.setAccessibleName("Rescan cameras")
         refresh.clicked.connect(self._fill_cameras)
+        tip(self.cam_combo, "Camera to use. 'Simulator …' cameras work without any hardware.")
+        tip(refresh, "Scan again for connected ZWO cameras (e.g. after plugging one in).")
+        tip(self.cam_btn, "Connect or disconnect the selected camera.")
+        tip(self.mount_combo, "How to reach the mount:\nNone: no mount control.\nSimulator: simulated mount.\n"
+                              "Simulator via OnStep protocol: simulated mount driven through the real OnStep "
+                              "driver over TCP (for testing).\nOnStep (USB serial) / (WiFi/TCP): the real mount. "
+                              "Port and address are in the settings file.")
+        tip(self.mount_btn, "Connect or disconnect the selected mount.")
+        tip(self.preview_btn, "Start or stop the live image from the camera.")
+        tip(self.rec_btn, "Start or stop recording a SER file, using the frame/duration/repeat settings on the "
+                          "Sequence tab.")
         for w in (QLabel(" Camera "), self.cam_combo, refresh, self.cam_btn, QLabel("   Mount "), self.mount_combo,
                   self.mount_btn, QLabel("   "), self.preview_btn, self.rec_btn):
             tb.addWidget(w)
+        ext = tb.findChild(QToolButton, "qt_toolbar_ext_button")
+        if ext is not None:  # "»" shown when the window is too narrow for the toolbar
+            tip(ext, "Show the toolbar buttons that do not fit in the window.")
         self.cam_btn.toggled.connect(self.toggle_camera)
         self.mount_btn.toggled.connect(self.toggle_mount)
         self.preview_btn.toggled.connect(self.toggle_preview)
@@ -113,10 +128,16 @@ class MainWindow(QMainWindow):
             sc = QScrollArea()
             sc.setWidgetResizable(True)
             sc.setWidget(p)
-            self.tabs.addTab(sc, p.title)
+            i = self.tabs.addTab(sc, p.title)
+            self.tabs.setTabToolTip(i, p.tab_tip)
+            copy_tips_to_labels(p)
         self.logbox = QPlainTextEdit()
         self.logbox.setReadOnly(True)
         self.logbox.setMaximumBlockCount(500)
+        tip(self.view, "Live image from the camera.\nClick: pick a lunar feature for lock-on.  "
+                       "Mouse wheel: zoom.  Double-click: reset zoom.\n"
+                       "The legend in the corner explains the markers (turn it off on the Capture tab).")
+        tip(self.logbox, "Messages: connections, saved files, warnings and errors.")
         left = QSplitter(Qt.Orientation.Vertical)
         left.addWidget(self.view)
         left.addWidget(self.logbox)
@@ -131,6 +152,10 @@ class MainWindow(QMainWindow):
         self.st_fps = QLabel("–")
         self.st_rec = QLabel("")
         self.st_lock = QLabel("")
+        tip(self.st_fps, "Camera frame rate, image size, frames received and frames dropped.")
+        tip(self.st_rec, "Recording progress: frames, seconds and how full the write buffer is "
+                         "(if it stays high, the disk is too slow).")
+        tip(self.st_lock, "Lock-on state.")
         for w in (self.st_fps, self.st_rec, self.st_lock):
             self.statusBar().addPermanentWidget(w)
 
