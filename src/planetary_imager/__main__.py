@@ -51,7 +51,7 @@ def main(argv: list[str] | None = None) -> int:
     _dark(app)
     mode = "sim" if args.sim else "hardware" if args.hardware else None
     w = MainWindow(Settings.load(), mode=mode)
-    w.show()
+    w.showMaximized()
     return app.exec()
 
 
