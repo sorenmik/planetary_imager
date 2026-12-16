@@ -254,6 +254,8 @@ flowchart TB
 * **The "ADC" slider** changes the residual dispersion along the altitude axis.
 * **Collimation error** (magnitude and angle) adds a one-sided comatic flare to
   extended objects and offsets the secondary-mirror shadow in a defocused star.
+  Turning a simulated secondary screw also moves the image (60″ per turn along the
+  screw's direction), so the star has to be re-centred, as with a real SCT.
 * **SimMount**: the camera is rotated by a configurable angle (default 23°)
   relative to RA/Dec, so calibration actually has something to find. Pulses move
   the pointing at guide-rate × 15.04 ″/s, and gotos slew at a finite speed.
@@ -582,15 +584,88 @@ Seeing blurs the limb symmetrically and changes from frame to frame, while
 collimation error causes a **consistent one-sided** softening or flare. Averaging
 over many sharp frames brings out the one-sided part.
 
-Only the *outer* half of the edge is measured. A coma flare stretches the outer
-fall-off on the flare side. A 10–90 % width widens on *both* sides (on the opposite
-side the flare lowers the inner level), so it shows almost no asymmetry. Because the
-planet's own structure produces a baseline of about 0.05–0.08, a strength below 0.10
-is reported as "no significant asymmetry". In the simulator, a 12 % collimation error
-is recovered to within about 15° in direction on both Jupiter and Mars. Limitations: an object in
+Coma moves part of the light toward one side. There the limb gets a faint outer
+**tail**; on the opposite side a dimmer **shelf** appears just *inside* the edge (the
+light that moved inward). A plain width measurement sees both and comes out nearly
+symmetric — the first version only worked on overexposed planets, where saturation hid
+the shelf. Each radial profile is therefore **clipped at 0.35 × the disk's interior
+brightness** (median at 0.45–0.75 R) before measuring the fall-off from the end of the
+clipped plateau (50 % → 10 %). That hides the shelf and keeps the tail, at any exposure.
+
+Because the planet's own structure produces a baseline of about 0.01–0.07, a strength
+below 0.10 is reported as "no significant asymmetry". In the simulator (unclipped and
+clipped exposures alike) Jupiter reads 0.07 / 0.12 / 0.20 at 1 / 2 / 3 % collimation
+error and ~0.45 at 6–12 %, with the direction within ~5° from 3 % up; Mars is about
+twice as sensitive. Limitations: an object in
 phase (Mars, Venus, a partial Moon limb) gives a biased result, and only the
 direction and a rough strength are reliable. The simulator can inject known
 collimation errors, so the hint's accuracy can be measured.
+
+### Display: target + history (all three methods)
+
+Each method gives an **error vector** in the image frame: donut shadow offset (fraction
+of R), star flare vector (FWHM units), limb strength × direction. The tab shows it in two ways:
+
+* **Target (bullseye)**, oriented like the live image: the averaged vector as a big dot,
+  single measurements of the last 10 s as fading dots (their scatter shows whether the
+  seeing allows a reliable reading) and green / yellow / red zones. After the screws are
+  learned, dashed arrows show where one clockwise turn of each screw moves the error (not
+  necessarily toward that screw: thread sense, pivot and a mirror diagonal all change it);
+  the screw(s) to turn are highlighted with the turn written on the arrow. Screw positions
+  are not drawn or entered; before learning, the tab asks you to learn the screws.
+* **History graph**, like Focus and ADC: single measurements + the average over time, the
+  same zones as background bands and a goal line at 0. After each screw turn the line
+  should step down. It scrolls over the last 5 minutes.
+
+A change of exposure or gain (for example continuous Auto exposure) changes the brightness
+profile, so it restarts the running average but keeps the graph; a dotted vertical line
+marks the change. The tab advises turning off continuous Auto while it is on, and has its
+own **Auto exposure** button (one-shot, like *Auto once*) for use after refocusing
+between the donut and the in-focus star. Recommended turns below 0.01 turn are not shown.
+
+| Method | green | yellow | target radius |
+|---|---|---|---|
+| donut | < 2 % of R | 2–5 % | 10 % |
+| in-focus star | < 0.30 | 0.30–0.45 | 0.8 (approximate, tuned on the simulator) |
+| planet limb | < 0.10 | 0.10–0.18 | 0.3 |
+
+### Donut brightness cross-check
+
+A second, independent donut measurement (the plane fit used in LSST donut checks): fit
+I = a + b·x + c·y to the ring's brightness (x, y in units of R). With coma the pupil is
+mapped onto the image non-uniformly: from the ray aberration of coma, the ring is
+compressed on the side the shadow is offset toward, so it is **thinner and brighter**
+there (slope ≈ 3 × the offset fraction before blur). The slope must therefore point the
+same way as the shadow offset; the tab reports "agrees", "disagrees" or "too small to tell"
+(below about 3 % slope). The simulator renders this effect.
+
+### Learning the screws
+
+Without a model the tab can only name the screw nearest the error direction. "Learn
+screws" measures what each screw actually does:
+
+```mermaid
+flowchart LR
+    S[measure donut<br/>20 samples, median] --> T["ask: turn screw #i<br/>clockwise by the learning turn (1/8)"]
+    T --> N[user presses Next]
+    N --> W[wait 1 s for frames in flight]
+    W --> M[measure again]
+    M --> D["response_i = Δ error / turn"]
+    D -->|i < 3| T
+    D -->|i = 3| C{"responses span the plane?<br/>(SVD ratio > 0.15)"}
+    C -->|yes| K[save in settings]
+    C -->|no| X[ask to repeat with a larger turn]
+```
+
+With the three responses, the correction for an error **e** is solved with **two** screws:
+for each pair (i, j), solve [rᵢ rⱼ]·t = −e and take the pair with the least total turning.
+Two screws are always enough for a 2-D error; CCD Inspector also uses two of the three
+knobs to reduce the risk of loosening the secondary. The tab then says e.g. "Turn #2 ⟲
+0.09 turn (32°) · #3 ⟳ 0.05 turn (17°)", and splits large corrections ("do half, then
+re-measure"). Turns under 0.02 turn are left out. Learned responses are in the image frame, so
+they must be relearned after rotating the camera. The simulator has three hidden screws
+(direction and gain per turn) and buttons to turn them; a test learns them through the
+GUI and then follows the advice until the error is in the green zone.
 
 ---
 

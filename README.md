@@ -75,6 +75,13 @@ graph visible while working in another tab. Close the window to put the tab back
    * *In-focus star*: fine tuning near focus.
    * *Planet limb*: a hint (direction only) from an in-focus planet.
 
+   A bullseye target shows the error now (with its scatter) and a history graph shows it
+   over time. **Learn screws…** (donut mode) asks you to turn each secondary screw 1/8 turn
+   and measures what it does; after that the tab tells you which screws to turn, which way
+   and how much. In the simulator, use the screw buttons on the **Simulator** tab.
+   Keep the exposure fixed while collimating: use the tab's **Auto exposure** button after
+   refocusing rather than continuous Auto.
+
 ## Build and release
 
 ```bash
