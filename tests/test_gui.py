@@ -154,3 +154,53 @@ def test_crop_margin_changes_read_area_not_saved_size(tmp_path):
     finally:
         w.cam_btn.setChecked(False)
         w.close()
+
+
+def test_detach_tab_into_window_and_back(tmp_path):
+    from PySide6.QtWidgets import QApplication
+
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow(Settings(out_dir=str(tmp_path)))
+    w.show()
+
+    def pump(sec):
+        t = time.time()
+        while time.time() - t < sec:
+            app.processEvents()
+            time.sleep(0.01)
+
+    try:
+        w.cam_combo.setCurrentText("Simulator ASI178MC")
+        w.cam_btn.setChecked(True)
+        pump(0.5)
+        n = w.tabs.count()
+        sim, focus = w.simulator, w.focus
+        w.detach_panel(sim)
+        w.detach_panel(focus)
+        pump(0.2)
+        assert w.tabs.count() == n - 2
+        assert w._detached[sim].isVisible() and sim.isVisible()
+
+        # another tab is current, but the detached simulator still controls the sky ...
+        w.tabs.setCurrentWidget(w._scroll[w.capture])
+        slider = sim.sliders["seeing_fwhm"][0]
+        slider.setValue(slider.maximum())
+        assert w.ctx.sky.optics.seeing_fwhm == slider.maximum() / 10
+        # ... and the detached focus panel keeps receiving frames
+        n0 = len(focus.fa.samples)
+        pump(1.0)
+        assert len(focus.fa.samples) > n0
+
+        w._detached[sim].close()  # closing the window puts the tab back where it was
+        pump(0.2)
+        assert sim not in w._detached
+        assert w.tabs.indexOf(w._scroll[sim]) == w.panels.index(sim) - 1  # focus is still detached
+        w._detached[focus].close()
+        pump(0.2)
+        assert [w._panel_at(i) for i in range(w.tabs.count())] == w.panels
+    finally:
+        w.cam_btn.setChecked(False)
+        w.close()

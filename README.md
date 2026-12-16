@@ -46,6 +46,10 @@ pytest                           # all tests run against the simulators
 
 ## Quick tour (works with the simulator)
 
+Tip: any tab can be opened in its own window (double-click the tab, right-click → Detach,
+or the ⇱ button at the end of the tab bar), e.g. keep the **Simulator** or the **Focus**
+graph visible while working in another tab. Close the window to put the tab back.
+
 1. Choose **Simulator ASI178MC** (or your ZWO camera), press **Connect camera**, and
    preview starts.
 2. **Capture** tab:
