@@ -2,3 +2,5 @@
 *.sh text eol=lf
 *.ser binary
 *.png binary
+*.dll binary
+*.so binary

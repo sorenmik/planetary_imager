@@ -12,14 +12,16 @@ How it works internally: [docs/design.md](docs/design.md).
 uv venv && uv pip install -e ".[gui,dev]"      # or: python -m venv .venv && pip install -e ".[gui,dev]"
 ```
 
-The **ZWO ASI SDK** is not included. Download it from ZWO (Developers → ASI Camera SDK)
-and either:
+The **ZWO ASI SDK** (v1.42, MIT licence, see
+[LICENSE-ZWO.txt](src/planetary_imager/hardware/zwo/sdk/LICENSE-ZWO.txt)) is bundled for
+Windows x64 and Linux x64 / arm64 / armv7, so the program finds the camera library by itself.
+`python scripts/update_zwo_sdk.py` downloads the latest SDK from ZWO and refreshes the bundled
+copy. To use another copy, set `ZWO_ASI_LIB=/path/to/ASICamera2.dll` (or `libASICamera2.so`).
 
-* **Windows:** install the ZWO camera driver, then put `ASICamera2.dll` (x64) on `PATH`,
-  or set `ZWO_ASI_LIB=C:\path\to\ASICamera2.dll`.
-* **Linux:** copy `lib/x64/libASICamera2.so*` (or `armv8` on a Raspberry Pi) to
-  `/usr/local/lib` and install `lib/asi.rules` into `/etc/udev/rules.d/`, or set
-  `ZWO_ASI_LIB=/path/libASICamera2.so`.
+* **Windows:** install the ZWO camera driver (zwoastro.com → Software → Camera Driver).
+* **Linux:** to open the camera without root, install the udev rules once:
+  `sudo install src/planetary_imager/hardware/zwo/sdk/asi.rules /etc/udev/rules.d/` and
+  reconnect the camera.
 
 To use OnStep over USB on Linux, your user needs to be in the `dialout` group. The
 port is usually `/dev/ttyACM0` or `/dev/ttyUSB0`; on Windows it is a `COMx` port. The
