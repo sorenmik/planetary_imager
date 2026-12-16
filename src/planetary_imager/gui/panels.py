@@ -5,7 +5,6 @@ import html
 import math
 import threading
 import time
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -19,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from ..capture.engine import RecordSpec
 from ..capture.sequencer import SequenceSpec
+from ..config import resolve_out_dir
 from ..hardware.camera import Frame
 from ..imaging.adc import AdcAssistant
 from ..imaging.autoexpose import AutoExposure, AutoExposureSettings, measure_level
@@ -129,6 +129,7 @@ class CapturePanel(Panel):
         self.hs = QCheckBox("High speed mode")
         self.bits = QComboBox()
         self.bits.addItems(["8 bit", "16 bit"])
+        self.bits.setCurrentIndex(1 if s.bit_depth == 16 else 0)
         for lbl, w in (("Exposure", self.exp), ("Gain", self.gain), ("Offset", self.offset), ("WB red", self.wb_r),
                        ("WB blue", self.wb_b), ("USB bandwidth", self.bw), ("", self.hs), ("Bit depth", self.bits)):
             f.addRow(lbl, w)
@@ -148,7 +149,8 @@ class CapturePanel(Panel):
         f = QFormLayout(g)
         self.roi_combo = QComboBox()
         self.roi_combo.addItems(ROI_PRESETS)
-        self.roi_combo.setCurrentText("640x480")
+        self.roi_combo.setCurrentText(s.roi_size if s.roi_size in ROI_PRESETS else "640x480")
+        self.applied_roi: tuple[str, int] | None = None  # (size, bin) last applied, saved in the settings
         self.bin = QComboBox()
         self.bin.addItems(["1"])
         row = QHBoxLayout()
@@ -165,11 +167,12 @@ class CapturePanel(Panel):
         f.addRow("Binning", self.bin)
         f.addRow(row)
         self.crop = QCheckBox("Software stabilise (crop around planet)")
-        self.margin = _spin(16, 512, 64, 16, suffix=" px")
+        self.crop.setChecked(s.crop_enabled)
+        self.margin = _spin(16, 512, s.crop_margin, 16, suffix=" px")
         self.keeper = QCheckBox("Move ROI to follow planet")
-        self.keeper.setChecked(True)
+        self.keeper.setChecked(s.roi_keeper)
         self.show_margin = QCheckBox("Show crop margin in preview")
-        self.show_margin.setChecked(True)
+        self.show_margin.setChecked(s.show_margin)
         f.addRow(self.crop)
         f.addRow("Crop margin", self.margin)
         f.addRow(self.show_margin)
@@ -237,9 +240,11 @@ class CapturePanel(Panel):
         self.stretch = QCheckBox("Stretch")
         self.gamma = QSlider(Qt.Orientation.Horizontal)
         self.gamma.setRange(30, 300)
-        self.gamma.setValue(100)
+        self.gamma.setValue(int(round(s.gamma * 100)))
+        self.stretch.setChecked(s.stretch)
         self.legend = QCheckBox("Legend")
-        self.legend.setChecked(True)
+        self.legend.setChecked(s.show_legend)
+        win.view.stretch, win.view.gamma, win.view.show_legend = s.stretch, self.gamma.value() / 100, s.show_legend
         row.addWidget(self.stretch)
         row.addWidget(self.legend)
         self.gamma_label = QLabel("Gamma")
@@ -331,14 +336,19 @@ class CapturePanel(Panel):
             self.win.log(f"{name}: {e}")
 
     _loading = False
+    _camera_values = False  # the camera widgets hold a camera's values (connected this session)
 
     def on_connected(self) -> None:
         cam = self.ctx.camera
         if cam is None:
             return
+        s = self.ctx.settings
         self._loading = True
         try:
             ctr = cam.controls()
+            # the values saved last session are pushed to the camera; without one, show the camera's own
+            saved = {"exposure": None if s.exposure_ms is None else s.exposure_ms * 1000, "gain": s.gain,
+                     "offset": s.offset, "wb_r": s.wb_r, "wb_b": s.wb_b, "bandwidth": s.bandwidth}
             for name, w, scale in (("exposure", self.exp, 1000), ("gain", self.gain, 1), ("offset", self.offset, 1),
                                    ("wb_r", self.wb_r, 1), ("wb_b", self.wb_b, 1), ("bandwidth", self.bw, 1)):
                 c = ctr.get(name)
@@ -346,15 +356,53 @@ class CapturePanel(Panel):
                 if c is None:
                     continue
                 w.setRange(c.min / scale, c.max / scale)
+                v = saved[name]
+                if v is not None and c.writable:
+                    v = int(min(max(v, c.min), c.max))
+                    try:
+                        cam.set_control(name, v)
+                    except Exception as e:  # noqa: BLE001
+                        self.win.log(f"{name}: {e}")
                 w.setValue(cam.get_control(name) / scale)
             self.hs.setEnabled("high_speed" in ctr)
             if "high_speed" in ctr:
+                if s.high_speed is not None:
+                    try:
+                        cam.set_control("high_speed", int(s.high_speed))
+                    except Exception as e:  # noqa: BLE001
+                        self.win.log(f"high_speed: {e}")
                 self.hs.setChecked(bool(cam.get_control("high_speed")))
             self.bin.clear()
             self.bin.addItems([str(b) for b in cam.info.bins])
-            self.bits.setCurrentIndex(1 if cam.bit_depth == 16 else 0)
+            if str(s.binning) in [str(b) for b in cam.info.bins]:
+                self.bin.setCurrentText(str(s.binning))
+            if s.roi_size is None:  # nothing saved: keep the camera's own ROI and bit depth
+                self.bits.setCurrentIndex(1 if cam.bit_depth == 16 else 0)
         finally:
             self._loading = False
+        self._camera_values = True
+        if s.roi_size is not None:
+            self.apply_roi(keep_position=False)  # last session's ROI size, binning and bit depth, centred
+
+    def store_settings(self, s) -> None:
+        """Copy this tab's values into the settings (saved by the main window)."""
+        s.target = self.target.text()
+        s.out_dir = self.out_dir.text()
+        s.debayer_on_save = self.debayer.isChecked()
+        s.ae_max_exposure_ms = self.ae_max.value()
+        s.ae_target = self.ae_target.value() / 100
+        if self._camera_values:  # only values that came from (or went to) a camera
+            s.exposure_ms = self.exp.value()
+            s.gain, s.offset = int(self.gain.value()), int(self.offset.value())
+            s.wb_r, s.wb_b, s.bandwidth = int(self.wb_r.value()), int(self.wb_b.value()), int(self.bw.value())
+            if self.hs.isEnabled():
+                s.high_speed = self.hs.isChecked()
+        s.bit_depth = 16 if self.bits.currentIndex() == 1 else 8
+        if self.applied_roi is not None:
+            s.roi_size, s.binning = self.applied_roi
+        s.crop_enabled, s.crop_margin = self.crop.isChecked(), int(self.margin.value())
+        s.roi_keeper, s.show_margin = self.keeper.isChecked(), self.show_margin.isChecked()
+        s.stretch, s.gamma, s.show_legend = self.stretch.isChecked(), self.gamma.value() / 100, self.legend.isChecked()
 
     def _stab(self, reapply: bool = False) -> None:
         """Push the stabiliser settings to the engine; ``reapply`` re-reads the ROI so the sensor area
@@ -373,12 +421,12 @@ class CapturePanel(Panel):
             self.apply_roi(keep_position=True)
 
     def _browse(self) -> None:
-        d = QFileDialog.getExistingDirectory(self, "Output folder", self.out_dir.text())
+        d = QFileDialog.getExistingDirectory(self, "Output folder", str(resolve_out_dir(self.out_dir.text())))
         if d:
             self.out_dir.setText(d)
 
     def _open_out_dir(self) -> None:
-        d = Path(self.out_dir.text()).expanduser()
+        d = resolve_out_dir(self.out_dir.text())
         d.mkdir(parents=True, exist_ok=True)  # nothing recorded yet: open the (empty) folder anyway
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(d.resolve())))
 
@@ -414,6 +462,7 @@ class CapturePanel(Panel):
             roi = cam.centered_roi(w, h, cx, cy, b)
         try:
             r = eng.set_roi(roi, bd)
+            self.applied_roi = (txt, b)
             self.win.log(f"ROI {r.w}x{r.h} at ({r.x},{r.y}) bin{r.bin}, {bd} bit")
         except Exception as e:  # noqa: BLE001
             self.win.log(f"ROI: {e}")
@@ -487,7 +536,7 @@ class CapturePanel(Panel):
 
     def record_spec(self, max_frames: int | None, max_seconds: float | None, tag: str = "") -> RecordSpec:
         s = self.ctx.settings
-        return RecordSpec(out_dir=self.out_dir.text(), target=self.target.text() or "Target", tag=tag,
+        return RecordSpec(out_dir=str(resolve_out_dir(self.out_dir.text())), target=self.target.text() or "Target", tag=tag,
                           max_frames=max_frames or None, max_seconds=max_seconds or None,
                           debayer=self.debayer.isChecked(), observer=s.observer,
                           telescope=f"{s.telescope} f={s.focal_mm:.0f}mm")
@@ -616,6 +665,7 @@ class FocusPanel(Panel):
         row = QHBoxLayout()
         self.metric_combo = QComboBox()
         self.metric_combo.addItems(["laplacian", "brenner", "fft"])
+        self.metric_combo.setCurrentText(win.ctx.settings.focus_metric)
         b = QPushButton("Reset best")
         b2 = QPushButton("Clear")
         row.addWidget(QLabel("Metric"))
@@ -782,7 +832,8 @@ class MountPanel(Panel):
         grid = QGridLayout(g)
         self.rate = QComboBox()
         self.rate.addItems(["guide", "center", "find", "slew"])
-        self.rate.setCurrentText("center")
+        s = win.ctx.settings
+        self.rate.setCurrentText(s.mount_rate)
         names = {"N": "north", "S": "south", "E": "east", "W": "west"}
         for txt, d, r, c in (("N", "N", 0, 1), ("W", "W", 1, 0), ("E", "E", 1, 2), ("S", "S", 2, 1)):
             b = QPushButton(txt)
@@ -822,8 +873,10 @@ class MountPanel(Panel):
         self.where.addItems(["Sensor centre", "Where it is now"])
         self.lock_b = QPushButton("Lock")
         self.lock_b.setCheckable(True)
-        self.kp = _spin(0.1, 1.0, 0.7, 0.05, 2)
-        self.deadband = _spin(0.5, 50, 3, 0.5, 1, " px")
+        self.kp = _spin(0.1, 1.0, s.lock_kp, 0.05, 2)
+        self.deadband = _spin(0.5, 50, s.lock_deadband_px, 0.5, 1, " px")
+        self.mode.setCurrentIndex(s.lock_mode if 0 <= s.lock_mode < self.mode.count() else 0)
+        self.where.setCurrentIndex(s.lock_where if 0 <= s.lock_where < self.where.count() else 0)
         self.err = QLabel("")
         f.addRow("Track", self.mode)
         f.addRow(self.cal_b, self.cal_info)
@@ -927,10 +980,7 @@ class MountPanel(Panel):
             try:
                 cal = calibrate(m, tap, src, log_cb=self.win.log_threadsafe)
                 self.ctx.calibration = cal
-                ra, dec = cal.px_per_s
-                self.win.bridge.call.emit(lambda: self.cal_info.setText(
-                    f"RA axis {cal.angle_deg:.0f}°, {ra:.1f} / {dec:.1f} px/s, ortho err "
-                    f"{cal.orthogonality_error_deg:.1f}°"))
+                self.win.bridge.call.emit(lambda: (self._show_cal(cal), self._store_cal(cal)))
             except Exception as e:  # noqa: BLE001
                 self.win.log_threadsafe(f"Calibration failed: {e}")
                 self.win.bridge.call.emit(lambda: self.cal_info.setText("failed"))
@@ -939,6 +989,44 @@ class MountPanel(Panel):
                 self.win.bridge.call.emit(lambda: self.cal_b.setEnabled(True))
 
         threading.Thread(target=run, daemon=True).start()
+
+    def _show_cal(self, cal, note: str = "") -> None:
+        ra, dec = cal.px_per_s
+        self.cal_info.setText(f"RA axis {cal.angle_deg:.0f}°, {ra:.1f} / {dec:.1f} px/s, ortho err "
+                              f"{cal.orthogonality_error_deg:.1f}°" + note)
+
+    def _bin(self) -> int:
+        cam = self.ctx.camera
+        return cam.roi.bin if cam is not None else 1
+
+    def _store_cal(self, cal) -> None:
+        """Save the axis calibration at once (in bin-1 pixels), for the next session."""
+        s = self.ctx.settings
+        s.guide_cal_j = (cal.J * self._bin()).tolist()
+        s.guide_cal_camera, s.guide_cal_mount = s.camera_choice, s.mount_choice
+        s.guide_cal_time = time.strftime("%Y-%m-%d %H:%M")
+        self.win.save_settings()
+
+    def restore_calibration(self) -> None:
+        """On mount connect: reuse the saved axis calibration if it was made with this camera and mount."""
+        from ..control.guiding import Calibration
+
+        s = self.ctx.settings
+        if not s.guide_cal_j or s.guide_cal_camera != s.camera_choice or s.guide_cal_mount != s.mount_choice:
+            self.cal_info.setText("not calibrated")
+            return
+        cal = Calibration(np.array(s.guide_cal_j, dtype=float) / self._bin())
+        self.ctx.calibration = cal
+        self._show_cal(cal, f"\n(saved {s.guide_cal_time}; calibrate again if the camera was rotated)")
+        self.win.log(f"Lock-on calibration from {s.guide_cal_time} restored")
+
+    def forget_calibration_display(self) -> None:
+        self.cal_info.setText("not calibrated")
+
+    def store_settings(self, s) -> None:
+        s.mount_rate = self.rate.currentText()
+        s.lock_mode, s.lock_where = self.mode.currentIndex(), self.where.currentIndex()
+        s.lock_kp, s.lock_deadband_px = self.kp.value(), self.deadband.value()
 
     def toggle_lock(self, on: bool) -> None:
         from ..control.guiding import LockOn, LockSettings
@@ -1020,7 +1108,7 @@ class MosaicPanel(Panel):
         self.diam = _spin(29.0, 34.0, s.moon_diam_arcmin, 0.1, 1, "′")
         self.overlap = _spin(10, 50, int(s.mosaic_overlap * 100), 5, suffix=" %")
         self.frames = _spin(0, 100000, s.mosaic_frames, 100)
-        self.seconds = _spin(0, 600, 0, 5, 1, " s")
+        self.seconds = _spin(0, 600, s.mosaic_seconds, 5, 1, " s")
         self.seconds.setSpecialValueText("off")
         self.plan = QLabel("")
         f.addRow("Moon diameter", self.diam)
@@ -1099,7 +1187,7 @@ class MosaicPanel(Panel):
         cp = self.win.capture
         ms = MosaicSettings(moon_diam_arcsec=self.diam.value() * 60, overlap=self.overlap.value() / 100,
                             frames_per_tile=self.frames.value() or None, seconds_per_tile=self.seconds.value() or None,
-                            out_dir=cp.out_dir.text(), debayer=cp.debayer.isChecked())
+                            out_dir=str(resolve_out_dir(cp.out_dir.text())), debayer=cp.debayer.isChecked())
         run = MosaicRunner(ctx.engine, ctx.mount, ctx.camera.pixel_scale(ctx.settings.focal_mm), ms, self._log)
         run.on_update = lambda: setattr(self, "_dirty", True)
         ctx.mosaic = run
@@ -1156,6 +1244,7 @@ class CollimationPanel(Panel):
         lay = QVBoxLayout(self)
         self.mode = QComboBox()
         self.mode.addItems([m["name"] for m in COLLIMATION_MODES])
+        self.mode.setCurrentIndex(s.collimation_mode if 0 <= s.collimation_mode < self.mode.count() else 0)
         lay.addWidget(self.mode)
         self.big = QLabel("–")
         style(self.big, "collimationReadout", "font-size: 22px; font-weight: bold;")
@@ -1507,6 +1596,7 @@ class CollimationPanel(Panel):
 
     def forget_learning(self) -> None:
         self.ctx.settings.collimation_screw_response = []
+        self.win.save_settings()
         self._update_learn_status("Learned screws forgotten.")
         self._draw()
 
@@ -1541,6 +1631,7 @@ class CollimationPanel(Panel):
                                       "little). Repeat with a larger learning turn.")
             return
         self.ctx.settings.collimation_screw_response = [list(r) for r in responses]
+        self.win.save_settings()  # keep the learned screws even if the program is not closed normally
         self.win.log("Collimation screws learned: " + ", ".join(
             f"#{i + 1} {math.hypot(*r) * 100:.1f} %/turn toward {math.degrees(math.atan2(r[1], r[0])) % 360:.0f}°"
             for i, r in enumerate(responses)))

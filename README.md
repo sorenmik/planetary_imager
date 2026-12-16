@@ -25,7 +25,13 @@ copy. To use another copy, set `ZWO_ASI_LIB=/path/to/ASICamera2.dll` (or `libASI
 
 To use OnStep over USB on Linux, your user needs to be in the `dialout` group. The
 port is usually `/dev/ttyACM0` or `/dev/ttyUSB0`; on Windows it is a `COMx` port. The
-port and the WiFi address are set in `~/.planetary_imager/settings.json`.
+port and the WiFi address are set in `config/settings.json`.
+
+Settings are kept in `config/settings.json` next to the program (the repository root when
+running from source): camera controls, ROI, display, the tabs' options, the lock-on axis
+calibration and the learned collimation screws. Captures go to `images/<target>/<date>/`
+next to the program unless another output folder is chosen. Both folders are git-ignored.
+Settings from an older `~/.planetary_imager/settings.json` are taken over on first start.
 
 ## Run
 

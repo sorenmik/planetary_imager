@@ -696,7 +696,11 @@ GUI and then follows the advice until the error is in the green zone.
   target name, histogram.
 * **Simulator** tab (sim camera only): scene, seeing, focus knob, ADC dispersion,
   collimation error and angle, drift, camera angle.
-* Settings are saved to `~/.planetary_imager/settings.json`.
+* Settings are saved to `config/settings.json` next to the executable (repository root when
+  running from source): on close, and at once after a lock-on calibration or screw learning.
+  Camera controls and the last applied ROI are pushed to the camera on connect; the lock-on
+  calibration (stored in bin-1 pixels) is restored when the same camera and mount connect.
+  The default output folder is `images/` there (relative paths are relative to that folder).
 
 ---
 

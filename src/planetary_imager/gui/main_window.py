@@ -157,6 +157,8 @@ class MainWindow(QMainWindow):
             i = self.tabs.addTab(sc, p.title)
             self.tabs.setTabToolTip(i, p.tab_tip + "\nDouble-click or right-click to open it in its own window.")
             copy_tips_to_labels(p)
+        if 0 <= settings.current_tab < self.tabs.count():
+            self.tabs.setCurrentIndex(settings.current_tab)
         # detaching tabs: double-click a tab, right-click → Detach, or the ⇱ button at the end of the tab bar
         bar = self.tabs.tabBar()
         bar.tabBarDoubleClicked.connect(lambda i: self.detach_panel(self._panel_at(i)))
@@ -315,6 +317,7 @@ class MainWindow(QMainWindow):
             if ctx.fake_server:
                 ctx.fake_server.close()
             ctx.mount = ctx.fake_server = ctx.calibration = None
+            self.mount_panel.forget_calibration_display()
             self.mount_btn.setText("Connect mount")
             return
         choice = self.mount_combo.currentText()
@@ -352,6 +355,7 @@ class MainWindow(QMainWindow):
         s.mount_choice = choice
         self.mount_btn.setText("Disconnect mount")
         self.log(f"Mount connected: {getattr(m, 'product', '') or m.name}")
+        self.mount_panel.restore_calibration()
 
     def toggle_preview(self, on: bool) -> None:
         eng = self.ctx.engine
@@ -503,19 +507,27 @@ class MainWindow(QMainWindow):
             if ctx.fake_server:
                 ctx.fake_server.close()
         finally:
-            s = ctx.settings
-            s.target = self.capture.target.text()
-            s.out_dir = self.capture.out_dir.text()
-            s.debayer_on_save = self.capture.debayer.isChecked()
-            s.max_frames = self.sequence.frames.value()
+            self.save_settings()
+        super().closeEvent(e)
+
+    def save_settings(self) -> None:
+        """Copy the values of all tabs into the settings and write config/settings.json."""
+        s = self.ctx.settings
+        try:
+            self.capture.store_settings(s)
+            self.mount_panel.store_settings(s)
+            s.max_frames = int(self.sequence.frames.value())
             s.max_seconds = self.sequence.seconds.value()
-            s.repeat_count = self.sequence.repeat.value()
+            s.repeat_count = int(self.sequence.repeat.value())
             s.interval_s = self.sequence.interval.value() * 60
-            s.ae_max_exposure_ms = self.capture.ae_max.value()
-            s.ae_target = self.capture.ae_target.value() / 100
+            s.focus_metric = self.focus.metric_combo.currentText()
             s.moon_diam_arcmin = self.mosaic.diam.value()
             s.mosaic_overlap = self.mosaic.overlap.value() / 100
-            s.mosaic_frames = self.mosaic.frames.value()
+            s.mosaic_frames = int(self.mosaic.frames.value())
+            s.mosaic_seconds = self.mosaic.seconds.value()
             s.adc_always_arrow = self.adc.always_arrow.isChecked()
-            s.save()
-        super().closeEvent(e)
+            s.collimation_mode = self.collimation.mode.currentIndex()
+            s.current_tab = self.tabs.currentIndex()
+        except Exception:  # noqa: BLE001
+            log.exception("collecting settings")  # still save what we have
+        s.save()

@@ -1,13 +1,40 @@
-"""User settings persisted as JSON in ~/.planetary_imager/settings.json."""
+"""User settings persisted as JSON in <app folder>/config/settings.json.
+
+The app folder is the folder of the executable (PyInstaller build) or the repository root
+(running from source). Captures go to <app folder>/images/<target>/<date>/ by default.
+"""
 from __future__ import annotations
 
 import json
 import logging
+import sys
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 log = logging.getLogger(__name__)
-CONFIG_DIR = Path.home() / ".planetary_imager"
+
+
+def app_dir() -> Path:
+    """Folder of the executable, or the repository root when running from source."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    root = Path(__file__).resolve().parents[2]  # src/planetary_imager/config.py -> repo root
+    if (root / "pyproject.toml").is_file():
+        return root
+    return Path.cwd()  # installed as a package: use the folder it is started from
+
+
+CONFIG_DIR = app_dir() / "config"
+SETTINGS_FILE = CONFIG_DIR / "settings.json"
+LEGACY_SETTINGS_FILE = Path.home() / ".planetary_imager" / "settings.json"
+LEGACY_OUT_DIR = str(Path.home() / "PlanetaryCaptures")
+DEFAULT_OUT_DIR = "images"  # relative paths are relative to the app folder
+
+
+def resolve_out_dir(text: str) -> Path:
+    """Output folder as an absolute path; a relative one is taken relative to the app folder."""
+    p = Path(text.strip() or DEFAULT_OUT_DIR).expanduser()
+    return p if p.is_absolute() else app_dir() / p
 
 
 @dataclass
@@ -16,7 +43,7 @@ class Settings:
     aperture_mm: float = 254.0
     telescope: str = "Meade 10in SCT"
     observer: str = ""
-    out_dir: str = str(Path.home() / "PlanetaryCaptures")
+    out_dir: str = DEFAULT_OUT_DIR
     target: str = "Jupiter"
     zwo_lib: str = ""
     onstep_port: str = "COM3"
@@ -37,15 +64,58 @@ class Settings:
     moon_diam_arcmin: float = 31.5
     mosaic_overlap: float = 0.25
     mosaic_frames: int = 300
+    mosaic_seconds: float = 0.0
     adc_always_arrow: bool = False  # draw the ADC dispersion arrow on the preview whatever tab is open
+
+    # camera controls, pushed to the camera on connect (None = keep the camera's own value)
+    exposure_ms: float | None = None
+    gain: int | None = None
+    offset: int | None = None
+    wb_r: int | None = None
+    wb_b: int | None = None
+    bandwidth: int | None = None
+    high_speed: bool | None = None
+    bit_depth: int = 8
+    # region of interest last applied (None = camera default) and stabilising
+    roi_size: str | None = None
+    binning: int = 1
+    crop_enabled: bool = False
+    crop_margin: int = 64
+    roi_keeper: bool = True
+    show_margin: bool = True
+    # preview display
+    stretch: bool = False
+    gamma: float = 1.0
+    show_legend: bool = True
+    # other tabs
+    focus_metric: str = "laplacian"
+    mount_rate: str = "center"
+    lock_mode: int = 0  # 0 planet disk, 1 lunar feature
+    lock_where: int = 0  # 0 sensor centre, 1 where it is now
+    lock_kp: float = 0.7
+    lock_deadband_px: float = 3.0
+    collimation_mode: int = 0
+    current_tab: int = 0
+
+    # mount axis calibration (lock-on): J in object px per ms of pulse at bin 1, columns +E, +N.
+    # Valid for the camera/mount it was made with, as long as the camera is not rotated.
+    guide_cal_j: list | None = None
+    guide_cal_camera: str = ""
+    guide_cal_mount: str = ""
+    guide_cal_time: str = ""
+
     # learned per screw: change of the donut error vector (fraction of radius) per clockwise turn
     collimation_screw_response: list = field(default_factory=list)
     collimation_learn_turn: float = 0.125  # turn used while learning (1/8)
 
     @classmethod
     def load(cls, path: Path | None = None) -> "Settings":
-        path = path or CONFIG_DIR / "settings.json"
         s = cls()
+        if path is None:
+            path = SETTINGS_FILE
+            if not path.exists() and LEGACY_SETTINGS_FILE.exists():
+                log.info("Migrating settings from %s to %s", LEGACY_SETTINGS_FILE, path)
+                path = LEGACY_SETTINGS_FILE
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
             names = {f.name for f in fields(cls)}
@@ -56,12 +126,16 @@ class Settings:
             pass
         except Exception:  # noqa: BLE001
             log.exception("could not read settings")
+        if s.out_dir == LEGACY_OUT_DIR:  # the old default: switch to the new one next to the program
+            s.out_dir = DEFAULT_OUT_DIR
         return s
 
     def save(self, path: Path | None = None) -> None:
-        path = path or CONFIG_DIR / "settings.json"
+        path = path or SETTINGS_FILE
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
+            tmp.replace(path)  # never leave a half-written settings file behind
         except Exception:  # noqa: BLE001
-            log.exception("could not save settings")
+            log.exception("could not save settings to %s", path)
