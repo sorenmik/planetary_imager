@@ -7,8 +7,8 @@ from dataclasses import dataclass
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QComboBox, QLabel, QMainWindow, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSplitter, QTabWidget,
-    QToolBar, QToolButton,
+    QComboBox, QLabel, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSplitter,
+    QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget,
 )
 
 from ..capture.engine import CaptureEngine
@@ -45,6 +45,25 @@ class AppContext:
 class Bridge(QObject):
     log = Signal(str)
     call = Signal(object)
+
+
+class DetachedPanel(QWidget):
+    """A side tab shown in its own window. Closing the window puts the tab back."""
+
+    def __init__(self, parent: QWidget, title: str, content: QWidget, on_close) -> None:
+        # Qt.Tool: stays above the main window and is not a separate taskbar entry
+        super().__init__(parent, Qt.WindowType.Tool)
+        self.setWindowTitle(f"{title} — Planetary Imager")
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(content)
+        content.show()
+        self._on_close = on_close
+
+    def closeEvent(self, e) -> None:  # noqa: N802
+        self._on_close()  # takes the content back into the tabs before this window is deleted
+        super().closeEvent(e)
 
 
 class MainWindow(QMainWindow):
@@ -124,13 +143,28 @@ class MainWindow(QMainWindow):
         self.simulator = SimulatorPanel(self)
         self.panels = [self.capture, self.sequence, self.focus, self.adc, self.mount_panel, self.mosaic,
                        self.collimation, self.simulator]
+        self._scroll: dict = {}  # panel -> its scroll area (the page in the tab widget / detached window)
+        self._detached: dict = {}  # panel -> DetachedPanel window
         for p in self.panels:
             sc = QScrollArea()
             sc.setWidgetResizable(True)
             sc.setWidget(p)
+            self._scroll[p] = sc
             i = self.tabs.addTab(sc, p.title)
-            self.tabs.setTabToolTip(i, p.tab_tip)
+            self.tabs.setTabToolTip(i, p.tab_tip + "\nDouble-click or right-click to open it in its own window.")
             copy_tips_to_labels(p)
+        # detaching tabs: double-click a tab, right-click → Detach, or the ⇱ button at the end of the tab bar
+        bar = self.tabs.tabBar()
+        bar.tabBarDoubleClicked.connect(lambda i: self.detach_panel(self._panel_at(i)))
+        bar.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        bar.customContextMenuRequested.connect(self._tab_menu)
+        det = QToolButton()
+        det.setText("⇱")
+        det.setAccessibleName("Detach tab")
+        tip(det, "Open the current tab in its own window, so it stays visible while you use another tab.\n"
+                 "Close that window to put the tab back.")
+        det.clicked.connect(lambda: self.detach_panel(self._panel_at(self.tabs.currentIndex())))
+        self.tabs.setCornerWidget(det, Qt.Corner.TopRightCorner)
         self.logbox = QPlainTextEdit()
         self.logbox.setReadOnly(True)
         self.logbox.setMaximumBlockCount(500)
@@ -346,6 +380,49 @@ class MainWindow(QMainWindow):
     def _clicked(self, x: float, y: float) -> None:
         self.mount_panel.picked(x, y)
 
+    # ------------------------------------------------------------------ detachable tabs
+    def _panel_at(self, index: int):
+        w = self.tabs.widget(index) if index >= 0 else None
+        return next((p for p, sc in self._scroll.items() if sc is w), None)
+
+    def _tab_menu(self, pos) -> None:
+        p = self._panel_at(self.tabs.tabBar().tabAt(pos))
+        if p is None:
+            return
+        menu = QMenu(self)
+        menu.addAction(f"Detach “{p.title}” into its own window", lambda: self.detach_panel(p))
+        menu.exec(self.tabs.tabBar().mapToGlobal(pos))
+
+    def detach_panel(self, p) -> None:
+        if p is None or p in self._detached:
+            return
+        sc = self._scroll[p]
+        size = self.tabs.size()
+        self.tabs.removeTab(self.tabs.indexOf(sc))
+        win = DetachedPanel(self, p.title, sc, on_close=lambda: self.attach_panel(p))
+        win.resize(max(380, size.width()), max(420, min(size.height(), 700)))
+        # open next to the main window's right edge (on screen), not on top of the live view
+        g = self.frameGeometry()
+        win.move(max(0, g.right() - win.width() - 20), g.top() + 80)
+        self._detached[p] = win
+        win.show()
+        self.log(f"“{p.title}” opened in its own window; close it to put the tab back")
+
+    def attach_panel(self, p) -> None:
+        if self._detached.pop(p, None) is None:
+            return
+        sc = self._scroll[p]
+        # put it back in its original position among the tabs that are still attached
+        idx = sum(1 for q in self.panels[:self.panels.index(p)] if q not in self._detached)
+        i = self.tabs.insertTab(idx, sc, p.title)
+        self.tabs.setTabToolTip(i, p.tab_tip + "\nDouble-click or right-click to open it in its own window.")
+        self.tabs.setCurrentIndex(i)
+
+    def visible_panels(self) -> list:
+        """The current tab plus all detached panels: these get live frames and draw overlays."""
+        current = self._panel_at(self.tabs.currentIndex())
+        return [p for p in self.panels if p is current or p in self._detached]
+
     # ------------------------------------------------------------------ loops
     def _frame_tick(self) -> None:
         eng = self.ctx.engine
@@ -357,18 +434,19 @@ class MainWindow(QMainWindow):
         self._last_seq = f.seq
         self.capture.run_auto_exposure(f)
         now = time.monotonic()
-        current = self.panels[self.tabs.currentIndex()]
+        visible = self.visible_panels()
         if now - self._last_analysis > 0.066:
             self._last_analysis = now
-            try:
-                current.on_frame(f)
-            except Exception:  # noqa: BLE001
-                log.exception("panel analysis")
+            for p in visible:
+                try:
+                    p.on_frame(f)
+                except Exception:  # noqa: BLE001
+                    log.exception("panel analysis")
         ov = Overlays()
         if "object" in f.meta:
             ov.marker = f.meta["object"]
         for p in (self.adc, self.collimation):
-            if current is p:
+            if p in visible:
                 p.overlay(ov)
         self.mount_panel.overlay(ov)
         shown = f
