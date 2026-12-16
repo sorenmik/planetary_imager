@@ -57,6 +57,18 @@ class Overlays:
     arrows: list = field(default_factory=list)  # (sx, sy, vx, vy, QColor, label) in sensor px
     circles: list = field(default_factory=list)  # (sx, sy, r, QColor)
     texts: list = field(default_factory=list)  # strings, top-left
+    # extra legend entries for circles/arrows: (symbol, QColor, text), symbol in {"circle", "arrow"}
+    legend: list = field(default_factory=list)
+
+    def add_legend(self, symbol: str, color: QColor, text: str) -> None:
+        if all(t != text for _, _, t in self.legend):
+            self.legend.append((symbol, color, text))
+
+
+# colours of the standard markers (shared by the drawing code and the legend)
+COL_CROSSHAIR = QColor(255, 60, 60, 160)
+COL_OBJECT = QColor(60, 255, 120)
+COL_TARGET = QColor(80, 200, 255)
 
 
 class LiveView(QWidget):
@@ -74,6 +86,7 @@ class LiveView(QWidget):
         self.overlays = Overlays()
         self.stretch = False
         self.gamma = 1.0
+        self.show_legend = True
         self._target_rect = QRectF()
 
     def set_frame(self, frame: Frame) -> None:
@@ -132,20 +145,25 @@ class LiveView(QWidget):
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, s < 2)
         p.drawImage(QRectF(ox, oy, fw * s, fh * s), self._qimg)
         o = self.overlays
+        legend = []  # (symbol, colour, text), in drawing order
         if o.crosshair:
-            p.setPen(QPen(QColor(255, 60, 60, 110), 1, Qt.PenStyle.DashLine))
+            p.setPen(QPen(COL_CROSSHAIR, 1, Qt.PenStyle.DashLine))
             cx, cy = ox + fw * s / 2, oy + fh * s / 2
             p.drawLine(QPointF(cx, oy), QPointF(cx, oy + fh * s))
             p.drawLine(QPointF(ox, cy), QPointF(ox + fw * s, cy))
+            legend.append(("dash", COL_CROSSHAIR, "Frame centre"))
         if o.target:
             q = self.sensor_to_widget(*o.target)
-            p.setPen(QPen(QColor(80, 200, 255), 1))
+            p.setPen(QPen(COL_TARGET, 1.5))
             p.drawEllipse(q, 10, 10)
+            legend.append(("ring", COL_TARGET, "Lock-on target (mount keeps the object here)"))
         if o.marker:
             q = self.sensor_to_widget(*o.marker)
-            p.setPen(QPen(QColor(60, 255, 120), 2))
+            p.setPen(QPen(COL_OBJECT, 2))
             p.drawLine(q + QPointF(-8, 0), q + QPointF(8, 0))
             p.drawLine(q + QPointF(0, -8), q + QPointF(0, 8))
+            legend.append(("plus", COL_OBJECT, "Detected planet centre"))
+        legend += o.legend
         for sx, sy, r, col in o.circles:
             p.setPen(QPen(col, 1.5))
             p.drawEllipse(self.sensor_to_widget(sx, sy), r * s, r * s)
@@ -168,6 +186,40 @@ class LiveView(QWidget):
                 p.setPen(QColor(235, 235, 120))
                 p.drawText(QPointF(10, y), t)
                 y += 16
+        if self.show_legend and legend:
+            self._draw_legend(p, legend)
         if self.zoom > 1:
             p.setPen(QColor(200, 200, 200))
             p.drawText(QPointF(self.width() - 60, self.height() - 10), f"{self.zoom:.1f}×")
+
+    def _draw_legend(self, p: QPainter, items: list) -> None:
+        """Small key in the bottom-left corner explaining the markers currently drawn."""
+        p.setFont(QFont(self.font().family(), 9))
+        fm = p.fontMetrics()
+        row, sym, pad = max(16, fm.height() + 2), 22, 6
+        w = sym + max(fm.horizontalAdvance(t) for _, _, t in items) + 2 * pad
+        h = row * len(items) + 2 * pad
+        x0, y0 = 8, self.height() - h - 8
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(0, 0, 0, 160))
+        p.drawRoundedRect(QRectF(x0, y0, w, h), 4, 4)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        for i, (symbol, col, text) in enumerate(items):
+            c = QPointF(x0 + pad + sym / 2 - 2, y0 + pad + row * i + row / 2)
+            if symbol == "dash":
+                p.setPen(QPen(col, 1, Qt.PenStyle.DashLine))
+                p.drawLine(c + QPointF(-8, 0), c + QPointF(8, 0))
+            elif symbol == "plus":
+                p.setPen(QPen(col, 2))
+                p.drawLine(c + QPointF(-6, 0), c + QPointF(6, 0))
+                p.drawLine(c + QPointF(0, -6), c + QPointF(0, 6))
+            elif symbol in ("ring", "circle"):
+                p.setPen(QPen(col, 1.5))
+                p.drawEllipse(c, 6, 6)
+            elif symbol == "arrow":
+                p.setPen(QPen(col, 2))
+                p.drawLine(c + QPointF(-8, 0), c + QPointF(8, 0))
+                p.drawLine(c + QPointF(8, 0), c + QPointF(4, -4))
+                p.drawLine(c + QPointF(8, 0), c + QPointF(4, 4))
+            p.setPen(QColor(225, 225, 225))
+            p.drawText(QPointF(x0 + pad + sym, c.y() + fm.ascent() / 2 - 1), text)
