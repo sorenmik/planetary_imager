@@ -5,15 +5,16 @@ import html
 import math
 import threading
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor, QImage, QPixmap
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QImage, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
-    QLineEdit, QPlainTextEdit, QPushButton, QSlider, QSpinBox, QVBoxLayout, QWidget,
+    QLineEdit, QPlainTextEdit, QPushButton, QSlider, QSpinBox, QStyle, QVBoxLayout, QWidget,
 )
 
 from ..capture.engine import RecordSpec
@@ -213,9 +214,16 @@ class CapturePanel(Panel):
         tip(b, "Choose the output folder.")
         b.setAccessibleName("Browse for output folder")
         b.clicked.connect(self._browse)
+        ob = QPushButton()
+        ob.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_DirOpenIcon))
+        ob.setFixedWidth(28)
+        tip(ob, "Open the output folder in the file explorer.")
+        ob.setAccessibleName("Open output folder")
+        ob.clicked.connect(self._open_out_dir)
         row = QHBoxLayout()
         row.addWidget(self.out_dir)
         row.addWidget(b)
+        row.addWidget(ob)
         self.debayer = QCheckBox("Save debayered RGB (default: raw Bayer, best for stacking)")
         self.debayer.setChecked(s.debayer_on_save)
         f.addRow("Target", self.target)
@@ -368,6 +376,11 @@ class CapturePanel(Panel):
         d = QFileDialog.getExistingDirectory(self, "Output folder", self.out_dir.text())
         if d:
             self.out_dir.setText(d)
+
+    def _open_out_dir(self) -> None:
+        d = Path(self.out_dir.text()).expanduser()
+        d.mkdir(parents=True, exist_ok=True)  # nothing recorded yet: open the (empty) folder anyway
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(d.resolve())))
 
     def apply_roi(self, on_object: bool = False, keep_position: bool = False) -> None:
         cam, eng = self.ctx.camera, self.ctx.engine
