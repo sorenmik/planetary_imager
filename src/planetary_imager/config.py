@@ -95,7 +95,6 @@ class Settings:
     lock_kp: float = 0.7
     lock_deadband_px: float = 3.0
     collimation_mode: int = 0
-    current_tab: int = 0
 
     # mount axis calibration (lock-on): J in object px per ms of pulse at bin 1, columns +E, +N.
     # Valid for the camera/mount it was made with, as long as the camera is not rotated.
