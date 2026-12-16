@@ -63,6 +63,42 @@ def copy_tips_to_labels(root: QWidget) -> None:
                             if lay.itemAt(k).widget() is not None and lay.itemAt(k).widget().toolTip()), None)
             if src is not None and src.toolTip():
                 lab.widget().setToolTip(src.toolTip())
+    for lab in root.findChildren(QLabel):  # grid labels made by _pair_grid point at their control
+        if not lab.toolTip() and lab.buddy() is not None and lab.buddy().toolTip():
+            lab.setToolTip(lab.buddy().toolTip())
+
+
+def _pair_grid(box: QGroupBox, rows: list) -> QGridLayout:
+    """Two "label  control" pairs per row. Each row is a list of (label, widget) pairs; a label of None
+    lets the widget span the label column too, and a lone widget with span 2 fills the whole row."""
+    grid = QGridLayout(box)
+    grid.setHorizontalSpacing(8)
+    grid.setColumnStretch(1, 1)
+    grid.setColumnStretch(3, 1)
+    for r, row in enumerate(rows):
+        c = 0
+        for item in row:
+            lbl, w = item[0], item[1]
+            span = item[2] if len(item) > 2 else 1
+            if lbl is None:
+                if isinstance(w, QWidget):
+                    grid.addWidget(w, r, c, 1, 2 * span)
+                else:
+                    grid.addLayout(w, r, c, 1, 2 * span)
+            else:
+                lab = QLabel(lbl)
+                lab.setBuddy(w)
+                if c:
+                    lab.setContentsMargins(10, 0, 0, 0)  # a gap between the two pairs
+                grid.addWidget(lab, r, c)
+                grid.addWidget(w, r, c + 1, 1, 2 * span - 1)
+            c += 2 * span
+    labels = [grid.itemAtPosition(r, c).widget() for r in range(grid.rowCount()) for c in (0, 2)
+              if grid.itemAtPosition(r, c) is not None and isinstance(grid.itemAtPosition(r, c).widget(), QLabel)]
+    lw = max((lab.sizeHint().width() for lab in labels), default=0)
+    grid.setColumnMinimumWidth(0, lw)  # equal label columns -> both halves equally wide
+    grid.setColumnMinimumWidth(2, lw)
+    return grid
 
 
 def box_plot(plot: "pg.PlotWidget") -> None:
@@ -122,7 +158,6 @@ class CapturePanel(Panel):
         lay = QVBoxLayout(self)
 
         g = QGroupBox("Camera")
-        f = QFormLayout(g)
         self.exp = _spin(0.032, 60000, 10, 0.5, 3, " ms")
         self.gain = _spin(0, 600, 250, 10)
         self.offset = _spin(0, 600, 10)
@@ -133,11 +168,20 @@ class CapturePanel(Panel):
         self.bits = QComboBox()
         self.bits.addItems(["8 bit", "16 bit"])
         self.bits.setCurrentIndex(1 if s.bit_depth == 16 else 0)
-        for lbl, w in (("Exposure", self.exp), ("Gain", self.gain), ("Offset", self.offset), ("WB red", self.wb_r),
-                       ("WB blue", self.wb_b), ("USB bandwidth", self.bw), ("", self.hs), ("Bit depth", self.bits)):
-            f.addRow(lbl, w)
         self.temp = QLabel("–")
-        f.addRow("Sensor temp", self.temp)
+        hs_temp = QHBoxLayout()
+        hs_temp.setContentsMargins(10, 0, 0, 0)
+        hs_temp.addWidget(self.hs)
+        hs_temp.addStretch(1)
+        temp_lab = QLabel("Sensor")
+        temp_lab.setBuddy(self.temp)
+        hs_temp.addWidget(temp_lab)
+        hs_temp.addSpacing(6)
+        hs_temp.addWidget(self.temp)
+        _pair_grid(g, [[("Exposure", self.exp), ("Gain", self.gain)],
+                       [("Offset", self.offset), ("USB bandwidth", self.bw)],
+                       [("WB red", self.wb_r), ("WB blue", self.wb_b)],
+                       [("Bit depth", self.bits), (None, hs_temp)]])
         lay.addWidget(g)
         self.exp.valueChanged.connect(lambda v: self._set("exposure", int(v * 1000)))
         self.gain.valueChanged.connect(lambda v: self._set("gain", v))
@@ -149,14 +193,12 @@ class CapturePanel(Panel):
         self.bits.currentIndexChanged.connect(lambda _: self.apply_roi(keep_position=True))
 
         g = QGroupBox("Region of interest")
-        f = QFormLayout(g)
         self.roi_combo = QComboBox()
         self.roi_combo.addItems(ROI_PRESETS)
         self.roi_combo.setCurrentText(s.roi_size if s.roi_size in ROI_PRESETS else "640x480")
         self.applied_roi: tuple[str, int] | None = None  # (size, bin) last applied, saved in the settings
         self.bin = QComboBox()
         self.bin.addItems(["1"])
-        row = QHBoxLayout()
         b1 = QPushButton("Apply (centre of sensor)")
         b2 = QPushButton("Centre on object")
         tip(b1, "Apply the chosen ROI size and binning, centred on the sensor.")
@@ -164,11 +206,6 @@ class CapturePanel(Panel):
                 "(the green + on the live view).")
         b1.clicked.connect(lambda: self.apply_roi())
         b2.clicked.connect(lambda: self.apply_roi(on_object=True))
-        row.addWidget(b1)
-        row.addWidget(b2)
-        f.addRow("Size", self.roi_combo)
-        f.addRow("Binning", self.bin)
-        f.addRow(row)
         self.crop = QCheckBox("Software stabilise (crop around planet)")
         self.crop.setChecked(s.crop_enabled)
         self.margin = _spin(16, 512, s.crop_margin, 16, suffix=" px")
@@ -176,10 +213,10 @@ class CapturePanel(Panel):
         self.keeper.setChecked(s.roi_keeper)
         self.show_margin = QCheckBox("Show crop margin in preview")
         self.show_margin.setChecked(s.show_margin)
-        f.addRow(self.crop)
-        f.addRow("Crop margin", self.margin)
-        f.addRow(self.show_margin)
-        f.addRow(self.keeper)
+        _pair_grid(g, [[("Size", self.roi_combo), ("Binning", self.bin)],
+                       [(None, b1), (None, b2)],
+                       [(None, self.crop), ("Crop margin", self.margin)],
+                       [(None, self.show_margin), (None, self.keeper)]])
         # crop on/off and margin change what is read from the sensor -> re-apply the ROI (same position).
         # Margin clicks are collected for 300 ms so the camera is restarted once, not on every step.
         self._margin_timer = QTimer(self)
@@ -192,19 +229,14 @@ class CapturePanel(Panel):
         lay.addWidget(g)
 
         g = QGroupBox("Auto exposure (short exposure first, then gain)")
-        f = QFormLayout(g)
         self.ae_max = _spin(0.1, 1000, s.ae_max_exposure_ms, 1, 2, " ms")
         self.ae_target = _spin(30, 95, int(s.ae_target * 100), 5, suffix=" %")
-        row = QHBoxLayout()
         self.ae_once = QPushButton("Auto once")
         self.ae_cont = QCheckBox("Continuous (preview only)")
-        row.addWidget(self.ae_once)
-        row.addWidget(self.ae_cont)
-        f.addRow("Max exposure", self.ae_max)
-        f.addRow("Target level", self.ae_target)
-        f.addRow(row)
         self.ae_status = QLabel("")
-        f.addRow(self.ae_status)
+        _pair_grid(g, [[("Max exposure", self.ae_max), ("Target level", self.ae_target)],
+                       [(None, self.ae_once), (None, self.ae_cont)],
+                       [(None, self.ae_status, 2)]])
         self.ae_once.clicked.connect(self._ae_start_once)
         lay.addWidget(g)
         self._ae: AutoExposure | None = None
@@ -255,7 +287,7 @@ class CapturePanel(Panel):
         row.addWidget(self.gamma)
         v.addLayout(row)
         self.hist = pg.PlotWidget()
-        self.hist.setFixedHeight(110)
+        self.hist.setFixedHeight(80)
         self.hist.setMouseEnabled(False, False)
         self.hist.hideAxis("left")
         self.hist_curve = self.hist.plot(pen=pg.mkPen(theme.ORANGE, width=1.5), fillLevel=0,
