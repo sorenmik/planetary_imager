@@ -1,6 +1,7 @@
 """Side-panel tabs of the main window."""
 from __future__ import annotations
 
+import html
 import math
 import threading
 import time
@@ -30,6 +31,30 @@ if TYPE_CHECKING:
 ROI_PRESETS = ["320x240", "480x480", "640x480", "800x600", "1024x768", "1280x960", "Full"]
 
 
+def tip(w, text: str):
+    """Tooltip (hover help) + accessible description (screen readers) for a widget. Returns the widget."""
+    w.setToolTip("<qt>" + html.escape(text).replace("\n", "<br>") + "</qt>")  # <qt> = rich text, wraps
+    w.setAccessibleDescription(text)
+    return w
+
+
+def copy_tips_to_labels(root: QWidget) -> None:
+    """Give form/grid labels the tooltip of the control next to them, so hovering the label also explains it."""
+    for form in root.findChildren(QFormLayout):
+        for i in range(form.rowCount()):
+            lab = form.itemAt(i, QFormLayout.ItemRole.LabelRole)
+            fld = form.itemAt(i, QFormLayout.ItemRole.FieldRole)
+            if lab is None or fld is None or lab.widget() is None or lab.widget().toolTip():
+                continue
+            src = fld.widget()
+            if src is None and fld.layout() is not None:
+                lay = fld.layout()
+                src = next((lay.itemAt(k).widget() for k in range(lay.count())
+                            if lay.itemAt(k).widget() is not None and lay.itemAt(k).widget().toolTip()), None)
+            if src is not None and src.toolTip():
+                lab.widget().setToolTip(src.toolTip())
+
+
 def _spin(lo, hi, val, step=1, decimals=None, suffix=""):
     if decimals is None:
         w = QSpinBox()
@@ -47,6 +72,7 @@ def _spin(lo, hi, val, step=1, decimals=None, suffix=""):
 
 class Panel(QWidget):
     title = ""
+    tab_tip = ""
 
     def __init__(self, win: "MainWindow") -> None:
         super().__init__()
@@ -69,6 +95,7 @@ class Panel(QWidget):
 # =========================================================================== capture
 class CapturePanel(Panel):
     title = "Capture"
+    tab_tip = "Camera settings, region of interest, auto exposure, output folder and histogram."
 
     def __init__(self, win) -> None:
         super().__init__(win)
@@ -111,6 +138,9 @@ class CapturePanel(Panel):
         row = QHBoxLayout()
         b1 = QPushButton("Apply (centre of sensor)")
         b2 = QPushButton("Centre on object")
+        tip(b1, "Apply the chosen ROI size and binning, centred on the sensor.")
+        tip(b2, "Apply the chosen ROI size, centred on the planet currently detected in the image "
+                "(the green + on the live view).")
         b1.clicked.connect(lambda: self.apply_roi())
         b2.clicked.connect(lambda: self.apply_roi(on_object=True))
         row.addWidget(b1)
@@ -156,6 +186,8 @@ class CapturePanel(Panel):
         self.out_dir = QLineEdit(s.out_dir)
         b = QPushButton("…")
         b.setFixedWidth(28)
+        tip(b, "Choose the output folder.")
+        b.setAccessibleName("Browse for output folder")
         b.clicked.connect(self._browse)
         row = QHBoxLayout()
         row.addWidget(self.out_dir)
@@ -176,10 +208,10 @@ class CapturePanel(Panel):
         self.gamma.setValue(100)
         self.legend = QCheckBox("Legend")
         self.legend.setChecked(True)
-        self.legend.setToolTip("Show a key explaining the markers drawn on the live view")
         row.addWidget(self.stretch)
         row.addWidget(self.legend)
-        row.addWidget(QLabel("Gamma"))
+        self.gamma_label = QLabel("Gamma")
+        row.addWidget(self.gamma_label)
         row.addWidget(self.gamma)
         v.addLayout(row)
         self.hist = pg.PlotWidget()
@@ -197,6 +229,58 @@ class CapturePanel(Panel):
         self.legend.toggled.connect(lambda v: (setattr(win.view, "show_legend", v), win.view.update()))
         self.gamma.valueChanged.connect(lambda v: setattr(win.view, "gamma", v / 100))
         self._n = 0
+        self._tips()
+
+    def _tips(self) -> None:
+        tip(self.exp, "Exposure time of each frame.\nPlanets: short (about 2–15 ms) to freeze the seeing. "
+                      "Moon: about 1–5 ms.\nLonger = brighter, but blurrier and a lower frame rate.")
+        tip(self.gain, "Sensor amplification. Higher gain = brighter image at the same exposure, but more noise.\n"
+                       "For planets prefer a short exposure with high gain: stacking removes the noise.")
+        tip(self.offset, "Black level added to every pixel so the darkest parts are not cut off at zero.\n"
+                         "Leave at the default unless the histogram is squashed against the left edge.")
+        tip(self.wb_r, "White balance: gain of the red channel in the camera. Only changes the colour balance; "
+                       "raw Bayer captures can be rebalanced later when stacking.")
+        tip(self.wb_b, "White balance: gain of the blue channel in the camera. Only changes the colour balance; "
+                       "raw Bayer captures can be rebalanced later when stacking.")
+        tip(self.bw, "Share of the USB bandwidth the camera may use.\nLower it if frames are dropped or the camera "
+                     "freezes on a slow port or hub; raise it for the highest frame rate.")
+        tip(self.hs, "ZWO high-speed mode: faster sensor readout (10-bit conversion). Gives a higher frame rate "
+                     "with slightly more noise; usually worth it for planets.")
+        tip(self.bits, "8 bit: smallest files and highest frame rate, normally best for planets.\n"
+                       "16 bit: the sensor's full dynamic range; half the frame rate and twice the file size.")
+        tip(self.temp, "Sensor temperature reported by the camera.")
+        tip(self.roi_combo, "Size of the region of interest (ROI) read from the sensor.\nSmaller = higher frame rate "
+                            "and smaller files. Pick a size a bit larger than the planet. Press Apply to use it.")
+        tip(self.bin, "Pixel binning: N×N pixels are combined into one. Brighter and faster, but lower "
+                      "resolution. Normally 1 for planetary imaging.")
+        tip(self.crop, "Software stabilising: read a slightly larger ROI and save a crop re-centred on the planet "
+                       "in every frame. Removes small drift and jitter; the saved frames have the size chosen "
+                       "above.")
+        tip(self.margin, "Extra pixels read on each side when software stabilising: the planet can move this far "
+                         "before it is cut off.")
+        tip(self.keeper, "When the planet drifts close to the edge of the ROI, move the ROI on the sensor to "
+                         "follow it. The mount is not moved (that is lock-on, on the Mount tab).")
+        tip(self.ae_max, "Longest exposure Auto may choose. Beyond this it raises the gain instead.\n"
+                         "Keep it short for planets to freeze the seeing.")
+        tip(self.ae_target, "Brightness Auto aims for: the brightest part of the object as a percentage of full "
+                            "scale. 70–80 % leaves room so bright areas are not clipped.")
+        tip(self.ae_once, "Adjust exposure and gain until the target level is reached, then stop.")
+        tip(self.ae_cont, "Keep adjusting exposure and gain while previewing (for example through thin cloud).\n"
+                          "Paused while recording, so all frames in a SER file have the same settings.")
+        tip(self.ae_status, "Measured brightness of the object and the share of clipped (over-exposed) pixels.")
+        tip(self.target, "Name of the object, used in the file names (e.g. Jupiter).\n"
+                         "Jupiter, Saturn or Mars also enable the rotation-time hint on the Sequence tab.")
+        tip(self.out_dir, "Folder where the SER files and their capture logs are saved.")
+        tip(self.debayer, "Off (recommended): save the raw Bayer data. Stacking programs (AutoStakkert!, PIPP) "
+                          "convert it to colour better.\nOn: save colour RGB frames (3× larger files).")
+        tip(self.stretch, "Brighten the preview to show faint detail. Display only: the saved data is not changed.")
+        tip(self.legend, "Show a key in the corner of the live view explaining the markers drawn on the image.")
+        tip(self.gamma, "Contrast curve of the preview: left = darker mid-tones, right = brighter.\n"
+                        "Display only: the saved data is not changed.")
+        self.gamma_label.setToolTip(self.gamma.toolTip())
+        tip(self.hist, "Histogram of the pixel values (log scale). Left = black, right = full scale.\n"
+                       "A spike at the right edge means clipped (over-exposed) pixels.")
+        tip(self.level, "Peak brightness of the image and the share of clipped pixels.")
 
     # -- helpers ---------------------------------------------------------------
     def _set(self, name: str, v: int) -> None:
@@ -356,6 +440,7 @@ class CapturePanel(Panel):
 # =========================================================================== sequence
 class SequencePanel(Panel):
     title = "Sequence"
+    tab_tip = "How long each capture is, and repeated captures for timelapses."
 
     def __init__(self, win) -> None:
         super().__init__(win)
@@ -397,6 +482,19 @@ class SequencePanel(Panel):
         lay.addStretch(1)
         self.frames.valueChanged.connect(self._hint)
         self.seconds.valueChanged.connect(self._hint)
+        tip(self.frames, "Stop each capture after this many frames. 'off' = no frame limit.")
+        tip(self.seconds, "Stop each capture after this many seconds. 'off' = no time limit.\n"
+                          "Stay within the planet's rotation limit (shown in orange below).")
+        tip(self.repeat, "Number of captures. 1 = a single capture.\n"
+                         "More, or 'until stopped', repeats the capture for a timelapse.")
+        tip(self.interval, "Time from the start of one capture to the start of the next.\n"
+                           "'back to back' starts the next capture straight away.")
+        tip(self.start_b, "Start recording with the settings above (the preview must be running).\n"
+                          "Same as ● Record in the toolbar.")
+        tip(self.stop_b, "Stop the current capture and any remaining repeats. "
+                         "The SER file recorded so far is kept.")
+        tip(self.status, "Progress of the sequence and a summary of the last saved file.")
+        tip(self.hint, "Planets rotate: if a capture is longer than this limit, detail smears when stacking.")
 
     def _hint(self) -> None:
         # rotation limit rule of thumb: blur < 1 px from rotation at the planet's limb
@@ -454,6 +552,7 @@ class SequencePanel(Panel):
 # =========================================================================== focus
 class FocusPanel(Panel):
     title = "Focus"
+    tab_tip = "Sharpness graph to help you focus by hand."
 
     def __init__(self, win) -> None:
         super().__init__(win)
@@ -480,15 +579,26 @@ class FocusPanel(Panel):
         self.best_line = pg.InfiniteLine(angle=0, pen=pg.mkPen((255, 200, 0), style=Qt.PenStyle.DashLine))
         self.plot.addItem(self.best_line)
         lay.addWidget(self.plot, 1)
-        tip = QLabel("Turn the focuser slowly one way: the green curve rises, peaks and falls. "
+        howto = QLabel("Turn the focuser slowly one way: the green curve rises, peaks and falls. "
                      "Come back until the reading is close to 100 % of the best. Seeing makes single frames "
                      "jump — trust the green (90th percentile over 1.5 s) curve.")
-        tip.setWordWrap(True)
-        lay.addWidget(tip)
+        howto.setWordWrap(True)
+        lay.addWidget(howto)
         self.fa = FocusAssistant()
         self.metric_combo.currentIndexChanged.connect(lambda _: self.fa.clear())
         b.clicked.connect(self.fa.reset_best)
         b2.clicked.connect(self.fa.clear)
+        tip(self.metric_combo, "How sharpness is measured (on the planet, not the background):\n"
+                               "laplacian: fine edges, a good default.\n"
+                               "brenner: brightness steps between nearby pixels, a little less noise-sensitive.\n"
+                               "fft: share of fine detail in the image spectrum, good on the Moon.\n"
+                               "Changing it clears the graph.")
+        tip(b, "Forget the best value so far (e.g. after the seeing changed). "
+               "The big % reading is relative to the best.")
+        tip(b2, "Clear the graph and the best value.")
+        tip(self.big, "Current sharpness as a percentage of the best seen so far. Green: within 5 % of best.")
+        tip(self.plot, "Sharpness over time.\nBlue dots: single frames (jump with the seeing).\n"
+                       "Green: smoothed (90th percentile over 1.5 s), follow this one.\nYellow dashed: best so far.")
         self._t0 = time.monotonic()
 
     def on_frame(self, f: Frame) -> None:
@@ -509,6 +619,7 @@ class FocusPanel(Panel):
 # =========================================================================== ADC
 class AdcPanel(Panel):
     title = "ADC"
+    tab_tip = "Measures colour dispersion to help you set the ADC."
 
     def __init__(self, win) -> None:
         super().__init__(win)
@@ -526,14 +637,20 @@ class AdcPanel(Panel):
         lay.addWidget(self.plot, 1)
         b = QPushButton("Reset")
         lay.addWidget(b)
-        tip = QLabel("1) Prisms at zero: rotate the whole ADC until the arrow is parallel to the horizon's vertical "
+        howto = QLabel("1) Prisms at zero: rotate the whole ADC until the arrow is parallel to the horizon's vertical "
                      "(level lever horizontal).\n2) Spread the prisms until the arrow is as short as possible. "
                      "Blue is pulled toward the zenith, so the arrow points 'up' in the sky when under-corrected.")
-        tip.setWordWrap(True)
-        lay.addWidget(tip)
+        howto.setWordWrap(True)
+        lay.addWidget(howto)
         self.adc = AdcAssistant()
         b.clicked.connect(self.adc.reset)
         self.result = None
+        tip(self.big, "Measured atmospheric dispersion: how far the blue image is shifted from the red one, "
+                      "in pixels and arcseconds. Adjust the ADC to make it as small as possible.")
+        tip(self.info, "Direction of the blue→red shift in the image, whether it is getting better, "
+                       "and the best value so far.")
+        tip(self.plot, "Dispersion over time: watch it drop while you adjust the ADC.")
+        tip(b, "Clear the history and the best value.")
 
     def on_frame(self, f: Frame) -> None:
         r = self.adc.update(f.data, f.bayer)
@@ -563,6 +680,7 @@ class AdcPanel(Panel):
 # =========================================================================== mount / lock-on
 class MountPanel(Panel):
     title = "Mount"
+    tab_tip = "Manual mount control and lock-on (keep the object centred with the mount)."
 
     def __init__(self, win) -> None:
         super().__init__(win)
@@ -574,22 +692,31 @@ class MountPanel(Panel):
         self.rate = QComboBox()
         self.rate.addItems(["guide", "center", "find", "slew"])
         self.rate.setCurrentText("center")
+        names = {"N": "north", "S": "south", "E": "east", "W": "west"}
         for txt, d, r, c in (("N", "N", 0, 1), ("W", "W", 1, 0), ("E", "E", 1, 2), ("S", "S", 2, 1)):
             b = QPushButton(txt)
             b.setFixedSize(44, 32)
+            b.setAccessibleName(f"Move {names[d]}")
+            tip(b, f"Move the mount {names[d]} while the button is held down, at the selected rate.")
             b.pressed.connect(lambda d=d: self._move(d))
             b.released.connect(lambda d=d: self._stop(d))
             grid.addWidget(b, r, c)
         stop = QPushButton("■")
         stop.setFixedSize(44, 32)
+        stop.setAccessibleName("Stop mount")
+        tip(stop, "Stop all manual mount motion.")
         stop.clicked.connect(lambda: self._stop(None))
         grid.addWidget(stop, 1, 1)
-        grid.addWidget(QLabel("Rate"), 0, 3)
+        tip(self.rate, "Speed of the N/S/E/W buttons: guide (slowest, for fine centring), center, find, "
+                       "slew (fastest).")
+        grid.addWidget(tip(QLabel("Rate"), "Speed of the N/S/E/W buttons."), 0, 3)
         grid.addWidget(self.rate, 0, 4)
         self.track = QComboBox()
         self.track.addItems(["sidereal", "lunar", "solar"])
         self.track.currentTextChanged.connect(self._track)
-        grid.addWidget(QLabel("Tracking"), 1, 3)
+        tip(self.track, "Tracking rate of the mount: sidereal for stars and planets, lunar for the Moon, "
+                        "solar for the Sun.")
+        grid.addWidget(tip(QLabel("Tracking"), "Tracking rate of the mount."), 1, 3)
         grid.addWidget(self.track, 1, 4)
         lay.addWidget(g)
 
@@ -624,6 +751,22 @@ class MountPanel(Panel):
         self.cal_b.clicked.connect(self.calibrate)
         self.lock_b.toggled.connect(self.toggle_lock)
         self.feature_pick: tuple[float, float] | None = None
+        tip(self.pos_label, "Mount position (RA / Dec) as reported by the mount.")
+        tip(self.mode, "What to keep centred:\nPlanet disk: found automatically.\n"
+                       "Lunar feature: click a crater or other feature in the live view first.")
+        tip(self.cal_b, "Learn how mount moves show up on the sensor: each axis is nudged a little while the object "
+                        "is watched.\nNeeded once per session, and again after rotating the camera.")
+        tip(self.cal_info, "Calibration result: camera angle of the RA axis, speed of each axis in pixels per "
+                           "second, and how far from 90° the two axes are.")
+        tip(self.where, "Sensor centre: bring the object to the middle of the sensor and hold it there.\n"
+                        "Where it is now: hold the object at its current position.")
+        tip(self.kp, "How strongly each correction reacts: the fraction of the error corrected per step.\n"
+                     "Lower it if the object swings back and forth; raise it if it lags behind.")
+        tip(self.deadband, "Errors smaller than this are ignored, so the mount is not nudged by seeing jitter.")
+        tip(self.lock_b, "Start or stop lock-on: the mount is nudged to keep the object (green +) on the target "
+                         "(blue ○). Calibrate first.")
+        tip(self.err, "Lock-on state, current error and RMS error in pixels.")
+        tip(self.plot, "Lock-on error over time: x (red) and y (blue), in pixels.")
 
     def _mount(self):
         m = self.ctx.mount
@@ -775,6 +918,7 @@ class MountPanel(Panel):
 # =========================================================================== mosaic
 class MosaicPanel(Panel):
     title = "Moon mosaic"
+    tab_tip = "Automatic Moon mosaic: the mount visits a grid of tiles and records each one."
 
     def __init__(self, win) -> None:
         super().__init__(win)
@@ -794,11 +938,11 @@ class MosaicPanel(Panel):
         f.addRow("Seconds per tile", self.seconds)
         f.addRow(self.plan)
         lay.addWidget(g)
-        tip = QLabel("Centre the Moon (roughly) in the field, then Start. The mount is calibrated with two small "
+        howto = QLabel("Centre the Moon (roughly) in the field, then Start. The mount is calibrated with two small "
                      "GoTo moves, then each tile is placed by matching lunar features with the tiles already "
                      "taken. Tracking is set to lunar.")
-        tip.setWordWrap(True)
-        lay.addWidget(tip)
+        howto.setWordWrap(True)
+        lay.addWidget(howto)
         row = QHBoxLayout()
         self.start_b = QPushButton("Start mosaic")
         self.stop_b = QPushButton("Stop")
@@ -819,6 +963,18 @@ class MosaicPanel(Panel):
         for w in (self.diam, self.overlap):
             w.valueChanged.connect(self.update_plan)
         self._dirty = False
+        tip(self.diam, "Apparent diameter of the Moon tonight, 29.3′ to 34.1′ depending on its distance "
+                       "(see a planetarium app). Used to plan the grid of tiles.")
+        tip(self.overlap, "How much neighbouring tiles overlap.\nMore overlap = more tiles, but more shared "
+                          "features for placing the tiles and easier stitching.")
+        tip(self.frames, "Frames recorded per tile. 0 = use only the time limit.")
+        tip(self.seconds, "Maximum seconds recorded per tile. 'off' = use only the frame limit.")
+        tip(self.plan, "Number of tiles in the grid, and the field of view of each tile.")
+        tip(self.start_b, "Calibrate the mount with two small GoTo moves, then visit every tile, place it "
+                          "precisely by matching lunar features, and record one SER file per tile.")
+        tip(self.stop_b, "Stop the mosaic. Tiles recorded so far are kept.")
+        tip(self.canvas, "Preview of the mosaic assembled from the tiles captured so far.")
+        tip(self.logbox, "Mosaic progress: each tile's position, match quality and file.")
 
     def update_plan(self) -> None:
         from ..control.mosaic import plan_mosaic
@@ -881,6 +1037,7 @@ class MosaicPanel(Panel):
 # =========================================================================== collimation
 class CollimationPanel(Panel):
     title = "Collimation"
+    tab_tip = "Collimation helper for the SCT: defocused star, in-focus star or planet limb."
 
     def __init__(self, win) -> None:
         super().__init__(win)
@@ -907,6 +1064,14 @@ class CollimationPanel(Panel):
         b.clicked.connect(self.reset)
         self.mode.currentIndexChanged.connect(self._mode)
         self._mode()
+        tip(self.mode, "Collimation method:\nDefocused star (donut): coarse adjustment, the most reliable.\n"
+                       "In-focus star: fine tuning in good seeing.\n"
+                       "Planet limb: a quick hint (direction only) from a planet in focus.")
+        tip(self.big, "Main result of the measurement. For the donut: green below 2 % of the radius.")
+        tip(self.info, "Details: direction of the error in the image and, for the donut, the nearest "
+                       "collimation screw.")
+        tip(b, "Clear the averaged measurement and start again, e.g. after turning a screw.")
+        tip(self.help, "How to use the selected method.")
 
     def reset(self) -> None:
         self.limb.reset()
@@ -1001,6 +1166,19 @@ class CollimationPanel(Panel):
 # =========================================================================== simulator
 class SimulatorPanel(Panel):
     title = "Simulator"
+    tab_tip = "Controls for the simulated sky and optics (only active with the simulated camera)."
+    SLIDER_TIPS = {
+        "focus_pos": "Simulated focuser. 0 = perfect focus. Turn it to practise with the Focus tab.",
+        "seeing_fwhm": "Atmospheric seeing (blur) in arcseconds: about 1\" is good, 3\" is poor.",
+        "adc_dispersion": "Simulated atmospheric dispersion (blue-red separation). Practise with the ADC tab.",
+        "adc_angle_deg": "Direction of the simulated dispersion in the image.",
+        "collimation_error": "Simulated miscollimation (coma). 0 = perfectly collimated. "
+                             "Practise with the Collimation tab.",
+        "collimation_angle_deg": "Direction of the simulated miscollimation.",
+        "drift_ra": "Simulated tracking error in RA. Lock-on (Mount tab) should cancel it.",
+        "drift_dec": "Simulated tracking error in Dec. Lock-on (Mount tab) should cancel it.",
+        "camera_angle_deg": "Rotation of the camera relative to the RA/Dec axes. Calibration measures it.",
+    }
 
     def __init__(self, win) -> None:
         super().__init__(win)
@@ -1033,8 +1211,11 @@ class SimulatorPanel(Panel):
             f.addRow(label, row)
             s.valueChanged.connect(lambda v, k=key, sc=scale, lb=val: self._set(k, v / sc, lb))
             self.sliders[key] = (s, scale, val)
+            tip(s, self.SLIDER_TIPS[key])
+            s.setAccessibleName(label)
         lay.addLayout(f)
         lay.addStretch(1)
+        tip(self.scene, "Object shown by the simulated camera. 'star' is for practising collimation.")
         self.scene.currentTextChanged.connect(self._scene)
         self.on_connected()
 
