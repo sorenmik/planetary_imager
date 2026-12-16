@@ -89,6 +89,8 @@ class Panel(QWidget):
     title = ""
     tab_tip = ""
     always_active = False  # True: gets frames and draws overlays even when its tab is not visible
+    # True: no analysis and no overlay while recording (keeps the frame rate up; not needed then)
+    pause_while_recording = False
 
     def __init__(self, win: "MainWindow") -> None:
         super().__init__()
@@ -307,7 +309,8 @@ class CapturePanel(Panel):
                          "Keep it short for planets to freeze the seeing.")
         tip(self.ae_target, "Brightness Auto aims for: the brightest part of the object as a percentage of full "
                             "scale. 70–80 % leaves room so bright areas are not clipped.")
-        tip(self.ae_once, "Adjust exposure and gain until the target level is reached, then stop.")
+        tip(self.ae_once, "Adjust exposure and gain until the target level is reached, then stop.\n"
+                          "Waits while recording, so all frames in a SER file have the same settings.")
         tip(self.ae_cont, "Keep adjusting exposure and gain while previewing (for example through thin cloud).\n"
                           "Paused while recording, so all frames in a SER file have the same settings.")
         tip(self.ae_status, "Measured brightness of the object and the share of clipped (over-exposed) pixels.")
@@ -482,7 +485,9 @@ class CapturePanel(Panel):
         """Called on every preview frame (from the main window)."""
         if self.ctx.camera is None:
             return
-        active = self._ae_once or (self.ae_cont.isChecked() and not self.ctx.engine.recording)
+        if self.ctx.engine.recording:
+            return  # never change exposure or gain inside a SER file ("Auto once" waits until it ends)
+        active = self._ae_once or self.ae_cont.isChecked()
         if not active:
             return
         if self._ae is None or (self.ae_cont.isChecked() and not self._ae_once):
@@ -515,11 +520,16 @@ class CapturePanel(Panel):
         if self._n % 3:
             return
         d = f.data
-        maxv = 255 if d.dtype == np.uint8 else 65535
-        sub = d[::4, ::4] if d.size > 400_000 else d
-        hist, _ = np.histogram(sub, bins=128, range=(0, maxv + 1))
+        # every 2nd row/column (4th for big frames) is plenty for a display; bincount is ~10x faster
+        # than np.histogram on integer data
+        step = 4 if d.size > 1_000_000 else 2
+        sub = np.ascontiguousarray(d[::step, ::step]).ravel()
+        if d.dtype == np.uint8:
+            hist = np.bincount(sub, minlength=256).reshape(128, 2).sum(axis=1)
+        else:
+            hist = np.bincount(sub >> 9, minlength=128)[:128]
         self.hist_curve.setData(np.log10(hist + 1))
-        lv = measure_level(d, f.bit_depth)
+        lv = measure_level(sub, f.bit_depth)
         self.level.setText(f"peak {lv.level * 100:.0f}% of full scale, clipped {lv.clipped * 100:.2f}%")
 
     def on_tick(self) -> None:
@@ -658,6 +668,7 @@ class SequencePanel(Panel):
 class FocusPanel(Panel):
     title = "Focus"
     tab_tip = "Sharpness graph to help you focus by hand."
+    pause_while_recording = True
 
     def __init__(self, win) -> None:
         super().__init__(win)
@@ -727,6 +738,7 @@ class FocusPanel(Panel):
 class AdcPanel(Panel):
     title = "ADC"
     tab_tip = "Measures colour dispersion to help you set the ADC."
+    pause_while_recording = True
 
     def __init__(self, win) -> None:
         super().__init__(win)
@@ -1235,6 +1247,7 @@ LEARN_SETTLE_S = 1.0  # ignore frames this long after "Next" (frames already in 
 class CollimationPanel(Panel):
     title = "Collimation"
     tab_tip = "Collimation helper for the SCT: defocused star, in-focus star or planet limb."
+    pause_while_recording = True
 
     def __init__(self, win) -> None:
         super().__init__(win)

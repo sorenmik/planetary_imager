@@ -54,6 +54,49 @@ def find_disk(img: np.ndarray, min_snr: float = 8.0, min_area: int = 12) -> Disk
     return Disk(cx, cy, float(np.sqrt(area / np.pi)), (x, y, w, h), bg, peak, area / small.size)
 
 
+def locate_disk(data: np.ndarray, coarse: int = 256) -> Disk | None:
+    """Fast ``find_disk`` for a raw frame (Bayer, mono or BGR), in frame pixels.
+
+    The disk is found on a small area-averaged copy (long side ``coarse`` px), then its centre is
+    refined with moments on the full-resolution pixels around it only. Used for every frame in the
+    acquisition thread, so it must stay cheap whatever the ROI size.
+    """
+    h, w = data.shape[:2]
+    if h < 4 or w < 4:
+        return None
+    f = min(1.0, coarse / max(h, w))
+    small = data if f == 1.0 else cv2.resize(data, (max(1, round(w * f)), max(1, round(h * f))),
+                                                interpolation=cv2.INTER_AREA)
+    small = small.astype(np.float32)
+    if small.ndim == 3:
+        small = small.mean(axis=2)
+    sx, sy = small.shape[1] / w, small.shape[0] / h  # coarse px per frame px
+    d = find_disk(small)
+    if d is None:
+        return None
+    thr = d.bg + 0.3 * (d.peak - d.bg)  # same threshold as find_disk, in pixel-value units
+    x, y, bw, bh = d.bbox
+    pad = max(2, int(0.15 * max(bw, bh))) + 1
+    x0 = max(0, int((x - pad) / sx)) & ~1
+    y0 = max(0, int((y - pad) / sy)) & ~1
+    x1 = min(w, int(np.ceil((x + bw + pad) / sx)))
+    y1 = min(h, int(np.ceil((y + bh + pad) / sy)))
+    sub = data[y0:y1, x0:x1]
+    # 2x2 sums (Bayer-safe), back to mean pixel units so the coarse threshold applies
+    hh, ww = sub.shape[0] // 2 * 2, sub.shape[1] // 2 * 2
+    s = sub[:hh, :ww].astype(np.float32)
+    if s.ndim == 3:
+        s = s.mean(axis=2)
+    b = (s[0::2, 0::2] + s[0::2, 1::2] + s[1::2, 0::2] + s[1::2, 1::2]) * 0.25
+    m = cv2.moments(np.clip(b - thr, 0, None))
+    if m["m00"] <= 0:
+        cx, cy = (d.cx + 0.5) / sx - 0.5, (d.cy + 0.5) / sy - 0.5
+    else:  # pixel (i, j) of b covers frame px x0+2j .. x0+2j+1, centre x0+2j+0.5
+        cx, cy = x0 + 2 * m["m10"] / m["m00"] + 0.5, y0 + 2 * m["m01"] / m["m00"] + 0.5
+    return Disk(cx, cy, d.radius / sx, (int(x / sx), int(y / sy), int(bw / sx), int(bh / sy)),
+                d.bg, d.peak, d.fill)
+
+
 class FeatureTracker:
     """Tracks a textured patch (lunar feature) with windowed phase correlation."""
 
