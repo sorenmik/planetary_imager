@@ -419,9 +419,10 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentIndex(i)
 
     def visible_panels(self) -> list:
-        """The current tab plus all detached panels: these get live frames and draw overlays."""
+        """The current tab, detached panels and panels set to always run (e.g. ADC "always show arrow"):
+        these get live frames and draw overlays."""
         current = self._panel_at(self.tabs.currentIndex())
-        return [p for p in self.panels if p is current or p in self._detached]
+        return [p for p in self.panels if p is current or p in self._detached or p.always_active]
 
     # ------------------------------------------------------------------ loops
     def _frame_tick(self) -> None:
@@ -511,5 +512,6 @@ class MainWindow(QMainWindow):
             s.moon_diam_arcmin = self.mosaic.diam.value()
             s.mosaic_overlap = self.mosaic.overlap.value() / 100
             s.mosaic_frames = self.mosaic.frames.value()
+            s.adc_always_arrow = self.adc.always_arrow.isChecked()
             s.save()
         super().closeEvent(e)

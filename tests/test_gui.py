@@ -209,3 +209,44 @@ def test_detach_tab_into_window_and_back(tmp_path):
     finally:
         w.cam_btn.setChecked(False)
         w.close()
+
+
+def test_adc_arrow_always_and_zero_based_plot(tmp_path):
+    from PySide6.QtWidgets import QApplication
+
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow(Settings(out_dir=str(tmp_path)))
+    w.show()
+
+    def pump(sec):
+        t = time.time()
+        while time.time() - t < sec:
+            app.processEvents()
+            time.sleep(0.01)
+
+    def adc_arrows():
+        return [a for a in w.view.overlays.arrows if a[5] == "B−R ×20"]
+
+    try:
+        w.cam_combo.setCurrentText("Simulator ASI178MC")
+        w.cam_btn.setChecked(True)
+        w.ctx.sky.optics.adc_dispersion = 2.0
+        w.tabs.setCurrentWidget(w._scroll[w.adc])
+        pump(1.5)
+        assert adc_arrows(), "arrow shown on the ADC tab"
+        lo, hi = w.adc.plot.getViewBox().viewRange()[1]
+        assert lo <= 0 < hi and hi >= max(w.adc.adc.history[-300:])
+
+        w.tabs.setCurrentWidget(w._scroll[w.focus])
+        pump(0.5)
+        assert not adc_arrows(), "off by default when another tab is open"
+        w.adc.always_arrow.setChecked(True)
+        pump(0.5)
+        assert adc_arrows(), "'always show' keeps the arrow on other tabs"
+    finally:
+        w.cam_btn.setChecked(False)
+        w.close()
+    assert Settings.load().adc_always_arrow is True  # remembered (in the test's temporary settings folder)

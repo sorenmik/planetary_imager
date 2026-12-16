@@ -37,6 +37,7 @@ class Settings:
     moon_diam_arcmin: float = 31.5
     mosaic_overlap: float = 0.25
     mosaic_frames: int = 300
+    adc_always_arrow: bool = False  # draw the ADC dispersion arrow on the preview whatever tab is open
     collimation_screws_deg: list = field(default_factory=lambda: [90.0, 210.0, 330.0])
 
     @classmethod

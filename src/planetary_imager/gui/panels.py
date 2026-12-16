@@ -81,6 +81,7 @@ def _spin(lo, hi, val, step=1, decimals=None, suffix=""):
 class Panel(QWidget):
     title = ""
     tab_tip = ""
+    always_active = False  # True: gets frames and draws overlays even when its tab is not visible
 
     def __init__(self, win: "MainWindow") -> None:
         super().__init__()
@@ -669,24 +670,51 @@ class AdcPanel(Panel):
         lay.addWidget(self.info)
         self.plot = pg.PlotWidget()
         self.plot.setLabel("left", "dispersion", "px")
+        self.plot.setMouseEnabled(x=False, y=False)  # y range is managed (always includes 0)
+        # 0 = no dispersion: the goal, drawn as a distinct line
+        self.zero_line = pg.InfiniteLine(pos=0, angle=0, movable=False,
+                                         pen=pg.mkPen((90, 220, 120), width=2, style=Qt.PenStyle.DashLine),
+                                         label="0 = fully corrected",
+                                         labelOpts={"position": 0.97, "color": (90, 220, 120), "anchors": [(1, 1), (1, 1)]})
+        self.plot.addItem(self.zero_line)
         self.curve = self.plot.plot(pen=pg.mkPen((255, 120, 80), width=2))
         lay.addWidget(self.plot, 1)
+        row = QHBoxLayout()
         b = QPushButton("Reset")
-        lay.addWidget(b)
+        self.always_arrow = QCheckBox("Always show arrow in preview")
+        self.always_arrow.setChecked(win.ctx.settings.adc_always_arrow)
+        row.addWidget(b)
+        row.addWidget(self.always_arrow)
+        lay.addLayout(row)
         howto = QLabel("1) Prisms at zero: rotate the whole ADC until the arrow is parallel to the horizon's vertical "
                      "(level lever horizontal).\n2) Spread the prisms until the arrow is as short as possible. "
                      "Blue is pulled toward the zenith, so the arrow points 'up' in the sky when under-corrected.")
         howto.setWordWrap(True)
         lay.addWidget(howto)
         self.adc = AdcAssistant()
-        b.clicked.connect(self.adc.reset)
+        b.clicked.connect(lambda: (self.adc.reset(), self._update_plot()))
         self.result = None
+        self._update_plot()
         tip(self.big, "Measured atmospheric dispersion: how far the blue image is shifted from the red one, "
                       "in pixels and arcseconds. Adjust the ADC to make it as small as possible.")
         tip(self.info, "Direction of the blue→red shift in the image, whether it is getting better, "
                        "and the best value so far.")
-        tip(self.plot, "Dispersion over time: watch it drop while you adjust the ADC.")
+        tip(self.plot, "Dispersion over time: watch it drop while you adjust the ADC.\n"
+                       "The green dashed line at 0 is the goal (no dispersion); the scale always includes it.")
         tip(b, "Clear the history and the best value.")
+        tip(self.always_arrow, "Keep measuring and drawing the dispersion arrow on the live view while other tabs "
+                               "are open (e.g. while focusing or recording).\nOff: the arrow is shown only while "
+                               "the ADC tab is open.")
+
+    @property
+    def always_active(self) -> bool:
+        return self.always_arrow.isChecked()
+
+    def _update_plot(self) -> None:
+        h = self.adc.history[-300:]
+        self.curve.setData(h)
+        top = max(0.5, max(h) * 1.15) if h else 1.0  # at least 0.5 px so seeing jitter is not magnified
+        self.plot.setYRange(-0.04 * top, top, padding=0)  # a little below 0 so the zero line is not on the axis
 
     def on_frame(self, f: Frame) -> None:
         r = self.adc.update(f.data, f.bayer)
@@ -701,7 +729,7 @@ class AdcPanel(Panel):
         best = f"{self.adc.best:.2f} px" if self.adc.best is not None else "–"
         self.info.setText(f"direction {r.angle_deg:.0f}° (image frame, 0° = right, 90° = down)\n"
                           f"trend: {trend}    best: {best}")
-        self.curve.setData(self.adc.history[-300:])
+        self._update_plot()
 
     def overlay(self, ov) -> None:
         if self.result is None or self.result[0] is None:
