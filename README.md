@@ -75,9 +75,14 @@ graph visible while working in another tab. Close the window to put the tab back
    each with a `.txt` file listing the settings.
 6. **Mount** tab: connect *Simulator* or *OnStep*, press **Calibrate**, then **Lock**.
    For the Moon, choose *Lunar feature* and click a crater first.
-7. **Moon mosaic** tab: roughly centre the Moon and press **Start mosaic**. Tiles
-   are placed by matching lunar features. When it finishes, a preview PNG and
-   `tiles.json` are saved next to the SER files.
+7. **Moon mosaic** tab: the map shows tonight's Moon (phase and size are
+   calculated) with the planned tiles, and the plan line says how many frames,
+   files, gigabytes and minutes the mosaic will take. Tiles entirely on the night
+   side are left out. Roughly centre the Moon and press **Start mosaic**: it
+   switches to the full sensor (your ROI comes back afterwards), places the tiles
+   by matching lunar features, and returns to the Moon's centre at the end. A
+   preview PNG and `tiles.json` are saved next to the SER files. In the simulator
+   the Moon shows tonight's phase, or the phase set on the Simulator tab.
 8. **Collimation** tab:
    * *Donut*: a strongly defocused star.
    * *In-focus star*: fine tuning near focus.

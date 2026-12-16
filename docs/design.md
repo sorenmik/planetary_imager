@@ -466,9 +466,23 @@ flowchart LR
 
 ### Planning
 
-* Inputs: Moon diameter (arcmin, entered by the user, default 31.5′; there is no
-  ephemeris), the tile's field of view (current ROI × pixel scale), the overlap
-  (default 20 %), and a ring of extra tiles around the disk (default 0).
+* Inputs: Moon diameter (arcmin; calculated from tonight's distance by default),
+  the tile's field of view (the **full sensor** at the current binning × pixel scale:
+  the mosaic switches to it, and pauses software stabilising and ROI following, which
+  would move the tiles), the overlap (default 25 %), and a ring of extra tiles around
+  the disk (default 0).
+* **Phase** (`imaging/moon.py`): low-precision Sun and Moon positions (Meeus ch. 25
+  and 47, main terms) give the lit fraction, the position angle of the bright limb
+  and the apparent diameter. The Moon is treated as a sphere: a point is lit when
+  its surface faces the Sun. Tiles with less than 3 % lit area are left out of the
+  plan (their neighbours' overlap covers the sliver).
+* **Orientation**: whether a tile is on the night side depends on where north and
+  east are on the sensor. Before the run the Mount tab calibration is used (or
+  north up is assumed). The mosaic's own GoTo calibration measures it, and the plan
+  is then redone with the measured orientation.
+* The tab shows a map of the Moon at tonight's phase with the tiles in capture
+  order, and an estimate: tiles, frames, SER files, disk space and duration at the
+  frame rate expected for the full sensor.
 * The grid is laid out **in camera pixel axes**, centred on the Moon's centre, so
   tiles are aligned with the sensor and the overlaps are exact rectangles.
 * Tiles whose rectangle doesn't touch the disk are dropped. The order is
@@ -551,6 +565,9 @@ flowchart TB
   Hugin, …).
 * Moving to the next tile is **relative to the last measured tile**, so drift
   of the Moon against the stars doesn't build up across the mosaic.
+* The GoTo calibration moves a quarter of the field (not a fixed distance), so the
+  features stay in view for any sensor size and binning.
+* At the end (done, stopped or failed) the mount returns to the Moon's centre.
 
 ---
 

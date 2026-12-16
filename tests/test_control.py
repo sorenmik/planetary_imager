@@ -26,6 +26,7 @@ def test_plan_mosaic_asi178():
 
 def _rig(scene="jupiter", roi=None):
     sky = SimSky(scene, seed=5)
+    sky.set_moon_lit(0.85)  # fixed phase (the simulator otherwise shows tonight's)
     sky.optics.focus_pos = sky.optics.best_focus
     sky.optics.seeing_fwhm = 1.0
     mount = SimMount(sky, guide_rate=0.5)
@@ -100,5 +101,35 @@ def test_mosaic_runs_and_registers(tmp_path):
         # verify measured positions against the simulator truth is implicit: residual after registration
         assert len(list(tmp_path.rglob("*.ser"))) == len([t for t in tiles if t.file])
         assert list(tmp_path.rglob("*tiles.json"))
+    finally:
+        eng.stop()
+
+
+def test_mosaic_skips_the_night_side(tmp_path):
+    """First-quarter Moon: night-side tiles are planned out, and after the goto calibration the plan is
+    redone with the measured sensor orientation (the guess here is wrong on purpose)."""
+    from planetary_imager.imaging.moon import SkyOrientation
+
+    sky, mount, cam, eng = _rig("moon", roi=Roi(0, 0, 1548, 1040, 2))
+    sky.set_moon_lit(0.5)
+    sky.optics.drift_ra = sky.optics.drift_dec = 0.0
+    sky.optics.pe_amplitude = 0.0
+    try:
+        logs = []
+        s = MosaicSettings(frames_per_tile=2, settle_s=0.1, preview_frames=2, out_dir=str(tmp_path),
+                           phase=sky.moon_phase(), orientation=SkyOrientation((0.0, 1.0), (1.0, 0.0)))
+        run = MosaicRunner(eng, mount, cam.pixel_scale(sky.optics.focal_mm), s, log_cb=logs.append)
+        run.start()
+        run._thread.join(timeout=300)
+        assert run.state == "done", logs[-5:]
+        m = sky.sensor_to_sky_matrix(cam.info)
+        true_north = np.linalg.solve(m, [0.0, 1.0])
+        true_north /= np.hypot(*true_north)
+        assert np.dot(run.orientation.north, true_north) > 0.99
+        tiles = run.plan.tiles
+        assert run.plan.night and len(tiles) + len(run.plan.night) == len(plan_mosaic(
+            s.moon_diam_arcsec, run.scale, 1548, 1040, 0.25).tiles)
+        assert len([t for t in tiles if t.status == "skipped"]) <= 1, logs  # (almost) no dark tile visited
+        assert len([t for t in tiles if t.status == "done"]) >= 0.75 * len(tiles), logs
     finally:
         eng.stop()

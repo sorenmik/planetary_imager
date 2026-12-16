@@ -21,6 +21,7 @@ from ..capture.engine import CaptureEngine, FrameTap, RecordSpec
 from ..hardware.camera import Frame
 from ..hardware.mount import Mount
 from ..imaging.debayer import bin2_luma
+from ..imaging.moon import MoonPhase, SkyOrientation, lit_mask
 
 log = logging.getLogger(__name__)
 
@@ -50,10 +51,28 @@ class MosaicPlan:
     radius_px: float
     rows: int
     cols: int
+    night: list[Tile] = field(default_factory=list)  # left out: entirely on the Moon's night side
+
+
+LitTest = Callable[[np.ndarray, np.ndarray], np.ndarray]  # (x, y) moon px -> lit?
+
+
+def moon_lit_test(radius_px: float, phase: MoonPhase, orient: SkyOrientation) -> LitTest:
+    return lambda x, y: lit_mask(x, y, radius_px, phase, orient)
+
+
+def _tile_is_lit(lit: LitTest, x: float, y: float, w: int, h: int, n: int = 24, min_fraction: float = 0.03) -> bool:
+    """Is enough of the tile sunlit (sampled on an n x n grid)? A thin sliver is not worth a tile: its
+    neighbours' overlap covers it, and the runner would skip the tile as dark anyway."""
+    gx, gy = np.meshgrid(np.linspace(x - w / 2, x + w / 2, n), np.linspace(y - h / 2, y + h / 2, n))
+    return float(lit(gx, gy).mean()) >= min_fraction
 
 
 def plan_mosaic(moon_diam_arcsec: float, arcsec_per_px: float, tile_w: int, tile_h: int, overlap: float = 0.25,
-                margin_tiles: int = 0) -> MosaicPlan:
+                margin_tiles: int = 0, phase: MoonPhase | None = None,
+                orientation: SkyOrientation | None = None) -> MosaicPlan:
+    """Grid of tiles covering the Moon. With ``phase``, tiles that lie entirely on the night side
+    are left out (listed in ``night``); ``orientation`` says where north and east are on the sensor."""
     R = moon_diam_arcsec / arcsec_per_px / 2
     sx, sy = tile_w * (1 - overlap), tile_h * (1 - overlap)
     nx = max(1, math.ceil((2 * R - tile_w) / sx) + 1) + 2 * margin_tiles
@@ -68,9 +87,15 @@ def plan_mosaic(moon_diam_arcsec: float, arcsec_per_px: float, tile_w: int, tile
             qy = max(abs(y) - tile_h / 2, 0)
             if math.hypot(qx, qy) < R * (1 + 0.02) or margin_tiles:
                 cells.append((r, c, x, y))
+    night = []
+    if phase is not None:
+        lit = moon_lit_test(R, phase, orientation or SkyOrientation())
+        keep = [cell for cell in cells if _tile_is_lit(lit, cell[2], cell[3], tile_w, tile_h)]
+        night = [Tile(-1, r, c, x, y, status="night") for r, c, x, y in cells if (r, c, x, y) not in keep]
+        cells = keep
     order = _order_from_centre(cells)
     tiles = [Tile(i, r, c, x, y) for i, (r, c, x, y) in enumerate(order)]
-    return MosaicPlan(tiles, tile_w, tile_h, sx, sy, R, ny, nx)
+    return MosaicPlan(tiles, tile_w, tile_h, sx, sy, R, ny, nx, night)
 
 
 def _order_from_centre(cells: list) -> list:
@@ -113,8 +138,8 @@ class Canvas:
 
     def __init__(self, plan: MosaicPlan, k: float = 0.125, pad_px: float = 400) -> None:
         self.k = k
-        half_w = max(abs(t.x) for t in plan.tiles) + plan.tile_w / 2 + pad_px
-        half_h = max(abs(t.y) for t in plan.tiles) + plan.tile_h / 2 + pad_px
+        half_w = max((abs(t.x) for t in plan.tiles), default=0) + plan.tile_w / 2 + pad_px
+        half_h = max((abs(t.y) for t in plan.tiles), default=0) + plan.tile_h / 2 + pad_px
         self.ox, self.oy = half_w, half_h  # moon px of canvas origin offset
         self.w, self.h = int(2 * half_w * k), int(2 * half_h * k)
         self.sum = np.zeros((self.h, self.w), np.float32)
@@ -280,12 +305,47 @@ class MosaicSettings:
     tolerance_frac: float = 0.05
     correct_fraction: float = 0.4  # correct when the error exceeds this fraction of the overlap
     max_corrections: int = 2
-    calib_offset_arcsec: float = 120.0
+    calib_offset_arcsec: float | None = None  # None: a quarter of the field (features must stay in view)
     k: float = 0.125
     search_px: int = 48
     out_dir: str = "captures"
     debayer: bool = False
     tracking_rate: str = "lunar"
+    phase: MoonPhase | None = None  # with a phase, night-side tiles are left out (see skip_night)
+    skip_night: bool = True
+    orientation: SkyOrientation | None = None  # sensor orientation guess until the goto calibration measures it
+    slew_s: float = 2.0  # typical GoTo time between neighbouring tiles (for the time estimate)
+
+
+@dataclass
+class MosaicEstimate:
+    tiles: int
+    night: int  # tiles left out on the night side
+    frames: int  # frames recorded in total
+    files: int  # SER files
+    bytes: int
+    seconds: float
+    fps: float
+
+
+def estimate(plan: MosaicPlan, s: MosaicSettings, fps: float, bytes_per_frame: int) -> MosaicEstimate:
+    """Frames, files, disk space and duration of a mosaic at the given frame rate (rough: slews vary)."""
+    fps = max(fps, 0.1)
+    n = len(plan.tiles)
+    rec_s = s.frames_per_tile / fps if s.frames_per_tile else float("inf")
+    if s.seconds_per_tile:
+        rec_s = min(rec_s, s.seconds_per_tile)
+    if not math.isfinite(rec_s):
+        rec_s = 0.0
+    per_frame = int(round(rec_s * fps))
+    if s.frames_per_tile:
+        per_frame = min(per_frame, s.frames_per_tile)
+    look = s.preview_frames / fps + 0.3  # averaged preview + registration
+    move = s.slew_s + 0.2 + s.settle_s
+    per_tile = move + look * 1.3 + rec_s + 0.5  # 1.3: some tiles need a correction move
+    calib = 5 * (move + look)
+    return MosaicEstimate(n, len(plan.night), per_frame * n, n if per_frame else 0, per_frame * n * bytes_per_frame,
+                          calib + n * per_tile, fps)
 
 
 @dataclass
@@ -314,11 +374,8 @@ class MosaicRunner:
         self.engine, self.mount, self.s = engine, mount, settings
         self.scale = arcsec_per_px
         self.log_cb = log_cb or (lambda m: log.info(m))
-        roi = engine.camera.roi
-        self.plan = plan_mosaic(settings.moon_diam_arcsec, arcsec_per_px, roi.w, roi.h, settings.overlap,
-                                settings.margin_tiles)
-        self.canvas = Canvas(self.plan, settings.k)  # verified tiles only (registration reference)
-        self.canvas_all = Canvas(self.plan, settings.k)  # everything captured (preview, chaining)
+        self.orientation = settings.orientation or SkyOrientation()
+        self._make_plan()
         self.cal: GotoCalibration | None = None
         self.current = np.zeros(2)  # measured moon-px position of the sensor centre
         self.state = "idle"
@@ -327,6 +384,14 @@ class MosaicRunner:
         self._thread: threading.Thread | None = None
         self.on_update: Callable[[], None] | None = None
         self.out_path: Path | None = None
+
+    def _make_plan(self) -> None:
+        s, roi = self.s, self.engine.camera.roi
+        phase = s.phase if s.skip_night else None
+        self.plan = plan_mosaic(s.moon_diam_arcsec, self.scale, roi.w, roi.h, s.overlap, s.margin_tiles,
+                                phase=phase, orientation=self.orientation)
+        self.canvas = Canvas(self.plan, s.k)  # verified tiles only (registration reference)
+        self.canvas_all = Canvas(self.plan, s.k)  # everything captured (preview, chaining)
 
     # -- control -----------------------------------------------------------------
     @property
@@ -376,6 +441,8 @@ class MosaicRunner:
         from ..imaging.tracking import phase_shift
 
         k, off = self.s.k, self.s.calib_offset_arcsec
+        if not off:  # a quarter of the field: big enough to measure, small enough to keep features in view
+            off = 0.25 * min(self.plan.tile_w, self.plan.tile_h) * self.scale
         ref = average_ds(tap, self.s.preview_frames, k)
         if ref is None:
             raise RuntimeError("no frames")
@@ -406,6 +473,12 @@ class MosaicRunner:
         self.cal = GotoCalibration(np.column_stack(cols))
         ang = math.degrees(math.atan2(self.cal.G[1, 0], self.cal.G[0, 0]))
         self._say(f"goto calibration done: RA axis at {ang:.1f}° on the sensor")
+        self.orientation = SkyOrientation.from_object_motion(self.cal.G[:, 0], self.cal.G[:, 1])
+        if self.s.phase is not None and self.s.skip_night:
+            before = len(self.plan.tiles)
+            self._make_plan()  # now with the measured orientation of the sensor
+            self._say(f"plan with the measured orientation: {len(self.plan.tiles)} tiles "
+                      f"({len(self.plan.night)} on the night side left out; was {before})")
 
     def _run(self) -> None:
         tap = self.engine.add_tap(32)
@@ -435,8 +508,23 @@ class MosaicRunner:
             self._say(f"mosaic error: {e}")
         finally:
             self.engine.remove_tap(tap)
+            self._return_to_centre()
             self._save(t_start)
             self._notify()
+
+    def _return_to_centre(self) -> None:
+        """Point back at the Moon's centre (where the mosaic started), so the preview shows the Moon again."""
+        if self.cal is None or not np.any(self.current):
+            return
+        try:
+            dra, ddec = self.cal.command_for(self.current)  # moves the object by +current: back to the start
+            self.mount.goto_offset(dra, ddec)
+            time.sleep(0.2)
+            self.mount.wait_idle(timeout=120)
+            self.current = np.zeros(2)
+            self._say("back at the Moon's centre")
+        except Exception:  # noqa: BLE001
+            log.exception("returning to the Moon's centre")
 
     def _do_tile(self, tap: FrameTap, tile: Tile) -> None:
         target = np.array([tile.x, tile.y])

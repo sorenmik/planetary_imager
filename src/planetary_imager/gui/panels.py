@@ -1154,25 +1154,35 @@ class MosaicPanel(Panel):
 
     def __init__(self, win) -> None:
         super().__init__(win)
+        from .moon_map import MoonMapView
+
         s = win.ctx.settings
         lay = QVBoxLayout(self)
         g = QGroupBox("Plan")
-        f = QFormLayout(g)
-        self.diam = _spin(29.0, 34.0, s.moon_diam_arcmin, 0.1, 1, "′")
+        self.diam = _spin(29.0, 34.5, s.moon_diam_arcmin, 0.1, 1, "′")
+        self.diam_auto = QCheckBox("From tonight's distance")
+        self.diam_auto.setChecked(s.moon_diam_auto)
         self.overlap = _spin(10, 50, int(s.mosaic_overlap * 100), 5, suffix=" %")
+        self.skip_night = QCheckBox("Skip the night side")
+        self.skip_night.setChecked(s.mosaic_skip_night)
         self.frames = _spin(0, 100000, s.mosaic_frames, 100)
         self.seconds = _spin(0, 600, s.mosaic_seconds, 5, 1, " s")
         self.seconds.setSpecialValueText("off")
+        self.phase_label = QLabel("")
+        self.phase_label.setWordWrap(True)
         self.plan = QLabel("")
-        f.addRow("Moon diameter", self.diam)
-        f.addRow("Overlap", self.overlap)
-        f.addRow("Frames per tile", self.frames)
-        f.addRow("Seconds per tile", self.seconds)
-        f.addRow(self.plan)
+        self.plan.setWordWrap(True)
+        style(self.plan, "mosaicStats", "font-weight: bold;")
+        _pair_grid(g, [[("Moon diameter", self.diam), (None, self.diam_auto)],
+                       [("Overlap", self.overlap), (None, self.skip_night)],
+                       [("Frames per tile", self.frames), ("Seconds per tile", self.seconds)],
+                       [(None, self.phase_label, 2)],
+                       [(None, self.plan, 2)]])
         lay.addWidget(g)
-        howto = QLabel("Centre the Moon (roughly) in the field, then Start. The mount is calibrated with two small "
-                     "GoTo moves, then each tile is placed by matching lunar features with the tiles already "
-                     "taken. Tracking is set to lunar.")
+        howto = QLabel("Centre the Moon (roughly) in the field, then Start. The mosaic uses the full sensor "
+                       "(your ROI comes back afterwards). The mount is calibrated with two small GoTo moves, "
+                       "then each tile is placed by matching lunar features with the tiles already taken. "
+                       "Tracking is set to lunar.")
         howto.setWordWrap(True)
         lay.addWidget(howto)
         row = QHBoxLayout()
@@ -1181,89 +1191,244 @@ class MosaicPanel(Panel):
         row.addWidget(self.start_b)
         row.addWidget(self.stop_b)
         lay.addLayout(row)
-        self.canvas = QLabel()
-        self.canvas.setMinimumHeight(220)
-        self.canvas.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        style(self.canvas, "mosaicCanvas", f"background: {theme.BG};")
-        lay.addWidget(self.canvas, 1)
+        self.map = MoonMapView()
+        lay.addWidget(self.map, 1)
         self.logbox = QPlainTextEdit()
         self.logbox.setReadOnly(True)
-        self.logbox.setMaximumHeight(140)
+        self.logbox.setMaximumHeight(120)
         lay.addWidget(self.logbox)
         self.start_b.clicked.connect(self.start)
         self.stop_b.clicked.connect(self.stop)
-        for w in (self.diam, self.overlap):
+        for w in (self.diam, self.overlap, self.frames, self.seconds):
             w.valueChanged.connect(self.update_plan)
+        for w in (self.diam_auto, self.skip_night):
+            w.toggled.connect(self.update_plan)
+        self.diam_auto.toggled.connect(lambda on: self.diam.setEnabled(not on))
+        self.diam.setEnabled(not s.moon_diam_auto)
         self._dirty = False
-        tip(self.diam, "Apparent diameter of the Moon tonight, 29.3′ to 34.1′ depending on its distance "
-                       "(see a planetarium app). Used to plan the grid of tiles.")
+        self._restore: tuple | None = None  # (ROI, bit depth, crop, follow, output) to put back after the run
+        self._error = False
+        self._t_start = 0.0
+        self._last_estimate = 0.0
+        tip(self.diam, "Apparent diameter of the Moon, 29.3′ to 34.1′ depending on its distance. "
+                       "Used to plan the grid of tiles.")
+        tip(self.diam_auto, "Calculate the diameter from the Moon's distance right now.")
         tip(self.overlap, "How much neighbouring tiles overlap.\nMore overlap = more tiles, but more shared "
                           "features for placing the tiles and easier stitching.")
+        tip(self.skip_night, "Leave out tiles that are entirely on the Moon's night side (from tonight's phase).\n"
+                             "Turn off to capture the earthshine too.")
         tip(self.frames, "Frames recorded per tile. 0 = use only the time limit.")
         tip(self.seconds, "Maximum seconds recorded per tile. 'off' = use only the frame limit.")
-        tip(self.plan, "Number of tiles in the grid, and the field of view of each tile.")
-        tip(self.start_b, "Calibrate the mount with two small GoTo moves, then visit every tile, place it "
-                          "precisely by matching lunar features, and record one SER file per tile.")
+        tip(self.phase_label, "Tonight's Moon, and how the sensor is oriented on the sky (north/east arrows on "
+                              "the map). The orientation comes from the Mount tab calibration if there is one; "
+                              "the mosaic measures it itself at the start.")
+        tip(self.plan, "What the mosaic will produce: tiles, frames, SER files, disk space and roughly how "
+                       "long it takes at the current frame rate (estimated for the full sensor).")
+        tip(self.start_b, "Switch to the full sensor, calibrate the mount with two small GoTo moves, then visit "
+                          "every tile, place it precisely by matching lunar features, and record one SER file "
+                          "per tile.")
         tip(self.stop_b, "Stop the mosaic. Tiles recorded so far are kept.")
-        tip(self.canvas, "Preview of the mosaic assembled from the tiles captured so far.")
+        tip(self.map, "Tonight's Moon as the camera will see it, with the planned tiles in capture order.\n"
+                      "Orange: planned. Green: placed by feature matching. Blue: placed via a neighbour. "
+                      "Yellow: position not verified. Grey: skipped (dark). Dotted: night side, left out.\n"
+                      "The captured mosaic is drawn in as the tiles come in.")
         tip(self.logbox, "Mosaic progress: each tile's position, match quality and file.")
+        self.update_plan()
+
+    # ------------------------------------------------------------------ planning
+    def _phase(self):
+        """Tonight's Moon (or the simulated Moon's phase when the simulator is connected)."""
+        from ..imaging.moon import moon_phase
+
+        sky = self.ctx.sky
+        return sky.moon_phase() if sky is not None and hasattr(sky, "moon_phase") else moon_phase()
+
+    def _orientation_guess(self):
+        from ..imaging.moon import SkyOrientation
+
+        cal = self.ctx.calibration
+        if cal is not None:
+            return SkyOrientation.from_object_motion(cal.J[:, 0], cal.J[:, 1]), "from the Mount tab calibration"
+        return SkyOrientation(), "assumed north up (calibrate on the Mount tab, or the mosaic measures it)"
+
+    def _full_roi(self):
+        cam = self.ctx.camera
+        return cam.full_roi(cam.roi.bin) if cam is not None else None
+
+    def _fps_full(self) -> float:
+        """Frame rate to expect on the full sensor: the current rate scaled by the pixel count (read-out and
+        USB bound), never faster than the exposure allows."""
+        cam, eng = self.ctx.camera, self.ctx.engine
+        exp_s = max(1e-5, self.win.capture.exp.value() / 1000)
+        fps = eng.fps if eng is not None and eng.running else 0.0
+        full, roi = self._full_roi(), cam.roi
+        if fps and (roi.w, roi.h) != (full.w, full.h):
+            fps *= (roi.w * roi.h) / (full.w * full.h)
+        return min(fps, 1 / exp_s) if fps else 1 / exp_s
+
+    def _settings(self, phase, orient):
+        from ..control.mosaic import MosaicSettings
+
+        cp = self.win.capture
+        return MosaicSettings(moon_diam_arcsec=self.diam.value() * 60, overlap=self.overlap.value() / 100,
+                              frames_per_tile=self.frames.value() or None,
+                              seconds_per_tile=self.seconds.value() or None,
+                              out_dir=str(resolve_out_dir(cp.out_dir.text())), debayer=cp.debayer.isChecked(),
+                              phase=phase, skip_night=self.skip_night.isChecked(), orientation=orient)
 
     def update_plan(self) -> None:
-        from ..control.mosaic import plan_mosaic
+        from ..control.mosaic import estimate, plan_mosaic
+        from .moon_map import fmt_bytes, fmt_duration
 
+        phase = self._phase()
+        if self.diam_auto.isChecked():
+            self.diam.blockSignals(True)
+            self.diam.setValue(round(phase.diameter_arcsec / 60, 1))
+            self.diam.blockSignals(False)
+        run = self.ctx.mosaic
+        if run is not None and run.active:
+            return  # the running mosaic owns the map and the stats
+        orient, source = self._orientation_guess()
+        when = time.strftime("%H:%M")
+        self.phase_label.setText(f"Moon at {when}: {phase.describe()}. Orientation {source}.")
         cam = self.ctx.camera
         if cam is None:
+            self.plan.setText("Connect a camera to see the plan.")
+            self.map.set_plan(None, phase, orient)
             return
+        full = self._full_roi()
         scale = cam.pixel_scale(self.ctx.settings.focal_mm)
-        r = cam.roi
-        p = plan_mosaic(self.diam.value() * 60, scale, r.w, r.h, self.overlap.value() / 100)
-        self.plan.setText(f"{len(p.tiles)} tiles ({p.cols}×{p.rows}) of {r.w}×{r.h} px "
-                          f"= {r.w * scale / 60:.1f}′×{r.h * scale / 60:.1f}′")
+        s = self._settings(phase, orient)
+        p = plan_mosaic(s.moon_diam_arcsec, scale, full.w, full.h, s.overlap,
+                        phase=phase if s.skip_night else None, orientation=orient)
+        fps = self._fps_full()
+        bpf = full.w * full.h * (2 if self.win.capture.bits.currentIndex() == 1 else 1) * (3 if s.debayer else 1)
+        e = estimate(p, s, fps, bpf)
+        self._last_estimate = time.monotonic()
+        if not p.tiles:
+            self.plan.setText("Nothing to capture: the Moon is (almost) new. Turn off 'Skip the night side' "
+                              "for earthshine.")
+        else:
+            night = f" ({e.night} on the night side left out)" if e.night else ""
+            self.plan.setText(
+                f"{e.tiles} tiles{night} of {full.w}×{full.h} px = {full.w * scale / 60:.1f}′×{full.h * scale / 60:.1f}′\n"
+                f"{e.frames:,} frames in {e.files} SER files · {fmt_bytes(e.bytes)} · "
+                f"≈ {fmt_duration(e.seconds)} at ~{e.fps:.0f} fps")
+        self._error = False
+        style(self.plan, "mosaicStats", "font-weight: bold;")
+        self.map.set_plan(p, phase, orient)
+        self.map.set_mosaic(None)
 
     def on_connected(self) -> None:
         self.update_plan()
 
     def _log(self, msg: str) -> None:
-        self.win.bridge.call.emit(lambda: self.logbox.appendPlainText(msg))
+        def show() -> None:
+            self.logbox.appendPlainText(msg)
+            if msg.startswith("mosaic error"):
+                self.win.log(msg)
+                self._error = True
+        self.win.bridge.call.emit(show)
 
+    # ------------------------------------------------------------------ run
     def start(self) -> None:
-        from ..control.mosaic import MosaicRunner, MosaicSettings
+        from ..control.mosaic import MosaicRunner
 
         ctx = self.ctx
         if ctx.mount is None or ctx.engine is None or not ctx.engine.running:
-            self.win.log("Need a mount and a running preview")
+            self.win.log("Moon mosaic: needs a connected mount and a running preview")
             return
         if ctx.mosaic and ctx.mosaic.active:
             return
+        eng, cam = ctx.engine, ctx.camera
+        if eng.recording:
+            self.win.log("Moon mosaic: stop the recording first")
+            return
         if ctx.lock:
             self.win.mount_panel.lock_b.setChecked(False)
-        cp = self.win.capture
-        ms = MosaicSettings(moon_diam_arcsec=self.diam.value() * 60, overlap=self.overlap.value() / 100,
-                            frames_per_tile=self.frames.value() or None, seconds_per_tile=self.seconds.value() or None,
-                            out_dir=str(resolve_out_dir(cp.out_dir.text())), debayer=cp.debayer.isChecked())
-        run = MosaicRunner(ctx.engine, ctx.mount, ctx.camera.pixel_scale(ctx.settings.focal_mm), ms, self._log)
+        phase = self._phase()
+        orient, _ = self._orientation_guess()
+        # the full sensor, without software stabilising or ROI following (they would move the tiles)
+        st = eng.stabilizer.s
+        bd = 16 if self.win.capture.bits.currentIndex() == 1 else 8
+        self._restore = (cam.roi, bd, st.crop_enabled, st.roi_keeper, st.output)
+        st.crop_enabled, st.roi_keeper, st.output = False, False, None
+        full = self._full_roi()
+        if (cam.roi.x, cam.roi.y, cam.roi.w, cam.roi.h) != (full.x, full.y, full.w, full.h):
+            try:
+                eng.set_roi(full, bd)
+                self.win.log(f"Moon mosaic: full sensor {full.w}x{full.h} bin{full.bin}")
+            except Exception as e:  # noqa: BLE001
+                self.win.log(f"Moon mosaic: could not switch to the full sensor: {e}")
+                self._restore_camera()
+                return
+        ms = self._settings(phase, orient)
+        run = MosaicRunner(eng, ctx.mount, cam.pixel_scale(ctx.settings.focal_mm), ms, self._log)
+        if not run.plan.tiles:
+            self.win.log("Moon mosaic: nothing to capture (new Moon)")
+            self._restore_camera()
+            return
         run.on_update = lambda: setattr(self, "_dirty", True)
         ctx.mosaic = run
         self.logbox.clear()
+        self._error = False
+        self._t_start = time.monotonic()
+        self.win.log(f"Moon mosaic started: {len(run.plan.tiles)} tiles")
         run.start()
+        self._dirty = True
 
     def stop(self) -> None:
         if self.ctx.mosaic:
             threading.Thread(target=self.ctx.mosaic.stop, daemon=True).start()
 
+    def _restore_camera(self) -> None:
+        """Put the ROI and the stabiliser back as they were before the mosaic."""
+        if self._restore is None:
+            return
+        roi, bd, crop, follow, output = self._restore
+        self._restore = None
+        eng = self.ctx.engine
+        if eng is None:
+            return
+        st = eng.stabilizer.s
+        st.crop_enabled, st.roi_keeper, st.output = crop, follow, output
+        try:
+            if (eng.camera.roi.x, eng.camera.roi.y, eng.camera.roi.w, eng.camera.roi.h) != (roi.x, roi.y, roi.w, roi.h):
+                eng.set_roi(roi, bd)
+                self.win.log(f"ROI back to {roi.w}x{roi.h} bin{roi.bin}")
+        except Exception as e:  # noqa: BLE001
+            self.win.log(f"Could not restore the ROI: {e}")
+
     def on_tick(self) -> None:
+        from .moon_map import fmt_duration, mosaic_rect
+
         run = self.ctx.mosaic
-        if run is None or not self._dirty:
+        if run is None or run.state == "idle":
+            if time.monotonic() - self._last_estimate > 5:  # the frame rate (and the Moon) change slowly
+                self.update_plan()
+            return
+        if not run.active and self._restore is not None:
+            self._restore_camera()
+            self._dirty = True
+        if not self._dirty:
             return
         self._dirty = False
-        img = run.canvas_all.to_uint8()
-        h, w = img.shape
-        qimg = QImage(img.data, w, h, w, QImage.Format.Format_Grayscale8).copy()
-        pm = QPixmap.fromImage(qimg).scaled(self.canvas.width(), self.canvas.height(),
-                                            Qt.AspectRatioMode.KeepAspectRatio)
-        self.canvas.setPixmap(pm)
-        done = sum(1 for t in run.plan.tiles if t.status in ("done", "chained", "unverified"))
-        self.plan.setText(f"{run.state}: {done}/{len(run.plan.tiles)} tiles")
+        tiles = run.plan.tiles
+        cur = tiles.index(run.current_tile) if run.active and run.current_tile in tiles else None
+        self.map.set_plan(run.plan, run.s.phase, run.orientation, cur)
+        c = run.canvas_all
+        if (c.wt > 0).any():
+            self.map.set_mosaic(c.to_uint8(), c.wt > 0.2, mosaic_rect(c))
+        done = sum(1 for t in tiles if t.status in ("done", "chained", "unverified", "skipped"))
+        txt = f"{run.state}: {done}/{len(tiles)} tiles"
+        if run.active and done:
+            per = (time.monotonic() - self._t_start) / done
+            txt += f" · ≈ {fmt_duration(per * (len(tiles) - done))} left"
+        elif not run.active:
+            txt += f" · took {fmt_duration(time.monotonic() - self._t_start)}"
+        self.plan.setText(txt)
+        red = run.state == "error" or self._error
+        style(self.plan, "mosaicStats", "font-weight: bold;" + (" color: #ff5a4a;" if red else ""))
 
 
 # =========================================================================== collimation
@@ -1764,6 +1929,12 @@ class SimulatorPanel(Panel):
         self.scene.addItems(["jupiter", "saturn", "mars", "moon", "star"])
         self.scene.setCurrentText(win.ctx.settings.sim_scene)
         f.addRow("Scene", self.scene)
+        self.moon_lit = _spin(0, 100, 0, 5, suffix=" % lit")
+        self.moon_lit.setSpecialValueText("tonight's phase")
+        f.addRow("Moon phase", self.moon_lit)
+        tip(self.moon_lit, "Phase of the simulated Moon: tonight's real phase, or a lit fraction to practise with "
+                           "(the bright limb stays where it is tonight). The Moon mosaic tab plans with it.")
+        self.moon_lit.valueChanged.connect(self._moon_lit)
         self.sliders = {}
         for key, label, lo, hi, scale in (
             ("focus_pos", "Focus knob", -600, 800, 1), ("seeing_fwhm", "Seeing FWHM (\")", 3, 50, 10),
@@ -1825,6 +1996,8 @@ class SimulatorPanel(Panel):
         self.setEnabled(sky is not None)
         if sky is None:
             return
+        if self.moon_lit.value():
+            sky.set_moon_lit(self.moon_lit.value() / 100)
         for key, (s, scale, lb) in self.sliders.items():
             s.blockSignals(True)
             s.setValue(int(round(getattr(sky.optics, key) * scale)))
@@ -1843,6 +2016,12 @@ class SimulatorPanel(Panel):
             return
         sky.turn_screw(index, turns)
         self.on_connected()  # show the new collimation error / angle on the sliders
+
+    def _moon_lit(self, v: int) -> None:
+        sky = self.ctx.sky
+        if sky is not None:
+            sky.set_moon_lit(v / 100 if v else None)
+        self.win.mosaic.update_plan()
 
     def _scene(self, name: str) -> None:
         sky = self.ctx.sky

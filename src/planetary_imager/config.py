@@ -62,6 +62,8 @@ class Settings:
     ae_max_exposure_ms: float = 10.0
     ae_target: float = 0.75
     moon_diam_arcmin: float = 31.5
+    moon_diam_auto: bool = True  # diameter from tonight's distance of the Moon
+    mosaic_skip_night: bool = True  # leave out tiles that are entirely on the night side
     mosaic_overlap: float = 0.25
     mosaic_frames: int = 300
     mosaic_seconds: float = 0.0

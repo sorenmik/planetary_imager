@@ -8,6 +8,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import lru_cache
 
+import math
+
 import cv2
 import numpy as np
 
@@ -133,14 +135,13 @@ def mars() -> Scene:
     return Scene("mars", img.astype(np.float32), scale, 0.9e6, diam)
 
 
-@lru_cache(maxsize=None)
-def moon(phase_illum: float = 0.85) -> Scene:
-    """Gray moon, 31.1' diameter, waxing gibbous, height-field craters."""
-    n, diam = 3000, 1866.0
-    scale = diam * 1.04 / n  # ~0.65"/px
-    rad = diam / 2 / scale
-    xn, yn, r2 = _disk_coords(n, rad)
-    inside = r2 < 1
+MOON_N = 3000  # scene size (px); the disk fills 1/1.04 of it
+
+
+@lru_cache(maxsize=1)
+def _moon_surface() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Albedo and height slopes of the simulated Moon (the slow part, independent of the phase)."""
+    n = MOON_N
     maria = _noise((n, n), 4, 41, base=3, persistence=0.6)
     mare = cv2.GaussianBlur((maria > 0.12).astype(np.float32), (0, 0), 10)
     albedo = 0.78 - 0.32 * mare + 0.05 * _noise((n, n), 8, 42, base=8, persistence=0.7)
@@ -165,14 +166,32 @@ def moon(phase_illum: float = 0.85) -> Scene:
             albedo[y0:y1, x0:x1] += 0.06 * np.exp(-(((d - 1.05) / 0.3) ** 2))
     gx = cv2.Sobel(hgt, cv2.CV_32F, 1, 0, ksize=3) / 8
     gy = cv2.Sobel(hgt, cv2.CV_32F, 0, 1, ksize=3) / 8
+    return albedo, gx, gy
+
+
+@lru_cache(maxsize=4)
+def moon(phase_illum: float = 0.85, limb_pa_deg: float = 90.0, diam: float = 1866.0) -> Scene:
+    """Gray moon with height-field craters. Lit fraction ``phase_illum``; the bright limb at position angle
+    ``limb_pa_deg`` (north through east; the scene has north up and east to the right)."""
+    n = MOON_N
+    scale = diam * 1.04 / n  # ~0.65"/px
+    rad = diam / 2 / scale
+    xn, yn, r2 = _disk_coords(n, rad)
+    inside = r2 < 1
+    albedo, gx, gy = _moon_surface()
+    # coordinates turned so +xr points to the bright limb (image y is down = south)
+    ca, sa = math.cos(math.radians(limb_pa_deg)), math.sin(math.radians(limb_pa_deg))
+    xr = xn * sa - yn * ca
+    yr = xn * ca + yn * sa
+    g_r = gx * sa - gy * ca  # height slope towards the Sun
     # sun elevation varies across the disk -> low near the terminator
     xt = 1 - 2 * phase_illum
-    elev = np.clip((xn - xt * np.sqrt(np.clip(1 - yn**2, 0, 1))) * 1.2, 0.04, 1.2)
-    sx, sz = np.cos(elev), np.sin(elev)  # sun on the lit (+x) side
-    lam = (-gx * sx + sz) / np.sqrt(1 + gx**2 + gy**2)
+    elev = np.clip((xr - xt * np.sqrt(np.clip(1 - yr**2, 0, 1))) * 1.2, 0.04, 1.2)
+    sx, sz = np.cos(elev), np.sin(elev)
+    lam = (-g_r * sx + sz) / np.sqrt(1 + gx**2 + gy**2)
     img = albedo * np.clip(lam, 0, None) / np.maximum(sz, 0.3)
     img = cv2.GaussianBlur(img.astype(np.float32), (0, 0), 0.6)
-    lit = np.clip((xn - xt * np.sqrt(np.clip(1 - yn**2, 0, 1))) * 30, 0, 1)
+    lit = np.clip((xr - xt * np.sqrt(np.clip(1 - yr**2, 0, 1))) * 30, 0, 1)
     img *= lit * _edge_alpha(r2, rad)
     img[~inside] = 0
     return Scene("moon", np.clip(img * 0.8, 0, 1).astype(np.float32), scale, 1.5e6, diam)
