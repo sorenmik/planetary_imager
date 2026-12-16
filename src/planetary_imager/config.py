@@ -38,7 +38,9 @@ class Settings:
     mosaic_overlap: float = 0.25
     mosaic_frames: int = 300
     adc_always_arrow: bool = False  # draw the ADC dispersion arrow on the preview whatever tab is open
-    collimation_screws_deg: list = field(default_factory=lambda: [90.0, 210.0, 330.0])
+    # learned per screw: change of the donut error vector (fraction of radius) per clockwise turn
+    collimation_screw_response: list = field(default_factory=list)
+    collimation_learn_turn: float = 0.125  # turn used while learning (1/8)
 
     @classmethod
     def load(cls, path: Path | None = None) -> "Settings":

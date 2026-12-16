@@ -21,10 +21,20 @@ class DonutResult:
     outer_r: float
     inner: tuple[float, float]
     inner_r: float
+    # brightness slope across the ring, (b, c) / a of a plane I = a + b x + c y fitted with x, y in units of
+    # the outer radius (method used for LSST donut checks). With coma the ring is compressed - thinner and
+    # brighter - on the side the shadow is offset toward, so this points the same way as ``offset``.
+    tilt: tuple[float, float] = (0.0, 0.0)
 
     @property
     def offset(self) -> tuple[float, float]:
         return self.inner[0] - self.outer[0], self.inner[1] - self.outer[1]
+
+    @property
+    def offset_vec(self) -> tuple[float, float]:
+        """Shadow offset as a vector in units of the outer radius."""
+        ox, oy = self.offset
+        return ox / self.outer_r, oy / self.outer_r
 
     @property
     def offset_frac(self) -> float:
@@ -68,7 +78,71 @@ def analyze_donut(lum: np.ndarray) -> DonutResult | None:
     mh = cv2.moments((l2 == k2).astype(np.uint8), binaryImage=True)
     if mh["m00"] < 10:
         return None
-    return DonutResult((ocx, ocy), orad, (mh["m10"] / mh["m00"], mh["m01"] / mh["m00"]), math.sqrt(mh["m00"] / math.pi))
+    # brightness plane over the ring (fit on the raw image: the blur would smear the edges)
+    ys, xs = np.nonzero(ring)
+    vals = lum[ys, xs].astype(np.float64) - bg
+    A = np.column_stack([np.ones(len(xs)), (xs - ocx) / orad, (ys - ocy) / orad])
+    (a, b, c), *_ = np.linalg.lstsq(A, vals, rcond=None)
+    tilt = (b / a, c / a) if a > 0 else (0.0, 0.0)
+    return DonutResult((ocx, ocy), orad, (mh["m10"] / mh["m00"], mh["m01"] / mh["m00"]),
+                       math.sqrt(mh["m00"] / math.pi), (float(tilt[0]), float(tilt[1])))
+
+
+def tilt_agreement(offset_vec: tuple[float, float], tilt: tuple[float, float],
+                   min_tilt: float = 0.03) -> str:
+    """Cross-check of the two donut measurements: 'agrees', 'disagrees' or 'too small to tell'."""
+    if math.hypot(*tilt) < min_tilt or math.hypot(*offset_vec) < 0.005:
+        return "too small to tell"
+    d = math.degrees(math.atan2(tilt[1], tilt[0]) - math.atan2(offset_vec[1], offset_vec[0]))
+    d = (d + 180) % 360 - 180
+    return "agrees" if abs(d) < 45 else "disagrees"
+
+
+# --------------------------------------------------------------------------- screw model
+@dataclass
+class ScrewModel:
+    """What each collimation screw does: the change of the error vector per turn (clockwise seen from the
+    front of the telescope = positive), learned by turning each screw a known amount.
+
+    Error vectors are in the image frame, in the units of the measurement (donut: fraction of the radius).
+    """
+
+    responses: list[tuple[float, float]]
+
+    @property
+    def ok(self) -> bool:
+        """Learned responses must span the plane (otherwise the error cannot be corrected)."""
+        if len(self.responses) < 2:
+            return False
+        D = np.array(self.responses, float).T  # 2 x n
+        s = np.linalg.svd(D, compute_uv=False)
+        return bool(s[-1] > 0.15 * s[0] and s[0] > 0)
+
+    def recommend(self, error: tuple[float, float], max_screws: int = 2) -> list[tuple[int, float]]:
+        """Turns (screw index, turns; + = clockwise) that bring ``error`` to zero.
+
+        Uses two screws (the pair needing the least turning). Two of three are always enough for a 2-D
+        error; CCD Inspector does the same to reduce the risk of loosening the secondary.
+        """
+        e = np.array(error, float)
+        R = [np.array(r, float) for r in self.responses]
+        best: tuple[float, list[tuple[int, float]]] | None = None
+        n = len(R)
+        if max_screws >= 2:
+            for i in range(n):
+                for j in range(i + 1, n):
+                    M = np.column_stack([R[i], R[j]])
+                    if abs(np.linalg.det(M)) < 1e-9:
+                        continue
+                    t = np.linalg.solve(M, -e)
+                    cost = float(np.abs(t).sum())
+                    if best is None or cost < best[0]:
+                        best = (cost, [(i, float(t[0])), (j, float(t[1]))])
+        if best is None:  # fall back to least-squares over all screws
+            D = np.column_stack(R)
+            t = -np.linalg.pinv(D) @ e
+            return [(k, float(v)) for k, v in enumerate(t)]
+        return [(k, v) for k, v in best[1] if abs(v) > 1e-4]
 
 
 # --------------------------------------------------------------------------- in-focus star
@@ -132,11 +206,17 @@ class LimbHint:
     frames: int
 
 
-def limb_widths(lum: np.ndarray, n_angles: int = 36) -> np.ndarray | None:
-    """Outer limb fall-off width (50 % -> 10 % of the local edge brightness, px) along radial rays.
+LIMB_CLIP = 0.35  # profiles are clipped at this fraction of the disk's interior brightness
 
-    The outer half of the edge is dominated by the PSF; a comatic flare stretches it on one
-    side only, while seeing broadens all sides alike.
+
+def limb_widths(lum: np.ndarray, n_angles: int = 36) -> np.ndarray | None:
+    """Outer limb fall-off width (px) along radial rays, measured on a clipped profile.
+
+    Coma moves part of the light toward one side: there the limb gets a faint outer *tail*, while on
+    the opposite side a dimmer *shelf* appears just inside the edge (the light that moved inward). A
+    plain 50 % -> 10 % width sees both and comes out nearly symmetric. Clipping each profile at
+    ``LIMB_CLIP`` × the interior brightness (as a saturated image would) hides the inner shelf and keeps
+    the outer tail, so the one-sided width works at any exposure. Seeing broadens all sides alike.
     """
     d = find_disk(lum)
     if d is None or d.fill > 0.5 or d.radius < 12:
@@ -144,21 +224,24 @@ def limb_widths(lum: np.ndarray, n_angles: int = 36) -> np.ndarray | None:
     img = cv2.GaussianBlur(lum.astype(np.float32), (0, 0), 0.7)
     R = d.radius
     step = 0.25
-    rs = np.arange(0.6 * R, 1.6 * R, step, dtype=np.float32)
+    rs = np.arange(0.4 * R, 1.6 * R, step, dtype=np.float32)
     th = np.radians(np.arange(n_angles) * 360.0 / n_angles).astype(np.float32)
     mx = (d.cx + np.cos(th)[:, None] * rs[None, :]).astype(np.float32)
     my = (d.cy + np.sin(th)[:, None] * rs[None, :]).astype(np.float32)
     prof = cv2.remap(img, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    inner = (rs >= 0.45 * R) & (rs <= 0.75 * R)  # interior reference, clear of the limb and any shelf
     out = np.full(n_angles, np.nan, np.float32)
     bg = d.bg
     for i, p in enumerate(prof):
         q = p - bg
-        ipk = int(np.argmax(q))
-        edge = float(q[ipk])
-        if edge <= 0:
+        ref = float(np.median(q[inner]))
+        if ref <= 0:
             continue
-        q = q / edge
-        tail = q[ipk:]
+        q = np.minimum(q, LIMB_CLIP * ref) / (LIMB_CLIP * ref)
+        top = np.where(q >= 0.999)[0]
+        if not len(top):
+            continue
+        tail = q[top[-1]:]  # from the outer end of the (clipped) plateau
         i5 = np.where(tail <= 0.5)[0]
         i1 = np.where(tail <= 0.1)[0]
         if not len(i5) or not len(i1):

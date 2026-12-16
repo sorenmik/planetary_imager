@@ -36,6 +36,13 @@ class Optics:
     adc_angle_deg: float = 90.0  # direction of B relative to R in sensor frame (90 = down)
     collimation_error: float = 0.0  # 0..0.3 (fraction of donut radius the secondary shadow is off)
     collimation_angle_deg: float = 30.0  # sensor-frame direction of coma flare
+    # hidden truth of the three secondary screws: sensor-frame direction in which one clockwise turn moves
+    # the collimation error, and how far (fraction of the donut radius per turn). The app has to learn these.
+    screw_angles_deg: tuple = (100.0, 220.0, 340.0)
+    screw_gain_per_turn: float = 0.30
+    # tilting the secondary also moves the image (as in a real SCT, you re-centre after each adjustment):
+    # sensor-frame arcsec per turn, along the screw's direction
+    screw_shift_arcsec_per_turn: float = 60.0
     camera_angle_deg: float = 23.0
     drift_ra: float = 0.08  # extra target drift vs mount, arcsec/s on sky (polar misalignment etc.)
     drift_dec: float = -0.05
@@ -84,6 +91,7 @@ class SimSky:
         self.scene_name = scene
         self._scene: Scene | None = None
         self.manual_offset = np.zeros(2)  # pointing nudge when no mount (arcsec E,N)
+        self.collimation_shift = np.zeros(2)  # image shift from secondary-screw turns (sensor-frame arcsec u,v)
 
     # -- scene -----------------------------------------------------------
     @property
@@ -99,6 +107,19 @@ class SimSky:
             self.t0 = self.clock()
             if self.mount is not None:
                 self.mount.reset_to(*self.target_radec())
+
+    def turn_screw(self, index: int, turns: float) -> None:
+        """Simulated secondary screw: + = clockwise seen from the front of the telescope."""
+        o = self.optics
+        with self._lock:
+            ca = math.radians(o.collimation_angle_deg)
+            sa = math.radians(o.screw_angles_deg[index])
+            ex = o.collimation_error * math.cos(ca) + turns * o.screw_gain_per_turn * math.cos(sa)
+            ey = o.collimation_error * math.sin(ca) + turns * o.screw_gain_per_turn * math.sin(sa)
+            o.collimation_error = min(0.3, math.hypot(ex, ey))
+            if o.collimation_error > 1e-9:
+                o.collimation_angle_deg = math.degrees(math.atan2(ey, ex)) % 360
+            self.collimation_shift += turns * o.screw_shift_arcsec_per_turn * np.array([math.cos(sa), math.sin(sa)])
 
     # -- kinematics ----------------------------------------------------
     def target_radec(self, t: float | None = None) -> tuple[float, float]:
@@ -122,18 +143,23 @@ class SimSky:
             pe = 0.0
         dra = ((mra - tra + 12) % 24 - 12) * 54000.0 * math.cos(math.radians(tdec))
         ddec = (mdec - tdec) * 3600.0
-        return np.array([dra + pe, ddec]) + self.manual_offset
+        # the secondary-screw image shift is in the sensor frame: rotate it to the sky (object moves by +shift)
+        coll = self._sensor_rotation() @ self.collimation_shift
+        return np.array([dra + pe, ddec]) + self.manual_offset - coll
 
     # -- geometry helpers -------------------------------------------------
     def pixel_scale(self, info: CameraInfo) -> float:
         return 206.265 * info.pixel_um / self.optics.focal_mm
 
-    def sensor_to_sky_matrix(self, info: CameraInfo) -> np.ndarray:
-        """2x2 matrix: unbinned sensor offset (du, dv) -> sky offset (east, north) arcsec."""
+    def _sensor_rotation(self) -> np.ndarray:
+        """Unit-scale rotation/flip: sensor-frame direction -> sky (east, north)."""
         th = math.radians(self.optics.camera_angle_deg)
         c, s = math.cos(th), math.sin(th)
-        ps = self.pixel_scale(info)
-        return ps * np.array([[c, -s], [-s, -c]])
+        return np.array([[c, -s], [-s, -c]])
+
+    def sensor_to_sky_matrix(self, info: CameraInfo) -> np.ndarray:
+        """2x2 matrix: unbinned sensor offset (du, dv) -> sky offset (east, north) arcsec."""
+        return self.pixel_scale(info) * self._sensor_rotation()
 
     def object_sensor_pos(self, info: CameraInfo, t: float | None = None) -> np.ndarray:
         """Where the target centre lands on the sensor (unbinned px, from sensor origin)."""
@@ -237,6 +263,11 @@ class SimSky:
                 iy = Y - o.collimation_error * R * math.sin(ca)
                 inner = np.clip(0.34 * R - np.hypot(ix, iy) + 0.5, 0, 1)
                 pat = outer * (1 - inner)
+                if o.collimation_error > 0:
+                    # coma compresses the ring on the side the shadow moves to: brighter there (~3x the
+                    # offset fraction per radius, from the ray-aberration magnification of coma)
+                    g = 3.0 * o.collimation_error
+                    pat = pat * np.clip(1 + g * (X * math.cos(ca) + Y * math.sin(ca)) / R, 0.2, None)
                 pat = cv2.GaussianBlur(pat, (0, 0), core)
             else:
                 pat = np.exp(-(X**2 + Y**2) / (2 * core**2))
