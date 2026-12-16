@@ -57,6 +57,7 @@ class Overlays:
     arrows: list = field(default_factory=list)  # (sx, sy, vx, vy, QColor, label) in sensor px
     circles: list = field(default_factory=list)  # (sx, sy, r, QColor)
     texts: list = field(default_factory=list)  # strings, top-left
+    crop_box: tuple[float, float, int, int] | None = None  # saved area (x, y, w, h) in sensor px
     # extra legend entries for circles/arrows: (symbol, QColor, text), symbol in {"circle", "arrow"}
     legend: list = field(default_factory=list)
 
@@ -69,6 +70,7 @@ class Overlays:
 COL_CROSSHAIR = QColor(255, 60, 60, 160)
 COL_OBJECT = QColor(60, 255, 120)
 COL_TARGET = QColor(80, 200, 255)
+COL_CROP = QColor(255, 255, 255, 200)
 
 
 class LiveView(QWidget):
@@ -107,6 +109,13 @@ class LiveView(QWidget):
             return 1.0, 0.0, 0.0
         fw, fh = f.data.shape[1], f.data.shape[0]
         s = min(self.width() / fw, self.height() / fh) * self.zoom
+        cb = self.overlays.crop_box
+        if cb is not None:
+            # stabilised view: keep the saved area fixed in the middle of the widget and let the
+            # full read frame move behind it (its edges show how much of the margin is used)
+            cx = cb[0] - f.roi.x + cb[2] / 2
+            cy = cb[1] - f.roi.y + cb[3] / 2
+            return s, self.width() / 2 - cx * s, self.height() / 2 - cy * s
         ox = (self.width() - fw * s) / 2
         oy = (self.height() - fh * s) / 2
         return s, ox, oy
@@ -146,12 +155,29 @@ class LiveView(QWidget):
         p.drawImage(QRectF(ox, oy, fw * s, fh * s), self._qimg)
         o = self.overlays
         legend = []  # (symbol, colour, text), in drawing order
+        if o.crop_box:
+            # dim the margin (read but not saved) and outline the saved area
+            bx, by, bw, bh = o.crop_box
+            tl = self.sensor_to_widget(bx - 0.5, by - 0.5)
+            box = QRectF(tl.x(), tl.y(), bw * s, bh * s)
+            img = QRectF(ox, oy, fw * s, fh * s)
+            shade = QColor(0, 0, 0, 110)
+            p.fillRect(QRectF(img.left(), img.top(), img.width(), max(0.0, box.top() - img.top())), shade)
+            p.fillRect(QRectF(img.left(), box.bottom(), img.width(), max(0.0, img.bottom() - box.bottom())), shade)
+            p.fillRect(QRectF(img.left(), box.top(), max(0.0, box.left() - img.left()), box.height()), shade)
+            p.fillRect(QRectF(box.right(), box.top(), max(0.0, img.right() - box.right()), box.height()), shade)
+            p.setPen(QPen(COL_CROP, 1.5))
+            p.drawRect(box)
+            legend.append(("box", COL_CROP, f"Saved area {bw}×{bh} (outside: crop margin, read but not saved)"))
         if o.crosshair:
             p.setPen(QPen(COL_CROSSHAIR, 1, Qt.PenStyle.DashLine))
-            cx, cy = ox + fw * s / 2, oy + fh * s / 2
+            if o.crop_box:  # centre of the saved frame (fixed on screen)
+                cx, cy = self.width() / 2, self.height() / 2
+            else:
+                cx, cy = ox + fw * s / 2, oy + fh * s / 2
             p.drawLine(QPointF(cx, oy), QPointF(cx, oy + fh * s))
             p.drawLine(QPointF(ox, cy), QPointF(ox + fw * s, cy))
-            legend.append(("dash", COL_CROSSHAIR, "Frame centre"))
+            legend.append(("dash", COL_CROSSHAIR, "Centre of saved frame" if o.crop_box else "Frame centre"))
         if o.target:
             q = self.sensor_to_widget(*o.target)
             p.setPen(QPen(COL_TARGET, 1.5))
@@ -213,6 +239,9 @@ class LiveView(QWidget):
                 p.setPen(QPen(col, 2))
                 p.drawLine(c + QPointF(-6, 0), c + QPointF(6, 0))
                 p.drawLine(c + QPointF(0, -6), c + QPointF(0, 6))
+            elif symbol == "box":
+                p.setPen(QPen(col, 1.5))
+                p.drawRect(QRectF(c.x() - 8, c.y() - 5, 16, 10))
             elif symbol in ("ring", "circle"):
                 p.setPen(QPen(col, 1.5))
                 p.drawEllipse(c, 6, 6)

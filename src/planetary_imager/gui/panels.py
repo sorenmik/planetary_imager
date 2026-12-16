@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
@@ -152,12 +152,21 @@ class CapturePanel(Panel):
         self.margin = _spin(16, 512, 64, 16, suffix=" px")
         self.keeper = QCheckBox("Move ROI to follow planet")
         self.keeper.setChecked(True)
+        self.show_margin = QCheckBox("Show crop margin in preview")
+        self.show_margin.setChecked(True)
         f.addRow(self.crop)
         f.addRow("Crop margin", self.margin)
+        f.addRow(self.show_margin)
         f.addRow(self.keeper)
-        self.crop.toggled.connect(self._stab)
-        self.margin.valueChanged.connect(self._stab)
-        self.keeper.toggled.connect(self._stab)
+        # crop on/off and margin change what is read from the sensor -> re-apply the ROI (same position).
+        # Margin clicks are collected for 300 ms so the camera is restarted once, not on every step.
+        self._margin_timer = QTimer(self)
+        self._margin_timer.setSingleShot(True)
+        self._margin_timer.setInterval(300)
+        self._margin_timer.timeout.connect(lambda: self._stab(reapply=self.crop.isChecked()))
+        self.crop.toggled.connect(lambda _: self._stab(reapply=True))
+        self.margin.valueChanged.connect(lambda _: self._margin_timer.start())
+        self.keeper.toggled.connect(lambda _: self._stab(reapply=False))
         lay.addWidget(g)
 
         g = QGroupBox("Auto exposure (short exposure first, then gain)")
@@ -256,8 +265,14 @@ class CapturePanel(Panel):
         tip(self.crop, "Software stabilising: read a slightly larger ROI and save a crop re-centred on the planet "
                        "in every frame. Removes small drift and jitter; the saved frames have the size chosen "
                        "above.")
-        tip(self.margin, "Extra pixels read on each side when software stabilising: the planet can move this far "
-                         "before it is cut off.")
+        tip(self.margin, "Extra border read from the sensor on each side of the ROI when software stabilising: "
+                         "the planet can drift this far before it is cut off.\nThe saved frame size and the "
+                         "planet's size do not change. Larger = more room for drift, but more pixels to read "
+                         "(lower frame rate).\nLocked while recording.")
+        tip(self.show_margin, "While software stabilising: also show the margin read around the saved area.\n"
+                              "The saved area (white box) and the planet stay still in the middle; the edges of "
+                              "the read area move instead, showing how much of the margin the drift uses.\n"
+                              "Off: show only the saved (cropped) frame, as it will be recorded.")
         tip(self.keeper, "When the planet drifts close to the edge of the ROI, move the ROI on the sensor to "
                          "follow it. The mount is not moved (that is lock-on, on the Mount tab).")
         tip(self.ae_max, "Longest exposure Auto may choose. Beyond this it raises the gain instead.\n"
@@ -318,15 +333,21 @@ class CapturePanel(Panel):
         finally:
             self._loading = False
 
-    def _stab(self) -> None:
+    def _stab(self, reapply: bool = False) -> None:
+        """Push the stabiliser settings to the engine; ``reapply`` re-reads the ROI so the sensor area
+        read is (saved size + 2 × margin) while the saved size stays what was chosen under Size."""
         eng = self.ctx.engine
         if eng is None:
             return
+        if eng.recording:
+            return  # controls are locked while recording (see on_tick); never change frame size mid-file
         st = eng.stabilizer.s
         st.crop_enabled = self.crop.isChecked()
         st.margin = self.margin.value()
         st.roi_keeper = self.keeper.isChecked()
         eng.stabilizer._last_xy = None
+        if reapply:
+            self.apply_roi(keep_position=True)
 
     def _browse(self) -> None:
         d = QFileDialog.getExistingDirectory(self, "Output folder", self.out_dir.text())
@@ -344,12 +365,15 @@ class CapturePanel(Panel):
         txt = self.roi_combo.currentText()
         bd = 16 if self.bits.currentIndex() == 1 else 8
         cur = cam.roi
+        st = eng.stabilizer.s
         if txt == "Full":
             roi = cam.full_roi(b)
+            st.output = None  # nothing extra to read: the saved crop is the full frame minus the margin
         else:
             w, h = (int(v) for v in txt.split("x"))
+            st.output = (w, h)  # the saved size is always what was chosen here
             if self.crop.isChecked():
-                w, h = w + 2 * self.margin.value(), h + 2 * self.margin.value()
+                w, h = w + 2 * self.margin.value(), h + 2 * self.margin.value()  # read a border around it
             cx = cy = None
             if keep_position:
                 cx, cy = cur.cx * cur.bin / b, cur.cy * cur.bin / b
@@ -422,6 +446,10 @@ class CapturePanel(Panel):
         self.level.setText(f"peak {lv.level * 100:.0f}% of full scale, clipped {lv.clipped * 100:.2f}%")
 
     def on_tick(self) -> None:
+        eng = self.ctx.engine
+        recording = eng is not None and eng.recording
+        for w in (self.crop, self.margin):  # would change the frame size inside the SER file
+            w.setEnabled(not recording)
         cam = self.ctx.camera
         if cam is not None and "temperature" in cam.controls():
             try:

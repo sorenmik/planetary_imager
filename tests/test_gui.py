@@ -69,3 +69,88 @@ def test_every_control_has_a_tooltip(tmp_path):
         assert all(w.tabs.tabToolTip(i) for i in range(w.tabs.count()))
     finally:
         w.close()
+
+
+def test_crop_margin_changes_read_area_not_saved_size(tmp_path):
+    """Crop margin = extra border read around the ROI; the saved frame (and planet scale) must not change."""
+    from PySide6.QtWidgets import QApplication
+
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow(Settings(out_dir=str(tmp_path)))
+
+    def pump(sec):
+        t = time.time()
+        while time.time() - t < sec:
+            app.processEvents()
+            time.sleep(0.01)
+
+    def latest_after_change():
+        pump(0.5)  # margin changes are applied after a 300 ms pause
+        eng = w.ctx.engine
+        seq0 = eng.latest().seq
+        t = time.time()
+        while time.time() - t < 5:  # wait for a few frames from the new ROI
+            pump(0.05)
+            f = eng.latest()
+            if f is not None and f.seq > seq0 + 3:
+                return f
+        raise AssertionError("no new frames")
+
+    try:
+        w.cam_combo.setCurrentText("Simulator ASI178MC")
+        w.cam_btn.setChecked(True)
+        pump(0.5)
+        cp = w.capture
+        cp.roi_combo.setCurrentText("640x480")
+        cp.apply_roi()
+        cp.crop.setChecked(True)  # turning stabilising on must not shrink the saved frame
+        f = latest_after_change()
+        assert f.data.shape[:2] == (480, 640)
+        cam_roi = w.ctx.camera.roi
+        assert (cam_roi.w, cam_roi.h) == (640 + 128, 480 + 128)
+        r_before = f.meta.get("disk_r")
+        pump(0.2)  # preview shows the whole read area with the saved area outlined
+        assert w.view._frame.data.shape[:2] == (480 + 128, 640 + 128)
+        assert w.view.overlays.crop_box[2:] == (640, 480)
+        cp.show_margin.setChecked(False)
+        pump(0.2)
+        assert w.view._frame.data.shape[:2] == (480, 640) and w.view.overlays.crop_box is None
+        cp.show_margin.setChecked(True)
+
+        cp.margin.setValue(192)
+        f = latest_after_change()
+        assert f.data.shape[:2] == (480, 640)
+        cam_roi = w.ctx.camera.roi
+        assert (cam_roi.w, cam_roi.h) == (640 + 384, 480 + 384)
+        if r_before and f.meta.get("disk_r"):
+            assert abs(f.meta["disk_r"] - r_before) / r_before < 0.1  # same planet size
+
+        # with the margin shown, the planet must still be stable on screen while it drifts on the sensor
+        w.ctx.sky.optics.drift_ra, w.ctx.sky.optics.drift_dec = 0.6, -0.4
+        sensor, screen = [], []
+        for _ in range(25):
+            pump(0.1)
+            m = w.view.overlays.marker
+            if m is not None and w.view.overlays.crop_box is not None:
+                q = w.view.sensor_to_widget(*m)
+                sensor.append(m)
+                screen.append((q.x(), q.y()))
+        w.ctx.sky.optics.drift_ra = w.ctx.sky.optics.drift_dec = 0.0
+
+        def spread(pts):
+            xs, ys = zip(*pts)
+            return max(max(xs) - min(xs), max(ys) - min(ys))
+
+        assert spread(sensor) > 8, "test drift too small to be meaningful"
+        assert spread(screen) < 4, f"planet moved {spread(screen):.1f} px on screen"
+
+        cp.crop.setChecked(False)  # back to reading exactly the ROI
+        f = latest_after_change()
+        assert f.data.shape[:2] == (480, 640)
+        assert (w.ctx.camera.roi.w, w.ctx.camera.roi.h) == (640, 480)
+    finally:
+        w.cam_btn.setChecked(False)
+        w.close()

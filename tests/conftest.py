@@ -4,6 +4,14 @@ from planetary_imager.hardware.sim.camera import SimCamera
 from planetary_imager.hardware.sim.sky import SimSky
 
 
+@pytest.fixture(autouse=True)
+def _isolated_settings(tmp_path, monkeypatch):
+    """Never read or write the user's real ~/.planetary_imager (the main window saves settings on close)."""
+    import planetary_imager.config as config
+
+    monkeypatch.setattr(config, "CONFIG_DIR", tmp_path / "config")
+
+
 @pytest.fixture
 def sky():
     s = SimSky("jupiter", seed=3)
