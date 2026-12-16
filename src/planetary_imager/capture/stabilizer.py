@@ -13,6 +13,8 @@ from ..imaging.tracking import find_disk
 class StabilizerSettings:
     crop_enabled: bool = False
     margin: int = 64  # capture ROI = output + 2*margin (each side)
+    # size of the saved (cropped) frame; None = capture ROI minus the margin on each side
+    output: tuple[int, int] | None = None
     roi_keeper: bool = True
     keep_fraction: float = 0.25  # move ROI when offset > this fraction of the available slack
     min_move_interval_s: float = 0.5
@@ -28,8 +30,12 @@ class Stabilizer:
     def output_size(self, capture_roi: Roi) -> tuple[int, int]:
         if not self.s.crop_enabled:
             return capture_roi.w, capture_roi.h
-        m = self.s.margin
-        return max(16, (capture_roi.w - 2 * m) // 8 * 8), max(16, (capture_roi.h - 2 * m) // 2 * 2)
+        if self.s.output is not None:
+            # the size the user asked for, independent of the margin (never larger than what is read)
+            w, h = min(self.s.output[0], capture_roi.w), min(self.s.output[1], capture_roi.h)
+        else:
+            w, h = capture_roi.w - 2 * self.s.margin, capture_roi.h - 2 * self.s.margin
+        return max(16, w // 8 * 8), max(16, h // 2 * 2)
 
     def process(self, frame: Frame, camera: Camera | None) -> Frame:
         data = frame.data

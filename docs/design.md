@@ -332,7 +332,10 @@ flowchart TB
 1. **Software crop**, every frame: capture an ROI that is slightly larger than the
    output (default margin 64 px) and record a window centred on the object.
    This fixes small drift and removes most image motion. Offsets are kept even,
-   so the Bayer pattern is preserved.
+   so the Bayer pattern is preserved. The output size is always the ROI size the
+   user chose; the margin only changes how much is *read* (capture ROI = output +
+   2 × margin), so changing it never changes the saved frame or the image scale.
+   Crop and margin are locked while recording, so a SER file never changes size.
 2. **Hardware ROI move**: when the object moves too far for the margin to absorb,
    the capture ROI is moved on the sensor.
 3. **The mount (lock-on)** keeps the object near the sensor centre, so steps 1

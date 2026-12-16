@@ -248,7 +248,7 @@ class MainWindow(QMainWindow):
         ctx.camera = cam
         ctx.engine = CaptureEngine(cam)
         ctx.sequencer = Sequencer(ctx.engine)
-        self.capture._stab()
+        self.capture._stab(reapply=self.capture.crop.isChecked())
         ctx.settings.camera_choice = choice
         self.cam_btn.setText("Disconnect camera")
         self.log(f"Connected {cam.info.name}: {cam.info.max_width}×{cam.info.max_height}, "
@@ -351,7 +351,7 @@ class MainWindow(QMainWindow):
         eng = self.ctx.engine
         if eng is None:
             return
-        f = eng.latest()
+        f, raw = eng.latest_pair()
         if f is None or f.seq == self._last_seq:
             return
         self._last_seq = f.seq
@@ -371,8 +371,13 @@ class MainWindow(QMainWindow):
             if current is p:
                 p.overlay(ov)
         self.mount_panel.overlay(ov)
+        shown = f
+        if raw is not None and raw is not f and self.capture.show_margin.isChecked():
+            # stabilising: show everything read from the sensor, with the saved area outlined
+            shown = raw
+            ov.crop_box = (f.roi.x, f.roi.y, f.roi.w, f.roi.h)
         self.view.overlays = ov
-        self.view.set_frame(f)
+        self.view.set_frame(shown)
 
     def _slow_tick(self) -> None:
         ctx = self.ctx

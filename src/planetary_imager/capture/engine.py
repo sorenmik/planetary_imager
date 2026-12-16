@@ -100,6 +100,7 @@ class CaptureEngine:
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self._latest: Frame | None = None
+        self._latest_raw: Frame | None = None
         self._latest_lock = threading.Lock()
         self._taps: list[FrameTap] = []
         self._calls: queue.Queue = queue.Queue()
@@ -175,8 +176,14 @@ class CaptureEngine:
             self._taps.remove(tap)
 
     def latest(self) -> Frame | None:
+        """Newest frame as recorded (software-cropped when stabilising)."""
         with self._latest_lock:
             return self._latest
+
+    def latest_pair(self) -> tuple[Frame | None, Frame | None]:
+        """(recorded frame, full frame read from the sensor) of the newest frame; identical without cropping."""
+        with self._latest_lock:
+            return self._latest, self._latest_raw
 
     # -- recording -------------------------------------------------------------------
     @property
@@ -331,6 +338,7 @@ class CaptureEngine:
                     self.fps = 0.9 * self.fps + 0.1 / dt if self.fps else 1 / dt
             self._last_frame_t = now
             self.frames += 1
+            raw = f
             try:
                 f = self.stabilizer.process(f, self.camera)
             except Exception:  # noqa: BLE001
@@ -338,6 +346,7 @@ class CaptureEngine:
             self._enqueue(f)
             with self._latest_lock:
                 self._latest = f
+                self._latest_raw = raw
             for t in list(self._taps):
                 t.push(f)
         # flush pending calls so callers never hang
