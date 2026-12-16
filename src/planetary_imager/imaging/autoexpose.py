@@ -1,0 +1,84 @@
+"""Planetary auto exposure: short exposure first (freeze seeing), then just enough gain."""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+import numpy as np
+
+
+@dataclass
+class AutoExposureSettings:
+    target: float = 0.75  # histogram peak level as fraction of full scale
+    max_exposure_us: int = 10_000
+    min_exposure_us: int = 50
+    min_gain: int = 0
+    max_gain: int = 450
+    clip_limit: float = 0.002  # fraction of object pixels allowed at saturation
+    tolerance: float = 0.06  # |ln factor| considered converged
+    damping: float = 0.7  # apply factor**damping per step
+
+
+@dataclass
+class ExposureLevel:
+    level: float  # bright-pixel percentile / full scale
+    clipped: float  # fraction of object pixels saturated
+
+
+def measure_level(data: np.ndarray, bit_depth: int) -> ExposureLevel:
+    maxv = 255.0 if bit_depth == 8 else 65535.0
+    v = data.ravel()
+    if v.size > 400_000:
+        v = v[:: v.size // 200_000]
+    med = float(np.median(v))
+    bright = v[v > med * 1.5 + 0.02 * maxv]
+    if bright.size < 50:
+        bright = v
+    p = float(np.percentile(bright, 99.5))
+    clipped = float((bright >= 0.985 * maxv).sum()) / max(1, bright.size)
+    return ExposureLevel(p / maxv, clipped)
+
+
+class AutoExposure:
+    def __init__(self, settings: AutoExposureSettings | None = None) -> None:
+        self.s = settings or AutoExposureSettings()
+        self.converged = False
+        self.last: ExposureLevel | None = None
+
+    def step(self, data: np.ndarray, bit_depth: int, exposure_us: int, gain: int) -> tuple[int, int] | None:
+        """Returns new (exposure_us, gain) or None if no change is needed."""
+        s = self.s
+        lv = measure_level(data, bit_depth)
+        self.last = lv
+        if lv.clipped > s.clip_limit:
+            f = 0.6
+        else:
+            f = s.target / max(lv.level, 1e-3)
+        f = float(np.clip(f, 0.2, 5.0))
+        if abs(math.log(f)) < s.tolerance:
+            self.converged = True
+            return None
+        self.converged = False
+        f = f**s.damping
+        exp, g = float(exposure_us), float(gain)
+        if f > 1:
+            new_exp = min(float(s.max_exposure_us), exp * f)
+            new_exp = max(new_exp, exp)  # never shorten when too dark
+            rem = f * exp / new_exp
+            new_g = min(float(s.max_gain), g + 200 * math.log10(rem))
+            if new_g < g:
+                new_g = g
+        else:
+            new_g = max(float(s.min_gain), g + 200 * math.log10(f))
+            rem = f / 10 ** ((new_g - g) / 200)
+            new_exp = max(float(s.min_exposure_us), exp * rem)
+        # if the exposure is above the user's max, pull it down and compensate with gain
+        if new_exp > s.max_exposure_us:
+            comp = new_exp / s.max_exposure_us
+            new_exp = s.max_exposure_us
+            new_g = min(float(s.max_gain), new_g + 200 * math.log10(comp))
+        ne, ng = int(round(new_exp)), int(round(new_g))
+        if ne == exposure_us and ng == gain:
+            self.converged = True
+            return None
+        return ne, ng

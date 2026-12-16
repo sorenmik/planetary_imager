@@ -1,0 +1,235 @@
+"""Mount lock-on: calibration and closed-loop centring via pulse guiding."""
+from __future__ import annotations
+
+import logging
+import math
+import threading
+import time
+from dataclasses import dataclass
+from typing import Callable
+
+import numpy as np
+
+from ..capture.engine import CaptureEngine, FrameTap
+from ..hardware.camera import Frame
+from ..hardware.mount import Mount
+from ..imaging.debayer import luma
+from ..imaging.tracking import FeatureTracker, find_disk
+
+log = logging.getLogger(__name__)
+
+
+# --------------------------------------------------------------------------- position sources
+class PositionSource:
+    """Turns frames into an object position in binned sensor pixels."""
+
+    def position(self, f: Frame) -> tuple[float, float] | None:
+        raise NotImplementedError
+
+
+class DiskSource(PositionSource):
+    def position(self, f: Frame) -> tuple[float, float] | None:
+        if "object" in f.meta:
+            return f.meta["object"]
+        lum, sc = luma(f.data, max_side=800)
+        d = find_disk(lum)
+        if d is None or d.fill > 0.5:
+            return None
+        return f.roi.x + (d.cx + 0.5) / sc - 0.5, f.roi.y + (d.cy + 0.5) / sc - 0.5
+
+
+class FeatureSource(PositionSource):
+    """Lunar feature lock: reference patch around a clicked sensor position."""
+
+    def __init__(self, patch: int = 160, max_side: int = 1024) -> None:
+        self.tracker = FeatureTracker(patch)
+        self.max_side = max_side
+        self._roi = None
+
+    def set_reference(self, f: Frame, sensor_x: float, sensor_y: float) -> bool:
+        lum, sc = luma(f.data, self.max_side)
+        self._sc = sc
+        return self.tracker.set_reference(lum, (sensor_x - f.roi.x + 0.5) * sc - 0.5, (sensor_y - f.roi.y + 0.5) * sc - 0.5)
+
+    def position(self, f: Frame) -> tuple[float, float] | None:
+        lum, sc = luma(f.data, self.max_side)
+        p = self.tracker.update(lum)
+        if p is None:
+            return None
+        return f.roi.x + (p[0] + 0.5) / sc - 0.5, f.roi.y + (p[1] + 0.5) / sc - 0.5
+
+
+def average_position(tap: FrameTap, src: PositionSource, seconds: float = 0.6, min_frames: int = 3,
+                     timeout: float = 10.0) -> tuple[float, float] | None:
+    since = time.time()
+    tap.clear()
+    pts = []
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < timeout:
+        f = tap.get(timeout=1.0)
+        if f is None or f.exposure_start < since:  # skip frames exposed before/while moving
+            continue
+        p = src.position(f)
+        if p is not None:
+            pts.append(p)
+        if time.monotonic() - t0 >= seconds and len(pts) >= min_frames:
+            break
+    if len(pts) < min_frames:
+        return None
+    return tuple(np.median(np.array(pts), axis=0))
+
+
+# --------------------------------------------------------------------------- calibration
+@dataclass
+class Calibration:
+    J: np.ndarray  # 2x2, columns: object px per ms of +E pulse, per ms of +N pulse
+
+    @property
+    def angle_deg(self) -> float:
+        return math.degrees(math.atan2(self.J[1, 0], self.J[0, 0]))
+
+    @property
+    def orthogonality_error_deg(self) -> float:
+        a = math.atan2(self.J[1, 0], self.J[0, 0])
+        b = math.atan2(self.J[1, 1], self.J[0, 1])
+        d = abs((math.degrees(b - a) + 180) % 360 - 180)
+        return abs(90 - d)
+
+    @property
+    def px_per_s(self) -> tuple[float, float]:
+        return float(np.hypot(*self.J[:, 0]) * 1000), float(np.hypot(*self.J[:, 1]) * 1000)
+
+    def pulses_for(self, d_px: np.ndarray) -> tuple[float, float]:
+        ms = np.linalg.solve(self.J, d_px)
+        return float(ms[0]), float(ms[1])
+
+
+class CalibrationError(RuntimeError):
+    pass
+
+
+def calibrate(mount: Mount, tap: FrameTap, src: PositionSource, step_ms: int = 1000, min_px: float = 40.0,
+              max_steps: int = 15, log_cb: Callable[[str], None] | None = None) -> Calibration:
+    say = log_cb or (lambda s: log.info(s))
+    cols = []
+    for plus, minus in (("E", "W"), ("N", "S")):
+        p0 = average_position(tap, src)
+        if p0 is None:
+            raise CalibrationError("object not found")
+        total = 0
+        p1 = p0
+        for _ in range(max_steps):
+            mount.pulse_guide(plus, step_ms)
+            total += step_ms
+            time.sleep(step_ms / 1000 + 0.05)
+            mount.wait_idle(timeout=30)
+            p1 = average_position(tap, src, seconds=0.4)
+            if p1 is None:
+                raise CalibrationError("object lost during calibration")
+            if math.dist(p0, p1) >= min_px:
+                break
+        dist = math.dist(p0, p1)
+        if dist < min_px * 0.5:
+            raise CalibrationError(f"{plus} pulses moved the object only {dist:.1f}px")
+        v = (np.array(p1) - np.array(p0)) / total
+        say(f"{plus}: {dist:.1f}px in {total}ms -> {np.hypot(*v) * 1000:.1f}px/s")
+        cols.append(v)
+        # return
+        left = total
+        while left > 0:
+            ms = min(left, 5000)
+            mount.pulse_guide(minus, ms)
+            time.sleep(ms / 1000 + 0.05)
+            mount.wait_idle(timeout=30)
+            left -= ms
+    cal = Calibration(np.column_stack(cols))
+    if abs(np.linalg.det(cal.J)) < 1e-9:
+        raise CalibrationError("axes are parallel")
+    say(f"camera angle {cal.angle_deg:.1f}°, orthogonality error {cal.orthogonality_error_deg:.1f}°")
+    return cal
+
+
+# --------------------------------------------------------------------------- lock-on loop
+@dataclass
+class LockSettings:
+    interval_s: float = 1.0
+    kp: float = 0.7
+    ki: float = 0.05
+    deadband_px: float = 3.0
+    max_pulse_ms: int = 2500
+    lost_timeout_s: float = 5.0
+
+
+class LockOn:
+    def __init__(self, engine: CaptureEngine, mount: Mount, cal: Calibration, src: PositionSource,
+                 target: tuple[float, float], settings: LockSettings | None = None) -> None:
+        self.engine, self.mount, self.cal, self.src = engine, mount, cal, src
+        self.target = np.array(target, float)
+        self.s = settings or LockSettings()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._integral = np.zeros(2)
+        self.state = "idle"
+        self.error_px: np.ndarray | None = None
+        self.history: list[tuple[float, float, float]] = []  # (t, ex, ey)
+        self.last_pulses = (0.0, 0.0)
+
+    @property
+    def active(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def start(self) -> None:
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run, name="lock-on", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread:
+            self._thread.join(timeout=5)
+        self.state = "idle"
+
+    @property
+    def rms_px(self) -> float:
+        h = self.history[-30:]
+        if not h:
+            return float("nan")
+        return float(np.sqrt(np.mean([ex * ex + ey * ey for _, ex, ey in h])))
+
+    def _run(self) -> None:
+        tap = self.engine.add_tap(64)
+        last_ok = time.monotonic()
+        try:
+            while not self._stop.is_set():
+                p = average_position(tap, self.src, seconds=self.s.interval_s, timeout=self.s.interval_s * 3)
+                if p is None:
+                    self.state = "lost"
+                    if time.monotonic() - last_ok > self.s.lost_timeout_s:
+                        self._integral[:] = 0
+                    continue
+                last_ok = time.monotonic()
+                e = self.target - np.array(p)
+                self.error_px = e
+                self.history.append((time.time(), float(e[0]), float(e[1])))
+                del self.history[:-600]
+                if np.hypot(*e) < self.s.deadband_px:
+                    self.state = "locked"
+                    continue
+                self.state = "correcting"
+                self._integral = np.clip(self._integral + e, -50, 50)
+                u = self.s.kp * e + self.s.ki * self._integral
+                ms_ra, ms_dec = self.cal.pulses_for(u)
+                ms_ra = float(np.clip(ms_ra, -self.s.max_pulse_ms, self.s.max_pulse_ms))
+                ms_dec = float(np.clip(ms_dec, -self.s.max_pulse_ms, self.s.max_pulse_ms))
+                self.last_pulses = (ms_ra, ms_dec)
+                if abs(ms_ra) >= 10:
+                    self.mount.pulse_guide("E" if ms_ra > 0 else "W", int(abs(ms_ra)))
+                if abs(ms_dec) >= 10:
+                    self.mount.pulse_guide("N" if ms_dec > 0 else "S", int(abs(ms_dec)))
+                time.sleep(max(abs(ms_ra), abs(ms_dec)) / 1000 + 0.05)
+                self.mount.wait_idle(timeout=30)
+        except Exception:  # noqa: BLE001
+            log.exception("lock-on")
+            self.state = "error"
+        finally:
+            self.engine.remove_tap(tap)

@@ -1,0 +1,173 @@
+"""Live view widget: fast preview with overlays, zoom and click-to-pick."""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+import cv2
+import numpy as np
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen
+from PySide6.QtWidgets import QWidget
+
+from ..hardware.camera import Frame
+
+
+def preview_bgr(frame: Frame, max_side: int, stretch: bool = False, gamma: float = 1.0) -> tuple[np.ndarray, float]:
+    """Fast colour preview. Returns (uint8 BGR image, scale = preview px per frame px)."""
+    d = frame.data
+    if d.dtype == np.uint16:
+        d = (d >> 8).astype(np.uint8)
+    if d.ndim == 3:
+        img, scale = d, 1.0
+    elif frame.bayer and max(d.shape) > max_side:
+        # superpixel debayer at half resolution (cheap, no interpolation)
+        p = frame.bayer
+        h, w = d.shape[0] // 2 * 2, d.shape[1] // 2 * 2
+        planes = {}
+        for i, (dy, dx) in enumerate(((0, 0), (0, 1), (1, 0), (1, 1))):
+            planes.setdefault(p[i], []).append(d[dy:h:2, dx:w:2].astype(np.uint16))
+        g = (planes["G"][0] + planes["G"][1]) // 2
+        img = np.dstack([planes["B"][0], g, planes["R"][0]]).astype(np.uint8)
+        scale = 0.5
+    elif frame.bayer:
+        from ..imaging.debayer import debayer
+
+        img, scale = debayer(d, frame.bayer), 1.0
+    else:
+        img, scale = cv2.cvtColor(d, cv2.COLOR_GRAY2BGR), 1.0
+    if max(img.shape[:2]) > max_side:
+        f = max_side / max(img.shape[:2])
+        img = cv2.resize(img, (int(img.shape[1] * f), int(img.shape[0] * f)), interpolation=cv2.INTER_AREA)
+        scale *= f
+    if stretch:
+        lo, hi = np.percentile(img, (0.5, 99.9))
+        img = np.clip((img.astype(np.float32) - lo) * (255.0 / max(1.0, hi - lo)), 0, 255).astype(np.uint8)
+    if gamma != 1.0:
+        lut = (np.linspace(0, 1, 256) ** (1 / gamma) * 255).astype(np.uint8)
+        img = cv2.LUT(img, lut)
+    return np.ascontiguousarray(img), scale
+
+
+@dataclass
+class Overlays:
+    crosshair: bool = True
+    marker: tuple[float, float] | None = None  # sensor px
+    target: tuple[float, float] | None = None  # sensor px (lock target)
+    arrows: list = field(default_factory=list)  # (sx, sy, vx, vy, QColor, label) in sensor px
+    circles: list = field(default_factory=list)  # (sx, sy, r, QColor)
+    texts: list = field(default_factory=list)  # strings, top-left
+
+
+class LiveView(QWidget):
+    clicked = Signal(float, float)  # sensor (binned) px
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setMinimumSize(480, 360)
+        self.setMouseTracking(True)
+        self._qimg: QImage | None = None
+        self._buf: np.ndarray | None = None
+        self._frame: Frame | None = None
+        self._pscale = 1.0
+        self.zoom = 1.0
+        self.overlays = Overlays()
+        self.stretch = False
+        self.gamma = 1.0
+        self._target_rect = QRectF()
+
+    def set_frame(self, frame: Frame) -> None:
+        side = int(max(self.width(), self.height()) * self.zoom * self.devicePixelRatioF())
+        img, sc = preview_bgr(frame, max(256, side), self.stretch, self.gamma)
+        self._buf = img
+        h, w = img.shape[:2]
+        self._qimg = QImage(img.data, w, h, 3 * w, QImage.Format.Format_BGR888)
+        self._frame = frame
+        self._pscale = sc
+        self.update()
+
+    # -- coordinate helpers (frame px <-> widget) ---------------------------------
+    def _geometry(self) -> tuple[float, float, float]:
+        """(scale widget px per frame px, offset x, offset y)."""
+        f = self._frame
+        if f is None:
+            return 1.0, 0.0, 0.0
+        fw, fh = f.data.shape[1], f.data.shape[0]
+        s = min(self.width() / fw, self.height() / fh) * self.zoom
+        ox = (self.width() - fw * s) / 2
+        oy = (self.height() - fh * s) / 2
+        return s, ox, oy
+
+    def sensor_to_widget(self, x: float, y: float) -> QPointF:
+        s, ox, oy = self._geometry()
+        r = self._frame.roi
+        return QPointF(ox + (x - r.x + 0.5) * s, oy + (y - r.y + 0.5) * s)
+
+    def wheelEvent(self, e) -> None:  # noqa: N802
+        self.zoom = float(np.clip(self.zoom * (1.25 if e.angleDelta().y() > 0 else 0.8), 1.0, 8.0))
+        self.update()
+
+    def mouseDoubleClickEvent(self, e) -> None:  # noqa: N802
+        self.zoom = 1.0
+        self.update()
+
+    def mousePressEvent(self, e) -> None:  # noqa: N802
+        if self._frame is None or e.button() != Qt.MouseButton.LeftButton:
+            return
+        s, ox, oy = self._geometry()
+        fx, fy = (e.position().x() - ox) / s - 0.5, (e.position().y() - oy) / s - 0.5
+        r = self._frame.roi
+        if 0 <= fx < r.w and 0 <= fy < r.h:
+            self.clicked.emit(r.x + fx, r.y + fy)
+
+    def paintEvent(self, e) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor(12, 12, 14))
+        if self._qimg is None or self._frame is None:
+            p.setPen(QColor(150, 150, 150))
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "No image — connect a camera and start preview")
+            return
+        s, ox, oy = self._geometry()
+        fw, fh = self._frame.data.shape[1], self._frame.data.shape[0]
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, s < 2)
+        p.drawImage(QRectF(ox, oy, fw * s, fh * s), self._qimg)
+        o = self.overlays
+        if o.crosshair:
+            p.setPen(QPen(QColor(255, 60, 60, 110), 1, Qt.PenStyle.DashLine))
+            cx, cy = ox + fw * s / 2, oy + fh * s / 2
+            p.drawLine(QPointF(cx, oy), QPointF(cx, oy + fh * s))
+            p.drawLine(QPointF(ox, cy), QPointF(ox + fw * s, cy))
+        if o.target:
+            q = self.sensor_to_widget(*o.target)
+            p.setPen(QPen(QColor(80, 200, 255), 1))
+            p.drawEllipse(q, 10, 10)
+        if o.marker:
+            q = self.sensor_to_widget(*o.marker)
+            p.setPen(QPen(QColor(60, 255, 120), 2))
+            p.drawLine(q + QPointF(-8, 0), q + QPointF(8, 0))
+            p.drawLine(q + QPointF(0, -8), q + QPointF(0, 8))
+        for sx, sy, r, col in o.circles:
+            p.setPen(QPen(col, 1.5))
+            p.drawEllipse(self.sensor_to_widget(sx, sy), r * s, r * s)
+        for sx, sy, vx, vy, col, label in o.arrows:
+            a = self.sensor_to_widget(sx, sy)
+            b = a + QPointF(vx * s, vy * s)
+            p.setPen(QPen(col, 2.5))
+            p.drawLine(a, b)
+            ang = math.atan2(vy, vx)
+            for da in (2.6, -2.6):
+                p.drawLine(b, b + QPointF(10 * math.cos(ang + da), 10 * math.sin(ang + da)))
+            if label:
+                p.drawText(b + QPointF(6, -6), label)
+        if o.texts:
+            p.setFont(QFont("Consolas", 10))
+            y = 18
+            for t in o.texts:
+                p.setPen(QColor(0, 0, 0, 200))
+                p.drawText(QPointF(11, y + 1), t)
+                p.setPen(QColor(235, 235, 120))
+                p.drawText(QPointF(10, y), t)
+                y += 16
+        if self.zoom > 1:
+            p.setPen(QColor(200, 200, 200))
+            p.drawText(QPointF(self.width() - 60, self.height() - 10), f"{self.zoom:.1f}×")

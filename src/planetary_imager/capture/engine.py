@@ -1,0 +1,355 @@
+"""Capture engine: acquisition thread, stabiliser, frame taps and the SER writer thread."""
+from __future__ import annotations
+
+import collections
+import logging
+import queue
+import threading
+import time
+from concurrent.futures import Future
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+import numpy as np
+
+from ..hardware.camera import Camera, Frame, Roi
+from ..imaging.debayer import debayer
+from ..imaging.ser import SerWriter
+from .naming import capture_dir, unique, winjupos_stem, write_sidecar
+from .stabilizer import Stabilizer
+
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class RecordSpec:
+    out_dir: str = "captures"
+    target: str = "Jupiter"
+    tag: str = ""
+    max_frames: int | None = 1000
+    max_seconds: float | None = None
+    debayer: bool = False
+    observer: str = ""
+    telescope: str = "Meade 10in SCT f2500"
+    extra: dict = field(default_factory=dict)
+
+
+@dataclass
+class RecordResult:
+    path: Path | None
+    frames: int
+    dropped: int
+    duration_s: float
+    fps: float
+    aborted: bool = False
+    error: str | None = None
+
+
+class FrameTap:
+    """A bounded per-consumer queue of processed frames."""
+
+    def __init__(self, maxlen: int = 8) -> None:
+        self._q: collections.deque[Frame] = collections.deque(maxlen=maxlen)
+        self._cv = threading.Condition()
+
+    def push(self, f: Frame) -> None:
+        with self._cv:
+            self._q.append(f)
+            self._cv.notify_all()
+
+    def get(self, timeout: float = 2.0) -> Frame | None:
+        with self._cv:
+            if not self._q and not self._cv.wait_for(lambda: bool(self._q), timeout):
+                return None
+            return self._q.popleft()
+
+    def clear(self) -> None:
+        with self._cv:
+            self._q.clear()
+
+    def frames(self, n: int, timeout: float = 10.0, since: float | None = None) -> list[Frame]:
+        """Next n frames; with ``since`` (UTC) only frames whose exposure started after it."""
+        out: list[Frame] = []
+        t_end = time.monotonic() + timeout
+        while len(out) < n and time.monotonic() < t_end:
+            f = self.get(max(0.01, t_end - time.monotonic()))
+            if f is not None and (since is None or f.exposure_start >= since):
+                out.append(f)
+        return out
+
+
+class _Recording:
+    def __init__(self, spec: RecordSpec, on_done: Callable[[RecordResult], None] | None, frame_bytes: int) -> None:
+        self.spec = spec
+        self.on_done = on_done
+        self.q: queue.Queue = queue.Queue(maxsize=max(8, int(1.0e9 / max(1, frame_bytes))))
+        self.enqueued = 0
+        self.dropped = 0
+        self.first_t: float | None = None
+        self.last_t: float | None = None
+        self.stopping = False
+        self.done = threading.Event()
+        self.result: RecordResult | None = None
+
+
+class CaptureEngine:
+    def __init__(self, camera: Camera, stabilizer: Stabilizer | None = None) -> None:
+        self.camera = camera
+        self.stabilizer = stabilizer or Stabilizer()
+        self._thread: threading.Thread | None = None
+        self._stop = threading.Event()
+        self._latest: Frame | None = None
+        self._latest_lock = threading.Lock()
+        self._taps: list[FrameTap] = []
+        self._calls: queue.Queue = queue.Queue()
+        self._rec: _Recording | None = None
+        self._rec_lock = threading.Lock()
+        self.fps = 0.0
+        self.frames = 0
+        self._last_frame_t: float | None = None
+        self.on_record_done: list[Callable[[RecordResult], None]] = []
+        self.last_result: RecordResult | None = None
+        self.error: str | None = None
+
+    # -- thread control --------------------------------------------------------
+    @property
+    def running(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def start(self) -> None:
+        if self.running:
+            return
+        self.camera.start()
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._acquire_loop, name="acquire", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self.stop_recording()
+        self._stop.set()
+        if self._thread:
+            self._thread.join(timeout=5)
+        self._thread = None
+        try:
+            self.camera.stop()
+        except Exception:  # noqa: BLE001
+            log.exception("camera stop")
+
+    def call(self, fn: Callable, *args, **kw):
+        """Run fn in the acquisition thread between frames (or directly if not running)."""
+        if not self.running or threading.current_thread() is self._thread:
+            return fn(*args, **kw)
+        fut: Future = Future()
+        self._calls.put((fut, fn, args, kw))
+        return fut.result(timeout=10)
+
+    # -- camera helpers ----------------------------------------------------------
+    def set_control(self, name: str, value: int) -> None:
+        self.camera.set_control(name, value)
+
+    def set_roi(self, roi: Roi, bit_depth: int | None = None) -> Roi:
+        if self.recording:
+            raise RuntimeError("cannot change ROI while recording")
+        bd = self.camera.bit_depth if bit_depth is None else bit_depth
+        return self.call(self._set_roi_now, roi, bd)
+
+    def _set_roi_now(self, roi: Roi, bd: int) -> Roi:
+        was = self.camera.running
+        if was:
+            self.camera.stop()
+        r = self.camera.set_roi(roi, bd)
+        if was:
+            self.camera.start()
+        self.stabilizer._last_xy = None
+        return r
+
+    # -- taps / preview ------------------------------------------------------------
+    def add_tap(self, maxlen: int = 8) -> FrameTap:
+        t = FrameTap(maxlen)
+        self._taps.append(t)
+        return t
+
+    def remove_tap(self, tap: FrameTap) -> None:
+        if tap in self._taps:
+            self._taps.remove(tap)
+
+    def latest(self) -> Frame | None:
+        with self._latest_lock:
+            return self._latest
+
+    # -- recording -------------------------------------------------------------------
+    @property
+    def recording(self) -> bool:
+        """True from start_recording until the SER file is finalised."""
+        return self._rec is not None
+
+    def record_status(self) -> dict:
+        r = self._rec
+        if r is None:
+            return {}
+        el = (r.last_t - r.first_t) if r.first_t and r.last_t else 0.0
+        return {"frames": r.enqueued, "dropped": r.dropped, "elapsed": el, "queue": r.q.qsize() / r.q.maxsize}
+
+    def start_recording(self, spec: RecordSpec, on_done: Callable[[RecordResult], None] | None = None) -> None:
+        with self._rec_lock:
+            if self._rec is not None:
+                raise RuntimeError("already recording")
+            roi = self.camera.roi
+            w, h = self.stabilizer.output_size(roi)
+            bpp = 2 if self.camera.bit_depth > 8 else 1
+            rec = _Recording(spec, on_done, w * h * bpp * (3 if spec.debayer else 1))
+            th = threading.Thread(target=self._writer_loop, args=(rec,), name="ser-writer", daemon=True)
+            self._rec = rec
+            th.start()
+
+    def stop_recording(self, wait: bool = True) -> RecordResult | None:
+        rec = self._rec
+        if rec is None:
+            return None
+        self._end_recording(rec)
+        if wait:
+            rec.done.wait(timeout=60)
+        return rec.result
+
+    def _end_recording(self, rec: _Recording) -> None:
+        with self._rec_lock:
+            if rec.stopping:
+                return
+            rec.stopping = True
+        rec.q.put(None)
+
+    def _enqueue(self, f: Frame) -> None:
+        rec = self._rec
+        if rec is None or rec.stopping:
+            return
+        s = rec.spec
+        if rec.first_t is None:
+            rec.first_t = f.timestamp
+        rec.last_t = f.timestamp
+        try:
+            rec.q.put_nowait(f)
+            rec.enqueued += 1
+        except queue.Full:
+            rec.dropped += 1
+        if (s.max_frames and rec.enqueued >= s.max_frames) or (
+            s.max_seconds and f.timestamp - rec.first_t >= s.max_seconds):
+            self._end_recording(rec)
+
+    def _writer_loop(self, rec: _Recording) -> None:
+        writer: SerWriter | None = None
+        tmp: Path | None = None
+        first = last = None
+        n = 0
+        meta: dict = {}
+        err = None
+        try:
+            while True:
+                f = rec.q.get()
+                if f is None:
+                    break
+                data = f.data
+                if rec.spec.debayer and data.ndim == 2:
+                    data = debayer(data, f.bayer)
+                if writer is None:
+                    d = capture_dir(rec.spec.out_dir, rec.spec.target, f.timestamp)
+                    tmp = unique(d / f".recording-{int(f.timestamp)}.ser.part")
+                    color = "BGR" if data.ndim == 3 else (f.bayer or "MONO")
+                    writer = SerWriter(tmp, data.shape[1], data.shape[0], color, 16 if data.dtype == np.uint16 else 8,
+                                       observer=rec.spec.observer, instrument=getattr(self.camera.info, "name", ""),
+                                       telescope=rec.spec.telescope)
+                    first = f.timestamp
+                    meta = {"exposure_ms": f.exposure_us / 1000, "gain": f.gain, "roi": f.roi, "bayer": f.bayer}
+                writer.write(data, f.timestamp)
+                last = f.timestamp
+                n += 1
+        except Exception as e:  # noqa: BLE001
+            log.exception("writer")
+            err = str(e)
+            # drain so the acquirer never blocks
+            while not rec.q.empty():
+                rec.q.get_nowait()
+        path = None
+        if writer is not None:
+            writer.close()
+            mid = (first + last) / 2
+            path = unique(tmp.parent / (winjupos_stem(rec.spec.target, mid, rec.spec.tag) + ".ser"))
+            tmp.rename(path)
+            dur = max(1e-6, last - first)
+            info = {
+                "Camera": self.camera.info.name, "Target": rec.spec.target, "Frames": n,
+                "Dropped": rec.dropped + self.camera.dropped_frames(), "Duration_s": f"{dur:.2f}",
+                "FPS": f"{(n - 1) / dur:.2f}" if n > 1 else "0", "Start_UTC": _iso(first), "Mid_UTC": _iso(mid),
+                "End_UTC": _iso(last), "Exposure_ms": meta["exposure_ms"], "Gain": meta["gain"],
+                "ROI": f"{meta['roi'].x},{meta['roi'].y},{meta['roi'].w}x{meta['roi'].h} bin{meta['roi'].bin}",
+                "Bayer": meta["bayer"], "Debayered": rec.spec.debayer, "BitDepth": writer.bit_depth,
+                "Telescope": rec.spec.telescope, **{k: v for k, v in rec.spec.extra.items()},
+            }
+            for k in ("offset", "wb_r", "wb_b", "bandwidth", "high_speed"):
+                try:
+                    info[k] = self.camera.get_control(k)
+                except Exception:  # noqa: BLE001
+                    pass
+            write_sidecar(path.with_suffix(".txt"), info)
+            res = RecordResult(path, n, rec.dropped, dur, (n - 1) / dur if n > 1 else 0.0, error=err)
+        else:
+            res = RecordResult(None, 0, rec.dropped, 0.0, 0.0, aborted=True, error=err)
+        rec.result = res
+        self.last_result = res
+        with self._rec_lock:
+            if self._rec is rec:
+                self._rec = None
+        rec.done.set()
+        for cb in ([rec.on_done] if rec.on_done else []) + list(self.on_record_done):
+            try:
+                cb(res)
+            except Exception:  # noqa: BLE001
+                log.exception("record callback")
+
+    # -- acquisition -----------------------------------------------------------------
+    def _acquire_loop(self) -> None:
+        while not self._stop.is_set():
+            while not self._calls.empty():
+                fut, fn, args, kw = self._calls.get_nowait()
+                try:
+                    fut.set_result(fn(*args, **kw))
+                except Exception as e:  # noqa: BLE001
+                    fut.set_exception(e)
+            try:
+                f = self.camera.read_frame(timeout_ms=500)
+            except Exception as e:  # noqa: BLE001
+                log.exception("read_frame")
+                self.error = str(e)
+                time.sleep(0.2)
+                continue
+            if f is None:
+                continue
+            now = time.monotonic()
+            if self._last_frame_t is not None:
+                dt = now - self._last_frame_t
+                if dt > 0:
+                    self.fps = 0.9 * self.fps + 0.1 / dt if self.fps else 1 / dt
+            self._last_frame_t = now
+            self.frames += 1
+            try:
+                f = self.stabilizer.process(f, self.camera)
+            except Exception:  # noqa: BLE001
+                log.exception("stabilizer")
+            self._enqueue(f)
+            with self._latest_lock:
+                self._latest = f
+            for t in list(self._taps):
+                t.push(f)
+        # flush pending calls so callers never hang
+        while not self._calls.empty():
+            fut, fn, args, kw = self._calls.get_nowait()
+            try:
+                fut.set_result(fn(*args, **kw))
+            except Exception as e:  # noqa: BLE001
+                fut.set_exception(e)
+
+
+def _iso(t: float) -> str:
+    from datetime import datetime, timezone
+
+    return datetime.fromtimestamp(t, timezone.utc).isoformat(timespec="milliseconds")

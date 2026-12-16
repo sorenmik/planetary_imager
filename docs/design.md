@@ -1,0 +1,668 @@
+# Planetary Imager – Design
+
+A small, focused capture program for lunar and planetary imaging with ZWO colour
+cameras, a manually focused Meade 10" SCT, a manual ZWO ADC, and an OnStep mount.
+It captures SER videos and leaves stacking and processing to AutoStakkert, WinJUPOS
+and similar tools.
+
+Every hardware device has a simulator, so the whole program can be run and tested
+with no hardware attached. The program runs on Windows and Linux.
+
+---
+
+## 1. Scope
+
+| In scope (v1) | Not in scope |
+|---|---|
+| ZWO colour cameras: ASI178MC (primary), ASI120MC, ASI533MC | Mono cameras, filter wheels |
+| Live view, region of interest (ROI), exposure, gain, offset, white balance, 8/16-bit, binning | Stacking, wavelets, derotation |
+| Auto exposure designed for planetary work | Ephemeris, GoTo by object name |
+| SER recording, raw Bayer (default) or debayered RGB | Plate solving against star catalogues |
+| Sequences: N frames or T seconds, repeated every X minutes | Motorised focuser control (left out for now, the interface is ready) |
+| Keeping the object centred: software crop, then hardware ROI move, then mount | |
+| Focus helper (sharpness against time) | |
+| ADC helper (RGB dispersion vector) | |
+| OnStep "lock-on" (keeps the object centred with the mount) | |
+| Moon mosaic: grid planner, automatic slews, registration on lunar features | |
+| SCT collimation helper: defocused star, in-focus star, planet-limb hint | |
+| Simulators: camera, mount (in-process and as a fake OnStep device), scene | |
+
+### Reference optics
+
+| Camera | Sensor | Pixel | Scale at f = 2500 mm | Full field of view |
+|---|---|---|---|---|
+| ASI178MC | 3096 × 2080 | 2.4 µm | 0.198 "/px | 10.2′ × 6.9′ |
+| ASI120MC | 1280 × 960 | 3.75 µm | 0.309 "/px | 6.6′ × 4.9′ |
+| ASI533MC | 3008 × 3008 | 3.76 µm | 0.310 "/px | 15.5′ × 15.5′ |
+
+`scale ["/px] = 206.265 × pixel_µm / focal_mm`. The focal length is a setting
+(default 2500 mm), because a Barlow lens changes it.
+
+---
+
+## 2. Technology
+
+* **Python ≥ 3.11**, **PySide6** (Qt 6) for the GUI and **pyqtgraph** for plots.
+* **numpy + OpenCV** for all image work (debayering, image moments, phase
+  correlation, template matching, warping).
+* **ctypes** wrapper around ZWO's `ASICamera2` library (`ASICamera2.dll` on Windows,
+  `libASICamera2.so` on Linux). The SDK is not bundled: the user downloads it from
+  ZWO, and its path is set in the settings or in the `ZWO_ASI_LIB` environment
+  variable.
+* **pyserial** for OnStep over USB, and plain sockets for OnStep over WiFi (TCP).
+* The **core has no Qt dependency**. The capture engine, analysis, guiding,
+  sequencer and mosaic code are plain Python with threads. The GUI is a thin layer
+  that reads engine state on a 30 Hz timer. This lets every feature be tested
+  headless against the simulators.
+
+---
+
+## 3. Architecture
+
+```mermaid
+flowchart LR
+    subgraph HW["hardware (abstract interfaces)"]
+        CamIF[Camera]
+        MountIF[Mount]
+    end
+    subgraph Drivers
+        ZWO[ZwoCamera<br/>ctypes ASICamera2]
+        SimCam[SimCamera]
+        OnStep[OnStepMount<br/>LX200 over serial/TCP]
+        SimMount[SimMount]
+        FakeOS[Fake OnStep server<br/>TCP, uses SimMount]
+    end
+    Sky[(SimSky<br/>shared scene + pointing)]
+
+    ZWO --> CamIF
+    SimCam --> CamIF
+    OnStep --> MountIF
+    SimMount --> MountIF
+    SimCam <--> Sky
+    SimMount <--> Sky
+    FakeOS --> SimMount
+    OnStep -. "TCP in tests" .-> FakeOS
+
+    subgraph Core
+        Engine[CaptureEngine<br/>acquire thread]
+        Writer[SER writer thread]
+        Stab[Stabilizer<br/>crop + ROI keeper]
+        Taps[Frame taps]
+        Seq[Sequencer]
+        AE[AutoExposure]
+    end
+    subgraph Analysis
+        Focus[FocusAssistant]
+        ADC[AdcAssistant]
+        Coll[Collimation]
+        Track[Trackers<br/>disk / feature]
+    end
+    subgraph Control
+        Guide[LockOn guider<br/>+ calibration]
+        Mosaic[Moon mosaic<br/>planner + executor]
+    end
+    GUI[Qt GUI]
+
+    CamIF --> Engine
+    Engine --> Stab --> Writer
+    Engine --> Taps
+    Taps --> Guide & Mosaic & AE
+    Guide --> MountIF
+    Mosaic --> MountIF
+    Mosaic --> Seq
+    Seq --> Engine
+    GUI --> Engine
+    GUI --> Focus & ADC & Coll
+    Track --> Stab & Guide & Mosaic
+```
+
+### Package layout
+
+```
+src/planetary_imager/
+  config.py               settings dataclasses + JSON persistence
+  hardware/
+    camera.py             Camera ABC, CameraInfo, Frame, ControlRange
+    mount.py              Mount ABC
+    onstep.py             OnStepMount + SerialTransport / TcpTransport
+    zwo/asi_sdk.py        raw ctypes bindings
+    zwo/zwo_camera.py     ZwoCamera(Camera)
+    sim/sky.py            SimSky: scenes, pointing, seeing, optics model
+    sim/scenes.py         procedural Jupiter, Saturn, Mars, Moon, star
+    sim/camera.py         SimCamera(Camera)
+    sim/mount.py          SimMount(Mount)
+    sim/onstep_server.py  fake OnStep device (LX200 over TCP)
+  imaging/
+    ser.py                SER writer/reader
+    debayer.py            Bayer helpers (luminance, RGB)
+    metrics.py            sharpness metrics
+    tracking.py           disk centroid, feature (phase correlation) tracker
+    autoexpose.py
+    adc.py
+    collimation.py
+  capture/
+    engine.py             CaptureEngine, recording, taps, stabilizer hook
+    stabilizer.py         software crop + hardware ROI recentring
+    sequencer.py
+    naming.py             WinJUPOS-style file names + sidecar text file
+  control/
+    guiding.py            calibration + LockOn closed loop
+    mosaic.py             planner, canvas, executor
+  gui/                    PySide6 widgets
+```
+
+---
+
+## 4. Hardware abstraction
+
+### Camera
+
+```python
+class Camera(ABC):
+    info: CameraInfo                 # name, sensor size, pixel µm, bayer pattern, bit depth
+    def open(); def close()
+    def controls() -> dict[str, ControlRange]       # gain, exposure (µs), offset, wb_r, wb_b,
+                                                     # bandwidth, high_speed, temperature ...
+    def get_control(name) -> int; def set_control(name, value)
+    def set_roi(Roi(x, y, w, h, bin), bit_depth)    # restarts the video stream if running
+    def move_roi(x, y) -> bool                       # moves the ROI while the stream runs
+    def start(); def stop()
+    def read_frame(timeout_ms) -> Frame | None
+```
+
+`Frame` holds: `data` (a 2-D uint8/uint16 array of raw Bayer data), `roi`,
+`bayer` ("RGGB" and so on, adjusted for the ROI's start position), `timestamp`
+(UTC, as a float), `seq` (frame number), `exposure_us` and `gain`.
+
+ROI rules (the ZWO rules, enforced in the base class): width must be a multiple
+of 8, height a multiple of 2, and the start x and y are **even**, so the Bayer
+phase never changes. The ASI120 also needs `w*h % 1024 == 0`.
+
+`move_roi` first tries `ASISetStartPos` while the stream is running (supported by
+most current cameras). If the SDK refuses, it stops the stream, moves the ROI and
+restarts.
+
+### Mount
+
+```python
+class Mount(ABC):
+    def connect(); def disconnect()
+    def get_radec() -> (ra_hours, dec_deg)
+    def pulse_guide(direction: 'N'|'S'|'E'|'W', ms)
+    def is_pulse_guiding() -> bool
+    def goto(ra_hours, dec_deg); def is_slewing() -> bool; def abort()
+    def set_tracking_rate('sidereal'|'lunar'|'solar')
+    def move(direction, rate) / stop(direction)     # manual jog buttons
+```
+
+### OnStep driver (LX200 dialect)
+
+| Purpose | Command | Reply |
+|---|---|---|
+| Identify | `:GVP#` | `On-Step#` / `OnStepX#` |
+| Read RA / Dec | `:GR#`, `:GD#` | `HH:MM:SS#`, `sDD*MM:SS#` (the high-precision `HH:MM:SS.SSSS` form is also parsed) |
+| Set target | `:SrHH:MM:SS#`, `:SdsDD*MM:SS#` | `1` / `0` |
+| GoTo | `:MS#` | `0` = OK, `1..9` = error |
+| Slewing? | `:D#` | `#` when idle, non-empty when slewing |
+| Pulse guide | `:Mg[nsew]DDDD#` | (none) |
+| Move / stop | `:Mn# :Ms# :Me# :Mw#` / `:Qn#`… / `:Q#` | (none) |
+| Rate | `:RG# :RC# :RM# :RS#` | (none) |
+| Tracking | `:TQ#` sidereal, `:TL#` lunar, `:TS#` solar | (none) |
+
+Transports: `SerialTransport(port, 9600)` and `TcpTransport(host, 9999)`. All I/O
+goes through one lock-protected `command(cmd, reply=...)` call, so the guider, the
+mosaic code and the GUI can share the connection safely.
+
+---
+
+## 5. Simulators
+
+All simulators share **one `SimSky` object**, so a pulse sent to the SimMount
+really moves the image in the SimCamera. This is what lets the guiding and mosaic
+code be tested end to end.
+
+```mermaid
+flowchart TB
+    subgraph SimSky
+        P["pointing offset (arcsec)<br/>mount position − target position"]
+        D["target drift + periodic error<br/>(moon vs sidereal, polar misalignment)"]
+        S["scene: planet / moon / star<br/>(RGB float image + arcsec/px)"]
+        O["optics: focus offset, seeing,<br/>ADC dispersion, collimation error"]
+    end
+    SimMount -- "pulse / goto / move" --> P
+    D --> P
+    SimCamera -- "render(roi, t)" --> SimSky
+    SimSky --> R["affine warp scene → sensor<br/>(rotation, scale, pointing, seeing tilt)"]
+    R --> B[blur: seeing + defocus]
+    B --> C["coma flare (collimation)<br/>R/B shift (dispersion)"]
+    C --> N["photons × exposure × gain<br/>+ shot + read noise"]
+    N --> M[Bayer mosaic → uint8/16]
+```
+
+* **Scenes** are procedural and the same on every run (fixed seed): Jupiter
+  (oblate, bands, limb darkening, Great Red Spot), Saturn (rings), Mars,
+  the Moon (maria, about 2000 craters with lit rims and shadows, a terminator, and
+  the limb), and a star (which shows the defocused SCT donut, including
+  the shadow of the 34 % secondary mirror and a collimation offset).
+* **Only the ROI is rendered**: one `cv2.warpAffine` from scene pixels to sensor
+  pixels per frame, so the Moon at full sensor size stays fast.
+* **Seeing**: image tilt follows an AR(1) random process (about 1″ RMS), and the
+  blur is a Gaussian whose full width at half maximum (FWHM) wanders around the
+  seeing value.
+* **The "focus knob"** (a GUI slider) changes the defocus blur. The focus is
+  manual, so this slider stands in for the user's hand on the focuser.
+* **The "ADC" slider** changes the residual dispersion along the altitude axis.
+* **Collimation error** (magnitude and angle) adds a one-sided comatic flare to
+  extended objects and offsets the secondary-mirror shadow in a defocused star.
+* **SimMount**: the camera is rotated by a configurable angle (default 23°)
+  relative to RA/Dec, so calibration actually has something to find. Pulses move
+  the pointing at guide-rate × 15.04 ″/s, and gotos slew at a finite speed.
+* **Fake OnStep server**: a TCP server that speaks the LX200 subset above on top
+  of a SimMount. The real `OnStepMount` driver is tested against it, and it can
+  be started on its own (`planetary-imager --fake-onstep 9999`) to test other
+  software.
+
+---
+
+## 6. Capture pipeline
+
+```mermaid
+flowchart LR
+    Cam[Camera.read_frame] --> Acq{{"Acquire thread"}}
+    Acq -->|every frame| Stab[Stabilizer<br/>track + crop]
+    Stab --> Latest[(latest frame<br/>for preview)]
+    Stab --> Taps[(frame taps<br/>guider, mosaic, AE)]
+    Stab -->|recording| Q[[bounded queue<br/>~1 GB]]
+    Q --> W{{"Writer thread"}}
+    W --> SER[(.ser file + timestamps)]
+    W --> Side[(.txt sidecar)]
+    Stab -. "object near edge" .-> ROI[Camera.move_roi]
+    GUI[GUI 30 Hz timer] --> Latest
+```
+
+* The **acquire thread** only reads, stabilises and hands frames on. ctypes
+  releases the GIL during `ASIGetVideoData`, and numpy releases it for large
+  operations.
+* The **writer thread** appends to the SER file. If the queue fills, frames are
+  dropped and counted, never blocking acquisition.
+* **Preview** is "latest wins": the GUI takes the newest frame at up to 30 Hz.
+  Analysis tools (focus, ADC, collimation) run on that preview frame in the GUI
+  thread, downsampled if large.
+* **Taps** are small bounded queues that background controllers (guider, mosaic,
+  auto exposure) read frames from, without affecting acquisition.
+
+### SER format
+
+* A 178-byte header: `LUCAM-RECORDER`, ColorID (`8..11` for Bayer RGGB/GRBG/GBRG/BGGR,
+  `101` for BGR), little-endian pixel data, width, height, bit depth, frame count,
+  observer, instrument and telescope strings, and the local and UTC start times.
+* After the frames comes a trailer with one int64 UTC timestamp per frame, in .NET
+  ticks (100 ns since 0001-01-01). The frame count in the header is patched when
+  the file is closed.
+* The *LittleEndian* field is written as `0` with little-endian data. This is what
+  FireCapture, SharpCap and AutoStakkert actually use; the original spec meant the
+  opposite.
+* **Raw Bayer is the default** (the best input for AutoStakkert). **Debayered**
+  recording stores BGR with ColorID 101 and triples the file size.
+
+### File naming (works with WinJUPOS)
+
+`<out>/<Target>/<YYYY-MM-DD>/<YYYY-MM-DD-HHMM_T>-<Target>[-<tag>].ser`, where the
+time is the **midpoint** of the capture (in UTC, T = tenths of a minute). Files
+are written under a temporary name and renamed when they are closed. A `.txt`
+sidecar records the camera, ROI, exposure, gain, offset, white balance, bit depth,
+frame count, frames per second, dropped frames and telescope.
+
+---
+
+## 7. Keeping the object centred: three layers
+
+```mermaid
+flowchart TB
+    F[new frame] --> T["track object<br/>(disk centroid on 2×2-binned luminance,<br/>or feature phase correlation)"]
+    T --> L1{"software crop enabled?"}
+    L1 -- yes --> C["crop output window (even offsets)<br/>centred on object → recorded frame"]
+    L1 -- no --> P[frame unchanged]
+    T --> L2{"object farther than 25 % of the<br/>margin from the capture ROI centre?"}
+    L2 -- yes --> M["Camera.move_roi (even x, y,<br/>kept inside the sensor)"]
+    T --> L3{"lock-on active?"}
+    L3 -- yes --> G[guider: PI loop → mount pulses]
+```
+
+1. **Software crop**, every frame: capture an ROI that is slightly larger than the
+   output (default margin 64 px) and record a window centred on the object.
+   This fixes small drift and removes most image motion. Offsets are kept even,
+   so the Bayer pattern is preserved.
+2. **Hardware ROI move**: when the object moves too far for the margin to absorb,
+   the capture ROI is moved on the sensor.
+3. **The mount (lock-on)** keeps the object near the sensor centre, so steps 1
+   and 2 never run out of room.
+
+---
+
+## 8. Auto exposure ("planetary" style)
+
+The goal is **short exposures** that freeze the seeing, then **just enough gain**
+to bring the histogram to the target level.
+
+```mermaid
+flowchart TB
+    S[frame] --> H["p = 99.9th percentile (of the object)<br/>clip = fraction of pixels at maximum"]
+    H --> F{"clip > 0.2 %?"}
+    F -- yes --> K["factor = 0.6"]
+    F -- no --> K2["factor = target(75 %) / p"]
+    K & K2 --> D{"factor > 1?"}
+    D -- "yes (too dark)" --> E1["raise exposure up to the limit<br/>(min of user max, 1/target fps)"]
+    E1 --> G1["anything left over → raise gain<br/>(+200·log10 · 0.1 dB) up to max gain"]
+    D -- "no (too bright)" --> G2["lower gain first, down to min gain"]
+    G2 --> E2["anything left over → lower exposure"]
+    G1 & E2 --> W["damp (move halfway), apply,<br/>skip 2 frames, repeat until |log factor| < 5 %"]
+```
+
+Modes: **Once** (converges, then stops) and **Continuous** (preview only, locked
+while recording).
+
+---
+
+## 9. Sequencer
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Recording: start
+    Recording --> Recording: frame written
+    Recording --> Closing: frames ≥ N or elapsed ≥ T or stop
+    Closing --> Waiting: repeat left and interval set
+    Closing --> Idle: done
+    Waiting --> Recording: now ≥ last start + interval
+    Waiting --> Idle: stop
+```
+
+`SequenceSpec(target, max_frames|None, max_seconds|None, repeat_count (0 = ∞),
+interval_s|None)`. If both N and T are set, whichever is reached first ends the
+capture. The interval is measured **start to start**, so timelapse frames are
+evenly spaced.
+
+---
+
+## 10. Focus helper
+
+Focus is done by hand, so the tool is a **live meter with memory**:
+
+* Metrics (selectable): **normalised Laplacian variance** (the default),
+  **Brenner gradient**, and **high-frequency FFT energy ratio**. All are computed
+  on 2×2-binned luminance inside the object's bounding box and normalised by
+  brightness, so a change in exposure doesn't look like a change in focus.
+* Seeing makes single-frame values noisy, so the plot shows the raw values plus a
+  **rolling 90th percentile over a 1.5 s window**, along with a **"best so far"**
+  line and a "% of best" readout.
+* Method: turn the focuser slowly one way while watching the curve rise, peak and
+  fall. Then come back until the readout is near 100 % of the best. "Reset best"
+  starts a new pass.
+
+---
+
+## 11. ADC helper
+
+* Bilinear debayer of the object region, then a mask (from the luminance
+  threshold) shared by the R, G and B channels, then each channel's intensity-weighted
+  centroid. The result is the **dispersion vector d = c_B − c_R** in pixels, with
+  an exponential moving average to suppress seeing.
+* The display shows an arrow on the live view (scaled ×20), its length in pixels
+  and arcseconds, and its angle.
+* Procedure for the ZWO ADC: (1) with the prisms at zero, turn the whole ADC so
+  the arrow lines up with the horizon's vertical (the lever horizontal). (2) Then
+  spread the prisms until |d| is at its minimum. The tool shows the trend
+  (getting better or worse) and the minimum reached so far.
+
+---
+
+## 12. Mount lock-on
+
+### Calibration
+
+```mermaid
+sequenceDiagram
+    participant G as Guider
+    participant M as Mount
+    participant C as Camera (tap)
+    G->>C: average object position over 0.5 s → p0
+    loop each axis (RA then Dec)
+        G->>M: pulse +axis (step ms), repeat until moved ≥ 40 px or 15 steps
+        G->>C: position → p1
+        G->>M: pulse back the same total
+        Note over G: v_axis = (p1 − p0) / total_ms   [px/ms]
+    end
+    Note over G: J = [v_RA v_Dec] (2×2), check it is not singular<br/>camera angle = atan2(v_RA), orthogonality check
+```
+
+### Closed loop
+
+```mermaid
+flowchart LR
+    A["average position over 1 s<br/>(smooths out seeing)"] --> E[e = target − position]
+    E --> DB{"|e| < deadband (3 px)?"}
+    DB -- yes --> A
+    DB -- no --> PI["u = Kp·e + Ki·Σe<br/>(Kp 0.7, Ki 0.05)"]
+    PI --> J["ms = J⁻¹ · u<br/>clip to ±2500 ms per axis"]
+    J --> P["pulse_guide RA/Dec<br/>(sign → E/W, N/S, ≤ 2.5 s)"]
+    P --> W[wait for the pulse to finish] --> A
+```
+
+* Tracking modes: **Disk** (planets: centroid of the thresholded disk) and
+  **Feature** (the Moon: the user clicks a point, a 256 px patch around it becomes
+  the reference, and each new frame is phase-correlated against it).
+* Safety: the lock is released if the object is lost for 5 s, or if an error
+  grows larger than half the frame.
+
+---
+
+## 13. Moon mosaic
+
+### Planning
+
+* Inputs: Moon diameter (arcmin, entered by the user, default 31.5′; there is no
+  ephemeris), the tile's field of view (current ROI × pixel scale), the overlap
+  (default 20 %), and a ring of extra tiles around the disk (default 0).
+* The grid is laid out **in camera pixel axes**, centred on the Moon's centre, so
+  tiles are aligned with the sensor and the overlaps are exact rectangles.
+* Tiles whose rectangle doesn't touch the disk are dropped. The order is
+  **serpentine** (snake-like): each tile is next to the previous one, which keeps
+  slews short and gives every tile an overlap to register against.
+* Pixel offsets are converted to mount moves with the lock-on calibration matrix
+  J: `ms = J⁻¹·Δpx` turns into an RA/Dec offset
+  (`ΔRA_h = ms_RA·g/1000/3600·1.0027`, `ΔDec_″ = ms_Dec·g·15.04/1000`, g = guide
+  rate). This is sent as a **GoTo to current position + offset**. If the guide
+  rate setting is wrong, the registration step corrects the error.
+
+ASI178 at full sensor with 20 % overlap: 4 columns × 6 rows, about 20 tiles after
+corners outside the disk are dropped.
+
+### Registration on lunar features (the "plate solve")
+
+A downsampled **canvas** (1/4 scale) in Moon-centred pixel coordinates is built up
+as tiles are captured. Each new tile is positioned by matching its overlap with
+tiles already on the canvas, so every step is a local "plate solve" against real
+lunar features.
+
+```mermaid
+flowchart TB
+    Start(["user centres the Moon, sets tracking to lunar"]) --> T0["tile 0 (centre or first in snake):<br/>average 10 frames → paste onto canvas at the planned spot"]
+    T0 --> Next{next tile?}
+    Next -- no --> Done([save canvas PNG + tiles.json])
+    Next -- yes --> Go["GoTo planned offset relative to the<br/>last measured position"]
+    Go --> Settle[wait for slew to finish + 1.5 s settle]
+    Settle --> Avg["average 10 frames → downsample ×4"]
+    Avg --> Ov["pick the placed tile with the largest<br/>expected overlap rectangle O"]
+    Ov --> Tex{"enough texture in O<br/>(std > threshold)?"}
+    Tex -- no --> Dead["dead reckoning: accept the planned<br/>position, flag the tile 'unverified'"]
+    Tex -- yes --> MT["matchTemplate(canvas[O],<br/>frame[O shrunk by search margin])<br/>normalised correlation (TM_CCOEFF_NORMED)"]
+    MT --> Q{"peak ≥ 0.5?"}
+    Q -- no --> Widen["widen the search / one retry"] --> Dead
+    Q -- yes --> Err["actual position → error vs plan"]
+    Err --> Tol{"|error| < 5 % of field of view?"}
+    Tol -- no --> Fix["correct with pulses / small GoTo<br/>(max 3 tries)"] --> Avg
+    Tol -- yes --> Rec["record the tile: SER (N frames / T s)<br/>name …-Moon-r{row}c{col}.ser"]
+    Dead --> Rec
+    Rec --> Paste[paste the averaged frame onto the canvas<br/>at its measured position]
+    Paste --> Next
+```
+
+### Registration details (tuned against the simulator; see `tests/test_control.py`)
+
+* **GoTo calibration is two-sided** (+offset, then −offset per axis), which halves the
+  effect of goto noise. It is then **refined continuously**: every confidently
+  registered move, including corrections, is added to a least-squares fit of the
+  coordinate→pixel matrix.
+* **Only frames exposed after the mount settled** are used. The frame tap filters on
+  the start time of each exposure, because a single frame captured during the slew
+  can produce a confident but wrong match.
+* **Matching**: both images are high-pass filtered (σ = 3 canvas px). The local mean
+  is normalised by the mask, so mask edges don't create false structure. Then masked
+  `TM_CCORR_NORMED` is computed over a search window of ±48 canvas px (±384 sensor px).
+  * The template mask keeps only **lit lunar surface**, leaving out the sky, the night
+    side, and a margin around the limb and terminator. Those strong 1-D edges let
+    matches slide along them.
+  * Scores are weighted by √(fraction of the template that falls on real image data),
+    with a minimum absolute overlap, and a mild prior penalises large shifts.
+* **Acceptance** needs all three: score ≥ 0.25, **distinctiveness** ≥ 0.12 (the best peak
+  minus the best peak more than 15 px away), and a peak that is not on the border of
+  the search window. In the benchmark (σ = 80–150 px injected errors), distinctiveness
+  was the measure that separated true matches from false ones.
+* **Corrections** are only made when the error uses up more than 40 % of the overlap.
+  A correction must be confirmed by the re-measurement; if it isn't, the tile is marked
+  unverified.
+* **Two canvases**: `canvas` holds verified tiles only and is the registration
+  reference. `canvas_all` holds everything and is used for the preview and for
+  "chained" registration when a tile has no verified neighbour. Dead-reckoned tiles
+  never become a reference, so one bad tile can't spoil the rest.
+* Simulator result (ASI178 binned 2×2, 24-tile plan, 10 runs): 21–23 of 23 tiles
+  verified, worst position error 54 px (≈ 21″). The overlap is 260 px vertically and
+  387 px horizontally.
+
+* The live mosaic canvas is shown in the Mosaic tab while it is being built.
+* `tiles.json` records each tile's planned and measured position, its correlation
+  score and its file name, which helps with stitching later (Microsoft ICE,
+  Hugin, …).
+* Moving to the next tile is **relative to the last measured tile**, so drift
+  of the Moon against the stars doesn't build up across the mosaic.
+
+---
+
+## 14. Collimation helper (Meade 10" SCT)
+
+The modern workflow combines the classic star test with image analysis. Tools
+such as SkyWave reconstruct the full wavefront from defocused stars, which can
+show that a "perfect donut" still has residual coma. This program implements
+three methods, from coarse to fine:
+
+| Method | Target | What it measures |
+|---|---|---|
+| **1. Defocused donut** | bright star, strongly defocused | offset of the secondary-mirror shadow from the centre of the outer disk, as a fraction of R. Shows an arrow, the error, and which screw to turn once the screw angles are entered. Repeated at smaller defocus. Goal: < 2 % of R. |
+| **2. In-focus star symmetry** | star near focus, high frame rate | ring asymmetry: brightness-weighted centroid of the 1.5–4 × FWHM ring relative to the core peak. The best 10 % of frames are used. A coma-like flare gives a consistent vector. |
+| **3. Planet-limb hint** | in-focus Jupiter, Saturn, Mars (full phase) or the Moon's limb | see below |
+
+### Planet-limb collimation hint
+
+```mermaid
+flowchart LR
+    F[frames] --> B["keep the sharpest 10 %<br/>(focus metric)"]
+    B --> D["fit the disk: centroid + equivalent radius"]
+    D --> R["36 radial profiles across the limb"]
+    R --> W["outer fall-off width per angle<br/>(50 % → 10 % of the local edge brightness)"]
+    W --> A["average per angle over frames"]
+    A --> S["fit w(θ) = a + b·cos(θ − φ)"]
+    S --> O["hint: coma direction φ,<br/>strength b/a, confidence = stability of φ<br/>across sub-batches"]
+```
+
+Seeing blurs the limb symmetrically and changes from frame to frame, while
+collimation error causes a **consistent one-sided** softening or flare. Averaging
+over many sharp frames brings out the one-sided part.
+
+Only the *outer* half of the edge is measured. A coma flare stretches the outer
+fall-off on the flare side. A 10–90 % width widens on *both* sides (on the opposite
+side the flare lowers the inner level), so it shows almost no asymmetry. Because the
+planet's own structure produces a baseline of about 0.05–0.08, a strength below 0.10
+is reported as "no significant asymmetry". In the simulator, a 12 % collimation error
+is recovered to within about 15° in direction on both Jupiter and Mars. Limitations: an object in
+phase (Mars, Venus, a partial Moon limb) gives a biased result, and only the
+direction and a rough strength are reliable. The simulator can inject known
+collimation errors, so the hint's accuracy can be measured.
+
+---
+
+## 15. GUI
+
+```
+┌───────────────────────────────────────────────────────────────┬──────────────────────┐
+│ [Camera ▾ Sim|ZWO#0] [Connect]  [Mount ▾ Sim|OnStep] [Connect]  [▶ Preview] [● Rec]   │
+├───────────────────────────────────────────────────────────────┬──────────────────────┤
+│                                                               │ Tabs:                │
+│                       Live view                               │  Capture             │
+│  overlays: ROI box (drag), crosshair, object marker,          │  Sequence            │
+│  ADC arrow, collimation circles, mosaic tile outline           │  Focus  (plot)       │
+│  mouse wheel = zoom, click = pick feature                     │  ADC                 │
+│                                                               │  Mount / Lock-on     │
+│                                                               │  Mosaic (canvas)     │
+│                                                               │  Collimation         │
+│                                                               │  Simulator           │
+├───────────────────────────────────────────────────────────────┴──────────────────────┤
+│ fps 187.3 | dropped 0 | rec 1532 f / 8.2 s | queue 3 % | 31.5 °C | lock: OK 0.8 px     │
+└──────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+* **Capture**: exposure (ms), gain, offset, white balance R/B, USB bandwidth,
+  high-speed mode, 8/16-bit, binning, ROI presets (320, 640, 800, 1024, full) with
+  "centre on object", Auto exposure (Once/Continuous, max exposure, target level),
+  software stabilisation and margin, raw or debayered recording, output folder,
+  target name, histogram.
+* **Simulator** tab (sim camera only): scene, seeing, focus knob, ADC dispersion,
+  collimation error and angle, drift, camera angle.
+* Settings are saved to `~/.planetary_imager/settings.json`.
+
+---
+
+## 16. Threading & safety
+
+| Thread | Owns | Talks to |
+|---|---|---|
+| GUI (Qt main) | widgets, preview analysis | engine (thread-safe getters/setters) |
+| Acquire | `Camera.read_frame`, stabiliser | queue, taps, `move_roi` |
+| Writer | SER file | — |
+| Guider | mount pulses | tap, mount (locked) |
+| Mosaic | mount gotos, sequencer | tap, mount, engine |
+| Sequencer | start/stop recording | engine |
+
+Camera control changes (`set_control`) are protected by a lock in each driver.
+Stopping always happens in this order: controllers, then recording (the file is
+closed cleanly), then the stream, then the camera.
+
+---
+
+## 17. Testing
+
+* `pytest` runs headless against the simulators:
+  * SER round trip and header layout (178 bytes, ColorID, trailer).
+  * Bayer pattern handling for odd ROI positions, and debayer channel order.
+  * Focus metric peaks at best focus in SimCamera.
+  * Auto exposure converges.
+  * ADC vector sign and size match the injected dispersion.
+  * Donut analysis recovers the injected collimation offset.
+  * OnStep driver ↔ fake OnStep server (coordinate parsing, goto, pulses).
+  * Guider calibration recovers the sim camera angle, and the closed loop holds
+    a drifting target within the deadband.
+  * Mosaic planner tile count and coverage. The executor registers tiles within
+    tolerance on the sim Moon.
+  * Sequencer: limits and repeat timing.
+* Hardware smoke test: `python -m planetary_imager.tools.zwo_probe` lists the
+  cameras and controls and grabs 100 frames.
+
+## 18. Milestones
+
+1. Core + simulators + SER + engine + basic GUI.
+2. ZWO driver (needs testing on real hardware).
+3. Auto exposure, sequencer, stabiliser and ROI keeper.
+4. Focus and ADC helpers.
+5. OnStep + guider + lock-on.
+6. Moon mosaic.
+7. Collimation tools.

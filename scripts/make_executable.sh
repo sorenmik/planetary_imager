@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# Build a stand-alone executable with PyInstaller for the current OS (Windows or Linux).
+# PyInstaller cannot cross-compile: run this on Windows for the .exe, on Linux for the Linux build.
+#
+#   scripts/make_executable.sh                 one-folder build + archive in dist/
+#   scripts/make_executable.sh --onefile       single-file executable (slower start-up)
+#   scripts/make_executable.sh --console       keep a console window on Windows (shows log output)
+#
+# Output: dist/planetary-imager-<version>-<os>-<arch>.zip (Windows) or .tar.gz (Linux).
+# The last line printed is the path of the archive (used by make_release.sh).
+set -euo pipefail
+source "$(dirname "$0")/common.sh"
+
+ONEFILE=0
+CONSOLE=0
+for a in "$@"; do
+    case "$a" in
+        --onefile) ONEFILE=1 ;;
+        --console) CONSOLE=1 ;;
+        -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
+        *) die "unknown option: $a" ;;
+    esac
+done
+
+OS="$(detect_os)"
+ARCH="$(detect_arch)"
+[ "$OS" = windows ] || [ "$OS" = linux ] || warn "untested platform: $OS"
+
+ensure_venv "gui,build"
+PY="$(venv_python)"
+VERSION="$(app_version)"
+NAME="planetary-imager"
+STEM="$NAME-$VERSION-$OS-$ARCH"
+cd "$REPO_ROOT"
+
+info "Building $NAME $VERSION for $OS/$ARCH"
+rm -rf build "dist/$NAME" "dist/$NAME.exe"
+
+ARGS=(
+    --noconfirm --clean
+    --name "$NAME"
+    --paths src
+    --collect-submodules pyqtgraph          # pyqtgraph imports parts of itself lazily
+    --collect-data pyqtgraph
+    --exclude-module tkinter
+    --exclude-module matplotlib
+    --exclude-module PySide6.QtWebEngineCore  # not used; keeps the bundle smaller
+    --exclude-module PySide6.Qt3DCore
+)
+[ $ONEFILE = 1 ] && ARGS+=(--onefile) || ARGS+=(--onedir)
+if [ "$OS" = windows ] && [ $CONSOLE = 0 ]; then
+    ARGS+=(--windowed)
+fi
+
+"$PY" -m PyInstaller "${ARGS[@]}" packaging/entry.py
+
+# --- locate the result -------------------------------------------------------------
+if [ $ONEFILE = 1 ]; then
+    EXE="dist/$NAME"; [ "$OS" = windows ] && EXE="dist/$NAME.exe"
+    PAYLOAD="$EXE"
+else
+    EXE="dist/$NAME/$NAME"; [ "$OS" = windows ] && EXE="dist/$NAME/$NAME.exe"
+    PAYLOAD="dist/$NAME"
+fi
+[ -f "$EXE" ] || die "PyInstaller did not produce $EXE"
+
+# --- smoke test: the frozen app must start and report its version --------------------
+info "Smoke test: $EXE --version"
+if [ "$OS" = windows ] && [ $CONSOLE = 0 ]; then
+    # windowed build has no console; output goes to ~/.planetary_imager/app.log
+    "$EXE" --version || die "frozen executable failed to start"
+else
+    out="$("$EXE" --version)" || die "frozen executable failed to start"
+    echo "    $out"
+    [[ "$out" == *"$VERSION"* ]] || die "unexpected version output: $out"
+fi
+
+# --- archive -----------------------------------------------------------------------
+README_TXT="$(mktemp)"
+cat > "$README_TXT" <<EOF
+Planetary Imager $VERSION ($OS/$ARCH)
+
+Start: $( [ "$OS" = windows ] && echo "$NAME.exe" || echo "./$NAME" )   (add --sim for simulation mode, --hardware for ZWO + OnStep)
+
+The ZWO ASI SDK is not included (ZWO licence). Download it from ZWO and
+$( [ "$OS" = windows ] && echo "put ASICamera2.dll next to $NAME.exe, on PATH, or set ZWO_ASI_LIB." \
+                        || echo "install libASICamera2.so + asi.rules (udev), or set ZWO_ASI_LIB." )
+Settings: ~/.planetary_imager/settings.json
+EOF
+
+mkdir -p dist
+if [ "$OS" = windows ]; then
+    ARCHIVE="dist/$STEM.zip"
+else
+    ARCHIVE="dist/$STEM.tar.gz"
+fi
+rm -f "$ARCHIVE"
+# python's shutil keeps executable bits in tar and works the same on both OSes
+"$PY" - "$PAYLOAD" "$ARCHIVE" "$STEM" "$README_TXT" <<'PYEOF'
+import os, sys, tarfile, zipfile
+payload, archive, stem, readme = sys.argv[1:]
+def items():
+    if os.path.isdir(payload):
+        for root, _, files in os.walk(payload):
+            for f in files:
+                p = os.path.join(root, f)
+                yield p, os.path.join(stem, os.path.relpath(p, payload))
+    else:
+        yield payload, os.path.join(stem, os.path.basename(payload))
+    yield readme, os.path.join(stem, "README.txt")
+    yield "LICENSE", os.path.join(stem, "LICENSE.txt")
+if archive.endswith(".zip"):
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
+        for src, arc in items():
+            z.write(src, arc)
+else:
+    with tarfile.open(archive, "w:gz") as t:
+        for src, arc in items():
+            t.add(src, arc)
+PYEOF
+rm -f "$README_TXT"
+
+SIZE="$(du -h "$ARCHIVE" | cut -f1)"
+info "Done: $ARCHIVE ($SIZE)"
+echo "$ARCHIVE"

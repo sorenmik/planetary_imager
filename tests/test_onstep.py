@@ -1,0 +1,70 @@
+import time
+
+import pytest
+
+from planetary_imager.hardware.onstep import OnStepMount, format_dec, format_ra, parse_dec, parse_ra
+from planetary_imager.hardware.sim.mount import SimMount
+from planetary_imager.hardware.sim.onstep_server import FakeOnStepServer
+from planetary_imager.hardware.sim.sky import SimSky
+
+
+def test_format_parse():
+    assert format_ra(5.5) == "05:30:00"
+    assert format_dec(-12.5) == "-12*30:00"
+    assert parse_ra("05:30:00#") == pytest.approx(5.5)
+    assert parse_ra("05:30.5") == pytest.approx(5.5 + 0.5 / 60)
+    assert parse_ra("05:30:00.5000") == pytest.approx(5.5 + 0.5 / 3600)
+    assert parse_dec("-12*30:00") == pytest.approx(-12.5)
+    assert parse_dec("+12*30") == pytest.approx(12.5)
+    assert parse_dec("+12\xdf30:36") == pytest.approx(12.51)
+
+
+@pytest.fixture
+def onstep():
+    sky = SimSky("jupiter")
+    sim = SimMount(sky, goto_error_arcsec=0)
+    srv = FakeOnStepServer(sim).start()
+    m = OnStepMount.tcp(srv.host, srv.port)
+    m.connect()
+    yield m, sim, srv
+    m.disconnect()
+    srv.close()
+
+
+def test_connect_and_coords(onstep):
+    m, sim, _ = onstep
+    assert m.product == "On-Step"
+    ra, dec = m.get_radec()
+    tra, tdec = sim.true_radec()
+    assert abs(ra - tra) * 54000 < 16 and abs(dec - tdec) * 3600 < 2
+
+
+def test_goto_and_slewing(onstep):
+    m, sim, _ = onstep
+    ra, dec = m.get_radec()
+    m.goto(ra + 0.1, dec + 1.0)
+    assert m.is_slewing()
+    m.wait_idle(timeout=10)
+    ra2, dec2 = m.get_radec()
+    assert abs(ra2 - (ra + 0.1)) * 54000 < 20 and abs(dec2 - (dec + 1)) * 3600 < 2
+
+
+def test_pulse(onstep):
+    m, sim, srv = onstep
+    _, d0 = sim.true_radec()
+    m.pulse_guide("N", 400)
+    assert m.is_pulse_guiding()
+    time.sleep(0.5)
+    _, d1 = sim.true_radec()
+    assert (d1 - d0) * 3600 == pytest.approx(0.5 * 15.041 * 0.4, rel=0.15)
+    assert "Mgn0400" in srv.log
+
+
+def test_tracking_and_move(onstep):
+    m, sim, srv = onstep
+    m.set_tracking_rate("lunar")
+    m.move("E", "center")
+    time.sleep(0.05)
+    m.stop()
+    time.sleep(0.2)
+    assert {"TL", "RC", "Me", "Q"} <= set(srv.log)

@@ -1,0 +1,1047 @@
+"""Side-panel tabs of the main window."""
+from __future__ import annotations
+
+import math
+import threading
+import time
+from typing import TYPE_CHECKING
+
+import numpy as np
+import pyqtgraph as pg
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QImage, QPixmap
+from PySide6.QtWidgets import (
+    QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
+    QLineEdit, QPlainTextEdit, QPushButton, QSlider, QSpinBox, QVBoxLayout, QWidget,
+)
+
+from ..capture.engine import RecordSpec
+from ..capture.sequencer import SequenceSpec
+from ..hardware.camera import Frame
+from ..imaging.adc import AdcAssistant
+from ..imaging.autoexpose import AutoExposure, AutoExposureSettings, measure_level
+from ..imaging.collimation import LimbAnalyzer, analyze_donut, analyze_star
+from ..imaging.debayer import luma
+from ..imaging.metrics import FocusAssistant, sharpness
+
+if TYPE_CHECKING:
+    from .main_window import MainWindow
+
+ROI_PRESETS = ["320x240", "480x480", "640x480", "800x600", "1024x768", "1280x960", "Full"]
+
+
+def _spin(lo, hi, val, step=1, decimals=None, suffix=""):
+    if decimals is None:
+        w = QSpinBox()
+    else:
+        w = QDoubleSpinBox()
+        w.setDecimals(decimals)
+    w.setRange(lo, hi)
+    w.setSingleStep(step)
+    w.setValue(val)
+    if suffix:
+        w.setSuffix(suffix)
+    w.setKeyboardTracking(False)
+    return w
+
+
+class Panel(QWidget):
+    title = ""
+
+    def __init__(self, win: "MainWindow") -> None:
+        super().__init__()
+        self.win = win
+
+    @property
+    def ctx(self):
+        return self.win.ctx
+
+    def on_frame(self, f: Frame) -> None:
+        """Called for new frames while this tab is visible (≤ ~15 Hz)."""
+
+    def on_tick(self) -> None:
+        """Called ~2 Hz always."""
+
+    def on_connected(self) -> None:
+        """Camera connected/disconnected."""
+
+
+# =========================================================================== capture
+class CapturePanel(Panel):
+    title = "Capture"
+
+    def __init__(self, win) -> None:
+        super().__init__(win)
+        s = win.ctx.settings
+        lay = QVBoxLayout(self)
+
+        g = QGroupBox("Camera")
+        f = QFormLayout(g)
+        self.exp = _spin(0.032, 60000, 10, 0.5, 3, " ms")
+        self.gain = _spin(0, 600, 250, 10)
+        self.offset = _spin(0, 600, 10)
+        self.wb_r = _spin(1, 99, 52)
+        self.wb_b = _spin(1, 99, 95)
+        self.bw = _spin(40, 100, 80, suffix=" %")
+        self.hs = QCheckBox("High speed mode")
+        self.bits = QComboBox()
+        self.bits.addItems(["8 bit", "16 bit"])
+        for lbl, w in (("Exposure", self.exp), ("Gain", self.gain), ("Offset", self.offset), ("WB red", self.wb_r),
+                       ("WB blue", self.wb_b), ("USB bandwidth", self.bw), ("", self.hs), ("Bit depth", self.bits)):
+            f.addRow(lbl, w)
+        self.temp = QLabel("–")
+        f.addRow("Sensor temp", self.temp)
+        lay.addWidget(g)
+        self.exp.valueChanged.connect(lambda v: self._set("exposure", int(v * 1000)))
+        self.gain.valueChanged.connect(lambda v: self._set("gain", v))
+        self.offset.valueChanged.connect(lambda v: self._set("offset", v))
+        self.wb_r.valueChanged.connect(lambda v: self._set("wb_r", v))
+        self.wb_b.valueChanged.connect(lambda v: self._set("wb_b", v))
+        self.bw.valueChanged.connect(lambda v: self._set("bandwidth", v))
+        self.hs.toggled.connect(lambda v: self._set("high_speed", int(v)))
+        self.bits.currentIndexChanged.connect(lambda _: self.apply_roi(keep_position=True))
+
+        g = QGroupBox("Region of interest")
+        f = QFormLayout(g)
+        self.roi_combo = QComboBox()
+        self.roi_combo.addItems(ROI_PRESETS)
+        self.roi_combo.setCurrentText("640x480")
+        self.bin = QComboBox()
+        self.bin.addItems(["1"])
+        row = QHBoxLayout()
+        b1 = QPushButton("Apply (centre of sensor)")
+        b2 = QPushButton("Centre on object")
+        b1.clicked.connect(lambda: self.apply_roi())
+        b2.clicked.connect(lambda: self.apply_roi(on_object=True))
+        row.addWidget(b1)
+        row.addWidget(b2)
+        f.addRow("Size", self.roi_combo)
+        f.addRow("Binning", self.bin)
+        f.addRow(row)
+        self.crop = QCheckBox("Software stabilise (crop around planet)")
+        self.margin = _spin(16, 512, 64, 16, suffix=" px")
+        self.keeper = QCheckBox("Move ROI to follow planet")
+        self.keeper.setChecked(True)
+        f.addRow(self.crop)
+        f.addRow("Crop margin", self.margin)
+        f.addRow(self.keeper)
+        self.crop.toggled.connect(self._stab)
+        self.margin.valueChanged.connect(self._stab)
+        self.keeper.toggled.connect(self._stab)
+        lay.addWidget(g)
+
+        g = QGroupBox("Auto exposure (short exposure first, then gain)")
+        f = QFormLayout(g)
+        self.ae_max = _spin(0.1, 1000, s.ae_max_exposure_ms, 1, 2, " ms")
+        self.ae_target = _spin(30, 95, int(s.ae_target * 100), 5, suffix=" %")
+        row = QHBoxLayout()
+        self.ae_once = QPushButton("Auto once")
+        self.ae_cont = QCheckBox("Continuous (preview only)")
+        row.addWidget(self.ae_once)
+        row.addWidget(self.ae_cont)
+        f.addRow("Max exposure", self.ae_max)
+        f.addRow("Target level", self.ae_target)
+        f.addRow(row)
+        self.ae_status = QLabel("")
+        f.addRow(self.ae_status)
+        self.ae_once.clicked.connect(self._ae_start_once)
+        lay.addWidget(g)
+        self._ae: AutoExposure | None = None
+        self._ae_once = False
+        self._ae_skip = 0
+
+        g = QGroupBox("Output")
+        f = QFormLayout(g)
+        self.target = QLineEdit(s.target)
+        self.out_dir = QLineEdit(s.out_dir)
+        b = QPushButton("…")
+        b.setFixedWidth(28)
+        b.clicked.connect(self._browse)
+        row = QHBoxLayout()
+        row.addWidget(self.out_dir)
+        row.addWidget(b)
+        self.debayer = QCheckBox("Save debayered RGB (default: raw Bayer, best for stacking)")
+        self.debayer.setChecked(s.debayer_on_save)
+        f.addRow("Target", self.target)
+        f.addRow("Folder", row)
+        f.addRow(self.debayer)
+        lay.addWidget(g)
+
+        g = QGroupBox("Display / histogram")
+        v = QVBoxLayout(g)
+        row = QHBoxLayout()
+        self.stretch = QCheckBox("Stretch")
+        self.gamma = QSlider(Qt.Orientation.Horizontal)
+        self.gamma.setRange(30, 300)
+        self.gamma.setValue(100)
+        row.addWidget(self.stretch)
+        row.addWidget(QLabel("Gamma"))
+        row.addWidget(self.gamma)
+        v.addLayout(row)
+        self.hist = pg.PlotWidget()
+        self.hist.setFixedHeight(110)
+        self.hist.setMouseEnabled(False, False)
+        self.hist.hideAxis("left")
+        self.hist_curve = self.hist.plot(pen=pg.mkPen((220, 220, 220), width=1), fillLevel=0,
+                                         brush=(120, 120, 160, 120))
+        v.addWidget(self.hist)
+        self.level = QLabel("")
+        v.addWidget(self.level)
+        lay.addWidget(g)
+        lay.addStretch(1)
+        self.stretch.toggled.connect(lambda v: setattr(win.view, "stretch", v))
+        self.gamma.valueChanged.connect(lambda v: setattr(win.view, "gamma", v / 100))
+        self._n = 0
+
+    # -- helpers ---------------------------------------------------------------
+    def _set(self, name: str, v: int) -> None:
+        cam = self.ctx.camera
+        if cam is None or self._loading:
+            return
+        try:
+            cam.set_control(name, int(v))
+        except Exception as e:  # noqa: BLE001
+            self.win.log(f"{name}: {e}")
+
+    _loading = False
+
+    def on_connected(self) -> None:
+        cam = self.ctx.camera
+        if cam is None:
+            return
+        self._loading = True
+        try:
+            ctr = cam.controls()
+            for name, w, scale in (("exposure", self.exp, 1000), ("gain", self.gain, 1), ("offset", self.offset, 1),
+                                   ("wb_r", self.wb_r, 1), ("wb_b", self.wb_b, 1), ("bandwidth", self.bw, 1)):
+                c = ctr.get(name)
+                w.setEnabled(c is not None)
+                if c is None:
+                    continue
+                w.setRange(c.min / scale, c.max / scale)
+                w.setValue(cam.get_control(name) / scale)
+            self.hs.setEnabled("high_speed" in ctr)
+            if "high_speed" in ctr:
+                self.hs.setChecked(bool(cam.get_control("high_speed")))
+            self.bin.clear()
+            self.bin.addItems([str(b) for b in cam.info.bins])
+            self.bits.setCurrentIndex(1 if cam.bit_depth == 16 else 0)
+        finally:
+            self._loading = False
+
+    def _stab(self) -> None:
+        eng = self.ctx.engine
+        if eng is None:
+            return
+        st = eng.stabilizer.s
+        st.crop_enabled = self.crop.isChecked()
+        st.margin = self.margin.value()
+        st.roi_keeper = self.keeper.isChecked()
+        eng.stabilizer._last_xy = None
+
+    def _browse(self) -> None:
+        d = QFileDialog.getExistingDirectory(self, "Output folder", self.out_dir.text())
+        if d:
+            self.out_dir.setText(d)
+
+    def apply_roi(self, on_object: bool = False, keep_position: bool = False) -> None:
+        cam, eng = self.ctx.camera, self.ctx.engine
+        if cam is None or eng is None:
+            return
+        if eng.recording:
+            self.win.log("Stop recording before changing the ROI")
+            return
+        b = int(self.bin.currentText() or 1)
+        txt = self.roi_combo.currentText()
+        bd = 16 if self.bits.currentIndex() == 1 else 8
+        cur = cam.roi
+        if txt == "Full":
+            roi = cam.full_roi(b)
+        else:
+            w, h = (int(v) for v in txt.split("x"))
+            if self.crop.isChecked():
+                w, h = w + 2 * self.margin.value(), h + 2 * self.margin.value()
+            cx = cy = None
+            if keep_position:
+                cx, cy = cur.cx * cur.bin / b, cur.cy * cur.bin / b
+            elif on_object:
+                f = eng.latest()
+                if f is not None and "object" in f.meta:
+                    cx, cy = f.meta["object"][0] * f.roi.bin / b, f.meta["object"][1] * f.roi.bin / b
+                else:
+                    self.win.log("No object found in the current frame")
+            roi = cam.centered_roi(w, h, cx, cy, b)
+        try:
+            r = eng.set_roi(roi, bd)
+            self.win.log(f"ROI {r.w}x{r.h} at ({r.x},{r.y}) bin{r.bin}, {bd} bit")
+        except Exception as e:  # noqa: BLE001
+            self.win.log(f"ROI: {e}")
+
+    def _ae_settings(self) -> AutoExposureSettings:
+        cam = self.ctx.camera
+        g = cam.controls().get("gain") if cam else None
+        return AutoExposureSettings(target=self.ae_target.value() / 100, max_exposure_us=int(self.ae_max.value() * 1000),
+                                    max_gain=g.max if g else 450)
+
+    def _ae_start_once(self) -> None:
+        self._ae = AutoExposure(self._ae_settings())
+        self._ae_once = True
+        self._ae_skip = 0
+
+    def run_auto_exposure(self, f: Frame) -> None:
+        """Called on every preview frame (from the main window)."""
+        if self.ctx.camera is None:
+            return
+        active = self._ae_once or (self.ae_cont.isChecked() and not self.ctx.engine.recording)
+        if not active:
+            return
+        if self._ae is None or (self.ae_cont.isChecked() and not self._ae_once):
+            if self._ae is None:
+                self._ae = AutoExposure(self._ae_settings())
+            self._ae.s = self._ae_settings()
+        if self._ae_skip > 0:
+            self._ae_skip -= 1
+            return
+        cam = self.ctx.camera
+        if f.exposure_us != cam.get_control("exposure") or f.gain != cam.get_control("gain"):
+            return  # frame from before the last change
+        ch = self._ae.step(f.data, f.bit_depth, f.exposure_us, f.gain)
+        if ch:
+            self._loading = True
+            cam.set_control("exposure", ch[0])
+            cam.set_control("gain", ch[1])
+            self.exp.setValue(ch[0] / 1000)
+            self.gain.setValue(ch[1])
+            self._loading = False
+            self._ae_skip = 2
+        lv = self._ae.last
+        self.ae_status.setText(f"level {lv.level * 100:.0f}%  clipped {lv.clipped * 100:.2f}%"
+                               + ("  ✓ converged" if self._ae.converged else ""))
+        if self._ae_once and self._ae.converged:
+            self._ae_once = False
+
+    def on_frame(self, f: Frame) -> None:
+        self._n += 1
+        if self._n % 3:
+            return
+        d = f.data
+        maxv = 255 if d.dtype == np.uint8 else 65535
+        sub = d[::4, ::4] if d.size > 400_000 else d
+        hist, _ = np.histogram(sub, bins=128, range=(0, maxv + 1))
+        self.hist_curve.setData(np.log10(hist + 1))
+        lv = measure_level(d, f.bit_depth)
+        self.level.setText(f"peak {lv.level * 100:.0f}% of full scale, clipped {lv.clipped * 100:.2f}%")
+
+    def on_tick(self) -> None:
+        cam = self.ctx.camera
+        if cam is not None and "temperature" in cam.controls():
+            try:
+                self.temp.setText(f"{cam.get_control('temperature') / 10:.1f} °C")
+            except Exception:  # noqa: BLE001
+                pass
+
+    def record_spec(self, max_frames: int | None, max_seconds: float | None, tag: str = "") -> RecordSpec:
+        s = self.ctx.settings
+        return RecordSpec(out_dir=self.out_dir.text(), target=self.target.text() or "Target", tag=tag,
+                          max_frames=max_frames or None, max_seconds=max_seconds or None,
+                          debayer=self.debayer.isChecked(), observer=s.observer,
+                          telescope=f"{s.telescope} f={s.focal_mm:.0f}mm")
+
+
+# =========================================================================== sequence
+class SequencePanel(Panel):
+    title = "Sequence"
+
+    def __init__(self, win) -> None:
+        super().__init__(win)
+        s = win.ctx.settings
+        lay = QVBoxLayout(self)
+        g = QGroupBox("Each capture stops at whichever limit comes first")
+        f = QFormLayout(g)
+        self.frames = _spin(0, 1_000_000, s.max_frames, 100)
+        self.frames.setSpecialValueText("off")
+        self.seconds = _spin(0, 3600, s.max_seconds, 10, 1, " s")
+        self.seconds.setSpecialValueText("off")
+        f.addRow("Frames", self.frames)
+        f.addRow("Duration", self.seconds)
+        lay.addWidget(g)
+        g = QGroupBox("Repeat (timelapse)")
+        f = QFormLayout(g)
+        self.repeat = _spin(0, 10000, s.repeat_count)
+        self.repeat.setSpecialValueText("until stopped")
+        self.interval = _spin(0, 24 * 60, s.interval_s / 60, 1, 1, " min")
+        self.interval.setSpecialValueText("back to back")
+        f.addRow("Captures", self.repeat)
+        f.addRow("Every (start to start)", self.interval)
+        lay.addWidget(g)
+        row = QHBoxLayout()
+        self.start_b = QPushButton("● Start")
+        self.stop_b = QPushButton("■ Stop")
+        self.start_b.clicked.connect(self.start)
+        self.stop_b.clicked.connect(self.stop)
+        row.addWidget(self.start_b)
+        row.addWidget(self.stop_b)
+        lay.addLayout(row)
+        self.status = QLabel("idle")
+        self.status.setWordWrap(True)
+        lay.addWidget(self.status)
+        self.hint = QLabel("")
+        self.hint.setWordWrap(True)
+        self.hint.setStyleSheet("color: #c90")
+        lay.addWidget(self.hint)
+        lay.addStretch(1)
+        self.frames.valueChanged.connect(self._hint)
+        self.seconds.valueChanged.connect(self._hint)
+
+    def _hint(self) -> None:
+        # rotation limit rule of thumb: blur < 1 px from rotation at the planet's limb
+        t = self.win.capture.target.text().lower()
+        rot = {"jupiter": 9.925, "saturn": 10.55, "mars": 24.62}.get(t)
+        if rot is None or self.ctx.camera is None:
+            self.hint.setText("")
+            return
+        diam = {"jupiter": 45.0, "saturn": 18.0, "mars": 15.0}[t]
+        scale = self.ctx.camera.pixel_scale(self.ctx.settings.focal_mm)
+        r_px = diam / 2 / scale
+        limit_s = rot * 3600 / (2 * math.pi * r_px) * 1.0  # 1 px of limb motion
+        dur = self.seconds.value() or (self.frames.value() / max(1.0, self.win.ctx.engine.fps or 1))
+        msg = f"Rotation limit for {t.title()} at this sampling ≈ {limit_s:.0f} s (1 px at the centre of the disk)."
+        if dur > limit_s * 1.5:
+            msg += f" This capture (~{dur:.0f} s) is longer — use WinJUPOS derotation or shorten it."
+        self.hint.setText(msg)
+
+    def start(self) -> None:
+        eng = self.ctx.engine
+        if eng is None or not eng.running:
+            self.win.log("Start the preview first")
+            return
+        if not self.frames.value() and not self.seconds.value():
+            self.win.log("Set a frame count or a duration")
+            return
+        spec = SequenceSpec(self.win.capture.record_spec(self.frames.value(), self.seconds.value()),
+                            repeat_count=self.repeat.value(), interval_s=self.interval.value() * 60 or None)
+        try:
+            self.ctx.sequencer.start(spec)
+            self.win.log("Recording started")
+        except Exception as e:  # noqa: BLE001
+            self.win.log(f"Sequence: {e}")
+
+    def stop(self) -> None:
+        if self.ctx.sequencer:
+            threading.Thread(target=self.ctx.sequencer.stop, daemon=True).start()
+
+    def on_tick(self) -> None:
+        seq = self.ctx.sequencer
+        if seq is None:
+            return
+        txt = f"state: {seq.state}"
+        if seq.active:
+            txt += f", capture {seq.index}" + (f"/{self.repeat.value()}" if self.repeat.value() else "")
+        if seq.state == "waiting" and seq.next_start:
+            txt += f", next in {max(0, seq.next_start - time.monotonic()):.0f} s"
+        if seq.results:
+            r = seq.results[-1]
+            txt += f"\nlast: {r.path.name if r.path else '–'} — {r.frames} frames, {r.fps:.1f} fps, dropped {r.dropped}"
+        self.status.setText(txt)
+        self._hint()
+
+
+# =========================================================================== focus
+class FocusPanel(Panel):
+    title = "Focus"
+
+    def __init__(self, win) -> None:
+        super().__init__(win)
+        lay = QVBoxLayout(self)
+        row = QHBoxLayout()
+        self.metric_combo = QComboBox()
+        self.metric_combo.addItems(["laplacian", "brenner", "fft"])
+        b = QPushButton("Reset best")
+        b2 = QPushButton("Clear")
+        row.addWidget(QLabel("Metric"))
+        row.addWidget(self.metric_combo)
+        row.addWidget(b)
+        row.addWidget(b2)
+        lay.addLayout(row)
+        self.big = QLabel("–")
+        self.big.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.big.setStyleSheet("font-size: 34px; font-weight: bold;")
+        lay.addWidget(self.big)
+        self.plot = pg.PlotWidget()
+        self.plot.setLabel("bottom", "time", "s")
+        self.plot.setLabel("left", "sharpness")
+        self.raw = self.plot.plot(pen=None, symbol="o", symbolSize=3, symbolBrush=(120, 120, 255, 120))
+        self.smooth = self.plot.plot(pen=pg.mkPen((80, 220, 120), width=2))
+        self.best_line = pg.InfiniteLine(angle=0, pen=pg.mkPen((255, 200, 0), style=Qt.PenStyle.DashLine))
+        self.plot.addItem(self.best_line)
+        lay.addWidget(self.plot, 1)
+        tip = QLabel("Turn the focuser slowly one way: the green curve rises, peaks and falls. "
+                     "Come back until the reading is close to 100 % of the best. Seeing makes single frames "
+                     "jump — trust the green (90th percentile over 1.5 s) curve.")
+        tip.setWordWrap(True)
+        lay.addWidget(tip)
+        self.fa = FocusAssistant()
+        self.metric_combo.currentIndexChanged.connect(lambda _: self.fa.clear())
+        b.clicked.connect(self.fa.reset_best)
+        b2.clicked.connect(self.fa.clear)
+        self._t0 = time.monotonic()
+
+    def on_frame(self, f: Frame) -> None:
+        lum, _ = luma(f.data, 700)
+        v = sharpness(lum, self.metric_combo.currentText())
+        t = time.monotonic() - self._t0
+        self.fa.add(t, v)
+        smp = list(self.fa.samples)
+        ts = np.array([s.t for s in smp])
+        self.raw.setData(ts, [s.value for s in smp])
+        self.smooth.setData(ts, [s.smooth for s in smp])
+        self.best_line.setValue(self.fa.best)
+        pct = self.fa.percent_of_best
+        col = "#3c3" if pct > 95 else "#cc3" if pct > 80 else "#c33"
+        self.big.setText(f"<span style='color:{col}'>{pct:.0f} %</span> of best")
+
+
+# =========================================================================== ADC
+class AdcPanel(Panel):
+    title = "ADC"
+
+    def __init__(self, win) -> None:
+        super().__init__(win)
+        lay = QVBoxLayout(self)
+        self.big = QLabel("–")
+        self.big.setStyleSheet("font-size: 26px; font-weight: bold;")
+        self.big.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(self.big)
+        self.info = QLabel("")
+        self.info.setWordWrap(True)
+        lay.addWidget(self.info)
+        self.plot = pg.PlotWidget()
+        self.plot.setLabel("left", "dispersion", "px")
+        self.curve = self.plot.plot(pen=pg.mkPen((255, 120, 80), width=2))
+        lay.addWidget(self.plot, 1)
+        b = QPushButton("Reset")
+        lay.addWidget(b)
+        tip = QLabel("1) Prisms at zero: rotate the whole ADC until the arrow is parallel to the horizon's vertical "
+                     "(level lever horizontal).\n2) Spread the prisms until the arrow is as short as possible. "
+                     "Blue is pulled toward the zenith, so the arrow points 'up' in the sky when under-corrected.")
+        tip.setWordWrap(True)
+        lay.addWidget(tip)
+        self.adc = AdcAssistant()
+        b.clicked.connect(self.adc.reset)
+        self.result = None
+
+    def on_frame(self, f: Frame) -> None:
+        r = self.adc.update(f.data, f.bayer)
+        self.result = (r, f)
+        if r is None:
+            self.big.setText("no planet")
+            return
+        scale = self.ctx.camera.pixel_scale(self.ctx.settings.focal_mm)
+        self.big.setText(f"{r.magnitude:.2f} px  ({r.magnitude * scale:.2f}\")")
+        tr = self.adc.trend
+        trend = "improving ▼" if tr < -0.005 else "worse ▲" if tr > 0.005 else "steady"
+        best = f"{self.adc.best:.2f} px" if self.adc.best is not None else "–"
+        self.info.setText(f"direction {r.angle_deg:.0f}° (image frame, 0° = right, 90° = down)\n"
+                          f"trend: {trend}    best: {best}")
+        self.curve.setData(self.adc.history[-300:])
+
+    def overlay(self, ov) -> None:
+        if self.result is None or self.result[0] is None:
+            return
+        r, f = self.result
+        cx, cy = r.center
+        ov.arrows.append((f.roi.x + cx, f.roi.y + cy, r.dx * 20, r.dy * 20, QColor(80, 160, 255), "B−R ×20"))
+
+
+# =========================================================================== mount / lock-on
+class MountPanel(Panel):
+    title = "Mount"
+
+    def __init__(self, win) -> None:
+        super().__init__(win)
+        lay = QVBoxLayout(self)
+        self.pos_label = QLabel("not connected")
+        lay.addWidget(self.pos_label)
+        g = QGroupBox("Manual")
+        grid = QGridLayout(g)
+        self.rate = QComboBox()
+        self.rate.addItems(["guide", "center", "find", "slew"])
+        self.rate.setCurrentText("center")
+        for txt, d, r, c in (("N", "N", 0, 1), ("W", "W", 1, 0), ("E", "E", 1, 2), ("S", "S", 2, 1)):
+            b = QPushButton(txt)
+            b.setFixedSize(44, 32)
+            b.pressed.connect(lambda d=d: self._move(d))
+            b.released.connect(lambda d=d: self._stop(d))
+            grid.addWidget(b, r, c)
+        stop = QPushButton("■")
+        stop.setFixedSize(44, 32)
+        stop.clicked.connect(lambda: self._stop(None))
+        grid.addWidget(stop, 1, 1)
+        grid.addWidget(QLabel("Rate"), 0, 3)
+        grid.addWidget(self.rate, 0, 4)
+        self.track = QComboBox()
+        self.track.addItems(["sidereal", "lunar", "solar"])
+        self.track.currentTextChanged.connect(self._track)
+        grid.addWidget(QLabel("Tracking"), 1, 3)
+        grid.addWidget(self.track, 1, 4)
+        lay.addWidget(g)
+
+        g = QGroupBox("Lock-on (keep object centred with the mount)")
+        f = QFormLayout(g)
+        self.mode = QComboBox()
+        self.mode.addItems(["Planet disk", "Lunar feature (click the image)"])
+        self.cal_b = QPushButton("Calibrate")
+        self.cal_info = QLabel("not calibrated")
+        self.cal_info.setWordWrap(True)
+        self.where = QComboBox()
+        self.where.addItems(["Sensor centre", "Where it is now"])
+        self.lock_b = QPushButton("Lock")
+        self.lock_b.setCheckable(True)
+        self.kp = _spin(0.1, 1.0, 0.7, 0.05, 2)
+        self.deadband = _spin(0.5, 50, 3, 0.5, 1, " px")
+        self.err = QLabel("")
+        f.addRow("Track", self.mode)
+        f.addRow(self.cal_b, self.cal_info)
+        f.addRow("Hold at", self.where)
+        f.addRow("Gain (Kp)", self.kp)
+        f.addRow("Deadband", self.deadband)
+        f.addRow(self.lock_b)
+        f.addRow(self.err)
+        lay.addWidget(g)
+        self.plot = pg.PlotWidget()
+        self.plot.setLabel("left", "error", "px")
+        self.plot.addLegend()
+        self.ex = self.plot.plot(pen=pg.mkPen((255, 100, 100), width=1.5), name="x")
+        self.ey = self.plot.plot(pen=pg.mkPen((100, 160, 255), width=1.5), name="y")
+        lay.addWidget(self.plot, 1)
+        self.cal_b.clicked.connect(self.calibrate)
+        self.lock_b.toggled.connect(self.toggle_lock)
+        self.feature_pick: tuple[float, float] | None = None
+
+    def _mount(self):
+        m = self.ctx.mount
+        if m is None:
+            self.win.log("Connect a mount first")
+        return m
+
+    def _move(self, d: str) -> None:
+        m = self._mount()
+        if m:
+            try:
+                m.move(d, self.rate.currentText())
+            except Exception as e:  # noqa: BLE001
+                self.win.log(f"move: {e}")
+
+    def _stop(self, d) -> None:
+        m = self.ctx.mount
+        if m:
+            try:
+                m.stop(d)
+            except Exception as e:  # noqa: BLE001
+                self.win.log(f"stop: {e}")
+
+    def _track(self, rate: str) -> None:
+        m = self.ctx.mount
+        if m:
+            try:
+                m.set_tracking_rate(rate)
+            except Exception as e:  # noqa: BLE001
+                self.win.log(f"tracking: {e}")
+
+    def _source(self):
+        from ..control.guiding import DiskSource, FeatureSource
+
+        if self.mode.currentIndex() == 0:
+            return DiskSource()
+        f = self.ctx.engine.latest() if self.ctx.engine else None
+        if f is None or self.feature_pick is None:
+            self.win.log("Click a lunar feature in the image first")
+            return None
+        src = FeatureSource()
+        if not src.set_reference(f, *self.feature_pick):
+            self.win.log("Feature too close to the edge")
+            return None
+        return src
+
+    def picked(self, x: float, y: float) -> None:
+        self.feature_pick = (x, y)
+        if self.mode.currentIndex() == 1:
+            self.win.log(f"Feature selected at ({x:.0f}, {y:.0f})")
+
+    def calibrate(self) -> None:
+        from ..control.guiding import calibrate
+
+        m, eng = self._mount(), self.ctx.engine
+        if m is None or eng is None or not eng.running:
+            self.win.log("Need a mount and a running preview")
+            return
+        src = self._source()
+        if src is None:
+            return
+        self.cal_b.setEnabled(False)
+        self.cal_info.setText("calibrating…")
+
+        def run():
+            tap = eng.add_tap(32)
+            try:
+                cal = calibrate(m, tap, src, log_cb=self.win.log_threadsafe)
+                self.ctx.calibration = cal
+                ra, dec = cal.px_per_s
+                self.win.bridge.call.emit(lambda: self.cal_info.setText(
+                    f"RA axis {cal.angle_deg:.0f}°, {ra:.1f} / {dec:.1f} px/s, ortho err "
+                    f"{cal.orthogonality_error_deg:.1f}°"))
+            except Exception as e:  # noqa: BLE001
+                self.win.log_threadsafe(f"Calibration failed: {e}")
+                self.win.bridge.call.emit(lambda: self.cal_info.setText("failed"))
+            finally:
+                eng.remove_tap(tap)
+                self.win.bridge.call.emit(lambda: self.cal_b.setEnabled(True))
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def toggle_lock(self, on: bool) -> None:
+        from ..control.guiding import LockOn, LockSettings
+
+        if not on:
+            if self.ctx.lock:
+                self.ctx.lock.stop()
+            self.ctx.lock = None
+            self.lock_b.setText("Lock")
+            return
+        m, eng, cal = self._mount(), self.ctx.engine, self.ctx.calibration
+        if m is None or eng is None or cal is None:
+            self.win.log("Calibrate first")
+            self.lock_b.setChecked(False)
+            return
+        src = self._source()
+        if src is None:
+            self.lock_b.setChecked(False)
+            return
+        cam = self.ctx.camera
+        if self.where.currentIndex() == 0:
+            b = cam.roi.bin
+            target = (cam.info.max_width / b / 2, cam.info.max_height / b / 2)
+        else:
+            f = eng.latest()
+            p = src.position(f) if f else None
+            if p is None:
+                self.win.log("Object not found")
+                self.lock_b.setChecked(False)
+                return
+            target = p
+        self.ctx.lock = LockOn(eng, m, cal, src, target, LockSettings(kp=self.kp.value(),
+                                                                       deadband_px=self.deadband.value()))
+        self.ctx.lock.start()
+        self.lock_b.setText("Unlock")
+
+    def on_tick(self) -> None:
+        m = self.ctx.mount
+        if m is not None:
+            try:
+                ra, dec = m.get_radec()
+                from ..hardware.onstep import format_dec, format_ra
+
+                self.pos_label.setText(f"{getattr(m, 'name', 'mount')}  RA {format_ra(ra)}  Dec {format_dec(dec)}")
+            except Exception as e:  # noqa: BLE001
+                self.pos_label.setText(f"mount error: {e}")
+        lk = self.ctx.lock
+        if lk is not None:
+            e = lk.error_px
+            self.err.setText(f"{lk.state}" + (f"  error {math.hypot(*e):.1f} px  rms {lk.rms_px:.1f}px"
+                                               if e is not None else ""))
+            h = lk.history[-200:]
+            if h:
+                t0 = h[0][0]
+                self.ex.setData([a[0] - t0 for a in h], [a[1] for a in h])
+                self.ey.setData([a[0] - t0 for a in h], [a[2] for a in h])
+
+    def overlay(self, ov) -> None:
+        lk = self.ctx.lock
+        if lk is not None:
+            ov.target = tuple(lk.target)
+        if self.mode.currentIndex() == 1 and self.feature_pick:
+            ov.circles.append((*self.feature_pick, 20, QColor(255, 180, 0)))
+
+
+# =========================================================================== mosaic
+class MosaicPanel(Panel):
+    title = "Moon mosaic"
+
+    def __init__(self, win) -> None:
+        super().__init__(win)
+        s = win.ctx.settings
+        lay = QVBoxLayout(self)
+        g = QGroupBox("Plan")
+        f = QFormLayout(g)
+        self.diam = _spin(29.0, 34.0, s.moon_diam_arcmin, 0.1, 1, "′")
+        self.overlap = _spin(10, 50, int(s.mosaic_overlap * 100), 5, suffix=" %")
+        self.frames = _spin(0, 100000, s.mosaic_frames, 100)
+        self.seconds = _spin(0, 600, 0, 5, 1, " s")
+        self.seconds.setSpecialValueText("off")
+        self.plan = QLabel("")
+        f.addRow("Moon diameter", self.diam)
+        f.addRow("Overlap", self.overlap)
+        f.addRow("Frames per tile", self.frames)
+        f.addRow("Seconds per tile", self.seconds)
+        f.addRow(self.plan)
+        lay.addWidget(g)
+        tip = QLabel("Centre the Moon (roughly) in the field, then Start. The mount is calibrated with two small "
+                     "GoTo moves, then each tile is placed by matching lunar features with the tiles already "
+                     "taken. Tracking is set to lunar.")
+        tip.setWordWrap(True)
+        lay.addWidget(tip)
+        row = QHBoxLayout()
+        self.start_b = QPushButton("Start mosaic")
+        self.stop_b = QPushButton("Stop")
+        row.addWidget(self.start_b)
+        row.addWidget(self.stop_b)
+        lay.addLayout(row)
+        self.canvas = QLabel()
+        self.canvas.setMinimumHeight(220)
+        self.canvas.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.canvas.setStyleSheet("background: #111;")
+        lay.addWidget(self.canvas, 1)
+        self.logbox = QPlainTextEdit()
+        self.logbox.setReadOnly(True)
+        self.logbox.setMaximumHeight(140)
+        lay.addWidget(self.logbox)
+        self.start_b.clicked.connect(self.start)
+        self.stop_b.clicked.connect(self.stop)
+        for w in (self.diam, self.overlap):
+            w.valueChanged.connect(self.update_plan)
+        self._dirty = False
+
+    def update_plan(self) -> None:
+        from ..control.mosaic import plan_mosaic
+
+        cam = self.ctx.camera
+        if cam is None:
+            return
+        scale = cam.pixel_scale(self.ctx.settings.focal_mm)
+        r = cam.roi
+        p = plan_mosaic(self.diam.value() * 60, scale, r.w, r.h, self.overlap.value() / 100)
+        self.plan.setText(f"{len(p.tiles)} tiles ({p.cols}×{p.rows}) of {r.w}×{r.h} px "
+                          f"= {r.w * scale / 60:.1f}′×{r.h * scale / 60:.1f}′")
+
+    def on_connected(self) -> None:
+        self.update_plan()
+
+    def _log(self, msg: str) -> None:
+        self.win.bridge.call.emit(lambda: self.logbox.appendPlainText(msg))
+
+    def start(self) -> None:
+        from ..control.mosaic import MosaicRunner, MosaicSettings
+
+        ctx = self.ctx
+        if ctx.mount is None or ctx.engine is None or not ctx.engine.running:
+            self.win.log("Need a mount and a running preview")
+            return
+        if ctx.mosaic and ctx.mosaic.active:
+            return
+        if ctx.lock:
+            self.win.mount_panel.lock_b.setChecked(False)
+        cp = self.win.capture
+        ms = MosaicSettings(moon_diam_arcsec=self.diam.value() * 60, overlap=self.overlap.value() / 100,
+                            frames_per_tile=self.frames.value() or None, seconds_per_tile=self.seconds.value() or None,
+                            out_dir=cp.out_dir.text(), debayer=cp.debayer.isChecked())
+        run = MosaicRunner(ctx.engine, ctx.mount, ctx.camera.pixel_scale(ctx.settings.focal_mm), ms, self._log)
+        run.on_update = lambda: setattr(self, "_dirty", True)
+        ctx.mosaic = run
+        self.logbox.clear()
+        run.start()
+
+    def stop(self) -> None:
+        if self.ctx.mosaic:
+            threading.Thread(target=self.ctx.mosaic.stop, daemon=True).start()
+
+    def on_tick(self) -> None:
+        run = self.ctx.mosaic
+        if run is None or not self._dirty:
+            return
+        self._dirty = False
+        img = run.canvas_all.to_uint8()
+        h, w = img.shape
+        qimg = QImage(img.data, w, h, w, QImage.Format.Format_Grayscale8).copy()
+        pm = QPixmap.fromImage(qimg).scaled(self.canvas.width(), self.canvas.height(),
+                                            Qt.AspectRatioMode.KeepAspectRatio)
+        self.canvas.setPixmap(pm)
+        done = sum(1 for t in run.plan.tiles if t.status in ("done", "chained", "unverified"))
+        self.plan.setText(f"{run.state}: {done}/{len(run.plan.tiles)} tiles")
+
+
+# =========================================================================== collimation
+class CollimationPanel(Panel):
+    title = "Collimation"
+
+    def __init__(self, win) -> None:
+        super().__init__(win)
+        lay = QVBoxLayout(self)
+        self.mode = QComboBox()
+        self.mode.addItems(["Defocused star (donut)", "In-focus star", "Planet limb (hint)"])
+        lay.addWidget(self.mode)
+        self.big = QLabel("–")
+        self.big.setStyleSheet("font-size: 22px; font-weight: bold;")
+        self.big.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(self.big)
+        self.info = QLabel("")
+        self.info.setWordWrap(True)
+        lay.addWidget(self.info)
+        b = QPushButton("Reset")
+        lay.addWidget(b)
+        self.help = QLabel("")
+        self.help.setWordWrap(True)
+        lay.addWidget(self.help)
+        lay.addStretch(1)
+        self.limb = LimbAnalyzer()
+        self._hist: list = []
+        self.result = None
+        b.clicked.connect(self.reset)
+        self.mode.currentIndexChanged.connect(self._mode)
+        self._mode()
+
+    def reset(self) -> None:
+        self.limb.reset()
+        self._hist.clear()
+
+    def _mode(self) -> None:
+        self.reset()
+        i = self.mode.currentIndex()
+        self.help.setText([
+            "Point at a bright star high in the sky, centre it, defocus until the donut is ~60–120 px across. "
+            "The arrow shows where the secondary's shadow sits relative to the outer ring; the ring is thinnest "
+            "on that side. Turn the secondary screw(s) to move the star image toward the thin side, re-centre, "
+            "repeat with less defocus. Goal: offset < 2 % of the radius.",
+            "Fine tuning near focus (good seeing, high frame rate). The arrow is the average flare direction "
+            "of the first ring relative to the core; it should shrink to noise when collimated.",
+            "Image Jupiter/Mars/Saturn in focus. The sharpest frames are collected and the softness of the "
+            "limb is measured all around. A consistent one-sided softness indicates coma "
+            "(miscollimation). Strength < 0.10: no significant asymmetry (the planet's own structure "
+            "contributes a little). Only the direction is reliable — confirm on a star.",
+        ][i])
+
+    def on_frame(self, f: Frame) -> None:
+        lum, sc = luma(f.data, 900)
+        i = self.mode.currentIndex()
+        to_sensor = lambda x, y: (f.roi.x + (x + 0.5) / sc - 0.5, f.roi.y + (y + 0.5) / sc - 0.5)  # noqa: E731
+        self.result = None
+        if i == 0:
+            r = analyze_donut(lum)
+            if r is None:
+                self.big.setText("no donut")
+                return
+            self._hist.append(r.offset)
+            self._hist = self._hist[-30:]
+            ox, oy = np.mean(self._hist, axis=0)
+            frac = math.hypot(ox, oy) / r.outer_r
+            ang = math.degrees(math.atan2(oy, ox))
+            col = "#3c3" if frac < 0.02 else "#cc3" if frac < 0.05 else "#c33"
+            self.big.setText(f"<span style='color:{col}'>offset {frac * 100:.1f} % of R</span>")
+            screws = self.ctx.settings.collimation_screws_deg
+            near = min(range(len(screws)), key=lambda k: abs(((screws[k] - ang) + 180) % 360 - 180))
+            self.info.setText(f"shadow offset toward {ang:.0f}° (image frame), outer radius "
+                              f"{r.outer_r / sc:.0f} px\nnearest screw: #{near + 1} at {screws[near]:.0f}°")
+            self.result = ("donut", to_sensor(*r.outer), r.outer_r / sc, to_sensor(*r.inner), r.inner_r / sc,
+                           (ox / sc * 5, oy / sc * 5))
+        elif i == 1:
+            r = analyze_star(lum)
+            if r is None:
+                self.big.setText("no star")
+                return
+            self._hist.append(r.vector)
+            self._hist = self._hist[-60:]
+            vx, vy = np.mean(self._hist, axis=0)
+            mag = math.hypot(vx, vy)
+            self.big.setText(f"asymmetry {mag:.2f}")
+            self.info.setText(f"direction {math.degrees(math.atan2(vy, vx)):.0f}°, FWHM {r.fwhm / sc:.1f} px")
+            self.result = ("star", to_sensor(*r.peak), r.fwhm / sc, vx, vy)
+        else:
+            self.limb.add(lum, sharpness(lum))
+            h = self.limb.result()
+            if h is None:
+                self.big.setText(f"collecting… {self.limb.count}/10")
+                return
+            verdict = "no significant asymmetry" if h.strength < 0.10 else (
+                "slight asymmetry" if h.strength < 0.18 else "likely miscollimation")
+            self.big.setText(verdict)
+            self.info.setText(f"softer side toward {h.angle_deg:.0f}°, strength {h.strength:.2f}, "
+                              f"stability {h.confidence:.2f}, {h.frames} best of {self.limb.count} frames")
+            self.result = ("limb", h)
+
+    def overlay(self, ov) -> None:
+        r = self.result
+        if r is None:
+            return
+        if r[0] == "donut":
+            _, oc, orad, ic, irad, v = r
+            ov.circles.append((*oc, orad, QColor(80, 255, 120)))
+            ov.circles.append((*ic, irad, QColor(255, 120, 80)))
+            ov.arrows.append((*oc, v[0], v[1], QColor(255, 220, 0), "×5"))
+        elif r[0] == "star":
+            _, pk, fwhm, vx, vy = r
+            ov.circles.append((*pk, 3 * fwhm, QColor(80, 255, 120)))
+            ov.arrows.append((*pk, vx * fwhm * 10, vy * fwhm * 10, QColor(255, 220, 0), ""))
+
+
+# =========================================================================== simulator
+class SimulatorPanel(Panel):
+    title = "Simulator"
+
+    def __init__(self, win) -> None:
+        super().__init__(win)
+        lay = QVBoxLayout(self)
+        self.note = QLabel("Simulator controls (active when the simulated camera is connected). "
+                           "The focus knob replaces your hand on the focuser.")
+        self.note.setWordWrap(True)
+        lay.addWidget(self.note)
+        f = QFormLayout()
+        self.scene = QComboBox()
+        self.scene.addItems(["jupiter", "saturn", "mars", "moon", "star"])
+        self.scene.setCurrentText(win.ctx.settings.sim_scene)
+        f.addRow("Scene", self.scene)
+        self.sliders = {}
+        for key, label, lo, hi, scale in (
+            ("focus_pos", "Focus knob", -600, 800, 1), ("seeing_fwhm", "Seeing FWHM (\")", 3, 50, 10),
+            ("adc_dispersion", "Dispersion B−R (\")", 0, 50, 10), ("adc_angle_deg", "Dispersion angle (°)", 0, 359, 1),
+            ("collimation_error", "Collimation error (%)", 0, 30, 100),
+            ("collimation_angle_deg", "Collimation angle (°)", 0, 359, 1),
+            ("drift_ra", "Drift RA (\"/s)", -100, 100, 100), ("drift_dec", "Drift Dec (\"/s)", -100, 100, 100),
+            ("camera_angle_deg", "Camera angle (°)", 0, 359, 1),
+        ):
+            s = QSlider(Qt.Orientation.Horizontal)
+            s.setRange(lo, hi)
+            val = QLabel("")
+            val.setMinimumWidth(48)
+            row = QHBoxLayout()
+            row.addWidget(s)
+            row.addWidget(val)
+            f.addRow(label, row)
+            s.valueChanged.connect(lambda v, k=key, sc=scale, lb=val: self._set(k, v / sc, lb))
+            self.sliders[key] = (s, scale, val)
+        lay.addLayout(f)
+        lay.addStretch(1)
+        self.scene.currentTextChanged.connect(self._scene)
+        self.on_connected()
+
+    def on_connected(self) -> None:
+        sky = self.ctx.sky
+        self.setEnabled(sky is not None)
+        if sky is None:
+            return
+        for key, (s, scale, lb) in self.sliders.items():
+            s.blockSignals(True)
+            s.setValue(int(round(getattr(sky.optics, key) * scale)))
+            s.blockSignals(False)
+            lb.setText(f"{getattr(sky.optics, key):g}")
+
+    def _set(self, key: str, v: float, lb: QLabel) -> None:
+        sky = self.ctx.sky
+        if sky is not None:
+            setattr(sky.optics, key, v)
+            lb.setText(f"{v:g}")
+
+    def _scene(self, name: str) -> None:
+        sky = self.ctx.sky
+        self.ctx.settings.sim_scene = name
+        if sky is not None:
+            sky.set_scene(name)
+            self.win.log(f"Simulator scene: {name}")

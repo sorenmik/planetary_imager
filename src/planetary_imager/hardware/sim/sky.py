@@ -1,0 +1,282 @@
+"""SimSky: the single shared world model behind SimCamera and SimMount.
+
+Sky frame: x = east (on-sky arcsec), y = north. Sensor frame: u right, v down (unbinned px,
+origin at sensor centre). The camera is rotated by ``camera_angle_deg`` against the sky.
+"""
+from __future__ import annotations
+
+import math
+import threading
+import time
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+import cv2
+import numpy as np
+
+from ..camera import CameraInfo, Roi
+from .scenes import Scene, get_scene
+
+if TYPE_CHECKING:
+    from .mount import SimMount
+
+QE_BGR = np.array([0.52, 1.0, 0.92], np.float32)  # ~neutral at ZWO default WB (R52/B95)
+
+
+@dataclass
+class Optics:
+    focal_mm: float = 2500.0
+    aperture_mm: float = 254.0
+    seeing_fwhm: float = 1.5  # arcsec
+    seeing_tau_s: float = 0.04  # tilt correlation time
+    focus_pos: float = 0.0  # the "focus knob"
+    best_focus: float = 137.0  # hidden best position
+    defocus_arcsec_per_step: float = 0.012  # blur sigma growth
+    adc_dispersion: float = 1.2  # arcsec B-R separation (residual after ADC)
+    adc_angle_deg: float = 90.0  # direction of B relative to R in sensor frame (90 = down)
+    collimation_error: float = 0.0  # 0..0.3 (fraction of donut radius the secondary shadow is off)
+    collimation_angle_deg: float = 30.0  # sensor-frame direction of coma flare
+    camera_angle_deg: float = 23.0
+    drift_ra: float = 0.08  # extra target drift vs mount, arcsec/s on sky (polar misalignment etc.)
+    drift_dec: float = -0.05
+    pe_amplitude: float = 3.0  # periodic error amplitude arcsec (RA)
+    pe_period_s: float = 480.0
+
+
+def fast_blur(img: np.ndarray, sigma: float) -> np.ndarray:
+    """Gaussian blur that stays fast for large sigma (downscale-blur-upscale)."""
+    if sigma < 0.3:
+        return img
+    if sigma <= 4:
+        return cv2.GaussianBlur(img, (0, 0), sigma)
+    f = sigma / 2.0
+    h, w = img.shape[:2]
+    small = cv2.resize(img, (max(2, int(w / f)), max(2, int(h / f))), interpolation=cv2.INTER_AREA)
+    small = cv2.GaussianBlur(small, (0, 0), 1.8)
+    return cv2.resize(small, (w, h), interpolation=cv2.INTER_LINEAR)
+
+
+def shift_img(img: np.ndarray, dx: float, dy: float) -> np.ndarray:
+    m = np.float32([[1, 0, dx], [0, 1, dy]])
+    return cv2.warpAffine(img, m, (img.shape[1], img.shape[0]), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
+
+
+@dataclass
+class _Seeing:
+    tilt: np.ndarray = field(default_factory=lambda: np.zeros(2))
+    fwhm: float = 1.5
+    last_t: float = 0.0
+
+
+class SimSky:
+    TARGET_RA0 = 5.5  # hours
+    TARGET_DEC0 = 21.0  # degrees
+    MOON_RATE = 0.55  # arcsec/s eastward relative to stars
+
+    def __init__(self, scene: str = "jupiter", seed: int = 1, clock=time.monotonic) -> None:
+        self.optics = Optics()
+        self.clock = clock
+        self.rng = np.random.default_rng(seed)
+        self._lock = threading.RLock()
+        self._seeing = _Seeing()
+        self.mount: SimMount | None = None
+        self.t0 = clock()
+        self.scene_name = scene
+        self._scene: Scene | None = None
+        self.manual_offset = np.zeros(2)  # pointing nudge when no mount (arcsec E,N)
+
+    # -- scene -----------------------------------------------------------
+    @property
+    def scene(self) -> Scene:
+        if self._scene is None or self._scene.name != self.scene_name:
+            self._scene = get_scene(self.scene_name)
+        return self._scene
+
+    def set_scene(self, name: str) -> None:
+        with self._lock:
+            self.scene_name = name
+            self._scene = None
+            self.t0 = self.clock()
+            if self.mount is not None:
+                self.mount.reset_to(*self.target_radec())
+
+    # -- kinematics ----------------------------------------------------
+    def target_radec(self, t: float | None = None) -> tuple[float, float]:
+        t = self.clock() if t is None else t
+        dt = t - self.t0
+        cosd = math.cos(math.radians(self.TARGET_DEC0))
+        rate_e = self.optics.drift_ra + (self.MOON_RATE if self.scene_name == "moon" else 0.0)
+        ra = self.TARGET_RA0 + rate_e * dt / cosd / 54000.0
+        dec = self.TARGET_DEC0 + self.optics.drift_dec * dt / 3600.0
+        return ra, dec
+
+    def pointing(self, t: float | None = None) -> np.ndarray:
+        """Telescope pointing minus target position, on-sky arcsec (east, north)."""
+        t = self.clock() if t is None else t
+        tra, tdec = self.target_radec(t)
+        if self.mount is not None:
+            mra, mdec = self.mount.true_radec(t)
+            pe = self.optics.pe_amplitude * math.sin(2 * math.pi * (t - self.t0) / self.optics.pe_period_s)
+        else:
+            mra, mdec = self.TARGET_RA0, self.TARGET_DEC0
+            pe = 0.0
+        dra = ((mra - tra + 12) % 24 - 12) * 54000.0 * math.cos(math.radians(tdec))
+        ddec = (mdec - tdec) * 3600.0
+        return np.array([dra + pe, ddec]) + self.manual_offset
+
+    # -- geometry helpers -------------------------------------------------
+    def pixel_scale(self, info: CameraInfo) -> float:
+        return 206.265 * info.pixel_um / self.optics.focal_mm
+
+    def sensor_to_sky_matrix(self, info: CameraInfo) -> np.ndarray:
+        """2x2 matrix: unbinned sensor offset (du, dv) -> sky offset (east, north) arcsec."""
+        th = math.radians(self.optics.camera_angle_deg)
+        c, s = math.cos(th), math.sin(th)
+        ps = self.pixel_scale(info)
+        return ps * np.array([[c, -s], [-s, -c]])
+
+    def object_sensor_pos(self, info: CameraInfo, t: float | None = None) -> np.ndarray:
+        """Where the target centre lands on the sensor (unbinned px, from sensor origin)."""
+        m = self.sensor_to_sky_matrix(info)
+        d = np.linalg.solve(m, -self.pointing(t))
+        return d + np.array([info.max_width / 2, info.max_height / 2])
+
+    # -- seeing --------------------------------------------------------------
+    def _step_seeing(self, t: float) -> None:
+        s = self._seeing
+        dt = max(1e-4, t - s.last_t) if s.last_t else 1.0
+        a = math.exp(-dt / self.optics.seeing_tau_s)
+        sig = 0.42 * self.optics.seeing_fwhm
+        s.tilt = a * s.tilt + math.sqrt(1 - a * a) * sig * self.rng.standard_normal(2)
+        s.fwhm = self.optics.seeing_fwhm * float(np.clip(self.rng.lognormal(-0.25, 0.25), 0.4, 2.0))
+        s.last_t = t
+
+    # -- rendering -------------------------------------------------------------
+    def render(self, info: CameraInfo, roi: Roi, exposure_us: int, gain: int, offset: int,
+               wb_r: int, wb_b: int, bit_depth: int) -> np.ndarray:
+        """Render a raw frame (bayer mosaic, uint8 or uint16)."""
+        with self._lock:
+            t = self.clock()
+            self._step_seeing(t)
+            o = self.optics
+            b = roi.bin
+            ps = self.pixel_scale(info)
+            scb = ps * b  # arcsec per binned pixel
+            tilt = self._seeing.tilt.copy()
+            p = self.pointing(t) + tilt
+            sigma_seeing = self._seeing.fwhm / 2.355
+            defocus = o.defocus_arcsec_per_step * abs(o.focus_pos - o.best_focus)
+            scene = self.scene
+
+            m_sky = self.sensor_to_sky_matrix(info) / ps  # unit-scale rotation/flip
+            ou = b * roi.x + b / 2 - info.max_width / 2
+            ov = b * roi.y + b / 2 - info.max_height / 2
+            ang = math.radians(o.adc_angle_deg)
+            disp_px = o.adc_dispersion / scb
+            # per channel sensor-frame shift (B +d/2, G 0, R -d/2)
+            shifts = {0: 0.5 * disp_px, 1: 0.0, 2: -0.5 * disp_px}
+
+            if scene.is_point:
+                rate = self._render_star(info, roi, scb, p, sigma_seeing, defocus, shifts, ang)
+            else:
+                ss = scene.arcsec_per_px
+                sh, sw = scene.image.shape[:2]
+                wc, hc = (sw - 1) / 2, (sh - 1) / 2
+                # sky = p + ps * m_sky @ (b*[u,v] + [ou,ov]); scene = [wc + e/ss, hc - n/ss]
+                a = ps / ss * np.array([[1, 0], [0, -1]]) @ m_sky
+                lin = a * b
+                tr = np.array([wc + p[0] / ss, hc - p[1] / ss]) + a @ np.array([ou, ov])
+                chans = []
+                gray = scene.image.ndim == 2
+                for ch in range(3):
+                    sh_px = shifts[ch]
+                    du, dv = sh_px * math.cos(ang), sh_px * math.sin(ang)
+                    trc = tr - lin @ np.array([du, dv])
+                    mat = np.hstack([lin, trc[:, None]]).astype(np.float32)
+                    src = scene.image if gray else scene.image[..., ch]
+                    chans.append(cv2.warpAffine(src, mat, (roi.w, roi.h), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                                                borderMode=cv2.BORDER_CONSTANT, borderValue=0))
+                img = np.dstack(chans)
+                sigma_px = math.hypot(sigma_seeing, defocus) / scb
+                img = fast_blur(img, sigma_px)
+                if o.collimation_error > 0:
+                    k = min(0.6, 3.0 * o.collimation_error)
+                    ca = math.radians(o.collimation_angle_deg)
+                    L = (0.8 + 2 * o.collimation_error) / scb + sigma_px
+                    flare = shift_img(fast_blur(img, sigma_px + 0.6 / scb), L * math.cos(ca), L * math.sin(ca))
+                    img = (1 - k) * img + k * flare
+                rate = img * scene.flux * (b * b)
+            return self._expose(info, rate, roi, exposure_us, gain, offset, wb_r, wb_b, bit_depth)
+
+    def _render_star(self, info, roi, scb, p, sigma_seeing, defocus, shifts, ang) -> np.ndarray:
+        o = self.optics
+        m = self.sensor_to_sky_matrix(info)
+        star_unb = np.linalg.solve(m, -p) + np.array([info.max_width / 2, info.max_height / 2])
+        sx = star_unb[0] / roi.bin - roi.x
+        sy = star_unb[1] / roi.bin - roi.y
+        R = 2.5 * defocus / scb  # donut outer radius (px)
+        sig = max(0.6, sigma_seeing / scb)
+        # diffraction-limited core: airy FWHM ~ 1.02 lambda/D
+        airy = 1.02 * 550e-9 / (o.aperture_mm / 1000) * 206265 / 2.355 / scb
+        core = math.hypot(sig, airy)
+        ext = int(R + 6 * core + 6)
+        x0, x1 = int(max(0, sx - ext)), int(min(roi.w, sx + ext))
+        y0, y1 = int(max(0, sy - ext)), int(min(roi.h, sy + ext))
+        img = np.zeros((roi.h, roi.w, 3), np.float32)
+        if x1 <= x0 or y1 <= y0:
+            return img
+        yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+        ca = math.radians(o.collimation_angle_deg)
+        for ch in range(3):
+            du, dv = shifts[ch] * math.cos(ang), shifts[ch] * math.sin(ang)
+            X, Y = xx - (sx + du), yy - (sy + dv)
+            if R > 2 * core:
+                # defocused SCT donut, secondary shadow (34 %) displaced by collimation error
+                outer = np.clip(R - np.hypot(X, Y) + 0.5, 0, 1)
+                ix = X - o.collimation_error * R * math.cos(ca)
+                iy = Y - o.collimation_error * R * math.sin(ca)
+                inner = np.clip(0.34 * R - np.hypot(ix, iy) + 0.5, 0, 1)
+                pat = outer * (1 - inner)
+                pat = cv2.GaussianBlur(pat, (0, 0), core)
+            else:
+                pat = np.exp(-(X**2 + Y**2) / (2 * core**2))
+                if o.collimation_error > 0:
+                    L = (1.5 + 8 * o.collimation_error) * core
+                    fx, fy = X - L * math.cos(ca), Y - L * math.sin(ca)
+                    pat += 3 * o.collimation_error * np.exp(-(fx**2 + fy**2) / (2 * (2.2 * core) ** 2))
+            s = pat.sum()
+            if s > 0:
+                img[y0:y1, x0:x1, ch] = pat / s
+        return img * get_scene("star").flux
+
+    def _expose(self, info, rate_bgr, roi, exposure_us, gain, offset, wb_r, wb_b, bit_depth) -> np.ndarray:
+        exp_s = exposure_us * 1e-6
+        e = rate_bgr * (QE_BGR * exp_s)
+        e = np.maximum(e, 0)
+        # bayer pick
+        mosaic = np.empty((roi.h, roi.w), np.float32)
+        pat = info.bayer or "RGGB"
+        idx = {"B": 0, "G": 1, "R": 2}
+        for dy in (0, 1):
+            for dx in (0, 1):
+                ch = idx[pat[dy * 2 + dx]]
+                mosaic[dy::2, dx::2] = e[dy::2, dx::2, ch]
+        shot = np.sqrt(mosaic) * self.rng.standard_normal(mosaic.shape, dtype=np.float32)
+        mosaic += shot
+        epa = 3.2 * 10 ** (-gain / 200.0)
+        rn_e = 2.2 - 0.8 * min(1.0, gain / 300)
+        adu = mosaic / epa + (rn_e / epa) * self.rng.standard_normal(mosaic.shape, dtype=np.float32)
+        # digital white balance (applied in raw by ZWO), relative to 50
+        for dy in (0, 1):
+            for dx in (0, 1):
+                c = pat[dy * 2 + dx]
+                if c == "R":
+                    adu[dy::2, dx::2] *= wb_r / 50.0
+                elif c == "B":
+                    adu[dy::2, dx::2] *= wb_b / 50.0
+        adu += offset * 4.0
+        maxv = 2**info.bit_depth - 1
+        adu = np.clip(adu, 0, maxv)
+        if bit_depth == 8:
+            return (adu / 2 ** (info.bit_depth - 8)).astype(np.uint8)
+        return (adu * 2 ** (16 - info.bit_depth)).astype(np.uint16)
