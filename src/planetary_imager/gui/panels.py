@@ -63,6 +63,12 @@ def copy_tips_to_labels(root: QWidget) -> None:
                 lab.widget().setToolTip(src.toolTip())
 
 
+def box_plot(plot: "pg.PlotWidget") -> None:
+    """Framed plot area ("box on": a line on all four sides) and a faint grid, for the analysis graphs."""
+    plot.showGrid(x=True, y=True, alpha=0.25)
+    plot.getPlotItem().getViewBox().setBorder(pg.mkPen((150, 150, 150), width=1))
+
+
 def _spin(lo, hi, val, step=1, decimals=None, suffix=""):
     if decimals is None:
         w = QSpinBox()
@@ -611,6 +617,7 @@ class FocusPanel(Panel):
         self.plot = pg.PlotWidget()
         self.plot.setLabel("bottom", "time", "s")
         self.plot.setLabel("left", "sharpness")
+        box_plot(self.plot)
         self.raw = self.plot.plot(pen=None, symbol="o", symbolSize=3, symbolBrush=(120, 120, 255, 120))
         self.smooth = self.plot.plot(pen=pg.mkPen((80, 220, 120), width=2))
         self.best_line = pg.InfiniteLine(angle=0, pen=pg.mkPen((255, 200, 0), style=Qt.PenStyle.DashLine))
@@ -670,6 +677,8 @@ class AdcPanel(Panel):
         lay.addWidget(self.info)
         self.plot = pg.PlotWidget()
         self.plot.setLabel("left", "dispersion", "px")
+        self.plot.setLabel("bottom", "time", "s")
+        box_plot(self.plot)
         self.plot.setMouseEnabled(x=False, y=False)  # y range is managed (always includes 0)
         # 0 = no dispersion: the goal, drawn as a distinct line
         self.zero_line = pg.InfiniteLine(pos=0, angle=0, movable=False,
@@ -1155,6 +1164,7 @@ class CollimationPanel(Panel):
         self.plot.setMouseEnabled(x=False, y=False)
         self.plot.setLabel("bottom", "time", "s")
         self.plot.getAxis("left").enableAutoSIPrefix(False)  # show 0.45, not 450 (x0.001)
+        box_plot(self.plot)
         self.bands = []
         for col in ((60, 190, 90, 45), (210, 190, 60, 40), (200, 70, 60, 35)):
             band = pg.LinearRegionItem(values=(0, 1), orientation="horizontal", movable=False,
@@ -1352,6 +1362,8 @@ class CollimationPanel(Panel):
         self._vecs = [v for v in self._vecs if now - v[0] < 600][-2000:]
         cur = self._mean(vec)
         self.current = cur
+        if not self._series:
+            self._t0 = now  # the graph starts at the first measurement, like Focus and ADC
         t = now - self._t0
         self._series.append((t, math.hypot(*vec), math.hypot(*cur)))
         self._series = [p for p in self._series if t - p[0] <= HISTORY_S]  # scrolling window, like Focus
