@@ -5,8 +5,7 @@ import time
 from dataclasses import dataclass, replace
 
 from ..hardware.camera import Camera, Frame, Roi, shift_bayer
-from ..imaging.debayer import luma
-from ..imaging.tracking import find_disk
+from ..imaging.tracking import locate_disk
 
 
 @dataclass
@@ -39,13 +38,12 @@ class Stabilizer:
 
     def process(self, frame: Frame, camera: Camera | None) -> Frame:
         data = frame.data
-        lum, sc = luma(data, max_side=800)
-        disk = find_disk(lum)
+        disk = locate_disk(data, coarse=128)  # runs for every frame in the acquisition thread: keep it cheap
         roi = frame.roi
         if disk is not None and disk.fill < 0.5:
-            px, py = (disk.cx + 0.5) / sc - 0.5, (disk.cy + 0.5) / sc - 0.5  # frame px
+            px, py = disk.cx, disk.cy  # frame px
             frame.meta["object"] = (roi.x + px, roi.y + py)  # binned sensor px
-            frame.meta["disk_r"] = disk.radius / sc
+            frame.meta["disk_r"] = disk.radius
             self._maybe_move_roi(frame, px, py, camera)
         else:
             px = py = None

@@ -202,6 +202,7 @@ class MainWindow(QMainWindow):
 
         self._last_seq = -1
         self._last_analysis = 0.0
+        self._last_preview = 0.0
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._frame_tick)
         self.timer.start(30)
@@ -441,10 +442,19 @@ class MainWindow(QMainWindow):
         f, raw = eng.latest_pair()
         if f is None or f.seq == self._last_seq:
             return
-        self._last_seq = f.seq
-        self.capture.run_auto_exposure(f)
         now = time.monotonic()
+        recording = eng.recording
+        if recording and now - self._last_preview < 0.1:
+            return  # recording: ~10 preview frames/s are enough, the CPU goes to the camera and the writer
+        self._last_seq = f.seq
+        self._last_preview = now
+        self.capture.run_auto_exposure(f)
         visible = self.visible_panels()
+        if recording:  # analysis tabs pause (and say so) while recording
+            for p in visible:
+                if p.pause_while_recording and p.big.text() != "paused while recording":
+                    p.big.setText("paused while recording")
+            visible = [p for p in visible if not p.pause_while_recording]
         if now - self._last_analysis > 0.066:
             self._last_analysis = now
             for p in visible:
