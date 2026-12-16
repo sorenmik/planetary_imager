@@ -84,7 +84,7 @@ fi
 # --- smoke test: the frozen app must start and report its version --------------------
 info "Smoke test: $EXE --version"
 if [ "$OS" = windows ] && [ $CONSOLE = 0 ]; then
-    # windowed build has no console; output goes to ~/.planetary_imager/app.log
+    # windowed build has no console; output goes to config/app.log next to the .exe
     "$EXE" --version || die "frozen executable failed to start"
 else
     out="$("$EXE" --version)" || die "frozen executable failed to start"
@@ -102,7 +102,7 @@ Start: $( [ "$OS" = windows ] && echo "$NAME.exe" || echo "./$NAME" )   (add --s
 The ZWO ASI SDK library is included (MIT licence: LICENSE-ZWO.txt).
 $( [ "$OS" = windows ] && echo "Install the ZWO camera driver from zwoastro.com before connecting the camera." \
                         || echo "To open the camera without root: sudo install asi.rules /etc/udev/rules.d/ and reconnect it." )
-Settings: ~/.planetary_imager/settings.json
+Settings: config/settings.json next to the program. Captures: images/<target>/<date>/.
 EOF
 
 mkdir -p dist

@@ -8,3 +8,7 @@ build/
 captures/
 *.ser
 .claude/settings.local.json
+
+# local settings and captures (next to the program)
+/config/
+/images/

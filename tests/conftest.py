@@ -6,10 +6,12 @@ from planetary_imager.hardware.sim.sky import SimSky
 
 @pytest.fixture(autouse=True)
 def _isolated_settings(tmp_path, monkeypatch):
-    """Never read or write the user's real ~/.planetary_imager (the main window saves settings on close)."""
+    """Never read or write the real config/settings.json (the main window saves settings on close)."""
     import planetary_imager.config as config
 
     monkeypatch.setattr(config, "CONFIG_DIR", tmp_path / "config")
+    monkeypatch.setattr(config, "SETTINGS_FILE", tmp_path / "config" / "settings.json")
+    monkeypatch.setattr(config, "LEGACY_SETTINGS_FILE", tmp_path / "legacy" / "settings.json")
 
 
 @pytest.fixture
