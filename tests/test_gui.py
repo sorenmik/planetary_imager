@@ -67,6 +67,11 @@ def test_every_control_has_a_tooltip(tmp_path):
                     missing.append(f"{type(c).__name__} {name!r} in {type(c.window()).__name__}")
         assert not missing, "controls without tooltip:\n" + "\n".join(missing)
         assert all(w.tabs.tabToolTip(i) for i in range(w.tabs.count()))
+        # style sheets without a selector also restyle the widget's tooltip (e.g. a huge bold font)
+        from PySide6.QtWidgets import QWidget
+        unscoped = [f"{type(c).__name__} {c.objectName()!r}: {c.styleSheet()!r}" for c in w.findChildren(QWidget)
+                    if c.styleSheet() and "{" not in c.styleSheet()]
+        assert not unscoped, "use panels.style() (scoped by object name):\n" + "\n".join(unscoped)
     finally:
         w.close()
 

@@ -38,6 +38,14 @@ def tip(w, text: str):
     return w
 
 
+def style(w, name: str, css: str):
+    """Style only this widget. A plain setStyleSheet("font-size: …") also applies to the widget's tooltip
+    (it would show in the same huge font); an object-name selector does not match the tooltip."""
+    w.setObjectName(name)
+    w.setStyleSheet(f"#{name} {{ {css} }}")
+    return w
+
+
 def copy_tips_to_labels(root: QWidget) -> None:
     """Give form/grid labels the tooltip of the control next to them, so hovering the label also explains it."""
     for form in root.findChildren(QFormLayout):
@@ -505,7 +513,7 @@ class SequencePanel(Panel):
         lay.addWidget(self.status)
         self.hint = QLabel("")
         self.hint.setWordWrap(True)
-        self.hint.setStyleSheet("color: #c90")
+        style(self.hint, "rotationHint", "color: #c90;")
         lay.addWidget(self.hint)
         lay.addStretch(1)
         self.frames.valueChanged.connect(self._hint)
@@ -597,7 +605,7 @@ class FocusPanel(Panel):
         lay.addLayout(row)
         self.big = QLabel("–")
         self.big.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.big.setStyleSheet("font-size: 34px; font-weight: bold;")
+        style(self.big, "focusReadout", "font-size: 34px; font-weight: bold;")
         lay.addWidget(self.big)
         self.plot = pg.PlotWidget()
         self.plot.setLabel("bottom", "time", "s")
@@ -653,7 +661,7 @@ class AdcPanel(Panel):
         super().__init__(win)
         lay = QVBoxLayout(self)
         self.big = QLabel("–")
-        self.big.setStyleSheet("font-size: 26px; font-weight: bold;")
+        style(self.big, "adcReadout", "font-size: 26px; font-weight: bold;")
         self.big.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(self.big)
         self.info = QLabel("")
@@ -980,7 +988,7 @@ class MosaicPanel(Panel):
         self.canvas = QLabel()
         self.canvas.setMinimumHeight(220)
         self.canvas.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.canvas.setStyleSheet("background: #111;")
+        style(self.canvas, "mosaicCanvas", "background: #111;")
         lay.addWidget(self.canvas, 1)
         self.logbox = QPlainTextEdit()
         self.logbox.setReadOnly(True)
@@ -1074,7 +1082,7 @@ class CollimationPanel(Panel):
         self.mode.addItems(["Defocused star (donut)", "In-focus star", "Planet limb (hint)"])
         lay.addWidget(self.mode)
         self.big = QLabel("–")
-        self.big.setStyleSheet("font-size: 22px; font-weight: bold;")
+        style(self.big, "collimationReadout", "font-size: 22px; font-weight: bold;")
         self.big.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(self.big)
         self.info = QLabel("")
