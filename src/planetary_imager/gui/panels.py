@@ -174,7 +174,11 @@ class CapturePanel(Panel):
         self.gamma = QSlider(Qt.Orientation.Horizontal)
         self.gamma.setRange(30, 300)
         self.gamma.setValue(100)
+        self.legend = QCheckBox("Legend")
+        self.legend.setChecked(True)
+        self.legend.setToolTip("Show a key explaining the markers drawn on the live view")
         row.addWidget(self.stretch)
+        row.addWidget(self.legend)
         row.addWidget(QLabel("Gamma"))
         row.addWidget(self.gamma)
         v.addLayout(row)
@@ -190,6 +194,7 @@ class CapturePanel(Panel):
         lay.addWidget(g)
         lay.addStretch(1)
         self.stretch.toggled.connect(lambda v: setattr(win.view, "stretch", v))
+        self.legend.toggled.connect(lambda v: (setattr(win.view, "show_legend", v), win.view.update()))
         self.gamma.valueChanged.connect(lambda v: setattr(win.view, "gamma", v / 100))
         self._n = 0
 
@@ -550,7 +555,9 @@ class AdcPanel(Panel):
             return
         r, f = self.result
         cx, cy = r.center
-        ov.arrows.append((f.roi.x + cx, f.roi.y + cy, r.dx * 20, r.dy * 20, QColor(80, 160, 255), "B−R ×20"))
+        col = QColor(80, 160, 255)
+        ov.arrows.append((f.roi.x + cx, f.roi.y + cy, r.dx * 20, r.dy * 20, col, "B−R ×20"))
+        ov.add_legend("arrow", col, "Atmospheric dispersion: blue→red shift ×20 (shrink with ADC)")
 
 
 # =========================================================================== mount / lock-on
@@ -760,7 +767,9 @@ class MountPanel(Panel):
         if lk is not None:
             ov.target = tuple(lk.target)
         if self.mode.currentIndex() == 1 and self.feature_pick:
-            ov.circles.append((*self.feature_pick, 20, QColor(255, 180, 0)))
+            col = QColor(255, 180, 0)
+            ov.circles.append((*self.feature_pick, 20, col))
+            ov.add_legend("circle", col, "Picked lunar feature (tracked for lock-on)")
 
 
 # =========================================================================== mosaic
@@ -973,13 +982,20 @@ class CollimationPanel(Panel):
             return
         if r[0] == "donut":
             _, oc, orad, ic, irad, v = r
-            ov.circles.append((*oc, orad, QColor(80, 255, 120)))
-            ov.circles.append((*ic, irad, QColor(255, 120, 80)))
-            ov.arrows.append((*oc, v[0], v[1], QColor(255, 220, 0), "×5"))
+            green, red, yellow = QColor(80, 255, 120), QColor(255, 120, 80), QColor(255, 220, 0)
+            ov.circles.append((*oc, orad, green))
+            ov.circles.append((*ic, irad, red))
+            ov.arrows.append((*oc, v[0], v[1], yellow, "×5"))
+            ov.add_legend("circle", green, "Donut outer edge")
+            ov.add_legend("circle", red, "Secondary-mirror shadow")
+            ov.add_legend("arrow", yellow, "Shadow offset ×5 (zero when collimated)")
         elif r[0] == "star":
             _, pk, fwhm, vx, vy = r
-            ov.circles.append((*pk, 3 * fwhm, QColor(80, 255, 120)))
-            ov.arrows.append((*pk, vx * fwhm * 10, vy * fwhm * 10, QColor(255, 220, 0), ""))
+            green, yellow = QColor(80, 255, 120), QColor(255, 220, 0)
+            ov.circles.append((*pk, 3 * fwhm, green))
+            ov.arrows.append((*pk, vx * fwhm * 10, vy * fwhm * 10, yellow, ""))
+            ov.add_legend("circle", green, "Star (radius 3×FWHM)")
+            ov.add_legend("arrow", yellow, "Star asymmetry / flare direction")
 
 
 # =========================================================================== simulator
