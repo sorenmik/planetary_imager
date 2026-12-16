@@ -71,6 +71,7 @@ COL_CROSSHAIR = QColor(255, 60, 60, 160)
 COL_OBJECT = QColor(60, 255, 120)
 COL_TARGET = QColor(80, 200, 255)
 COL_CROP = QColor(255, 255, 255, 200)
+COL_READOUT = QColor(255, 255, 255, 170)
 
 
 class LiveView(QWidget):
@@ -169,6 +170,10 @@ class LiveView(QWidget):
             p.setPen(QPen(COL_CROP, 1.5))
             p.drawRect(box)
             legend.append(("box", COL_CROP, f"Saved area {bw}×{bh} (outside: crop margin, read but not saved)"))
+        # dashed outline of the full read-out image (inset half a pen so it stays visible at the widget edge)
+        p.setPen(QPen(COL_READOUT, 1, Qt.PenStyle.DashLine))
+        p.drawRect(QRectF(ox + 0.5, oy + 0.5, fw * s - 1, fh * s - 1))
+        legend.append(("dashbox", COL_READOUT, f"Read-out image {fw}×{fh}"))
         if o.crosshair:
             p.setPen(QPen(COL_CROSSHAIR, 1, Qt.PenStyle.DashLine))
             if o.crop_box:  # centre of the saved frame (fixed on screen)
@@ -241,6 +246,9 @@ class LiveView(QWidget):
                 p.drawLine(c + QPointF(0, -6), c + QPointF(0, 6))
             elif symbol == "box":
                 p.setPen(QPen(col, 1.5))
+                p.drawRect(QRectF(c.x() - 8, c.y() - 5, 16, 10))
+            elif symbol == "dashbox":
+                p.setPen(QPen(col, 1, Qt.PenStyle.DashLine))
                 p.drawRect(QRectF(c.x() - 8, c.y() - 5, 16, 10))
             elif symbol in ("ring", "circle"):
                 p.setPen(QPen(col, 1.5))
