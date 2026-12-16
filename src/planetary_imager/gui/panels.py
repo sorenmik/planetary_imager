@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QImage, QPixmap
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
     QLineEdit, QPlainTextEdit, QPushButton, QSlider, QSpinBox, QStyle, QVBoxLayout, QWidget,
@@ -25,6 +25,7 @@ from ..imaging.autoexpose import AutoExposure, AutoExposureSettings, measure_lev
 from ..imaging.collimation import LimbAnalyzer, ScrewModel, analyze_donut, analyze_star, tilt_agreement
 from ..imaging.debayer import luma
 from ..imaging.metrics import FocusAssistant, sharpness
+from . import theme
 
 if TYPE_CHECKING:
     from .main_window import MainWindow
@@ -67,7 +68,7 @@ def copy_tips_to_labels(root: QWidget) -> None:
 def box_plot(plot: "pg.PlotWidget") -> None:
     """Framed plot area ("box on": a line on all four sides) and a faint grid, for the analysis graphs."""
     plot.showGrid(x=True, y=True, alpha=0.25)
-    plot.getPlotItem().getViewBox().setBorder(pg.mkPen((150, 150, 150), width=1))
+    plot.getPlotItem().getViewBox().setBorder(pg.mkPen(theme.MUTED, width=1))  # BORDER is too dark on black
 
 
 def _spin(lo, hi, val, step=1, decimals=None, suffix=""):
@@ -257,12 +258,12 @@ class CapturePanel(Panel):
         self.hist.setFixedHeight(110)
         self.hist.setMouseEnabled(False, False)
         self.hist.hideAxis("left")
-        self.hist_curve = self.hist.plot(pen=pg.mkPen((220, 220, 220), width=1), fillLevel=0,
-                                         brush=(120, 120, 160, 120))
+        self.hist_curve = self.hist.plot(pen=pg.mkPen(theme.ORANGE, width=1.5), fillLevel=0,
+                                         brush=(255, 138, 0, 80))
         v.addWidget(self.hist)
         self.level = QLabel("")
         v.addWidget(self.level)
-        lay.addWidget(g)
+        lay.insertWidget(0, g)  # built last (it uses the view), shown first
         lay.addStretch(1)
         self.stretch.toggled.connect(lambda v: setattr(win.view, "stretch", v))
         self.legend.toggled.connect(lambda v: (setattr(win.view, "show_legend", v), win.view.update()))
@@ -726,9 +727,15 @@ class FocusPanel(Panel):
         self.fa.add(t, v)
         smp = list(self.fa.samples)
         ts = np.array([s.t for s in smp])
-        self.raw.setData(ts, [s.value for s in smp])
+        vals = [s.value for s in smp]
+        self.raw.setData(ts, vals)
         self.smooth.setData(ts, [s.smooth for s in smp])
         self.best_line.setValue(self.fa.best)
+        # y range with room around the data (autorange hugs it and makes every wiggle look big)
+        ref = vals + ([self.fa.best] if self.fa.best > 0 else [])  # best is 0 until known (and after Reset)
+        lo, hi = min(ref), max(ref)
+        pad = max(0.3 * (hi - lo), 0.1 * abs(hi), 1e-9)
+        self.plot.setYRange(max(0.0, lo - pad), hi + pad, padding=0)
         pct = self.fa.percent_of_best
         col = "#3c3" if pct > 95 else "#cc3" if pct > 80 else "#c33"
         self.big.setText(f"<span style='color:{col}'>{pct:.0f} %</span> of best")
@@ -900,6 +907,8 @@ class MountPanel(Panel):
         lay.addWidget(g)
         self.plot = pg.PlotWidget()
         self.plot.setLabel("left", "error", "px")
+        self.plot.setLabel("bottom", "time", "s")
+        box_plot(self.plot)
         self.plot.addLegend()
         self.ex = self.plot.plot(pen=pg.mkPen((255, 100, 100), width=1.5), name="x")
         self.ey = self.plot.plot(pen=pg.mkPen((100, 160, 255), width=1.5), name="y")
@@ -1143,7 +1152,7 @@ class MosaicPanel(Panel):
         self.canvas = QLabel()
         self.canvas.setMinimumHeight(220)
         self.canvas.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        style(self.canvas, "mosaicCanvas", "background: #111;")
+        style(self.canvas, "mosaicCanvas", f"background: {theme.BG};")
         lay.addWidget(self.canvas, 1)
         self.logbox = QPlainTextEdit()
         self.logbox.setReadOnly(True)
@@ -1748,17 +1757,31 @@ class SimulatorPanel(Panel):
         # simulated secondary screws: practise collimation and the screw learning without a telescope
         g = QGroupBox("Secondary screws (seen from the front)")
         grid = QGridLayout(g)
+        grid.setContentsMargins(8, 0, 8, 4)  # the group's own padding is enough above the headers
+        grid.setVerticalSpacing(6)
+        # column headers: the turn direction (big symbol, then the words) over its two buttons
+        for col, name, words in ((1, "turn_ccw", "counter-clockwise"), (3, "turn_cw", "clockwise")):
+            s = QLabel()
+            s.setPixmap(QIcon(theme.icon(name)).pixmap(32, 32))  # drawn icon: exact size, no font gaps
+            s.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom)
+            w = QLabel(words)
+            w.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            for lab in (s, w):
+                tip(lab, f"The two buttons below turn the simulated screw {words} (seen from the front of the "
+                         "telescope).")
+            grid.addWidget(s, 0, col, 1, 2)
+            grid.addWidget(w, 1, col, 1, 2)
         for i in range(3):
-            grid.addWidget(QLabel(f"#{i + 1}"), i, 0)
-            for j, (txt, turns) in enumerate((("⟲ ⅛", -0.125), ("⟲ 1/32", -1 / 32), ("⟳ 1/32", 1 / 32),
-                                              ("⟳ ⅛", 0.125))):
+            grid.addWidget(QLabel(f"#{i + 1}"), i + 2, 0)
+            for j, (txt, turns) in enumerate((("⅛ turn", -0.125), ("1/32 turn", -1 / 32), ("1/32 turn", 1 / 32),
+                                              ("⅛ turn", 0.125))):
                 b = QPushButton(txt)
                 way = "clockwise" if turns > 0 else "counter-clockwise"
                 b.setAccessibleName(f"Turn simulated screw {i + 1} {way} {abs(turns):g} turn")
                 tip(b, f"Turn simulated screw #{i + 1} {way} by {abs(turns):g} turn "
                        f"(as seen from the front of the telescope).")
                 b.clicked.connect(lambda _=False, i=i, t=turns: self._turn(i, t))
-                grid.addWidget(b, i, j + 1)
+                grid.addWidget(b, i + 2, j + 1)
         lay.addWidget(g)
         lay.addStretch(1)
         tip(self.scene, "Object shown by the simulated camera. 'star' is for practising collimation.")

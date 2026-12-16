@@ -8,6 +8,8 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
+from . import theme
+
 GREEN = QColor(60, 190, 90)
 YELLOW = QColor(210, 190, 60)
 RED = QColor(200, 70, 60)
@@ -48,7 +50,7 @@ class CollimationTarget(QWidget):
     def paintEvent(self, e) -> None:  # noqa: N802
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.fillRect(self.rect(), QColor(14, 14, 16))
+        p.fillRect(self.rect(), theme.BG_QCOLOR)
         st = self.state
         c = QPointF(self.width() / 2, self.height() / 2)
         R = min(self.width(), self.height()) / 2 - 8
