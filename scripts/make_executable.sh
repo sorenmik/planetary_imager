@@ -47,6 +47,23 @@ ARGS=(
     --exclude-module PySide6.QtWebEngineCore  # not used; keeps the bundle smaller
     --exclude-module PySide6.Qt3DCore
 )
+# bundled ZWO SDK library for this platform, plus its licence (and udev rules on Linux)
+SDK_SRC="src/planetary_imager/hardware/zwo/sdk"
+SDK_DST="planetary_imager/hardware/zwo/sdk"
+case "$OS-$ARCH" in
+    windows-x64) SDK_SUB=windows-x64 ;;
+    linux-x64)   SDK_SUB=linux-x64 ;;
+    linux-arm64) SDK_SUB=linux-arm64 ;;
+    linux-armv7) SDK_SUB=linux-armv7 ;;
+    *)           SDK_SUB="" ;;
+esac
+if [ -n "$SDK_SUB" ] && [ -d "$SDK_SRC/$SDK_SUB" ]; then
+    ARGS+=(--add-binary "$SDK_SRC/$SDK_SUB:$SDK_DST/$SDK_SUB"
+           --add-data "$SDK_SRC/LICENSE-ZWO.txt:$SDK_DST"
+           --add-data "$SDK_SRC/asi.rules:$SDK_DST")
+else
+    warn "no bundled ZWO SDK library for $OS/$ARCH - the build will need ZWO_ASI_LIB"
+fi
 [ $ONEFILE = 1 ] && ARGS+=(--onefile) || ARGS+=(--onedir)
 if [ "$OS" = windows ] && [ $CONSOLE = 0 ]; then
     ARGS+=(--windowed)
@@ -82,9 +99,9 @@ Planetary Imager $VERSION ($OS/$ARCH)
 
 Start: $( [ "$OS" = windows ] && echo "$NAME.exe" || echo "./$NAME" )   (add --sim for simulation mode, --hardware for ZWO + OnStep)
 
-The ZWO ASI SDK is not included (ZWO licence). Download it from ZWO and
-$( [ "$OS" = windows ] && echo "put ASICamera2.dll next to $NAME.exe, on PATH, or set ZWO_ASI_LIB." \
-                        || echo "install libASICamera2.so + asi.rules (udev), or set ZWO_ASI_LIB." )
+The ZWO ASI SDK library is included (MIT licence: LICENSE-ZWO.txt).
+$( [ "$OS" = windows ] && echo "Install the ZWO camera driver from zwoastro.com before connecting the camera." \
+                        || echo "To open the camera without root: sudo install asi.rules /etc/udev/rules.d/ and reconnect it." )
 Settings: ~/.planetary_imager/settings.json
 EOF
 
@@ -109,6 +126,10 @@ def items():
         yield payload, os.path.join(stem, os.path.basename(payload))
     yield readme, os.path.join(stem, "README.txt")
     yield "LICENSE", os.path.join(stem, "LICENSE.txt")
+    sdk = "src/planetary_imager/hardware/zwo/sdk"
+    yield os.path.join(sdk, "LICENSE-ZWO.txt"), os.path.join(stem, "LICENSE-ZWO.txt")
+    if os.name != "nt":
+        yield os.path.join(sdk, "asi.rules"), os.path.join(stem, "asi.rules")
 if archive.endswith(".zip"):
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
         for src, arc in items():

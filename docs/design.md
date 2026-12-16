@@ -46,9 +46,9 @@ with no hardware attached. The program runs on Windows and Linux.
 * **numpy + OpenCV** for all image work (debayering, image moments, phase
   correlation, template matching, warping).
 * **ctypes** wrapper around ZWO's `ASICamera2` library (`ASICamera2.dll` on Windows,
-  `libASICamera2.so` on Linux). The SDK is not bundled: the user downloads it from
-  ZWO, and its path is set in the settings or in the `ZWO_ASI_LIB` environment
-  variable.
+  `libASICamera2.so` on Linux). ZWO's SDK is MIT-licensed, and its libraries are
+  bundled in `hardware/zwo/sdk/` (refreshed by `scripts/update_zwo_sdk.py`). Another
+  copy can be chosen in the settings or with the `ZWO_ASI_LIB` environment variable.
 * **pyserial** for OnStep over USB, and plain sockets for OnStep over WiFi (TCP).
 * The **core has no Qt dependency**. The capture engine, analysis, guiding,
   sequencer and mosaic code are plain Python with threads. The GUI is a thin layer

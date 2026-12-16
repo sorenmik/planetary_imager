@@ -1,15 +1,35 @@
 """Minimal ctypes bindings for ZWO's ASICamera2 SDK (Windows .dll / Linux .so).
 
-The SDK is not redistributed: download it from ZWO and point ``ZWO_ASI_LIB`` (or the
-settings) at ASICamera2.dll / libASICamera2.so. ``long`` follows the platform (32-bit on
-Windows, 64-bit on Linux), which ``ctypes.c_long`` mirrors.
+The SDK's runtime libraries (MIT licence, see sdk/LICENSE-ZWO.txt) are bundled in ``sdk/`` for
+Windows x64 and Linux x64/arm64/armv7; refresh them with scripts/update_zwo_sdk.py.
+``ZWO_ASI_LIB`` (or the settings) can point at another ASICamera2.dll / libASICamera2.so.
+``long`` follows the platform (32-bit on Windows, 64-bit on Linux), which ``ctypes.c_long`` mirrors.
 """
 from __future__ import annotations
 
 import ctypes
 import ctypes.util
 import os
+import platform
 import sys
+
+SDK_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sdk")
+
+
+def bundled_library() -> str | None:
+    """Path of the bundled SDK library for this OS/CPU, or None if there is none."""
+    m = platform.machine().lower()
+    arch = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64", "arm64": "arm64"}.get(m)
+    if arch is None and m.startswith("armv7"):
+        arch = "armv7"
+    if sys.platform.startswith("win"):
+        sub, name = f"windows-{arch}", "ASICamera2.dll"
+    elif sys.platform.startswith("linux"):
+        sub, name = f"linux-{arch}", "libASICamera2.so"
+    else:
+        return None
+    p = os.path.join(SDK_DIR, sub, name)
+    return p if os.path.isfile(p) else None
 from ctypes import POINTER, Structure, byref, c_char, c_char_p, c_double, c_float, c_int, c_long, c_ubyte
 
 ASI_ERRORS = [
@@ -78,6 +98,9 @@ def _candidates(path: str | None) -> list[str]:
     for p in (path, os.environ.get("ZWO_ASI_LIB")):
         if p:
             out.append(p)
+    bundled = bundled_library()
+    if bundled:
+        out.append(bundled)
     name = "ASICamera2.dll" if sys.platform.startswith("win") else "libASICamera2.so"
     # next to the frozen executable (PyInstaller build), then the usual system search
     if getattr(sys, "frozen", False):
@@ -104,7 +127,8 @@ class AsiSdk:
             except OSError as e:
                 errors.append(f"{cand}: {e}")
         if self.lib is None:
-            raise OSError("ZWO ASI SDK library not found. Set ZWO_ASI_LIB to ASICamera2.dll / libASICamera2.so.\n"
+            raise OSError("ZWO ASI SDK library not found (no bundled copy for this platform). "
+                          "Set ZWO_ASI_LIB to ASICamera2.dll / libASICamera2.so.\n"
                           + "\n".join(errors))
         L = self.lib
         L.ASIGetNumOfConnectedCameras.restype = c_int
