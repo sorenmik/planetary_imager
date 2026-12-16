@@ -551,6 +551,8 @@ class MainWindow(QMainWindow):
             s.interval_s = self.sequence.interval.value() * 60
             s.focus_metric = self.focus.metric_combo.currentText()
             s.moon_diam_arcmin = self.mosaic.diam.value()
+            s.moon_diam_auto = self.mosaic.diam_auto.isChecked()
+            s.mosaic_skip_night = self.mosaic.skip_night.isChecked()
             s.mosaic_overlap = self.mosaic.overlap.value() / 100
             s.mosaic_frames = int(self.mosaic.frames.value())
             s.mosaic_seconds = self.mosaic.seconds.value()

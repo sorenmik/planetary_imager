@@ -1,0 +1,174 @@
+"""Moon map of the mosaic tab: tonight's phase with the planned tiles on top, and the captured mosaic."""
+from __future__ import annotations
+
+import numpy as np
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen
+from PySide6.QtWidgets import QWidget
+
+from ..imaging.moon import MoonPhase, SkyOrientation, lit_mask
+from . import theme
+
+# tile outline / fill per status
+STATUS_STYLE = {
+    "pending": (QColor(255, 138, 0, 200), None),
+    "done": (QColor(90, 200, 120), QColor(90, 200, 120, 45)),
+    "chained": (QColor(110, 170, 255), QColor(110, 170, 255, 45)),
+    "unverified": (QColor(255, 210, 70), QColor(255, 210, 70, 45)),
+    "skipped": (QColor(120, 120, 120), QColor(120, 120, 120, 60)),
+}
+LIT = np.array([205, 200, 192], np.float32)  # RGB of the sunlit surface
+NIGHT = np.array([34, 34, 38], np.float32)
+
+
+class MoonMapView(QWidget):
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setMinimumHeight(220)
+        self.plan = None
+        self.phase: MoonPhase | None = None
+        self.orient = SkyOrientation()
+        self.current: int | None = None  # index of the tile being taken
+        self.mosaic: tuple[QImage, QRectF] | None = None  # captured image and its rect in moon px
+        self._disk_key = None
+        self._disk: QImage | None = None
+
+    def set_plan(self, plan, phase: MoonPhase | None, orient: SkyOrientation, current: int | None = None) -> None:
+        self.plan, self.phase, self.orient, self.current = plan, phase, orient, current
+        self.update()
+
+    def set_mosaic(self, img8: np.ndarray | None, valid: np.ndarray | None = None,
+                   rect: QRectF | None = None) -> None:
+        """Captured mosaic (uint8 gray) drawn where ``valid``, over ``rect`` (moon px)."""
+        if img8 is None or rect is None:
+            self.mosaic = None
+        else:
+            h, w = img8.shape
+            rgba = np.empty((h, w, 4), np.uint8)
+            rgba[..., :3] = img8[..., None]
+            rgba[..., 3] = np.where(valid, 255, 0) if valid is not None else 255
+            self.mosaic = (QImage(rgba.data, w, h, 4 * w, QImage.Format.Format_RGBA8888).copy(), rect)
+        self.update()
+
+    # ----------------------------------------------------------------------- drawing
+    def _disk_image(self, size: int) -> QImage | None:
+        """The Moon at tonight's phase, as seen on the sensor (size x size px)."""
+        if self.phase is None:
+            return None
+        key = (size, self.phase, self.orient)
+        if key != self._disk_key:
+            c = (size - 1) / 2
+            y, x = np.mgrid[0:size, 0:size].astype(np.float32) - c
+            r = size / 2
+            lit = lit_mask(x, y, r, self.phase, self.orient)
+            mu = np.sqrt(np.clip(1 - (x * x + y * y) / (r * r), 0, 1))
+            inside = (x * x + y * y) <= r * r
+            shade = (0.55 + 0.45 * mu ** 0.5)[..., None]
+            rgb = np.where(lit[..., None], LIT * shade, NIGHT)
+            rgba = np.zeros((size, size, 4), np.uint8)
+            rgba[..., :3] = np.clip(rgb, 0, 255).astype(np.uint8)
+            rgba[..., 3] = np.where(inside, 255, 0)
+            self._disk = QImage(rgba.data, size, size, 4 * size, QImage.Format.Format_RGBA8888).copy()
+            self._disk_key = key
+        return self._disk
+
+    def paintEvent(self, e) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.fillRect(self.rect(), theme.BG_QCOLOR)
+        plan = self.plan
+        if plan is None:
+            p.setPen(QColor(theme.MUTED))
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Connect a camera to see the plan")
+            return
+        R = plan.radius_px
+        tiles = list(plan.tiles) + list(plan.night)
+        hw = max([abs(t.x) + plan.tile_w / 2 for t in tiles] + [R]) * 1.04
+        hh = max([abs(t.y) + plan.tile_h / 2 for t in tiles] + [R]) * 1.04
+        W, H = self.width(), self.height()
+        s = min(W / (2 * hw), H / (2 * hh))
+        cx, cy = W / 2, H / 2
+
+        def to_screen(x: float, y: float) -> QPointF:
+            return QPointF(cx + x * s, cy + y * s)
+
+        def rect(x: float, y: float, w: float, h: float) -> QRectF:
+            return QRectF(cx + (x - w / 2) * s, cy + (y - h / 2) * s, w * s, h * s)
+
+        # the Moon at tonight's phase
+        d = max(16, int(2 * R * s))
+        disk = self._disk_image(min(d, 900))
+        if disk is not None:
+            p.drawImage(rect(0, 0, 2 * R, 2 * R), disk)
+        else:
+            p.setPen(QPen(QColor(theme.MUTED), 1))
+            p.drawEllipse(to_screen(0, 0), R * s, R * s)
+        # what has been captured so far
+        if self.mosaic is not None:
+            img, r = self.mosaic
+            p.drawImage(QRectF(cx + r.x() * s, cy + r.y() * s, r.width() * s, r.height() * s), img)
+        # tiles
+        small = plan.tile_w * s < 22
+        font = QFont(self.font())
+        font.setPointSizeF(max(6.5, min(10.0, plan.tile_h * s / 4)))
+        p.setFont(font)
+        night_pen = QPen(QColor(110, 110, 110, 150), 1, Qt.PenStyle.DotLine)
+        for t in plan.night:
+            p.setPen(night_pen)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRect(rect(t.x, t.y, plan.tile_w, plan.tile_h))
+        for t in plan.tiles:
+            pen_c, fill = STATUS_STYLE.get(t.status, STATUS_STYLE["pending"])
+            x = t.mx if t.mx is not None else t.x
+            y = t.my if t.my is not None else t.y
+            r = rect(x, y, plan.tile_w, plan.tile_h)
+            p.setPen(QPen(pen_c, 1))
+            p.setBrush(fill if fill is not None else Qt.BrushStyle.NoBrush)
+            p.drawRect(r)
+            if not small:
+                p.setPen(pen_c)
+                p.drawText(r, Qt.AlignmentFlag.AlignCenter, str(t.index + 1))
+        if self.current is not None and 0 <= self.current < len(plan.tiles):
+            t = plan.tiles[self.current]
+            p.setPen(QPen(QColor(theme.ORANGE_HI), 3))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRect(rect(t.x, t.y, plan.tile_w, plan.tile_h))
+        self._draw_compass(p)
+        p.end()
+
+    def _draw_compass(self, p: QPainter) -> None:
+        o = QPointF(44, 40)
+        L = 20
+        col = QColor(theme.TEXT if self.orient.measured else theme.MUTED)
+        for v, name in ((self.orient.north, "N"), (self.orient.east, "E")):
+            tip = QPointF(o.x() + v[0] * L, o.y() + v[1] * L)
+            p.setPen(QPen(col, 1.5))
+            p.drawLine(o, tip)
+            lab = QPointF(o.x() + v[0] * (L + 9) - 4, o.y() + v[1] * (L + 9) + 5)
+            p.drawText(lab, name)
+        if not self.orient.measured:
+            p.setPen(QColor(theme.MUTED))
+            p.drawText(QPointF(14, 88), "assumed")
+
+
+def mosaic_rect(canvas) -> QRectF:
+    """Rect (moon px) covered by a mosaic Canvas image."""
+    return QRectF(-canvas.ox, -canvas.oy, canvas.w / canvas.k, canvas.h / canvas.k)
+
+
+def fmt_duration(sec: float) -> str:
+    if sec < 90:
+        return f"{sec:.0f} s"
+    m = sec / 60
+    if m < 90:
+        return f"{m:.0f} min"
+    return f"{int(m // 60)} h {int(round(m % 60)):02d} min"
+
+
+def fmt_bytes(n: float) -> str:
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1000 or unit == "TB":
+            return f"{n:.0f} {unit}" if unit in ("B", "KB") else f"{n:.1f} {unit}"
+        n /= 1000
+    return f"{n:.1f} TB"
+

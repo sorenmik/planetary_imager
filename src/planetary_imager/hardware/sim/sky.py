@@ -14,8 +14,9 @@ from typing import TYPE_CHECKING
 import cv2
 import numpy as np
 
+from ...imaging.moon import MoonPhase, moon_phase
 from ..camera import CameraInfo, Roi
-from .scenes import Scene, get_scene
+from .scenes import Scene, get_scene, moon
 
 if TYPE_CHECKING:
     from .mount import SimMount
@@ -90,6 +91,9 @@ class SimSky:
         self.t0 = clock()
         self.scene_name = scene
         self._scene: Scene | None = None
+        self._scene_key: tuple | None = None
+        # Moon scene: None = tonight's phase; a number = this lit fraction (bright limb as tonight)
+        self.moon_lit_override: float | None = None
         self.manual_offset = np.zeros(2)  # pointing nudge when no mount (arcsec E,N)
         self.collimation_shift = np.zeros(2)  # image shift from secondary-screw turns (sensor-frame arcsec u,v)
 
@@ -97,8 +101,29 @@ class SimSky:
     @property
     def scene(self) -> Scene:
         if self._scene is None or self._scene.name != self.scene_name:
-            self._scene = get_scene(self.scene_name)
+            if self.scene_name == "moon":
+                p = self.moon_phase()
+                # rounded, so the (slow to build) scene is reused while the phase hardly changes
+                key = (round(p.illuminated * 50) / 50, round(p.bright_limb_pa_deg / 5) * 5,
+                       round(p.diameter_arcsec / 10) * 10)
+                self._scene, self._scene_key = moon(*key), key
+            else:
+                self._scene = get_scene(self.scene_name)
         return self._scene
+
+    def moon_phase(self) -> MoonPhase:
+        """The phase the simulated Moon shows (tonight's, or the override)."""
+        p = moon_phase()
+        if self.moon_lit_override is None:
+            return p
+        k = min(1.0, max(0.0, self.moon_lit_override))
+        return MoonPhase(k, math.degrees(math.acos(2 * k - 1)), p.bright_limb_pa_deg, p.diameter_arcsec, p.waxing)
+
+    def set_moon_lit(self, lit: float | None) -> None:
+        with self._lock:
+            self.moon_lit_override = lit
+            if self.scene_name == "moon":
+                self._scene = None
 
     def set_scene(self, name: str) -> None:
         with self._lock:
