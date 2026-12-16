@@ -757,9 +757,14 @@ class AdcPanel(Panel):
         if self.result is None or self.result[0] is None:
             return
         r, f = self.result
-        cx, cy = r.center
+        # start the arrow at the planet centre detected in the frame being shown (the green cross): the
+        # ADC result can be a few frames old (analysis is throttled) and uses its own (B+R)/2 centre
+        if ov.marker is not None:
+            sx, sy = ov.marker
+        else:
+            sx, sy = f.roi.x + r.center[0], f.roi.y + r.center[1]
         col = QColor(80, 160, 255)
-        ov.arrows.append((f.roi.x + cx, f.roi.y + cy, r.dx * 20, r.dy * 20, col, "B−R ×20"))
+        ov.arrows.append((sx, sy, r.dx * 20, r.dy * 20, col, "B−R ×20"))
         ov.add_legend("arrow", col, "Atmospheric dispersion: blue→red shift ×20 (shrink with ADC)")
 
 
