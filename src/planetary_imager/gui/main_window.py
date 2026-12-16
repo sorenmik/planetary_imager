@@ -103,7 +103,11 @@ class MainWindow(QMainWindow):
         self.preview_btn.setCheckable(True)
         self.rec_btn = QPushButton("● Record")
         self.rec_btn.setCheckable(True)
-        self.rec_btn.setStyleSheet("QPushButton:checked { background: #a22; color: white; }")
+        self.rec_btn.setStyleSheet(
+            "QPushButton { background: #1f5e1f; color: white; border: 1px solid #144214; padding: 3px 10px; }"
+            "QPushButton:hover { background: #277327; }"
+            "QPushButton:disabled { background: #2c3a2c; color: #888; }"
+            "QPushButton:checked { background: #a22; border-color: #711; }")
         refresh = QPushButton("⟳")
         refresh.setAccessibleName("Rescan cameras")
         refresh.clicked.connect(self._fill_cameras)
