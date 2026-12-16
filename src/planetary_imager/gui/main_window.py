@@ -145,7 +145,10 @@ class MainWindow(QMainWindow):
         self.mosaic = MosaicPanel(self)
         self.collimation = CollimationPanel(self)
         self.simulator = SimulatorPanel(self)
-        self.panels = [self.capture, self.sequence, self.focus, self.adc, self.mount_panel, self.mosaic,
+        # tab order: recording (capture, sequence), mount (mount, Moon mosaic), optics helpers
+        # (focus, ADC, collimation), then the simulator.
+        # The capture panel stays first: on connect it applies the ROI before the others see the camera.
+        self.panels = [self.capture, self.sequence, self.mount_panel, self.mosaic, self.focus, self.adc,
                        self.collimation, self.simulator]
         self._scroll: dict = {}  # panel -> its scroll area (the page in the tab widget / detached window)
         self._detached: dict = {}  # panel -> DetachedPanel window
@@ -157,8 +160,6 @@ class MainWindow(QMainWindow):
             i = self.tabs.addTab(sc, p.title)
             self.tabs.setTabToolTip(i, p.tab_tip + "\nDouble-click or right-click to open it in its own window.")
             copy_tips_to_labels(p)
-        if 0 <= settings.current_tab < self.tabs.count():
-            self.tabs.setCurrentIndex(settings.current_tab)
         # detaching tabs: double-click a tab, right-click → Detach, or the ⇱ button at the end of the tab bar
         bar = self.tabs.tabBar()
         bar.tabBarDoubleClicked.connect(lambda i: self.detach_panel(self._panel_at(i)))
@@ -527,7 +528,6 @@ class MainWindow(QMainWindow):
             s.mosaic_seconds = self.mosaic.seconds.value()
             s.adc_always_arrow = self.adc.always_arrow.isChecked()
             s.collimation_mode = self.collimation.mode.currentIndex()
-            s.current_tab = self.tabs.currentIndex()
         except Exception:  # noqa: BLE001
             log.exception("collecting settings")  # still save what we have
         s.save()

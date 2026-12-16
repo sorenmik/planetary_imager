@@ -48,17 +48,17 @@ def test_window_settings_round_trip(qapp_or_skip):
     cal = Calibration(np.array([[0.01, -0.002], [0.003, 0.011]]))
     w.mount_panel._store_cal(cal)  # as after a calibration run
     w.focus.metric_combo.setCurrentText("fft")
-    w.tabs.setCurrentIndex(2)
+    w.tabs.setCurrentWidget(w._scroll[w.focus])
     w.close()
 
     s = Settings.load()
     assert s.gain == 321 and s.exposure_ms == pytest.approx(7.5)
     assert s.roi_size == "320x240" and s.stretch and s.target == "Saturn"
-    assert s.lock_kp == pytest.approx(0.4) and s.focus_metric == "fft" and s.current_tab == 2
+    assert s.lock_kp == pytest.approx(0.4) and s.focus_metric == "fft"
 
     w2 = MainWindow(s, mode=None)
     assert w2.capture.stretch.isChecked() and w2.view.stretch
-    assert w2.tabs.currentIndex() == 2
+    assert w2._panel_at(w2.tabs.currentIndex()) is w2.capture  # always opens on the Capture tab
     w2.cam_btn.setChecked(True)
     w2.preview_btn.setChecked(False)
     cam = w2.ctx.camera
