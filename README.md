@@ -1,0 +1,87 @@
+# Planetary Imager
+
+A capture program for lunar and planetary imaging with ZWO colour cameras and an
+OnStep mount. It runs on Windows and Linux. Every hardware device has a simulator,
+so the whole program can be tried with nothing connected.
+
+How it works internally: [docs/design.md](docs/design.md).
+
+## Install
+
+```bash
+uv venv && uv pip install -e ".[gui,dev]"      # or: python -m venv .venv && pip install -e ".[gui,dev]"
+```
+
+The **ZWO ASI SDK** is not included. Download it from ZWO (Developers → ASI Camera SDK)
+and either:
+
+* **Windows:** install the ZWO camera driver, then put `ASICamera2.dll` (x64) on `PATH`,
+  or set `ZWO_ASI_LIB=C:\path\to\ASICamera2.dll`.
+* **Linux:** copy `lib/x64/libASICamera2.so*` (or `armv8` on a Raspberry Pi) to
+  `/usr/local/lib` and install `lib/asi.rules` into `/etc/udev/rules.d/`, or set
+  `ZWO_ASI_LIB=/path/libASICamera2.so`.
+
+To use OnStep over USB on Linux, your user needs to be in the `dialout` group. The
+port is usually `/dev/ttyACM0` or `/dev/ttyUSB0`; on Windows it is a `COMx` port. The
+port and the WiFi address are set in `~/.planetary_imager/settings.json`.
+
+## Run
+
+```bash
+scripts/run.sh                         # asks: simulation or hardware (creates .venv on first run)
+scripts/run.sh sim                     # straight into simulation mode
+scripts/run.sh hardware                # first ZWO camera + OnStep
+```
+
+or directly:
+
+```bash
+planetary-imager --sim           # GUI, simulator connected
+planetary-imager --hardware      # GUI, connects the first ZWO camera
+planetary-imager                 # GUI, connect devices yourself
+planetary-imager --zwo-probe     # check the camera: lists controls and measures fps
+planetary-imager --fake-onstep 9999   # simulated OnStep controller on TCP 9999
+pytest                           # all tests run against the simulators
+```
+
+## Quick tour (works with the simulator)
+
+1. Choose **Simulator ASI178MC** (or your ZWO camera), press **Connect camera**, and
+   preview starts.
+2. **Capture** tab:
+   * Pick an ROI size and press **Centre on object**.
+   * Press **Auto once**: it uses the shortest exposure that reaches the target level,
+     and adds gain only when needed.
+   * Optional: **Software stabilise** crops each frame around the planet, and
+     **Move ROI** keeps the planet on the sensor.
+3. **Focus** tab: turn the focuser (in the simulator, the *Focus knob* on the
+   Simulator tab) and watch the green curve and the "% of best" reading.
+4. **ADC** tab: shorten the blue arrow with the ADC prisms.
+5. **Sequence** tab: set frames and/or a duration, and optionally repeat every N
+   minutes. Press **● Record**. Files are saved as
+   `Target/YYYY-MM-DD/YYYY-MM-DD-HHMM_T-Target.ser` (WinJUPOS-style, midpoint UTC),
+   each with a `.txt` file listing the settings.
+6. **Mount** tab: connect *Simulator* or *OnStep*, press **Calibrate**, then **Lock**.
+   For the Moon, choose *Lunar feature* and click a crater first.
+7. **Moon mosaic** tab: roughly centre the Moon and press **Start mosaic**. Tiles
+   are placed by matching lunar features. When it finishes, a preview PNG and
+   `tiles.json` are saved next to the SER files.
+8. **Collimation** tab:
+   * *Donut*: a strongly defocused star.
+   * *In-focus star*: fine tuning near focus.
+   * *Planet limb*: a hint (direction only) from an in-focus planet.
+
+## Build and release
+
+```bash
+scripts/make_executable.sh             # PyInstaller build for this OS -> dist/planetary-imager-<ver>-<os>-<arch>.zip|.tar.gz
+scripts/make_release.sh 0.2.0          # set version, test, build, tag v0.2.0, push, GitHub release (needs gh)
+scripts/make_release.sh 0.2.0 --upload-only   # on the other OS: add its build to the same release
+```
+
+PyInstaller cannot cross-compile: build the Windows archive on Windows and the Linux one on Linux.
+The ZWO SDK is not bundled (ZWO licence); users install it themselves.
+
+## Licence
+
+MIT - see [LICENSE](LICENSE). Free to use, change and share; no warranty.

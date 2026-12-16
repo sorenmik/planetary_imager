@@ -1,0 +1,104 @@
+import math
+import time
+
+import numpy as np
+
+from planetary_imager.capture.engine import CaptureEngine
+from planetary_imager.control.guiding import DiskSource, FeatureSource, LockOn, LockSettings, average_position, calibrate
+from planetary_imager.control.mosaic import MosaicRunner, MosaicSettings, plan_mosaic
+from planetary_imager.hardware.camera import Roi
+from planetary_imager.hardware.sim.camera import SimCamera
+from planetary_imager.hardware.sim.mount import SimMount
+from planetary_imager.hardware.sim.sky import SimSky
+
+
+def test_plan_mosaic_asi178():
+    p = plan_mosaic(1890, 0.198, 3096, 2080, overlap=0.25)
+    assert p.cols == 4 and p.rows == 6
+    assert (p.cols - 1) * p.step_x + 3096 >= 2 * p.radius_px
+    assert 18 <= len(p.tiles) <= 24
+    # every tile after the first touches an earlier one
+    seen = {(p.tiles[0].row, p.tiles[0].col)}
+    for t in p.tiles[1:]:
+        assert any((t.row + dr, t.col + dc) in seen for dr, dc in ((1, 0), (-1, 0), (0, 1), (0, -1)))
+        seen.add((t.row, t.col))
+
+
+def _rig(scene="jupiter", roi=None):
+    sky = SimSky(scene, seed=5)
+    sky.optics.focus_pos = sky.optics.best_focus
+    sky.optics.seeing_fwhm = 1.0
+    mount = SimMount(sky, guide_rate=0.5)
+    mount.connect()
+    cam = SimCamera(sky, realtime=False)
+    cam.open()
+    cam.set_control("exposure", 2500 if scene == "moon" else 4000)
+    cam.set_control("gain", 70 if scene == "moon" else 250)
+    if roi:
+        cam.set_roi(roi)
+    eng = CaptureEngine(cam)
+    eng.stabilizer.s.roi_keeper = False
+    eng.start()
+    return sky, mount, cam, eng
+
+
+def test_calibration_and_lock():
+    sky, mount, cam, eng = _rig(roi=Roi(1048, 640, 1000, 800))
+    tap = eng.add_tap(32)
+    try:
+        cal = calibrate(mount, tap, DiskSource(), step_ms=1000)
+        # expected angle of the +E pulse direction on the sensor
+        m = sky.sensor_to_sky_matrix(cam.info)
+        v = np.linalg.solve(m, -np.array([1.0, 0.0]))  # object moves opposite to pointing
+        exp = math.degrees(math.atan2(v[1], v[0]))
+        assert abs(((cal.angle_deg - exp) + 180) % 360 - 180) < 8
+        assert cal.orthogonality_error_deg < 8
+        # stronger drift so the loop has work to do
+        sky.optics.drift_ra, sky.optics.drift_dec = 1.5, -1.0
+        target = (cam.info.max_width / 2, cam.info.max_height / 2)
+        lock = LockOn(eng, mount, cal, DiskSource(), target, LockSettings(interval_s=0.5))
+        lock.start()
+        time.sleep(8)
+        lock.stop()
+        p = average_position(tap, DiskSource())
+        assert math.dist(p, target) < 10
+    finally:
+        eng.stop()
+
+
+def test_feature_source_tracks_moon():
+    sky, mount, cam, eng = _rig("moon", roi=Roi(1048, 640, 1000, 800))
+    tap = eng.add_tap(8)
+    try:
+        f = tap.get(5)
+        src = FeatureSource()
+        cx, cy = f.roi.x + f.roi.w / 2, f.roi.y + f.roi.h / 2
+        assert src.set_reference(f, cx, cy)
+        p0 = average_position(tap, src)
+        mount.pulse_guide("N", 1000)
+        time.sleep(1.2)
+        p1 = average_position(tap, src)
+        assert 25 < math.dist(p0, p1) < 50  # 7.5" / 0.198"/px = 38 px
+    finally:
+        eng.stop()
+
+
+def test_mosaic_runs_and_registers(tmp_path):
+    sky, mount, cam, eng = _rig("moon", roi=Roi(0, 0, 1548, 1040, 2))
+    sky.optics.drift_ra = sky.optics.drift_dec = 0.0
+    sky.optics.pe_amplitude = 0.0
+    try:
+        logs = []
+        s = MosaicSettings(frames_per_tile=3, settle_s=0.1, preview_frames=2, out_dir=str(tmp_path), overlap=0.25)
+        run = MosaicRunner(eng, mount, cam.pixel_scale(sky.optics.focal_mm), s, log_cb=logs.append)
+        run.start()
+        run._thread.join(timeout=300)
+        assert run.state == "done", logs[-5:]
+        tiles = run.plan.tiles
+        done = [t for t in tiles if t.status == "done"]
+        assert len(done) >= 0.75 * len(tiles), logs
+        # verify measured positions against the simulator truth is implicit: residual after registration
+        assert len(list(tmp_path.rglob("*.ser"))) == len([t for t in tiles if t.file])
+        assert list(tmp_path.rglob("*tiles.json"))
+    finally:
+        eng.stop()

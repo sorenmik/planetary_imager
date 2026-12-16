@@ -1,0 +1,546 @@
+"""Moon mosaic: grid planner, feature-registered canvas and the automatic executor.
+
+Coordinates: "moon px" are binned sensor pixels in the camera's axes, origin at the Moon's
+centre (as initially pointed). A tile position T is where the *sensor centre* points.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import math
+import threading
+import time
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Callable
+
+import cv2
+import numpy as np
+
+from ..capture.engine import CaptureEngine, FrameTap, RecordSpec
+from ..hardware.camera import Frame
+from ..hardware.mount import Mount
+from ..imaging.debayer import bin2_luma
+
+log = logging.getLogger(__name__)
+
+
+# --------------------------------------------------------------------------- planning
+@dataclass
+class Tile:
+    index: int
+    row: int
+    col: int
+    x: float  # planned centre, moon px
+    y: float
+    status: str = "pending"  # pending | done | chained | unverified | skipped
+    mx: float | None = None  # measured centre
+    my: float | None = None
+    score: float | None = None
+    file: str | None = None
+
+
+@dataclass
+class MosaicPlan:
+    tiles: list[Tile]
+    tile_w: int
+    tile_h: int
+    step_x: float
+    step_y: float
+    radius_px: float
+    rows: int
+    cols: int
+
+
+def plan_mosaic(moon_diam_arcsec: float, arcsec_per_px: float, tile_w: int, tile_h: int, overlap: float = 0.25,
+                margin_tiles: int = 0) -> MosaicPlan:
+    R = moon_diam_arcsec / arcsec_per_px / 2
+    sx, sy = tile_w * (1 - overlap), tile_h * (1 - overlap)
+    nx = max(1, math.ceil((2 * R - tile_w) / sx) + 1) + 2 * margin_tiles
+    ny = max(1, math.ceil((2 * R - tile_h) / sy) + 1) + 2 * margin_tiles
+    cells = []
+    for r in range(ny):
+        for c in range(nx):
+            x = (c - (nx - 1) / 2) * sx
+            y = (r - (ny - 1) / 2) * sy
+            # closest point of the tile rectangle to the moon centre
+            qx = max(abs(x) - tile_w / 2, 0)
+            qy = max(abs(y) - tile_h / 2, 0)
+            if math.hypot(qx, qy) < R * (1 + 0.02) or margin_tiles:
+                cells.append((r, c, x, y))
+    order = _order_from_centre(cells)
+    tiles = [Tile(i, r, c, x, y) for i, (r, c, x, y) in enumerate(order)]
+    return MosaicPlan(tiles, tile_w, tile_h, sx, sy, R, ny, nx)
+
+
+def _order_from_centre(cells: list) -> list:
+    """Start at the tile nearest the centre; always continue to the nearest unvisited
+    neighbour of the visited set, so every tile overlaps something already captured."""
+    if not cells:
+        return []
+    left = {(r, c): (r, c, x, y) for r, c, x, y in cells}
+    cur = min(cells, key=lambda t: math.hypot(t[2], t[3]))
+    out = [cur]
+    del left[(cur[0], cur[1])]
+    visited = {(cur[0], cur[1])}
+    while left:
+        frontier = [v for k, v in left.items()
+                    if any((k[0] + dr, k[1] + dc) in visited for dr, dc in ((1, 0), (-1, 0), (0, 1), (0, -1)))]
+        pool = frontier or list(left.values())
+        nxt = min(pool, key=lambda t: (abs(t[0] - cur[0]) + abs(t[1] - cur[1]), math.hypot(t[2], t[3])))
+        out.append(nxt)
+        visited.add((nxt[0], nxt[1]))
+        del left[(nxt[0], nxt[1])]
+        cur = nxt
+    return out
+
+
+# --------------------------------------------------------------------------- canvas
+def highpass(img: np.ndarray, sigma: float = 6.0, valid: np.ndarray | None = None) -> np.ndarray:
+    """Subtract the local mean; with ``valid`` the mean is mask-normalised so the mask edge
+    does not create artificial structure."""
+    img = img.astype(np.float32)
+    if valid is None:
+        return img - cv2.GaussianBlur(img, (0, 0), sigma)
+    v = valid.astype(np.float32)
+    num = cv2.GaussianBlur(img * v, (0, 0), sigma)
+    den = cv2.GaussianBlur(v, (0, 0), sigma)
+    return (img - num / np.maximum(den, 1e-3)) * v
+
+
+class Canvas:
+    """Downsampled mosaic in moon px * k, with weights."""
+
+    def __init__(self, plan: MosaicPlan, k: float = 0.125, pad_px: float = 400) -> None:
+        self.k = k
+        half_w = max(abs(t.x) for t in plan.tiles) + plan.tile_w / 2 + pad_px
+        half_h = max(abs(t.y) for t in plan.tiles) + plan.tile_h / 2 + pad_px
+        self.ox, self.oy = half_w, half_h  # moon px of canvas origin offset
+        self.w, self.h = int(2 * half_w * k), int(2 * half_h * k)
+        self.sum = np.zeros((self.h, self.w), np.float32)
+        self.wt = np.zeros((self.h, self.w), np.float32)
+
+    def to_canvas(self, x: float, y: float) -> tuple[float, float]:
+        return (x + self.ox) * self.k, (y + self.oy) * self.k
+
+    def footprint(self, cx: float, cy: float, w: int, h: int) -> tuple[int, int]:
+        """Top-left canvas px of a tile footprint (ds size w,h) centred at moon px (cx,cy)."""
+        px, py = self.to_canvas(cx, cy)
+        return int(round(px - w / 2)), int(round(py - h / 2))
+
+    def paste(self, img_ds: np.ndarray, cx: float, cy: float) -> None:
+        h, w = img_ds.shape
+        x0, y0 = self.footprint(cx, cy, w, h)
+        yy, xx = np.mgrid[0:h, 0:w]
+        feather = np.minimum(np.minimum(xx + 1, w - xx), np.minimum(yy + 1, h - yy)).astype(np.float32)
+        feather = np.clip(feather / (0.08 * min(w, h)), 0.01, 1)
+        cx0, cy0 = max(0, x0), max(0, y0)
+        cx1, cy1 = min(self.w, x0 + w), min(self.h, y0 + h)
+        if cx1 <= cx0 or cy1 <= cy0:
+            return
+        sl = (slice(cy0 - y0, cy1 - y0), slice(cx0 - x0, cx1 - x0))
+        self.sum[cy0:cy1, cx0:cx1] += img_ds[sl] * feather[sl]
+        self.wt[cy0:cy1, cx0:cx1] += feather[sl]
+
+    def image(self) -> np.ndarray:
+        out = np.where(self.wt > 0, self.sum / np.maximum(self.wt, 1e-6), 0)
+        return out.astype(np.float32)
+
+    def region(self, x0: int, y0: int, w: int, h: int) -> tuple[np.ndarray, np.ndarray]:
+        img = np.zeros((h, w), np.float32)
+        valid = np.zeros((h, w), np.float32)
+        cx0, cy0 = max(0, x0), max(0, y0)
+        cx1, cy1 = min(self.w, x0 + w), min(self.h, y0 + h)
+        if cx1 > cx0 and cy1 > cy0:
+            full = self.image()
+            img[cy0 - y0:cy1 - y0, cx0 - x0:cx1 - x0] = full[cy0:cy1, cx0:cx1]
+            valid[cy0 - y0:cy1 - y0, cx0 - x0:cx1 - x0] = (self.wt[cy0:cy1, cx0:cx1] > 0.2).astype(np.float32)
+        return img, valid
+
+    def to_uint8(self) -> np.ndarray:
+        img = self.image()
+        mx = float(np.percentile(img[self.wt > 0], 99.5)) if (self.wt > 0).any() else 1.0
+        return np.clip(img / max(mx, 1e-6) * 255, 0, 255).astype(np.uint8)
+
+
+@dataclass
+class Registration:
+    dx: float  # actual - expected, moon px
+    dy: float
+    score: float
+    texture: float
+    ok: bool
+    distinct: float = 0.0  # best - second-best peak
+
+
+def surface_mask(img: np.ndarray, level: float, frac: float = 0.25, margin: int = 7) -> np.ndarray:
+    """1 where the image shows lit lunar surface, excluding sky, night side and a margin around
+    the limb/terminator (strong, ambiguous edges that make matches slide)."""
+    lit = (cv2.GaussianBlur(img.astype(np.float32), (0, 0), 3) > frac * level).astype(np.uint8)
+    return cv2.erode(lit, np.ones((2 * margin + 1, 2 * margin + 1), np.uint8)).astype(np.float32)
+
+
+def register(canvas: Canvas, frame_ds: np.ndarray, exp_x: float, exp_y: float, search_px: int = 48,
+             min_score: float = 0.25, min_texture: float = 1.0, min_valid: int = 1500,
+             min_distinct: float = 0.12, sigma: float = 3.0) -> Registration:
+    """Find where frame_ds (downsampled tile) really sits on the canvas, near (exp_x, exp_y).
+
+    texture is the high-pass RMS of the overlap in % of the surface brightness.
+    """
+    h, w = frame_ds.shape
+    x0, y0 = canvas.footprint(exp_x, exp_y, w, h)
+    templ, valid = canvas.region(x0, y0, w, h)
+    valid = cv2.erode(valid, np.ones((3, 3), np.uint8))
+    if valid.sum() < min_valid:
+        return Registration(0, 0, 0, 0, False)
+    level = float(np.percentile(templ[valid > 0], 95))
+    if level <= 0:
+        return Registration(0, 0, 0, 0, False)
+    valid = valid * surface_mask(templ, level)
+    if valid.sum() < min_valid:
+        return Registration(0, 0, 0, 0, False)
+    th = highpass(templ, sigma, valid=valid)
+    texture = 100.0 * float(th[valid > 0].std()) / level
+    if texture < min_texture:
+        return Registration(0, 0, 0, texture, False)
+    fh = highpass(frame_ds, sigma, valid=surface_mask(frame_ds, level, margin=3))
+    m = search_px
+    img = cv2.copyMakeBorder(fh, m, m, m, m, cv2.BORDER_CONSTANT, value=0)
+    res = cv2.matchTemplate(img, th.astype(np.float32), cv2.TM_CCORR_NORMED, mask=valid.astype(np.float32))
+    res = np.nan_to_num(res, nan=-1, posinf=-1, neginf=-1)
+    # masked NCC renormalises over whatever overlap is left, so a shift that pushes most of
+    # the template into the zero padding can score high by chance: weight by real overlap
+    inside = cv2.copyMakeBorder(np.ones_like(fh), m, m, m, m, cv2.BORDER_CONSTANT, value=0)
+    n_valid = max(1.0, float(valid.sum()))
+    frac = np.clip(cv2.matchTemplate(inside, valid.astype(np.float32), cv2.TM_CCORR) / n_valid, 0, 1)
+    res = res * np.sqrt(frac)
+    res[frac * n_valid < min_valid] = -1
+    # mild prior: large corrections need clearly better evidence than small ones
+    yy, xx = np.mgrid[-m:m + 1, -m:m + 1]
+    res = res - 0.1 * (xx**2 + yy**2) / (m * m)
+    _, score, _, (mx, my) = cv2.minMaxLoc(res)
+    # distinctiveness: best peak vs the best one outside its neighbourhood
+    r2 = res.copy()
+    cv2.circle(r2, (mx, my), 15, -1.0, -1)  # wider than the correlation peak (high-pass sigma 6)
+    second = float(r2.max())
+    distinct = float(score) - second
+    on_border = mx in (0, res.shape[1] - 1) or my in (0, res.shape[0] - 1)
+    # subpixel refinement (parabola)
+    sx = _parabola(res, mx, my, axis=1)
+    sy = _parabola(res, mx, my, axis=0)
+    s = np.array([mx + sx - m, my + sy - m])
+    # canvas content at template p appears at frame p + s  ->  actual footprint = expected - s
+    d = -s / canvas.k
+    ok = score >= min_score and distinct >= min_distinct and not on_border
+    return Registration(float(d[0]), float(d[1]), float(score), texture, ok, distinct)
+
+
+def _parabola(res: np.ndarray, x: int, y: int, axis: int) -> float:
+    if axis == 1:
+        if 0 < x < res.shape[1] - 1:
+            a, b, c = res[y, x - 1], res[y, x], res[y, x + 1]
+        else:
+            return 0.0
+    else:
+        if 0 < y < res.shape[0] - 1:
+            a, b, c = res[y - 1, x], res[y, x], res[y + 1, x]
+        else:
+            return 0.0
+    den = a - 2 * b + c
+    return float(0.5 * (a - c) / den) if den != 0 else 0.0
+
+
+def downsample(f: Frame, k: float) -> np.ndarray:
+    lum = bin2_luma(f.data)  # 0.5 scale
+    f2 = k / 0.5
+    return cv2.resize(lum, (max(8, int(lum.shape[1] * f2)), max(8, int(lum.shape[0] * f2))), interpolation=cv2.INTER_AREA)
+
+
+def average_ds(tap: FrameTap, n: int, k: float, timeout: float = 30.0) -> tuple[np.ndarray, Frame] | None:
+    """Average of the next n frames exposed entirely after this call (no frames from mid-slew)."""
+    since = time.time()
+    tap.clear()
+    frames = tap.frames(n, timeout, since=since)
+    if not frames:
+        return None
+    acc = np.mean([downsample(f, k) for f in frames], axis=0).astype(np.float32)
+    return acc, frames[-1]
+
+
+# --------------------------------------------------------------------------- executor
+@dataclass
+class MosaicSettings:
+    moon_diam_arcsec: float = 1890.0
+    overlap: float = 0.25
+    margin_tiles: int = 0
+    frames_per_tile: int | None = 500
+    seconds_per_tile: float | None = None
+    settle_s: float = 1.5
+    preview_frames: int = 6
+    tolerance_frac: float = 0.05
+    correct_fraction: float = 0.4  # correct when the error exceeds this fraction of the overlap
+    max_corrections: int = 2
+    calib_offset_arcsec: float = 120.0
+    k: float = 0.125
+    search_px: int = 48
+    out_dir: str = "captures"
+    debayer: bool = False
+    tracking_rate: str = "lunar"
+
+
+@dataclass
+class GotoCalibration:
+    """Object motion (px) per coordinate arcsec: columns for +RA, +Dec."""
+    G: np.ndarray
+    samples: list = field(default_factory=list)  # (cmd(2), observed(2)) for refinement
+
+    def command_for(self, d_px: np.ndarray) -> tuple[float, float]:
+        v = np.linalg.solve(self.G, d_px)
+        return float(v[0]), float(v[1])
+
+    def add_sample(self, cmd: np.ndarray, obs: np.ndarray) -> None:
+        self.samples.append((np.asarray(cmd, float), np.asarray(obs, float)))
+        if len(self.samples) >= 3:
+            C = np.array([s[0] for s in self.samples])
+            O = np.array([s[1] for s in self.samples])
+            if np.linalg.matrix_rank(C) == 2:
+                G_t, *_ = np.linalg.lstsq(C, O, rcond=None)  # O = C @ G^T
+                self.G = G_t.T
+
+
+class MosaicRunner:
+    def __init__(self, engine: CaptureEngine, mount: Mount, arcsec_per_px: float, settings: MosaicSettings,
+                 log_cb: Callable[[str], None] | None = None) -> None:
+        self.engine, self.mount, self.s = engine, mount, settings
+        self.scale = arcsec_per_px
+        self.log_cb = log_cb or (lambda m: log.info(m))
+        roi = engine.camera.roi
+        self.plan = plan_mosaic(settings.moon_diam_arcsec, arcsec_per_px, roi.w, roi.h, settings.overlap,
+                                settings.margin_tiles)
+        self.canvas = Canvas(self.plan, settings.k)  # verified tiles only (registration reference)
+        self.canvas_all = Canvas(self.plan, settings.k)  # everything captured (preview, chaining)
+        self.cal: GotoCalibration | None = None
+        self.current = np.zeros(2)  # measured moon-px position of the sensor centre
+        self.state = "idle"
+        self.current_tile: Tile | None = None
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.on_update: Callable[[], None] | None = None
+        self.out_path: Path | None = None
+
+    # -- control -----------------------------------------------------------------
+    @property
+    def active(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def start(self) -> None:
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run, name="mosaic", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self.engine.stop_recording(wait=True)
+        if self._thread:
+            self._thread.join(timeout=30)
+
+    def _say(self, msg: str) -> None:
+        self.log_cb(msg)
+
+    def _notify(self) -> None:
+        if self.on_update:
+            try:
+                self.on_update()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _check_stop(self) -> None:
+        if self._stop.is_set():
+            raise _Stopped()
+
+    # -- steps ---------------------------------------------------------------------
+    def _move(self, d_obj_px: np.ndarray) -> np.ndarray:
+        """GoTo so the object moves by d_obj_px; returns the commanded coordinate offset."""
+        cmd = np.array(self.cal.command_for(d_obj_px))
+        self.mount.goto_offset(cmd[0], cmd[1])
+        time.sleep(0.2)
+        self.mount.wait_idle(timeout=120)
+        self._sleep(self.s.settle_s)
+        return cmd
+
+    def _sleep(self, s: float) -> None:
+        if self._stop.wait(s):
+            raise _Stopped()
+
+    def _calibrate(self, tap: FrameTap) -> None:
+        from ..imaging.tracking import phase_shift
+
+        k, off = self.s.k, self.s.calib_offset_arcsec
+        ref = average_ds(tap, self.s.preview_frames, k)
+        if ref is None:
+            raise RuntimeError("no frames")
+        def go(dra: float, ddec: float) -> np.ndarray:
+            self.mount.goto_offset(dra, ddec)
+            time.sleep(0.2)
+            self.mount.wait_idle(timeout=120)
+            self._sleep(self.s.settle_s)
+            cur = average_ds(tap, self.s.preview_frames, k)
+            dx, dy, resp = phase_shift(highpass(ref[0]), highpass(cur[0]))
+            if resp < 0.03:
+                raise RuntimeError(f"calibration: no feature match (response {resp:.3f}) — is the Moon in view?")
+            return np.array([dx, dy]) / k
+
+        cols = []
+        for axis in (0, 1):
+            d = np.array([off, 0.0] if axis == 0 else [0.0, off])
+            # two-sided: +off then -off, so the goto error of each leg is averaged
+            s_plus = go(*d)
+            s_minus = go(*(-2 * d))
+            cols.append((s_plus - s_minus) / (2 * off))
+            self._say(f"goto calibration {'RA' if axis == 0 else 'Dec'}: "
+                      f"{np.hypot(*cols[-1]) * off:.0f}px per {off:.0f}\"")
+            self.mount.goto_offset(*d)
+            time.sleep(0.2)
+            self.mount.wait_idle(timeout=120)
+            self._sleep(self.s.settle_s)
+        self.cal = GotoCalibration(np.column_stack(cols))
+        ang = math.degrees(math.atan2(self.cal.G[1, 0], self.cal.G[0, 0]))
+        self._say(f"goto calibration done: RA axis at {ang:.1f}° on the sensor")
+
+    def _run(self) -> None:
+        tap = self.engine.add_tap(32)
+        self.state = "running"
+        t_start = time.time()
+        try:
+            try:
+                self.mount.set_tracking_rate(self.s.tracking_rate)
+            except Exception:  # noqa: BLE001
+                self._say("could not set tracking rate")
+            self._say(f"plan: {len(self.plan.tiles)} tiles ({self.plan.cols}x{self.plan.rows} grid)")
+            self._calibrate(tap)
+            self.current = np.zeros(2)
+            for tile in self.plan.tiles:
+                self._check_stop()
+                self.current_tile = tile
+                self._do_tile(tap, tile)
+                self._notify()
+            self.state = "done"
+            self._say("mosaic complete")
+        except _Stopped:
+            self.state = "stopped"
+            self._say("mosaic stopped")
+        except Exception as e:  # noqa: BLE001
+            log.exception("mosaic")
+            self.state = "error"
+            self._say(f"mosaic error: {e}")
+        finally:
+            self.engine.remove_tap(tap)
+            self._save(t_start)
+            self._notify()
+
+    def _do_tile(self, tap: FrameTap, tile: Tile) -> None:
+        target = np.array([tile.x, tile.y])
+        cmd = self._move(-(target - self.current))
+        expected_obs = -(target - self.current)
+        # correct only when the error eats a large part of the overlap (coverage at risk)
+        ov = np.array([self.plan.tile_w - self.plan.step_x, self.plan.tile_h - self.plan.step_y])
+        limit = np.maximum(self.s.correct_fraction * ov, self.s.tolerance_frac * min(self.plan.tile_w, self.plan.tile_h))
+        first_tile = not (self.canvas.wt > 0).any()
+        measured = target.copy()
+        status = "unverified"
+        pending: tuple[np.ndarray, np.ndarray] | None = None  # (error corrected for, command used)
+        for attempt in range(self.s.max_corrections + 1):
+            self._check_stop()
+            got = average_ds(tap, self.s.preview_frames, self.s.k)
+            if got is None:
+                raise RuntimeError("no frames")
+            img, last = got
+            if first_tile:
+                status, tile.score = "done", 1.0
+                break
+            reg, kind = register(self.canvas, img, target[0], target[1], self.s.search_px), "done"
+            if not reg.ok and reg.texture == 0 and (self.canvas_all.wt > 0).any():
+                # no verified overlap: chain onto dead-reckoned neighbours instead
+                reg, kind = register(self.canvas_all, img, target[0], target[1], self.s.search_px), "chained"
+            tile.score = reg.score
+            if not reg.ok:
+                self._say(f"tile r{tile.row}c{tile.col}: no reliable match (score {reg.score:.2f}, "
+                          f"distinct {reg.distinct:.2f}, texture {reg.texture:.1f}) — dead reckoning")
+                status = "unverified"
+                break
+            measured = target + np.array([reg.dx, reg.dy])
+            err = measured - target
+            if pending is not None:
+                if np.hypot(*err) > 0.5 * np.hypot(*pending[0]) + 0.5 * np.hypot(*limit):
+                    # the correction did not do what the two measurements imply: one of them is wrong
+                    self._say(f"tile r{tile.row}c{tile.col}: inconsistent re-measurement — dead reckoning")
+                    measured, status = target.copy(), "unverified"
+                    break
+                if kind == "done":  # the correction itself is a calibration sample
+                    self.cal.add_sample(pending[1], pending[0] - err)
+            elif attempt == 0 and kind == "done" and reg.score >= 0.6 and reg.distinct >= 0.15:
+                # learn the true goto scale from confidently measured moves only
+                obs = expected_obs - err
+                if np.linalg.norm(obs - expected_obs) < 0.3 * max(1.0, float(np.linalg.norm(expected_obs))):
+                    self.cal.add_sample(cmd, obs)
+            status = kind
+            if np.all(np.abs(err) <= limit) or attempt == self.s.max_corrections:
+                break
+            self._say(f"tile r{tile.row}c{tile.col}: off by {np.hypot(*err):.0f}px, correcting")
+            pending = (err, self._move(err))
+            measured, status = target.copy(), "unverified"
+        self.current = measured
+        tile.mx, tile.my = float(measured[0]), float(measured[1])
+        # skip tiles that are completely dark (night side / sky)
+        if not first_tile and float(np.percentile(img, 95)) < 0.05 * self._canvas_level():
+            tile.status = "skipped"
+            self._say(f"tile r{tile.row}c{tile.col}: dark, skipped")
+            return
+        self._record(tile)
+        if status == "done":  # only verified positions become reference for later tiles
+            self.canvas.paste(img, measured[0], measured[1])
+        self.canvas_all.paste(img, measured[0], measured[1])
+        tile.status = status
+        self._say(f"tile {tile.index + 1}/{len(self.plan.tiles)} r{tile.row}c{tile.col} {tile.status}"
+                  f" (score {tile.score:.2f})")
+
+    def _canvas_level(self) -> float:
+        valid = self.canvas.wt > 0.2
+        return float(np.percentile(self.canvas.image()[valid], 99)) if valid.any() else 1.0
+
+    def _record(self, tile: Tile) -> None:
+        if not (self.s.frames_per_tile or self.s.seconds_per_tile):
+            return
+        done = threading.Event()
+        res = {}
+        spec = RecordSpec(out_dir=self.s.out_dir, target="Moon", tag=f"mosaic-r{tile.row:02d}c{tile.col:02d}",
+                          max_frames=self.s.frames_per_tile, max_seconds=self.s.seconds_per_tile,
+                          debayer=self.s.debayer, extra={"MosaicTile": f"{tile.index + 1}/{len(self.plan.tiles)}"})
+        self.engine.start_recording(spec, on_done=lambda r: (res.setdefault("r", r), done.set()))
+        while not done.wait(0.2):
+            if self._stop.is_set():
+                self.engine.stop_recording(wait=True)
+                raise _Stopped()
+        r = res.get("r")
+        if r is not None and r.path is not None:
+            tile.file = str(r.path)
+            self.out_path = r.path.parent
+
+    def _save(self, t_start: float) -> None:
+        d = self.out_path or Path(self.s.out_dir)
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+            stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime(t_start))
+            cv2.imwrite(str(d / f"mosaic-{stamp}-preview.png"), self.canvas_all.to_uint8())
+            meta = {
+                "started_utc": t_start, "arcsec_per_px": self.scale, "tile_w": self.plan.tile_w,
+                "tile_h": self.plan.tile_h, "settings": asdict(self.s),
+                "tiles": [asdict(t) for t in self.plan.tiles],
+            }
+            (d / f"mosaic-{stamp}-tiles.json").write_text(json.dumps(meta, indent=2))
+        except Exception:  # noqa: BLE001
+            log.exception("saving mosaic metadata")
+
+
+class _Stopped(Exception):
+    pass
