@@ -42,6 +42,7 @@ ARGS=(
     --paths src
     --collect-submodules pyqtgraph          # pyqtgraph imports parts of itself lazily
     --collect-data pyqtgraph
+    --add-data "src/planetary_imager/gui/icons:planetary_imager/gui/icons"  # theme arrows
     --exclude-module tkinter
     --exclude-module matplotlib
     --exclude-module PySide6.QtWebEngineCore  # not used; keeps the bundle smaller

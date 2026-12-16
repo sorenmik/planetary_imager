@@ -16,6 +16,7 @@ from ..capture.sequencer import Sequencer
 from ..config import Settings
 from ..hardware.camera import Camera
 from ..hardware.mount import Mount
+from . import theme
 from .live_view import LiveView, Overlays
 from .panels import (
     AdcPanel, CapturePanel, CollimationPanel, FocusPanel, MosaicPanel, MountPanel, SequencePanel, SimulatorPanel,
@@ -103,11 +104,7 @@ class MainWindow(QMainWindow):
         self.preview_btn.setCheckable(True)
         self.rec_btn = QPushButton("● Record")
         self.rec_btn.setCheckable(True)
-        self.rec_btn.setStyleSheet(
-            "QPushButton { background: #1f5e1f; color: white; border: 1px solid #144214; padding: 3px 10px; }"
-            "QPushButton:hover { background: #277327; }"
-            "QPushButton:disabled { background: #2c3a2c; color: #888; }"
-            "QPushButton:checked { background: #a22; border-color: #711; }")
+        self.rec_btn.setStyleSheet(theme.record_button_stylesheet())
         refresh = QPushButton("⟳")
         refresh.setAccessibleName("Rescan cameras")
         refresh.clicked.connect(self._fill_cameras)
@@ -160,6 +157,7 @@ class MainWindow(QMainWindow):
             i = self.tabs.addTab(sc, p.title)
             self.tabs.setTabToolTip(i, p.tab_tip + "\nDouble-click or right-click to open it in its own window.")
             copy_tips_to_labels(p)
+            theme.caps_group_titles(p)
         # detaching tabs: double-click a tab, right-click → Detach, or the ⇱ button at the end of the tab bar
         bar = self.tabs.tabBar()
         bar.tabBarDoubleClicked.connect(lambda i: self.detach_panel(self._panel_at(i)))
@@ -186,8 +184,12 @@ class MainWindow(QMainWindow):
         split = QSplitter()
         split.addWidget(left)
         split.addWidget(self.tabs)
-        split.setSizes([1000, 480])
+        split.setSizes([1000, 480])  # replaced on first show by _fit_tabs_width
+        split.setStretchFactor(0, 1)  # when the window grows (e.g. maximizing), the live view gets the room
+        split.setStretchFactor(1, 0)
         self.setCentralWidget(split)
+        self._split = split
+        self._tabs_fitted = False
 
         # status bar ----------------------------------------------------------------
         self.st_fps = QLabel("–")
@@ -499,6 +501,22 @@ class MainWindow(QMainWindow):
                             if rs else "")
         lk = ctx.lock
         self.st_lock.setText(f"  lock: {lk.state}" if lk else "")
+
+    def showEvent(self, e) -> None:  # noqa: N802
+        super().showEvent(e)
+        if not self._tabs_fitted:  # once the window has its real (maximized) size
+            self._tabs_fitted = True
+            QTimer.singleShot(0, self._fit_tabs_width)
+
+    def _fit_tabs_width(self) -> None:
+        """Make the side pane just wide enough to show every tab (no scroll arrows in the tab bar)."""
+        bar = self.tabs.tabBar()
+        need = sum(bar.tabRect(i).width() for i in range(bar.count()))
+        corner = self.tabs.cornerWidget(Qt.Corner.TopRightCorner)
+        need += (corner.sizeHint().width() if corner is not None else 0) + 16  # pane frame and a little air
+        total = sum(self._split.sizes())
+        need = min(need, total - 400)  # always leave room for the live view
+        self._split.setSizes([total - need, need])
 
     def closeEvent(self, e) -> None:  # noqa: N802
         ctx = self.ctx

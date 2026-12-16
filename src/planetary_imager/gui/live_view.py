@@ -11,6 +11,7 @@ from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
 from ..hardware.camera import Frame
+from . import theme
 
 
 def preview_bgr(frame: Frame, max_side: int, stretch: bool = False, gamma: float = 1.0) -> tuple[np.ndarray, float]:
@@ -71,7 +72,7 @@ COL_CROSSHAIR = QColor(255, 60, 60, 160)
 COL_OBJECT = QColor(60, 255, 120)
 COL_TARGET = QColor(80, 200, 255)
 COL_CROP = QColor(255, 255, 255, 200)
-COL_READOUT = QColor(255, 255, 255, 170)
+COL_READOUT = QColor(65, 65, 65)  # dark grey: marks the edge without drawing attention
 
 
 class LiveView(QWidget):
@@ -145,7 +146,7 @@ class LiveView(QWidget):
 
     def paintEvent(self, e) -> None:  # noqa: N802
         p = QPainter(self)
-        p.fillRect(self.rect(), QColor(12, 12, 14))
+        p.fillRect(self.rect(), theme.BG_QCOLOR)
         if self._qimg is None or self._frame is None:
             p.setPen(QColor(150, 150, 150))
             p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "No image — connect a camera and start preview")

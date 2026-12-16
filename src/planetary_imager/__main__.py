@@ -43,31 +43,16 @@ def main(argv: list[str] | None = None) -> int:
     from PySide6.QtWidgets import QApplication
 
     from .config import Settings
-    from .gui.main_window import MainWindow
+    from .gui import theme
 
     app = QApplication(sys.argv)
     app.setApplicationName("Planetary Imager")
-    app.setStyle("Fusion")
-    _dark(app)
+    theme.apply(app)  # before any window or plot is created (plots read their colours on creation)
+    from .gui.main_window import MainWindow
     mode = "sim" if args.sim else "hardware" if args.hardware else None
     w = MainWindow(Settings.load(), mode=mode)
     w.showMaximized()
     return app.exec()
-
-
-def _dark(app) -> None:
-    from PySide6.QtGui import QColor, QPalette
-
-    p = QPalette()
-    base, alt, text = QColor(30, 30, 34), QColor(44, 44, 50), QColor(220, 220, 220)
-    for role, col in ((QPalette.ColorRole.Window, alt), (QPalette.ColorRole.WindowText, text),
-                      (QPalette.ColorRole.Base, base), (QPalette.ColorRole.AlternateBase, alt),
-                      (QPalette.ColorRole.Text, text), (QPalette.ColorRole.Button, alt),
-                      (QPalette.ColorRole.ButtonText, text), (QPalette.ColorRole.Highlight, QColor(160, 40, 40)),
-                      (QPalette.ColorRole.HighlightedText, QColor(255, 255, 255)),
-                      (QPalette.ColorRole.ToolTipBase, base), (QPalette.ColorRole.ToolTipText, text)):
-        p.setColor(role, col)
-    app.setPalette(p)
 
 
 def _zwo_probe() -> int:
