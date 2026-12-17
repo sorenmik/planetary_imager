@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from ..imaging.moon import MoonPhase, SkyOrientation, lit_mask
@@ -19,6 +19,7 @@ STATUS_STYLE = {
 }
 LIT = np.array([205, 200, 192], np.float32)  # RGB of the sunlit surface
 NIGHT = np.array([34, 34, 38], np.float32)
+LIVE = QColor(255, 80, 220)  # the live plate-solved field of view and its path
 
 
 class MoonMapView(QWidget):
@@ -32,6 +33,15 @@ class MoonMapView(QWidget):
         self.mosaic: tuple[QImage, QRectF] | None = None  # captured image and its rect in moon px
         self._disk_key = None
         self._disk: QImage | None = None
+        self.fov: np.ndarray | None = None  # 4x2 corners (moon px) of the newest plate-solved field
+        self.track: np.ndarray | None = None  # Nx2 solved field centres (moon px), oldest first
+        self.fov_fresh = False
+
+    def set_live(self, fov: np.ndarray | None, track: np.ndarray | None, fresh: bool = False) -> None:
+        """The live plate-solved field of view (solid when just solved, dashed when it is the last known
+        one) and the path its centre took."""
+        self.fov, self.track, self.fov_fresh = fov, track, fresh
+        self.update()
 
     def set_plan(self, plan, phase: MoonPhase | None, orient: SkyOrientation, current: int | None = None) -> None:
         self.plan, self.phase, self.orient, self.current = plan, phase, orient, current
@@ -133,8 +143,33 @@ class MoonMapView(QWidget):
             p.setPen(QPen(QColor(theme.ORANGE_HI), 3))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawRect(rect(t.x, t.y, plan.tile_w, plan.tile_h))
+        self._draw_live(p, to_screen)
         self._draw_compass(p)
         p.end()
+
+    def _draw_live(self, p: QPainter, to_screen) -> None:
+        if self.track is not None and len(self.track):
+            pts = [to_screen(float(x), float(y)) for x, y in self.track]
+            path = QColor(LIVE)
+            path.setAlpha(200)
+            p.setPen(QPen(path, 1.5))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPolyline(QPolygonF(pts))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(path)
+            for q in pts:
+                p.drawEllipse(q, 2.0, 2.0)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(LIVE, 1.5))
+            p.drawEllipse(pts[0], 5.0, 5.0)  # where the run started
+        if self.fov is not None:
+            pen = QPen(LIVE, 2.5 if self.fov_fresh else 1.5)
+            if not self.fov_fresh:
+                pen.setStyle(Qt.PenStyle.DashLine)
+            p.setPen(pen)
+            p.setBrush(QColor(255, 80, 220, 35) if self.fov_fresh else Qt.BrushStyle.NoBrush)
+            p.drawPolygon(QPolygonF([to_screen(float(x), float(y)) for x, y in self.fov]))
+            p.setBrush(Qt.BrushStyle.NoBrush)
 
     def _draw_compass(self, p: QPainter) -> None:
         o = QPointF(44, 40)

@@ -6,6 +6,7 @@ from abc import ABC, abstractmethod
 
 DIRECTIONS = ("N", "S", "E", "W")
 SIDEREAL_ARCSEC_PER_S = 15.041
+SLEW_SPEEDS = (50, 75, 100, 150, 200)  # GoTo speed choices, % of the mount's GoTo rate (OnStep's presets)
 
 
 class MountError(RuntimeError):
@@ -77,6 +78,11 @@ class Mount(ABC):
             if time.monotonic() - t0 > timeout:
                 raise MountError("timeout waiting for mount")
             time.sleep(poll)
+
+    def set_slew_speed(self, percent: int) -> bool:
+        """GoTo speed as a percentage of the mount's own GoTo rate (one of SLEW_SPEEDS). Returns False when the
+        mount cannot set it."""
+        return False
 
     def goto_offset(self, d_ra_arcsec: float, d_dec_arcsec: float) -> None:
         """GoTo relative to the current position.

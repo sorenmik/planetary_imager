@@ -363,6 +363,7 @@ class MainWindow(QMainWindow):
 
         ctx.mount = m
         ctx.sky_angle = SkyAngle(m, s.mount_type, s.latitude_deg)
+        self.apply_slew_speed()
         s.mount_choice = choice
         self.mount_btn.setText("Disconnect mount")
         self.log(f"Mount connected: {getattr(m, 'product', '') or m.name}")
@@ -403,6 +404,19 @@ class MainWindow(QMainWindow):
         if self.ctx.sky is not None:
             return self.ctx.sky.moon_view()
         return moon_view(None, self.lunar_site())
+
+    def apply_slew_speed(self) -> None:
+        """Send the GoTo speed (Mount tab) to the mount."""
+        m, pct = self.ctx.mount, self.ctx.settings.slew_percent
+        if m is None:
+            return
+        try:
+            ok = m.set_slew_speed(pct)
+        except Exception as e:  # noqa: BLE001
+            ok = False
+            log.warning("GoTo speed: %s", e)
+        if not ok and pct != 100:
+            self.log(f"The mount did not accept the GoTo speed {pct} %")
 
     def apply_mount_type(self) -> None:
         """Mount type / latitude changed (Mount tab): tell the field-rotation reader and the simulator."""

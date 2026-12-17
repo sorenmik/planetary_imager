@@ -155,6 +155,7 @@ src/planetary_imager/
     render.py             the Moon lit and turned as at a given moment
     frame.py              MoonFrame: image px <-> sky <-> selenographic
     solver.py             lunar plate solving
+    live.py               LiveSolver: solve the newest frame over and over in a thread
     features.py           IAU feature names in an image (label overlay backend)
     data/moon_features.csv
   gui/                    PySide6 widgets
@@ -218,6 +219,7 @@ class Mount(ABC):
 | Pulse guide | `:Mg[nsew]DDDD#` | (none) |
 | Move / stop | `:Mn# :Ms# :Me# :Mw#` / `:Qn#`… / `:Q#` | (none) |
 | Rate | `:RG# :RC# :RM# :RS#` | (none) |
+| GoTo speed | `:SX93,n#` (n = 1..5: 200, 150, 100, 75, 50 % of the configured rate) | `1` / `0` |
 | Tracking | `:TQ#` sidereal, `:TL#` lunar, `:TS#` solar | (none) |
 | Sidereal time | `:GS#` | `HH:MM:SS#` |
 | Site latitude | `:Gt#` | `sDD*MM#` |
@@ -276,7 +278,10 @@ flowchart TB
   screw's direction), so the star has to be re-centred, as with a real SCT.
 * **SimMount**: the camera is rotated by a configurable angle (default 23°)
   relative to RA/Dec, so calibration actually has something to find. Pulses move
-  the pointing at guide-rate × 15.04 ″/s, and gotos slew at a finite speed.
+  the pointing at guide-rate × 15.04 ″/s. GoTos speed up, cruise and slow down
+  (top speed and acceleration on the Simulator tab, scaled by the GoTo speed %
+  like OnStep, which speeds up over a fixed distance), so a mosaic tile step
+  takes about a second, as on a real mount.
 * **Mount type**: the simulated mount follows the type and latitude on the Mount
   tab. Equatorial: a *Meridian flip* button moves the telescope to the other side
   of the pier, which turns the image 180°. Alt-az: the image turns with the
@@ -698,7 +703,15 @@ mount calibration), so the search is small.
 * **Mosaic**: after its GoTo calibration the mosaic plate solves the field, so it
   knows where it starts relative to the Moon's centre; the Moon no longer has to
   be centred by hand. If the solve fails it assumes the Moon is centred, as
-  before.
+  before. For the rest of the run a `LiveSolver` solves the newest preview
+  frame (at most once a second, not while a tile is being recorded). Each
+  solved field is turned into map coordinates (px from the Moon's centre, in
+  the sensor orientation of the calibration), so the map shows the live field
+  of view, turned as solved, and the path of its centre. The path comes only
+  from plate solves, independent of the mosaic's own feature registration, so
+  it checks it; it is saved as `solved_track` in `tiles.json`. Solves during a
+  slew may succeed at an intermediate position (real path) or fail (blur); the
+  map then shows the last solved field dashed.
 * **Site**: OnStep's site (`:Gt#`, `:Gg#`; LX200 longitudes are west-positive),
   else the latitude / longitude on the Mount tab.
 

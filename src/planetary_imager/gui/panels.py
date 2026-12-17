@@ -958,7 +958,19 @@ class MountPanel(Panel):
         grid.addWidget(self.latitude, 0, 3)
         grid.addWidget(tip(QLabel("Longitude"), "Longitude of your site, east positive."), 0, 4)
         grid.addWidget(self.longitude, 0, 5)
-        grid.addWidget(self.field_label, 1, 0, 1, 6)
+        from ..hardware.mount import SLEW_SPEEDS
+
+        self.slew = QComboBox()
+        for pct in SLEW_SPEEDS:
+            self.slew.addItem(f"{pct} %" + (" (mount default)" if pct == 100 else ""), pct)
+        self.slew.setCurrentIndex(max(0, self.slew.findData(s.slew_percent)))
+        grid.addWidget(tip(QLabel("GoTo speed"), "How fast GoTo moves (Moon mosaic tiles, centring)."), 1, 0)
+        grid.addWidget(self.slew, 1, 1)
+        grid.addWidget(self.field_label, 2, 0, 1, 6)
+        tip(self.slew, "GoTo speed as a share of the mount's own GoTo rate (OnStep's slew-rate presets). "
+                       "Slower GoTos shake the telescope less, so the image settles sooner after a move "
+                       "between Moon mosaic tiles; the simulated mount follows it too.")
+        self.slew.currentIndexChanged.connect(self._slew_changed)
         grid.setColumnStretch(1, 1)
         grid.setColumnStretch(3, 1)
         grid.setColumnStretch(5, 1)
@@ -1114,6 +1126,10 @@ class MountPanel(Panel):
             self.ctx.calibration = None
             self.cal_info.setText("not calibrated (the mount type changed)")
             self.win.log("Mount type changed: calibrate lock-on again")
+
+    def _slew_changed(self) -> None:
+        self.ctx.settings.slew_percent = int(self.slew.currentData())
+        self.win.apply_slew_speed()
 
     def _longitude_changed(self, v: float) -> None:
         self.ctx.settings.longitude_deg = v
@@ -1390,6 +1406,12 @@ class MountPanel(Panel):
 
 
 # =========================================================================== mosaic
+def fmt_selen(where: tuple[float, float]) -> str:
+    """Selenographic (lat, lon) as e.g. 26.0°N 14.9°E."""
+    lat, lon = where
+    return f"{abs(lat):.1f}°{'N' if lat >= 0 else 'S'} {abs(lon):.1f}°{'E' if lon >= 0 else 'W'}"
+
+
 class MosaicPanel(Panel):
     title = "Moon mosaic"
     tab_tip = "Automatic Moon mosaic: the mount visits a grid of tiles and records each one."
@@ -1474,7 +1496,10 @@ class MosaicPanel(Panel):
         tip(self.map, "Tonight's Moon as the camera will see it, with the planned tiles in capture order.\n"
                       "Orange: planned. Green: placed by feature matching. Blue: placed via a neighbour. "
                       "Yellow: position not verified. Grey: skipped (dark). Dotted: night side, left out.\n"
-                      "The captured mosaic is drawn in as the tiles come in.")
+                      "The captured mosaic is drawn in as the tiles come in.\n"
+                      "Magenta: the camera's field of view, plate solved from the live video against a map of "
+                      "the Moon (dashed: the last solved one, e.g. while the mount moves), and the path it "
+                      "took since the start (circle).")
         tip(self.logbox, "Mosaic progress: each tile's position, match quality and file.")
         self.update_plan()
 
@@ -1565,6 +1590,7 @@ class MosaicPanel(Panel):
         style(self.plan, "mosaicStats", "font-weight: bold;")
         self.map.set_plan(p, phase, orient)
         self.map.set_mosaic(None)
+        self.map.set_live(None, None)
 
     def on_connected(self) -> None:
         self.update_plan()
@@ -1611,7 +1637,7 @@ class MosaicPanel(Panel):
                 return
         ms = self._settings(phase, orient)
         run = MosaicRunner(eng, ctx.mount, cam.pixel_scale(ctx.settings.focal_mm), ms, self._log, sky=ctx.sky_angle,
-                           locate=self._locate)
+                           solve=self._solve)
         if not run.plan.tiles:
             self.win.log("Moon mosaic: nothing to capture (new Moon)")
             self._restore_camera()
@@ -1625,21 +1651,22 @@ class MosaicPanel(Panel):
         run.start()
         self._dirty = True
 
-    def _locate(self, img, px_to_sky):
-        """Lunar plate solve for the mosaic's start (runs in the mosaic thread)."""
+    def _solve(self, img, px_to_sky, quiet: bool = False):
+        """Lunar plate solve (runs in the mosaic thread, or quietly in the live solver's)."""
         from ..lunar import maps
         from ..lunar.solver import solve
 
         m = maps.get()
         if m is None:
-            self._log("Moon maps not downloaded yet: cannot plate solve the start")
+            if not quiet:
+                self._log("Moon maps not downloaded yet: cannot plate solve")
             return None
         sol = solve(img, self.win.lunar_view(), m, px_to_sky)
-        where = sol.centre_selen
-        self._log(f"plate solve: {sol.message} (score {sol.score:.2f} vs {sol.runner_up:.2f}, {sol.seconds:.1f} s)"
-                  + (f", field centre at {abs(where[0]):.1f}°{'N' if where[0] >= 0 else 'S'} "
-                     f"{abs(where[1]):.1f}°{'E' if where[1] >= 0 else 'W'}" if sol.ok and where else ""))
-        return sol.frame.centre if sol.ok else None
+        if not quiet:
+            self._log(f"plate solve: {sol.message} (score {sol.score:.2f} vs {sol.runner_up:.2f}, "
+                      f"{sol.seconds:.1f} s)" + (f", field centre at {fmt_selen(sol.centre_selen)}"
+                                                  if sol.ok and sol.centre_selen else ""))
+        return sol.frame if sol.ok else None
 
     def stop(self) -> None:
         if self.ctx.mosaic:
@@ -1680,6 +1707,12 @@ class MosaicPanel(Panel):
         tiles = run.plan.tiles
         cur = tiles.index(run.current_tile) if run.active and run.current_tile in tiles else None
         self.map.set_plan(run.plan, run.s.phase, run.orientation, cur)
+        with run._live_lock:
+            fov, fov_t, ok, where = run.fov, run.fov_t, run.live_ok, run.fov_selen
+            track = np.array([(x, y) for _, x, y in run.track]) if run.track else None
+        live = run.live is not None and run.live.running
+        fresh = live and ok and time.time() - fov_t < 5
+        self.map.set_live(fov, track, fresh)
         c = run.canvas_all
         if (c.wt > 0).any():
             self.map.set_mosaic(c.to_uint8(), c.wt > 0.2, mosaic_rect(c))
@@ -1690,6 +1723,12 @@ class MosaicPanel(Panel):
             txt += f" · ≈ {fmt_duration(per * (len(tiles) - done))} left"
         elif not run.active:
             txt += f" · took {fmt_duration(time.monotonic() - self._t_start)}"
+        if live and fov is not None:
+            txt += f"\nlive plate solve: {fmt_selen(where) if where else 'off the disk'}"
+            if not fresh:  # slewing (blurred) or a failed solve: the field shown is the last solved one
+                txt += f" ({time.time() - fov_t:.0f} s ago)"
+        elif live:
+            txt += "\nlive plate solve: not solved yet"
         self.plan.setText(txt)
         red = run.state == "error" or self._error
         style(self.plan, "mosaicStats", "font-weight: bold;" + (" color: #ff5a4a;" if red else ""))
@@ -2169,6 +2208,10 @@ class SimulatorPanel(Panel):
     title = "Simulator"
     tab_tip = "Controls for the simulated sky and optics (only active with the simulated camera)."
     SLIDER_TIPS = {
+        "goto_deg_s": "Top speed of the simulated mount's GoTo at 100 % (the GoTo speed on the Mount tab scales "
+                      "it). Real mounts reach about 1-5 °/s.",
+        "goto_accel_deg_s2": "How fast the simulated mount speeds up and slows down in a GoTo. This is what makes "
+                             "short moves (Moon mosaic tiles) take a second or two, as on a real mount.",
         "focus_pos": "Simulated focuser. 0 = perfect focus. Turn it to practise with the Focus tab.",
         "seeing_fwhm": "Atmospheric seeing (blur) in arcseconds: about 1\" is good, 3\" is poor.",
         "adc_dispersion": "Simulated atmospheric dispersion (blue-red separation). Practise with the ADC tab.",
@@ -2232,6 +2275,8 @@ class SimulatorPanel(Panel):
             ("collimation_angle_deg", "Collimation angle (°)", 0, 359, 1),
             ("drift_ra", "Drift RA (\"/s)", -100, 100, 100), ("drift_dec", "Drift Dec (\"/s)", -100, 100, 100),
             ("camera_angle_deg", "Camera rotation (°)", 0, 359, 1),
+            ("goto_deg_s", "GoTo top speed (°/s)", 1, 60, 10),
+            ("goto_accel_deg_s2", "GoTo acceleration (°/s²)", 1, 50, 10),
         ):
             s = QSlider(Qt.Orientation.Horizontal)
             s.setRange(lo, hi)

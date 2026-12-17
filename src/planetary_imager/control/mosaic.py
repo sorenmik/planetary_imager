@@ -12,7 +12,7 @@ import threading
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 
 import cv2
 import numpy as np
@@ -23,6 +23,9 @@ from ..hardware.mount import Mount
 from ..imaging.debayer import bin2_luma
 from ..imaging.moon import MoonPhase, SkyOrientation, lit_mask
 from .field import SkyAngle, sensor_turn, wrap180
+
+if TYPE_CHECKING:
+    from ..lunar.frame import MoonFrame
 
 log = logging.getLogger(__name__)
 
@@ -320,6 +323,8 @@ class MosaicSettings:
     skip_night: bool = True
     orientation: SkyOrientation | None = None  # sensor orientation guess until the goto calibration measures it
     slew_s: float = 2.0  # typical GoTo time between neighbouring tiles (for the time estimate)
+    live_solve: bool = True  # plate solve the live preview during the run (field of view and path on the map)
+    live_interval_s: float = 1.0  # at most one live solve per this many seconds (none while recording)
 
 
 @dataclass
@@ -376,12 +381,21 @@ class GotoCalibration:
 class MosaicRunner:
     def __init__(self, engine: CaptureEngine, mount: Mount, arcsec_per_px: float, settings: MosaicSettings,
                  log_cb: Callable[[str], None] | None = None, sky: SkyAngle | None = None,
-                 locate: Callable[[np.ndarray, np.ndarray], tuple[float, float] | None] | None = None) -> None:
+                 solve: Callable[[np.ndarray, np.ndarray, bool], MoonFrame | None] | None = None) -> None:
         self.engine, self.mount, self.s = engine, mount, settings
-        # lunar plate solver: (image, px_to_sky arcsec) -> the Moon's centre in image px, or None. With it the
-        # mosaic finds where it starts on the Moon; without, it assumes the Moon is centred
-        self.locate = locate
+        # lunar plate solver: (image, px_to_sky arcsec, quiet) -> where the Moon is in the image (MoonFrame), or
+        # None. With it the mosaic finds where it starts on the Moon, and the live preview is solved during the
+        # run (the field of view and its path on the map); without, it assumes the Moon is centred
+        self.solve = solve
         self.start_offset: np.ndarray | None = None  # solved: the start field's centre from the Moon's centre (px)
+        # live plate solves, in map px (the mosaic's moon px: from the Moon's centre, calibration orientation)
+        self._live_lock = threading.Lock()
+        self.live = None  # LiveSolver while running
+        self.fov: np.ndarray | None = None  # 4x2 corners of the newest solved field
+        self.fov_t = 0.0  # time.time() of that field
+        self.fov_selen: tuple[float, float] | None = None  # (lat, lon) at its centre
+        self.live_ok = False  # whether the newest attempt solved
+        self.track: list[tuple[float, float, float]] = []  # (time, x, y) of every solved field centre
         # the sky's angle against the camera (alt-az field rotation, meridian flip): tiles are turned back
         # to the orientation the mosaic was calibrated with before they are matched and pasted
         self.sky = sky
@@ -508,6 +522,7 @@ class MosaicRunner:
             self._say(f"plan: {len(self.plan.tiles)} tiles ({self.plan.cols}x{self.plan.rows} grid)")
             self._calibrate(tap)
             self.current = self._find_start(tap)
+            self._start_live()
             for tile in self.plan.tiles:
                 self._check_stop()
                 self.current_tile = tile
@@ -525,33 +540,94 @@ class MosaicRunner:
         finally:
             self.engine.remove_tap(tap)
             self._return_to_centre()
+            if self.live is not None:
+                self.live.stop()
             self._save(t_start)
             self._notify()
 
+    def _sky_to_map(self) -> np.ndarray:
+        """Sky (east, north) arcsec -> map px (full-sensor px, the orientation of the calibration)."""
+        o = self.orientation
+        return np.column_stack([o.east, o.north]) / self.scale
+
+    def _solve_ds(self, img: np.ndarray, quiet: bool):
+        """Plate solve a downsampled (s.k) frame: its MoonFrame, or None."""
+        px_to_sky = np.linalg.inv(self._sky_to_map()) / self.s.k  # ds px -> sky arcsec
+        return self.solve(img, px_to_sky, quiet)
+
+    def _turn_back(self) -> np.ndarray | None:
+        """Frame px now -> the orientation of the calibration (field rotation since; None: none)."""
+        a = self.sky.read() if self.sky is not None and self._angle0 is not None else None
+        if a is None or abs(wrap180(a - self._angle0)) < 0.05:
+            return None
+        return np.linalg.inv(sensor_turn(self.orientation.east, self.orientation.north, wrap180(a - self._angle0)))
+
+    def field_on_map(self, frame, shape: tuple[int, int]) -> np.ndarray:
+        """Centre and the 4 corners (5x2, map px) of a solved downsampled image of `shape` (h, w). Straight
+        from the image: the Moon's centre found in it, in sensor px (the tiles' coordinates), turned back
+        only by the field rotation since the calibration. Not through the solver's angle, which is less
+        exact than the image's own axes."""
+        h, w = shape
+        pts = np.array([[(w - 1) / 2, (h - 1) / 2], [-0.5, -0.5], [w - 0.5, -0.5], [w - 0.5, h - 0.5],
+                        [-0.5, h - 0.5]])
+        off = (pts - np.asarray(frame.centre, float)) / self.s.k
+        turn = self._turn_back()
+        return off if turn is None else off @ turn.T
+
+    def _add_field(self, frame, shape: tuple[int, int], t: float) -> np.ndarray:
+        pts = self.field_on_map(frame, shape)
+        h, w = shape
+        lat, lon, on = frame.selen_of((w - 1) / 2, (h - 1) / 2)
+        with self._live_lock:
+            self.fov, self.fov_t, self.live_ok = pts[1:], t, True
+            self.fov_selen = (float(lat), float(lon)) if bool(on) else None
+            self.track.append((t, float(pts[0, 0]), float(pts[0, 1])))
+        return pts[0]
+
     def _find_start(self, tap: FrameTap) -> np.ndarray:
         """Where the field is on the Moon (moon px of the sensor centre), by plate solving it."""
-        if self.locate is None:
+        if self.solve is None:
             return np.zeros(2)
         got = average_ds(tap, self.s.preview_frames, self.s.k)
         if got is None:
             return np.zeros(2)
         img = got[0]
-        o = self.orientation
-        sky_to_px = np.column_stack([o.east, o.north]) / (self.scale / self.s.k)  # unit sky arcsec -> ds px
         try:
-            centre = self.locate(img, np.linalg.inv(sky_to_px))
+            frame = self._solve_ds(img, False)
         except Exception as e:  # noqa: BLE001
             log.exception("lunar plate solve")
-            centre = None
+            frame = None
             self._say(f"plate solve failed: {e}")
-        if centre is None:
+        if frame is None:
             self._say("start position not solved: assuming the Moon is centred")
             return np.zeros(2)
-        h, w = img.shape
-        off = (np.array([(w - 1) / 2, (h - 1) / 2]) - np.asarray(centre, float)) / self.s.k
+        off = self._add_field(frame, img.shape, time.time())
         self.start_offset = off
         self._say(f"start position solved: {np.hypot(*off) * self.scale / 60:.1f}′ from the Moon's centre")
+        self._notify()
         return off
+
+    def _start_live(self) -> None:
+        """Plate solve the live preview for the rest of the run: the field of view and its path on the map."""
+        if self.solve is None or not self.s.live_solve:
+            return
+        from ..lunar.live import LiveSolver
+
+        def grab() -> np.ndarray | None:
+            f = self.engine.latest()
+            return downsample(f, self.s.k) if f is not None else None
+
+        def got(res) -> None:
+            if res.frame is not None:
+                self._add_field(res.frame, res.shape, res.t)
+            else:
+                with self._live_lock:
+                    self.live_ok = False
+            self._notify()
+
+        self.live = LiveSolver(grab, lambda img: self._solve_ds(img, True), got, self.s.live_interval_s,
+                               paused=lambda: self.engine.recording)
+        self.live.start()
 
     def _return_to_centre(self) -> None:
         """Point back at the Moon's centre (where the mosaic started), so the preview shows the Moon again."""
@@ -689,6 +765,8 @@ class MosaicRunner:
                 "started_utc": t_start, "arcsec_per_px": self.scale, "tile_w": self.plan.tile_w,
                 "tile_h": self.plan.tile_h, "settings": asdict(self.s),
                 "tiles": [asdict(t) for t in self.plan.tiles],
+                # plate-solved field centres during the run: (unix time, x, y) in px from the Moon's centre
+                "solved_track": [[round(t, 2), round(x, 1), round(y, 1)] for t, x, y in self.track],
             }
             (d / f"mosaic-{stamp}-tiles.json").write_text(json.dumps(meta, indent=2))
         except Exception:  # noqa: BLE001

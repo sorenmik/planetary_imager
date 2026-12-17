@@ -185,12 +185,25 @@ def test_mosaic_finds_where_it_starts(tmp_path):
         time.sleep(1.0)
         scale = cam.pixel_scale(2500.0)
         run = MosaicRunner(eng, mount, scale, MosaicSettings(frames_per_tile=None, out_dir=str(tmp_path)),
-                           locate=lambda img, m: (lambda s: s.frame.centre if s.ok else None)(
-                               solve(img, sky.moon_view(), maps.get(), m)))
+                           solve=lambda img, m, quiet: solve(img, sky.moon_view(), maps.get(), m).frame)
         run._calibrate(tap)
         off = run._find_start(tap)
         truth = (np.array([cam.info.max_width, cam.info.max_height]) / 2 - sky.object_sensor_pos(cam.info)) / 2
         assert run.start_offset is not None
         assert math.hypot(*(off - truth)) < 12  # binned px (5")
+        assert len(run.track) == 1 and run.fov is not None  # the start field is on the map
+        # the live solver follows the field as the mount moves
+        run._start_live()
+        mount.goto_offset(-300.0 / math.cos(math.radians(sky.TARGET_DEC0)), 200.0)
+        mount.wait_idle()
+        t_moved = time.time()
+        t0 = time.time()
+        while time.time() - t0 < 30 and not (run.track and run.track[-1][0] > t_moved + 0.2):
+            time.sleep(0.1)
+        run.live.stop()
+        assert run.track[-1][0] > t_moved, "no live solve after the move"
+        truth2 = (np.array([cam.info.max_width, cam.info.max_height]) / 2 - sky.object_sensor_pos(cam.info)) / 2
+        assert math.hypot(*(np.array(run.track[-1][1:]) - truth2)) < 12
+        assert math.hypot(*(truth2 - truth)) > 100  # it really moved
     finally:
         eng.stop()

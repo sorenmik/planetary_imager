@@ -68,3 +68,26 @@ def test_tracking_and_move(onstep):
     m.stop()
     time.sleep(0.2)
     assert {"TL", "RC", "Me", "Q"} <= set(srv.log)
+
+
+def test_goto_speed(onstep):
+    """The GoTo speed preset (:SX93,n#) reaches the mount; a small move speeds up and slows down, so it takes
+    about a second, and longer at a slower preset."""
+    m, sim, srv = onstep
+
+    def tile_move() -> float:
+        t = time.monotonic()
+        m.goto_offset(300.0, 0.0)  # a Moon mosaic tile step
+        time.sleep(0.05)
+        m.wait_idle(timeout=20)
+        return time.monotonic() - t
+
+    assert m.set_slew_speed(100) and sim.slew_percent == 100
+    normal = tile_move()
+    assert m.set_slew_speed(50) and sim.slew_percent == 50
+    slow = tile_move()
+    assert any(c.startswith("SX93,5") for c in srv.log)
+    assert 0.5 < normal < 2.0
+    assert slow > 1.5 * normal
+    with pytest.raises(ValueError):
+        m.set_slew_speed(60)

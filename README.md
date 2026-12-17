@@ -83,7 +83,9 @@ graph visible while working in another tab. Close the window to put the tab back
    turns on the sensor (field rotation); on an equatorial mount it turns 180° at a
    meridian flip. Both are read from the mount and compensated, so lock-on and the
    Moon mosaic keep working without a new calibration. Calibrate again only after
-   turning the camera in the focuser.
+   turning the camera in the focuser. *GoTo speed* (50–200 % of the mount's own
+   GoTo rate) slows the moves between Moon mosaic tiles; slower moves shake the
+   telescope less.
    What is tracked follows the Object switch: the planet's disk, or (Surface) the
    whole field. On the Moon, click a crater in the live view to bring it to the
    centre; with Lock on it is then held there.
@@ -93,8 +95,11 @@ graph visible while working in another tab. Close the window to put the tab back
    side are left out. Point at any part of the Moon and press **Start mosaic**: it
    switches to the full sensor (your ROI comes back afterwards), plate solves the
    field against a map of the Moon to find where it starts, places the tiles by
-   matching lunar features, and returns to the Moon's centre at the end. A
-   preview PNG and `tiles.json` are saved next to the SER files. In the simulator
+   matching lunar features, and returns to the Moon's centre at the end. While
+   it runs, the live video is plate solved about once a second: the map shows
+   the camera's field of view (magenta) and the path it has taken since the
+   start. A preview PNG and `tiles.json` (with that path) are saved next to the
+   SER files. In the simulator
    the Moon is the real Moon (NASA maps) at the date and time set on the
    Simulator tab, seen from your site (the Moon is assumed to be up).
 
