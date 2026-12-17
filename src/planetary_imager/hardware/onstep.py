@@ -172,6 +172,25 @@ class OnStepMount(Mount):
     def get_radec(self) -> tuple[float, float]:
         return parse_ra(self.command(":GR#", "hash")), parse_dec(self.command(":GD#", "hash"))
 
+    def get_sidereal_time(self) -> float | None:
+        try:
+            return parse_ra(self.command(":GS#", "hash"))
+        except MountError:
+            return None
+
+    def get_latitude(self) -> float | None:
+        try:
+            return parse_dec(self.command(":Gt#", "hash"))
+        except MountError:
+            return None
+
+    def get_pier_side(self) -> str | None:
+        try:
+            r = self.command(":Gm#", "hash").strip()
+        except MountError:
+            return None
+        return r if r in ("E", "W") else None
+
     def pulse_guide(self, direction: str, ms: int) -> None:
         direction = direction.upper()
         if direction not in "NSEW" or len(direction) != 1:

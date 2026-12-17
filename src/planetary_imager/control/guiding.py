@@ -15,6 +15,7 @@ from ..hardware.camera import Frame
 from ..hardware.mount import Mount
 from ..imaging.debayer import luma
 from ..imaging.tracking import find_disk, phase_shift, small_luma
+from .field import SkyAngle, rotate_sky, wrap180
 
 log = logging.getLogger(__name__)
 
@@ -118,6 +119,19 @@ def average_position(tap: FrameTap, src: PositionSource, seconds: float = 0.6, m
 @dataclass
 class Calibration:
     J: np.ndarray  # 2x2, columns: object px per ms of +E pulse, per ms of +N pulse
+    sky_angle: float | None = None  # the sky's angle against the camera when measured (see field.SkyAngle)
+
+    def at(self, sky_angle: float | None) -> "Calibration":
+        """This calibration for a sky now at sky_angle (field rotation on alt-az, meridian flip)."""
+        if sky_angle is None or self.sky_angle is None:
+            return self
+        return Calibration(rotate_sky(self.J, sky_angle - self.sky_angle), sky_angle)
+
+    def turned_by(self, sky_angle: float | None) -> float:
+        """How far the sky has turned since the calibration, degrees (0 when unknown)."""
+        if sky_angle is None or self.sky_angle is None:
+            return 0.0
+        return wrap180(sky_angle - self.sky_angle)
 
     @property
     def angle_deg(self) -> float:
@@ -144,8 +158,10 @@ class CalibrationError(RuntimeError):
 
 
 def calibrate(mount: Mount, tap: FrameTap, src: PositionSource, step_ms: int = 1000, min_px: float = 40.0,
-              max_steps: int = 15, log_cb: Callable[[str], None] | None = None) -> Calibration:
+              max_steps: int = 15, log_cb: Callable[[str], None] | None = None,
+              sky: SkyAngle | None = None) -> Calibration:
     say = log_cb or (lambda s: log.info(s))
+    angle = sky.read() if sky is not None else None
     cols = []
     for plus, minus in (("E", "W"), ("N", "S")):
         p0 = average_position(tap, src)
@@ -177,7 +193,7 @@ def calibrate(mount: Mount, tap: FrameTap, src: PositionSource, step_ms: int = 1
             time.sleep(ms / 1000 + 0.05)
             mount.wait_idle(timeout=30)
             left -= ms
-    cal = Calibration(np.column_stack(cols))
+    cal = Calibration(np.column_stack(cols), angle)
     if abs(np.linalg.det(cal.J)) < 1e-9:
         raise CalibrationError("axes are parallel")
     say(f"camera angle {cal.angle_deg:.1f}°, orthogonality error {cal.orthogonality_error_deg:.1f}°")
@@ -198,8 +214,10 @@ class LockSettings:
 
 class LockOn:
     def __init__(self, engine: CaptureEngine, mount: Mount, cal: Calibration, src: PositionSource,
-                 target: tuple[float, float], settings: LockSettings | None = None) -> None:
+                 target: tuple[float, float], settings: LockSettings | None = None,
+                 sky: SkyAngle | None = None) -> None:
         self.engine, self.mount, self.cal, self.src = engine, mount, cal, src
+        self.sky = sky  # keeps the calibration up to date when the sky turns (alt-az, meridian flip)
         self.target = np.array(target, float)
         self.s = settings or LockSettings()
         self._stop = threading.Event()
@@ -259,7 +277,8 @@ class LockOn:
                 self.state = "correcting"
                 self._integral = np.clip(self._integral + e, -50, 50)
                 u = self.s.kp * e + self.s.ki * self._integral
-                ms_ra, ms_dec = self.cal.pulses_for(u)
+                cal = self.cal.at(self.sky.read()) if self.sky is not None else self.cal
+                ms_ra, ms_dec = cal.pulses_for(u)
                 ms_ra = float(np.clip(ms_ra, -self.s.max_pulse_ms, self.s.max_pulse_ms))
                 ms_dec = float(np.clip(ms_dec, -self.s.max_pulse_ms, self.s.max_pulse_ms))
                 self.last_pulses = (ms_ra, ms_dec)

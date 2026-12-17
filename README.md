@@ -77,7 +77,13 @@ graph visible while working in another tab. Close the window to put the tab back
    minutes. Press **● Record**. Files are saved as
    `Target/YYYY-MM-DD/YYYY-MM-DD-HHMM_T-Target.ser` (WinJUPOS-style, midpoint UTC),
    each with a `.txt` file listing the settings.
-6. **Mount** tab: connect *Simulator* or *OnStep*, press **Calibrate**, then **Lock**.
+6. **Mount** tab: connect *Simulator* or *OnStep*, choose the mount type
+   (*Equatorial* or *Alt-az*) and your latitude, press **Calibrate**, then **Lock**.
+   The calibration is kept for later sessions. On an alt-az mount the sky slowly
+   turns on the sensor (field rotation); on an equatorial mount it turns 180° at a
+   meridian flip. Both are read from the mount and compensated, so lock-on and the
+   Moon mosaic keep working without a new calibration. Calibrate again only after
+   turning the camera in the focuser.
    What is tracked follows the Object switch: the planet's disk, or (Surface) the
    whole field. On the Moon, click a crater in the live view to bring it to the
    centre; with Lock on it is then held there.

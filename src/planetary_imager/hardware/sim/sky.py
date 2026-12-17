@@ -1,7 +1,9 @@
 """SimSky: the single shared world model behind SimCamera and SimMount.
 
 Sky frame: x = east (on-sky arcsec), y = north. Sensor frame: u right, v down (unbinned px,
-origin at sensor centre). The camera is rotated by ``camera_angle_deg`` against the sky.
+origin at sensor centre). The camera is rotated by ``camera_angle_deg`` against the sky (equatorial:
+against north on the east side of the pier; alt-az: against the vertical, while the sky turns by the
+parallactic angle).
 """
 from __future__ import annotations
 
@@ -15,6 +17,7 @@ from typing import TYPE_CHECKING
 import cv2
 import numpy as np
 
+from ...control.field import parallactic_angle
 from ...imaging.moon import MoonPhase, moon_phase
 from ..camera import CameraInfo, Roi
 from .scenes import Scene, get_scene, moon
@@ -97,6 +100,11 @@ class SimSky:
         self.moon_lit_override: float | None = None
         self.moon_limb_pa_override: float | None = None  # bright-limb position angle (tests); None = tonight's
         self.time_offset = timedelta(0)  # simulated date/time = real time + offset (the Moon is always up)
+        # the simulated mount and site
+        self.mount_type = "eq"  # "eq" | "altaz"
+        self.latitude = 56.0  # degrees
+        self.longitude = 10.0  # degrees east (for the sidereal time of the simulated date/time)
+        self.pier_side = "E"  # German equatorial: "E" | "W" (flip() swaps it)
         self.manual_offset = np.zeros(2)  # pointing nudge when no mount (arcsec E,N)
         self.collimation_shift = np.zeros(2)  # image shift from secondary-screw turns (sensor-frame arcsec u,v)
 
@@ -126,6 +134,27 @@ class SimSky:
             self.time_offset = timedelta(0) if when is None else when - datetime.now(timezone.utc)
             if self.scene_name == "moon":
                 self._scene = None
+
+    def sidereal_time(self) -> float:
+        """Local sidereal time (hours) at the simulated date/time and the simulated longitude."""
+        d = (self.now() - datetime(2000, 1, 1, 12, tzinfo=timezone.utc)).total_seconds() / 86400.0
+        return (18.697374558 + 24.06570982441908 * d + self.longitude / 15.0) % 24.0
+
+    def hour_angle(self, t: float | None = None) -> float:
+        """Hour angle of the target, hours (-12..12; negative east of the meridian)."""
+        return (self.sidereal_time() - self.target_radec(t)[0] + 12.0) % 24.0 - 12.0
+
+    def field_angle(self, t: float | None = None) -> float:
+        """How far the sky is turned against the camera, degrees: equatorial 0 (180 after a meridian flip);
+        alt-az the parallactic angle."""
+        if self.mount_type == "altaz":
+            return parallactic_angle(self.hour_angle(t), self.target_radec(t)[1], self.latitude)
+        return 180.0 if self.pier_side == "W" else 0.0
+
+    def flip(self) -> None:
+        """Meridian flip (equatorial): the telescope goes to the other side of the pier, the camera turns 180°."""
+        with self._lock:
+            self.pier_side = "W" if self.pier_side == "E" else "E"
 
     def moon_phase(self) -> MoonPhase:
         """The phase the simulated Moon shows (at the simulated time, or the override)."""
@@ -198,7 +227,11 @@ class SimSky:
         """Unit-scale rotation/flip: sensor-frame direction -> sky (east, north)."""
         th = math.radians(self.optics.camera_angle_deg)
         c, s = math.cos(th), math.sin(th)
-        return np.array([[c, -s], [-s, -c]])
+        base = np.array([[c, -s], [-s, -c]])
+        # the sky turned by q against the camera: sky->sensor becomes M @ T(q), so sensor->sky T(-q) @ M^-1
+        q = math.radians(self.field_angle())
+        cq, sq = math.cos(q), math.sin(q)
+        return np.array([[cq, sq], [-sq, cq]]) @ base
 
     def sensor_to_sky_matrix(self, info: CameraInfo) -> np.ndarray:
         """2x2 matrix: unbinned sensor offset (du, dv) -> sky offset (east, north) arcsec."""

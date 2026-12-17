@@ -93,6 +93,8 @@ class Settings:
     # other tabs
     focus_metric: str = "laplacian"
     mount_rate: str = "center"
+    mount_type: str = "eq"  # "eq" (equatorial) | "altaz": what turns the field on the sensor (control/field.py)
+    latitude_deg: float = 56.0  # site latitude, used when the mount does not report one (alt-az)
     lock_where: int = 0  # 0 sensor centre, 1 where it is now
     lock_kp: float = 0.7
     lock_deadband_px: float = 3.0
@@ -104,6 +106,8 @@ class Settings:
     guide_cal_camera: str = ""
     guide_cal_mount: str = ""
     guide_cal_time: str = ""
+    guide_cal_sky_angle: float | None = None  # the sky's angle against the camera at calibration (field.SkyAngle)
+    guide_cal_mount_type: str = ""
 
     # learned per screw: change of the donut error vector (fraction of radius) per clockwise turn
     collimation_screw_response: list = field(default_factory=list)

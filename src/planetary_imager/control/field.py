@@ -1,0 +1,117 @@
+"""Field rotation: how far the sky has turned on the sensor since a calibration was made.
+
+A calibration (lock-on axes, mosaic orientation) is a snapshot of where the sky's east and north point on
+the sensor. It stays valid as long as the sky keeps its angle against the camera:
+
+* Equatorial mount: the camera turns with the RA axis, so the angle stays put. Only a meridian flip
+  changes it: the telescope goes to the other side of the pier and the camera is upside down (180°).
+* Alt-az mount: the camera stays level with the horizon while the sky turns around the object
+  (field rotation). The sky's angle against the camera is the parallactic angle: the position angle
+  of the zenith, seen from the object.
+
+``SkyAngle.read()`` gives that angle (degrees) from the mount's state. Matrices whose columns are sky
+directions (east, north) on the sensor are brought up to date with ``rotate_sky(X, now - then)``.
+Guide pulses and GoTos are in sky directions on both mount types (OnStep converts them for alt-az, and
+reverses Dec on the other side of the pier).
+"""
+from __future__ import annotations
+
+import math
+import threading
+import time
+
+import numpy as np
+
+MOUNT_TYPES = {"eq": "Equatorial", "altaz": "Alt-az"}
+
+
+def parallactic_angle(ha_h: float, dec_deg: float, lat_deg: float) -> float:
+    """Position angle of the zenith seen from the object (degrees, north through east).
+    0 on the meridian, positive west of it (hour angle > 0)."""
+    h, d, p = math.radians(ha_h * 15.0), math.radians(dec_deg), math.radians(lat_deg)
+    return math.degrees(math.atan2(math.sin(h), math.tan(p) * math.cos(d) - math.sin(d) * math.cos(h)))
+
+
+def field_rotation_rate(ha_h: float, dec_deg: float, lat_deg: float) -> float:
+    """How fast the field turns on an alt-az mount, degrees per hour (numerical, sidereal hours)."""
+    dh = 1 / 60
+    a = parallactic_angle(ha_h - dh, dec_deg, lat_deg)
+    b = parallactic_angle(ha_h + dh, dec_deg, lat_deg)
+    return wrap180(b - a) / (2 * dh) * 1.0027379
+
+
+def wrap180(a: float) -> float:
+    return (a + 180.0) % 360.0 - 180.0
+
+
+def sky_turn(delta_deg: float) -> np.ndarray:
+    """T(delta): turns sky (east, north) coordinates into those of a sky rotated by delta in position
+    angle. If X maps sky directions onto the sensor at one time, X @ T(delta) does so after the sky has
+    turned by delta against the camera."""
+    t = math.radians(delta_deg)
+    c, s = math.cos(t), math.sin(t)
+    return np.array([[c, -s], [s, c]])
+
+
+def rotate_sky(x: np.ndarray, delta_deg: float) -> np.ndarray:
+    """Columns of x are what the sky's east and north do on the sensor; update them for a sky that has
+    turned by delta_deg against the camera since."""
+    return np.asarray(x, float) @ sky_turn(delta_deg)
+
+
+def sensor_turn(east: np.ndarray, north: np.ndarray, delta_deg: float) -> np.ndarray:
+    """2x2 sensor matrix K: where a sensor offset p (from the rotation centre) taken before the sky turned
+    by delta_deg is found afterwards (K @ p). east / north: the sky directions on the sensor before."""
+    e = np.column_stack([east, north]).astype(float)
+    return e @ sky_turn(delta_deg) @ np.linalg.inv(e)
+
+
+class SkyAngle:
+    """Reads the sky's angle against the camera from the mount (degrees; only differences matter).
+
+    Equatorial: 0, or 180 on the west side of the pier. Alt-az: the parallactic angle, from the mount's
+    sidereal time, RA / Dec and site latitude (``latitude_deg`` when the mount does not report one).
+    None when the mount cannot tell (then nothing is compensated)."""
+
+    def __init__(self, mount, mount_type: str = "eq", latitude_deg: float = 56.0, max_age_s: float = 2.0) -> None:
+        self.mount, self.mount_type, self.latitude_deg = mount, mount_type, latitude_deg
+        self.max_age_s = max_age_s
+        self._lock = threading.Lock()
+        self._cache: tuple[float, float | None] | None = None
+        self.pier_side: str | None = None
+        self.hour_angle_h: float | None = None
+        self.dec_deg: float | None = None
+        self.latitude_used: float | None = None
+
+    def invalidate(self) -> None:
+        with self._lock:
+            self._cache = None
+
+    def read(self) -> float | None:
+        with self._lock:
+            now = time.monotonic()
+            if self._cache is not None and now - self._cache[0] < self.max_age_s:
+                return self._cache[1]
+            try:
+                v = self._read()
+            except Exception:  # noqa: BLE001 - a mount that cannot answer just means "no compensation"
+                v = None
+            self._cache = (now, v)
+            return v
+
+    def _read(self) -> float | None:
+        m = self.mount
+        if self.mount_type == "eq":
+            side = m.get_pier_side()
+            self.pier_side = side
+            return 180.0 if side == "W" else 0.0
+        lst = m.get_sidereal_time()
+        if lst is None:
+            return None
+        ra, dec = m.get_radec()
+        self.dec_deg = dec
+        lat = m.get_latitude()
+        lat = self.latitude_deg if lat is None else lat
+        self.latitude_used = lat
+        self.hour_angle_h = (lst - ra + 12.0) % 24.0 - 12.0
+        return parallactic_angle(self.hour_angle_h, dec, lat)
