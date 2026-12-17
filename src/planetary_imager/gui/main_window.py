@@ -21,7 +21,8 @@ from ..hardware.mount import Mount
 from . import theme
 from .live_view import LiveView, Overlays
 from .panels import (
-    AdcPanel, CapturePanel, CollimationPanel, FocusPanel, MosaicPanel, MountPanel, SequencePanel, SimulatorPanel,
+    AdcPanel, CapturePanel, CollimationPanel, FocusPanel, MoonPanel, MosaicPanel, MountPanel, SequencePanel,
+    SimulatorPanel,
     copy_tips_to_labels, tip,
 )
 
@@ -136,20 +137,22 @@ class MainWindow(QMainWindow):
         # centre ------------------------------------------------------------------
         self.view = LiveView()
         self.view.clicked.connect(self._clicked)
+        self.view.right_clicked.connect(self._right_clicked)
         self.tabs = QTabWidget()
         self.capture = CapturePanel(self)
         self.sequence = SequencePanel(self)
         self.focus = FocusPanel(self)
         self.adc = AdcPanel(self)
         self.mount_panel = MountPanel(self)
+        self.moon = MoonPanel(self)
         self.mosaic = MosaicPanel(self)
         self.mount_panel.update_track_mode()
         self.collimation = CollimationPanel(self)
         self.simulator = SimulatorPanel(self)
-        # tab order: recording (capture, sequence), mount (mount, Moon mosaic), optics helpers
+        # tab order: recording (capture, sequence), mount (mount, Moon labels, Moon mosaic), optics helpers
         # (focus, ADC, collimation), then the simulator.
         # The capture panel stays first: on connect it applies the ROI before the others see the camera.
-        self.panels = [self.capture, self.sequence, self.mount_panel, self.mosaic, self.focus, self.adc,
+        self.panels = [self.capture, self.sequence, self.mount_panel, self.moon, self.mosaic, self.focus, self.adc,
                        self.collimation, self.simulator]
         self._scroll: dict = {}  # panel -> its scroll area (the page in the tab widget / detached window)
         self._detached: dict = {}  # panel -> DetachedPanel window
@@ -456,7 +459,10 @@ class MainWindow(QMainWindow):
             self.sequence.start()
 
     def _clicked(self, x: float, y: float) -> None:
-        self.mount_panel.picked(x, y)
+        self.mount_panel.picked(x, y)  # Surface: bring the spot to the centre
+
+    def _right_clicked(self, x: float, y: float) -> None:
+        self.moon.info_at(x, y)  # Moon labels: what is there
 
     # ------------------------------------------------------------------ detachable tabs
     def _panel_at(self, index: int):
@@ -544,6 +550,10 @@ class MainWindow(QMainWindow):
             # stabilising: show everything read from the sensor, with the saved area outlined
             shown = raw
             ov.crop_box = (f.roi.x, f.roi.y, f.roi.w, f.roi.h)
+        try:
+            self.moon.overlay(ov, shown)
+        except Exception:  # noqa: BLE001
+            log.exception("Moon labels")
         self.view.overlays = ov
         self.view.set_frame(shown)
 
@@ -609,6 +619,7 @@ class MainWindow(QMainWindow):
                 ctx.lock.stop()
             if ctx.mosaic and ctx.mosaic.active:
                 ctx.mosaic.stop()
+            self.moon._stop_tracker()
             if ctx.sequencer and ctx.sequencer.active:
                 ctx.sequencer.stop()
             if ctx.engine:

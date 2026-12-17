@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from ..hardware.camera import Frame
@@ -61,6 +61,11 @@ class Overlays:
     crop_box: tuple[float, float, int, int] | None = None  # saved area (x, y, w, h) in sensor px
     # extra legend entries for circles/arrows: (symbol, QColor, text), symbol in {"circle", "arrow"}
     legend: list = field(default_factory=list)
+    # named features (Moon tab): (sx, sy, text, QColor, bold) in sensor px, most important first; a label
+    # that would overlap one already drawn is left out
+    labels: list = field(default_factory=list)
+    polys: list = field(default_factory=list)  # (Nx2 sensor px, QColor, closed[, width]) outlines and lines
+    callout: tuple | None = None  # (sx, sy, [lines]): info box pointing at a spot
 
     def add_legend(self, symbol: str, color: QColor, text: str) -> None:
         if all(t != text for _, _, t in self.legend):
@@ -76,7 +81,8 @@ COL_READOUT = QColor(65, 65, 65)  # dark grey: marks the edge without drawing at
 
 
 class LiveView(QWidget):
-    clicked = Signal(float, float)  # sensor (binned) px
+    clicked = Signal(float, float)  # left click, sensor (binned) px
+    right_clicked = Signal(float, float)  # right click, sensor (binned) px
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -136,13 +142,15 @@ class LiveView(QWidget):
         self.update()
 
     def mousePressEvent(self, e) -> None:  # noqa: N802
-        if self._frame is None or e.button() != Qt.MouseButton.LeftButton:
+        button = e.button()
+        if self._frame is None or button not in (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton):
             return
         s, ox, oy = self._geometry()
         fx, fy = (e.position().x() - ox) / s - 0.5, (e.position().y() - oy) / s - 0.5
         r = self._frame.roi
         if 0 <= fx < r.w and 0 <= fy < r.h:
-            self.clicked.emit(r.x + fx, r.y + fy)
+            sig = self.clicked if button == Qt.MouseButton.LeftButton else self.right_clicked
+            sig.emit(r.x + fx, r.y + fy)
 
     def paintEvent(self, e) -> None:  # noqa: N802
         p = QPainter(self)
@@ -209,6 +217,7 @@ class LiveView(QWidget):
                 p.drawLine(b, b + QPointF(10 * math.cos(ang + da), 10 * math.sin(ang + da)))
             if label:
                 p.drawText(b + QPointF(6, -6), label)
+        self._draw_features(p, o)
         if o.texts:
             p.setFont(QFont("Consolas", 10))
             y = 18
@@ -223,6 +232,66 @@ class LiveView(QWidget):
         if self.zoom > 1:
             p.setPen(QColor(200, 200, 200))
             p.drawText(QPointF(self.width() - 60, self.height() - 10), f"{self.zoom:.1f}×")
+
+    def _draw_features(self, p: QPainter, o: Overlays) -> None:
+        """Feature outlines, labels (no overlaps; the first ones win) and the info callout."""
+        if not (o.polys or o.labels or o.callout):
+            return
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        view = QRectF(self.rect())
+        sc, ox, oy = self._geometry()
+        img = QRectF(ox, oy, self._frame.data.shape[1] * sc, self._frame.data.shape[0] * sc)
+        p.save()
+        p.setClipRect(img.intersected(view))  # lines (grid) end at the image's edge
+        for item in o.polys:
+            pts, col, closed = item[:3]
+            poly = QPolygonF([self.sensor_to_widget(float(x), float(y)) for x, y in pts])
+            if not poly.boundingRect().intersects(view):
+                continue
+            p.setPen(QPen(col, item[3] if len(item) > 3 else 1.0))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            if closed:
+                p.drawPolygon(poly)
+            else:
+                p.drawPolyline(poly)
+        p.restore()
+        font = QFont(self.font().family(), 9)
+        bold = QFont(font)
+        bold.setBold(True)
+        taken: list[QRectF] = []
+        for sx, sy, text, col, strong in o.labels:
+            q = self.sensor_to_widget(sx, sy)
+            p.setFont(bold if strong else font)
+            fm = p.fontMetrics()
+            w, h = fm.horizontalAdvance(text), fm.height()
+            r = QRectF(q.x() - w / 2, q.y() - h / 2, w, h)
+            if not view.contains(r) or any(r.adjusted(-3, -1, 3, 1).intersects(t) for t in taken):
+                continue
+            taken.append(r)
+            base = QPointF(r.left(), r.top() + fm.ascent())
+            p.setPen(QColor(0, 0, 0, 210))  # halo: readable on bright ground
+            for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                p.drawText(base + QPointF(dx, dy), text)
+            p.setPen(col)
+            p.drawText(base, text)
+        if o.callout:
+            sx, sy, lines = o.callout
+            q = self.sensor_to_widget(sx, sy)
+            p.setPen(QPen(QColor(255, 255, 255), 1.5))
+            p.drawEllipse(q, 5, 5)
+            p.setFont(font)
+            fm = p.fontMetrics()
+            w = max(fm.horizontalAdvance(t) for t in lines) + 12
+            h = fm.height() * len(lines) + 8
+            x = q.x() + 12 if q.x() + 12 + w < self.width() else q.x() - 12 - w
+            y = min(max(4.0, q.y() - h / 2), self.height() - h - 4)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(0, 0, 0, 190))
+            p.drawRoundedRect(QRectF(x, y, w, h), 4, 4)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            for i, t in enumerate(lines):
+                p.setPen(QColor(255, 255, 255) if i == 0 else QColor(215, 215, 215))
+                p.drawText(QPointF(x + 6, y + 4 + fm.ascent() + i * fm.height()), t)
 
     def _draw_legend(self, p: QPainter, items: list) -> None:
         """Small key in the bottom-left corner explaining the markers currently drawn."""

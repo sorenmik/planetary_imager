@@ -156,6 +156,7 @@ src/planetary_imager/
     frame.py              MoonFrame: image px <-> sky <-> selenographic
     solver.py             lunar plate solving
     live.py               LiveSolver: solve the newest frame over and over in a thread
+    tracker.py            MoonTracker: the Moon in the live preview (solve + follow)
     features.py           IAU feature names in an image (label overlay backend)
     data/moon_features.csv
   gui/                    PySide6 widgets
@@ -698,8 +699,18 @@ mount calibration), so the search is small.
   names; lettered satellite craters left out by default). `labels(frame, w, h)`
   gives the named features whose centre is in the image and that are big enough
   to show, with their position, size on the image and whether the Sun is up
-  there. This is the backend for a live label overlay: solve now and then in a
-  thread, follow the stabiliser's frame-to-frame shift in between.
+  there. `outline()` gives a crater's rim (a circle on the sphere, an ellipse
+  near the limb); `at(lat, lon)` the features containing a point.
+* **Live labels** (`tracker.py`, Moon tab): a `MoonTracker` thread solves the
+  newest frame every ~10 s (not while recording) and follows the image in
+  between by phase correlation against the solved frame (ROI moves included),
+  so it holds a MoonFrame in sensor px at all times. Orientation for a solve:
+  the last solve, else the mount calibration, else a blind search (all angles,
+  both mirrorings). The preview draws the labels biggest first, leaving out any
+  that would overlap; density sets the most labels and the smallest feature on
+  screen. In the blind search the corners turned in from outside the
+  reference are filled with the same faint noise as the sky (a flat window
+  gives a meaningless "perfect" correlation on small fields).
 * **Mosaic**: after its GoTo calibration the mosaic plate solves the field, so it
   knows where it starts relative to the Moon's centre; the Moon no longer has to
   be centred by hand. If the solve fails it assumes the Moon is centred, as

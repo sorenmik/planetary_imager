@@ -98,6 +98,14 @@ class Settings:
     slew_percent: int = 100  # GoTo speed, % of the mount's own GoTo rate (hardware.mount.SLEW_SPEEDS)
     longitude_deg: float = 10.0  # site longitude, east positive (the Moon's libration seen from here)
     lock_where: int = 0  # 0 sensor centre, 1 where it is now
+    # Moon tab: live feature labels on the preview
+    moon_labels: bool = False
+    moon_groups: list = field(default_factory=lambda: ["maria", "craters", "mountains", "valleys", "landing sites"])
+    moon_density: int = 5  # 1 (a few big ones) .. 10 (many)
+    moon_outlines: bool = True
+    moon_lit_only: bool = False
+    moon_grid: bool = False  # latitude / longitude lines
+    moon_grid_step: float = 0.0  # degrees; 0 = automatic (from the image scale)
     lock_kp: float = 0.7
     lock_deadband_px: float = 3.0
     collimation_mode: int = 0

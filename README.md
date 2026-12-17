@@ -88,8 +88,20 @@ graph visible while working in another tab. Close the window to put the tab back
    telescope less.
    What is tracked follows the Object switch: the planet's disk, or (Surface) the
    whole field. On the Moon, click a crater in the live view to bring it to the
-   centre; with Lock on it is then held there.
-7. **Moon mosaic** tab: the map shows tonight's Moon (phase and size are
+   centre; with Lock on it is then held there. With the Moon labels on (Moon
+   tab), right-click a spot to see what is there.
+7. **Moon** tab: names of the lunar features in view, on the live preview.
+   Turn on *Show labels*: the video is plate solved against a map of the Moon
+   (the first time with an unknown orientation takes ~10 s; then every ~10 s in
+   the background) and the labels follow the image in between. Choose what to
+   label (maria, craters, mountains, rilles…, landing sites), how many
+   (*Density*, up to 200), crater outlines, *Lit side only* and a latitude /
+   longitude grid (spacing automatic or 1–30°). Right-click the preview to
+   see the lunar position, the Sun's height there and the named features at
+   that spot. *Find a feature* marks a name in view, or points an arrow to it;
+   *Go to* moves the mount there (needs the Mount tab calibration; in Surface
+   mode it then centres it precisely).
+8. **Moon mosaic** tab: the map shows tonight's Moon (phase and size are
    calculated) with the planned tiles, and the plan line says how many frames,
    files, gigabytes and minutes the mosaic will take. Tiles entirely on the night
    side are left out. Point at any part of the Moon and press **Start mosaic**: it
@@ -107,7 +119,7 @@ graph visible while working in another tab. Close the window to put the tab back
    background, the first time the Moon is used (about 115 MB; a 40 MB cache is
    kept in `data/lunar/` next to the program). Set your site's latitude and
    longitude on the Mount tab (OnStep's own site is used when it reports one).
-8. **Collimation** tab:
+9. **Collimation** tab:
    * *Donut*: a strongly defocused star.
    * *In-focus star*: fine tuning near focus.
    * *Planet limb*: a hint (direction only) from an in-focus planet.
