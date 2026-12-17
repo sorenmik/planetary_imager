@@ -101,18 +101,38 @@ class MoonMapView(QWidget):
 
     def paintEvent(self, e) -> None:  # noqa: N802
         p = QPainter(self)
+        self._paint(p, self.width(), self.height())
+        p.end()
+
+    def to_image(self, width: int = 900, height: int = 900, scale: float = 2.0) -> QImage:
+        """The map as it is drawn on screen, as an image (width x height logical px, scale x as many pixels:
+        the same look as on screen, sharp)."""
+        img = QImage(int(width * scale), int(height * scale), QImage.Format.Format_RGB32)
+        img.setDevicePixelRatio(scale)
+        p = QPainter(img)
+        p.setFont(self.font())
+        self._paint(p, width, height)
+        p.end()
+        return img
+
+    def extent(self) -> tuple[float, float]:
+        """Half width and half height (moon px) of what the map shows: the Moon and every tile."""
+        plan = self.plan
+        tiles = plan.tiles
+        hw = max([abs(t.x) + plan.tile_w / 2 for t in tiles] + [plan.radius_px]) * 1.04
+        hh = max([abs(t.y) + plan.tile_h / 2 for t in tiles] + [plan.radius_px]) * 1.04
+        return hw, hh
+
+    def _paint(self, p: QPainter, W: int, H: int) -> None:
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.fillRect(self.rect(), theme.BG_QCOLOR)
+        p.fillRect(QRectF(0, 0, W, H), theme.BG_QCOLOR)
         plan = self.plan
         if plan is None:
             p.setPen(QColor(theme.MUTED))
-            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Connect a camera to see the plan")
+            p.drawText(QRectF(0, 0, W, H), Qt.AlignmentFlag.AlignCenter, "Connect a camera to see the plan")
             return
         R = plan.radius_px
-        tiles = list(plan.tiles) + list(plan.night)
-        hw = max([abs(t.x) + plan.tile_w / 2 for t in tiles] + [R]) * 1.04
-        hh = max([abs(t.y) + plan.tile_h / 2 for t in tiles] + [R]) * 1.04
-        W, H = self.width(), self.height()
+        hw, hh = self.extent()
         s = min(W / (2 * hw), H / (2 * hh))
         cx, cy = W / 2, H / 2
 
@@ -139,11 +159,6 @@ class MoonMapView(QWidget):
         font = QFont(self.font())
         font.setPointSizeF(max(7.0, min(11.0, plan.tile_h * s / 5.0)))
         font.setBold(True)
-        night_pen = QPen(QColor(110, 110, 110, 150), 1, Qt.PenStyle.DotLine)
-        for t in plan.night:
-            p.setPen(night_pen)
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawRect(rect(t.x, t.y, plan.tile_w, plan.tile_h))
         rects = [rect(t.mx if t.mx is not None else t.x, t.my if t.my is not None else t.y, plan.tile_w,
                       plan.tile_h) for t in plan.tiles]  # where each tile is (measured once it is taken)
         p.setPen(Qt.PenStyle.NoPen)
@@ -171,7 +186,6 @@ class MoonMapView(QWidget):
             p.drawRect(rect(t.x, t.y, plan.tile_w, plan.tile_h))
         self._draw_live(p, to_screen)
         self._draw_compass(p)
-        p.end()
 
     def _draw_live(self, p: QPainter, to_screen) -> None:
         if self.track is not None and len(self.track):

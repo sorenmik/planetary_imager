@@ -82,11 +82,15 @@ def test_night_side_tiles_are_left_out():
     half = MoonPhase(0.5, 90.0, 270.0, 1890.0, True)  # first quarter: west half lit
     full = plan_mosaic(1890, 0.198, 3096, 2080, 0.25)
     p = plan_mosaic(1890, 0.198, 3096, 2080, 0.25, phase=half, orientation=SkyOrientation())
-    assert len(p.tiles) + len(p.night) == len(full.tiles)
-    assert len(p.night) == 6  # the dark column: the middle columns straddle the terminator
+    assert len(p.tiles) <= 0.6 * len(full.tiles)  # each row fitted to its sunlit half only
     # default orientation: north up, east left -> the lit west half is on the right (x > 0)
-    assert all(t.x > -3096 / 2 for t in p.tiles)
-    assert all(t.x < 0 for t in p.night)
+    assert all(t.x + 3096 / 2 > 0 for t in p.tiles)  # every tile reaches into the lit half
+    R = p.radius_px
+    g = np.linspace(-R, R, 50)
+    gx, gy = np.meshgrid(g, g)
+    lit = lit_mask(gx, gy, R, half, SkyOrientation())
+    pts = np.column_stack([gx[lit], gy[lit]])
+    assert all(any(abs(x - t.x) <= 1548 and abs(y - t.y) <= 1040 for t in p.tiles) for x, y in pts)
     new = plan_mosaic(1890, 0.198, 3096, 2080, 0.25, phase=MoonPhase(0.0, 180.0, 270.0, 1890.0, True))
     assert not new.tiles
 

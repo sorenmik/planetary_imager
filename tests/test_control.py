@@ -15,16 +15,33 @@ from planetary_imager.hardware.sim.mount import SimMount
 from planetary_imager.hardware.sim.sky import SimSky
 
 
+def _covered(p, pts) -> np.ndarray:
+    return np.array([any(abs(x - t.x) <= p.tile_w / 2 and abs(y - t.y) <= p.tile_h / 2 for t in p.tiles)
+                     for x, y in pts])
+
+
+def _disk_points(R, n=60):
+    g = np.linspace(-R, R, n)
+    gx, gy = np.meshgrid(g, g)
+    inside = gx * gx + gy * gy <= R * R
+    return np.column_stack([gx[inside], gy[inside]])
+
+
 def test_plan_mosaic_asi178():
-    p = plan_mosaic(1890, 0.198, 3096, 2080, overlap=0.25)
-    assert p.cols == 4 and p.rows == 6
-    assert (p.cols - 1) * p.step_x + 3096 >= 2 * p.radius_px
-    assert 18 <= len(p.tiles) <= 24
-    # every tile after the first touches an earlier one
-    seen = {(p.tiles[0].row, p.tiles[0].col)}
-    for t in p.tiles[1:]:
-        assert any((t.row + dr, t.col + dc) in seen for dr, dc in ((1, 0), (-1, 0), (0, 1), (0, -1)))
-        seen.add((t.row, t.col))
+    """Row-fitted plan: the whole disk covered, at least the minimum overlap between neighbours, no tile
+    that only grazes the limb, and a capture order in which every tile overlaps an earlier one."""
+    p = plan_mosaic(1890, 0.198, 3096, 2080, 0.2)
+    R = p.radius_px
+    assert p.rows == 6 and 15 <= len(p.tiles) <= 24
+    assert _covered(p, _disk_points(R)).all()
+    assert p.overlap_range[0] >= 0.2 - 1e-9
+    for t in p.tiles:  # every tile is well onto the Moon: at least 20 % of it is disk
+        gx, gy = np.meshgrid(np.linspace(t.x - 1548, t.x + 1548, 30), np.linspace(t.y - 1040, t.y + 1040, 20))
+        assert (gx * gx + gy * gy <= R * R).mean() > 0.2, (t.row, t.col)
+    for i, t in enumerate(p.tiles[1:], 1):
+        assert any(abs(t.x - u.x) < 3096 and abs(t.y - u.y) < 2080 for u in p.tiles[:i])
+    more = plan_mosaic(1890, 0.198, 3096, 2080, 0.35)
+    assert more.overlap_range[0] >= 0.35 - 1e-9 and len(more.tiles) > len(p.tiles)
 
 
 def _rig(scene="jupiter", roi=None):
@@ -124,7 +141,7 @@ def test_mosaic_runs_and_registers(tmp_path):
     sky.optics.pe_amplitude = 0.0
     try:
         logs = []
-        s = MosaicSettings(frames_per_tile=3, settle_s=0.1, preview_frames=2, out_dir=str(tmp_path), overlap=0.25)
+        s = MosaicSettings(frames_per_tile=3, settle_s=0.1, preview_frames=2, out_dir=str(tmp_path), min_overlap=0.25)
         run = MosaicRunner(eng, mount, cam.pixel_scale(sky.optics.focal_mm), s, log_cb=logs.append)
         run.start()
         run._thread.join(timeout=300)
@@ -161,8 +178,8 @@ def test_mosaic_skips_the_night_side(tmp_path):
         true_north /= np.hypot(*true_north)
         assert np.dot(run.orientation.north, true_north) > 0.99
         tiles = run.plan.tiles
-        assert run.plan.night and len(tiles) + len(run.plan.night) == len(plan_mosaic(
-            s.moon_diam_arcsec, run.scale, 1548, 1040, 0.25, limb_margin=s.limb_margin).tiles)
+        assert len(tiles) < len(plan_mosaic(s.moon_diam_arcsec, run.scale, 1548, 1040, s.min_overlap,
+                                            limb_margin=s.limb_margin).tiles)  # only the sunlit part
         assert len([t for t in tiles if t.status == "skipped"]) <= 1, logs  # (almost) no dark tile visited
         assert len([t for t in tiles if t.file]) >= len(tiles) - 1, logs  # dim terminator tiles are recorded too
         # terminator tiles have little lit texture to match on: some are placed by dead reckoning
@@ -196,14 +213,14 @@ def test_predict_tile_peaks_finds_the_brightest_tile():
 @pytest.mark.parametrize("half", [False, True])
 def test_plan_reaches_past_the_limb(half):
     """With a limb margin the tiles cover a ring past the limb (sunlit part, with a phase), so GoTo errors do
-    not cut the limb off; without, the grid can end right at it."""
+    not cut the limb off: at least half the margin all round (it gives way before it costs another tile)."""
     from planetary_imager.imaging.moon import MoonPhase, SkyOrientation, lit_mask
 
     R, tw, th, m = 1890 / 0.198 / 2, 3096, 2080, 0.15
     phase = MoonPhase(0.5, 90.0, 90.0, 1890.0, True) if half else None
     p = plan_mosaic(1890, 0.198, tw, th, 0.25, phase=phase, orientation=SkyOrientation(), limb_margin=m)
     a = np.linspace(0, 2 * np.pi, 720, endpoint=False)
-    ring = (R + 0.95 * m * th) * np.column_stack([np.cos(a), np.sin(a)])
+    ring = (R + 0.45 * m * th) * np.column_stack([np.cos(a), np.sin(a)])  # (the margin may shrink to half)
     if half:  # only the sunlit side of the ring needs covering
         ring = ring[lit_mask(ring[:, 0] * R / np.hypot(*ring[0]), ring[:, 1] * R / np.hypot(*ring[0]), R, phase,
                              SkyOrientation())]
