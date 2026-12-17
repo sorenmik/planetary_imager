@@ -109,6 +109,15 @@ def box_plot(plot: "pg.PlotWidget") -> None:
     plot.getPlotItem().getViewBox().setBorder(pg.mkPen(theme.MUTED, width=1))  # BORDER is too dark on black
 
 
+def telescope_text(s) -> str:
+    """The telescope for the recording's metadata: name and effective focal length (and the Barlow). Short and
+    plain ASCII after the name: the SER header keeps 40 bytes."""
+    txt = f"{s.telescope} f={s.effective_focal_mm:.0f}mm"
+    if abs((s.barlow or 1.0) - 1.0) > 1e-6:
+        txt += f" ({s.focal_mm:.0f}mm x{s.barlow:g})"
+    return txt
+
+
 def _spin(lo, hi, val, step=1, decimals=None, suffix=""):
     if decimals is None:
         w = QSpinBox()
@@ -642,7 +651,7 @@ class CapturePanel(Panel):
         return RecordSpec(out_dir=str(resolve_out_dir(self.out_dir.text())), target=self.target.text() or "Target", tag=tag,
                           max_frames=max_frames or None, max_seconds=max_seconds or None,
                           debayer=self.debayer.isChecked(), observer=s.observer,
-                          telescope=f"{s.telescope} f={s.focal_mm:.0f}mm")
+                          telescope=telescope_text(s))
 
 
 # =========================================================================== sequence
@@ -712,7 +721,7 @@ class SequencePanel(Panel):
             self.hint.setText("")
             return
         diam = {"jupiter": 45.0, "saturn": 18.0, "mars": 15.0}[t]
-        scale = self.ctx.camera.pixel_scale(self.ctx.settings.focal_mm)
+        scale = self.ctx.camera.pixel_scale(self.ctx.settings.effective_focal_mm)
         r_px = diam / 2 / scale
         limit_s = rot * 3600 / (2 * math.pi * r_px) * 1.0  # 1 px of limb motion
         dur = self.seconds.value() or (self.frames.value() / max(1.0, self.win.ctx.engine.fps or 1))
@@ -905,7 +914,7 @@ class AdcPanel(Panel):
         if r is None:
             self.big.setText("no planet")
             return
-        scale = self.ctx.camera.pixel_scale(self.ctx.settings.focal_mm)
+        scale = self.ctx.camera.pixel_scale(self.ctx.settings.effective_focal_mm)
         self.big.setText(f"{r.magnitude:.2f} px  ({r.magnitude * scale:.2f}\")")
         tr = self.adc.trend
         trend = "improving ▼" if tr < -0.005 else "worse ▲" if tr > 0.005 else "steady"
@@ -1584,7 +1593,7 @@ class MoonPanel(Panel):
         self.on.toggled.connect(lambda _=False: self.on_tick())
         tip(self.on, "Plate solve the live video against a map of the Moon (every ~10 s, in the background) and "
                      "write the names of the features in view on the preview. Between solves the labels follow "
-                     "the image. Needs the Moon maps (downloaded once) and the right focal length (Capture tab).")
+                     "the image. Needs the Moon maps (downloaded once) and the right focal length (Setup tab).")
         tip(self.density, "How many labels: few (only the biggest features) to many (smaller ones too). The "
                           "biggest features always come first; labels that would overlap are left out.")
         tip(self.outlines, "Draw the rim of each labelled crater (its real size; seen at an angle near the limb).")
@@ -1624,7 +1633,7 @@ class MoonPanel(Panel):
         sa = self.ctx.sky_angle
         cal = cal.at(sa.read()) if sa is not None else cal
         o = SkyOrientation.from_object_motion(cal.J[:, 0], cal.J[:, 1])
-        p = np.column_stack([o.east, o.north]) / cam.pixel_scale(self.ctx.settings.focal_mm)
+        p = np.column_stack([o.east, o.north]) / cam.pixel_scale(self.ctx.settings.effective_focal_mm)
         return np.linalg.inv(p)
 
     def _start_tracker(self) -> None:
@@ -1634,7 +1643,7 @@ class MoonPanel(Panel):
         eng, cam = self.ctx.engine, self.ctx.camera
         self.win.ensure_lunar_maps()
         self.tracker = MoonTracker(self._shown_kind, self.win.lunar_view, maps.get,
-                                   lambda: cam.pixel_scale(self.ctx.settings.focal_mm), self._orientation,
+                                   lambda: cam.pixel_scale(self.ctx.settings.effective_focal_mm), self._orientation,
                                    paused=lambda: eng.recording)
         self._tracker_engine = eng
         self.tracker.start()
@@ -2094,7 +2103,7 @@ class MosaicPanel(Panel):
             self.map.set_plan(None, phase, orient)
             return
         full = self._full_roi()
-        scale = cam.pixel_scale(self.ctx.settings.focal_mm)
+        scale = cam.pixel_scale(self.ctx.settings.effective_focal_mm)
         s = self._settings(phase, orient)
         p = plan_mosaic(s.moon_diam_arcsec, scale, full.w, full.h, s.overlap,
                         phase=phase if s.skip_night else None, orientation=orient)
@@ -2161,8 +2170,8 @@ class MosaicPanel(Panel):
                 self._restore_camera()
                 return
         ms = self._settings(phase, orient)
-        run = MosaicRunner(eng, ctx.mount, cam.pixel_scale(ctx.settings.focal_mm), ms, self._log, sky=ctx.sky_angle,
-                           solve=self._solve)
+        run = MosaicRunner(eng, ctx.mount, cam.pixel_scale(ctx.settings.effective_focal_mm), ms, self._log,
+                           sky=ctx.sky_angle, solve=self._solve)
         if not run.plan.tiles:
             self.win.log("Moon mosaic: nothing to capture (new Moon)")
             self._restore_camera()
@@ -2726,6 +2735,159 @@ class CollimationPanel(Panel):
             ov.arrows.append((*pk, vx * fwhm * 10, vy * fwhm * 10, yellow, ""))
             ov.add_legend("circle", green, "Star (radius 3×FWHM)")
             ov.add_legend("arrow", yellow, "Star asymmetry / flare direction")
+
+
+# =========================================================================== setup
+class SetupPanel(Panel):
+    title = "Setup"
+    tab_tip = ("Your telescope and camera: focal length, Barlow, aperture and pixel size. Together they give the "
+               "image scale (arcseconds per pixel) used by the Moon labels and plate solving, the Moon mosaic, the "
+               "ADC readout and the planet rotation limit.")
+
+    def __init__(self, win) -> None:
+        super().__init__(win)
+        s = win.ctx.settings
+        lay = QVBoxLayout(self)
+
+        g = QGroupBox("Telescope")
+        self.tel_name = QLineEdit(s.telescope)
+        self.aperture = _spin(10.0, 3000.0, s.aperture_mm, 1.0, 0, " mm")
+        self.focal = _spin(50.0, 30000.0, s.focal_mm, 10.0, 0, " mm")
+        self.barlow = _spin(0.2, 8.0, s.barlow or 1.0, 0.1, 2, " ×")
+        self.optics_label = QLabel("")
+        self.optics_label.setWordWrap(True)
+        _pair_grid(g, [[("Name", self.tel_name, 2)],
+                       [("Aperture", self.aperture), ("Focal length", self.focal)],
+                       [("Barlow / reducer", self.barlow), (None, self.optics_label)]])
+        tip(self.tel_name, "Name of the telescope, written into the recordings (SER header and the log file).")
+        tip(self.aperture, "Diameter of the telescope's main mirror or lens. Gives the focal ratio; the simulator "
+                           "uses it for the size of the diffraction pattern.")
+        tip(self.focal, "The telescope's own (native) focal length, without Barlow or reducer: e.g. 2500 mm for a "
+                        "10\" f/10 SCT.")
+        tip(self.barlow, "Barlow lens (above 1, e.g. 2 or 2.5) or focal reducer (below 1, e.g. 0.63) between "
+                         "telescope and camera; 1 = none. The real factor depends on the distance to the sensor: "
+                         "if a plate solve on the Moon tab keeps failing, check it.")
+        self.tel_name.editingFinished.connect(self._name_changed)
+        for w in (self.aperture, self.focal, self.barlow):
+            w.valueChanged.connect(self._optics_changed)
+        lay.addWidget(g)
+
+        g = QGroupBox("Camera")
+        self.cam_label = QLabel("")
+        self.cam_label.setWordWrap(True)
+        self.px_override = QCheckBox("Own pixel size")
+        self.px_size = _spin(0.5, 30.0, s.pixel_um_override or 2.9, 0.01, 2, " µm")
+        self.px_override.setChecked(s.pixel_um_override > 0)
+        _pair_grid(g, [[(None, self.cam_label, 2)], [(None, self.px_override), ("Pixel size", self.px_size)]])
+        tip(self.cam_label, "The connected camera, as its driver reports it.")
+        tip(self.px_override, "Use this pixel size instead of the one the camera's driver reports. Only needed "
+                              "if the driver reports a wrong one; not used with the simulated cameras.")
+        tip(self.px_size, "Pixel size of the sensor (micrometres) to use instead of the driver's.")
+        self.px_override.toggled.connect(self._pixel_changed)
+        self.px_size.valueChanged.connect(self._pixel_changed)
+        lay.addWidget(g)
+
+        g = QGroupBox("Simulated camera 'Custom'")
+        self.sim_w = _spin(320, 12000, s.sim_sensor_w, 8, suffix=" px")
+        self.sim_h = _spin(240, 12000, s.sim_sensor_h, 2, suffix=" px")
+        self.sim_px = _spin(0.5, 30.0, s.sim_pixel_um, 0.01, 2, " µm")
+        note = QLabel("Choose 'Simulator Custom' as the camera; changes apply when it connects.")
+        note.setWordWrap(True)
+        _pair_grid(g, [[("Width", self.sim_w), ("Height", self.sim_h)],
+                       [("Pixel size", self.sim_px), (None, QLabel(""))],
+                       [(None, note, 2)]])
+        tip(self.sim_w, "Sensor width of the simulated 'Custom' camera, in pixels (a multiple of 8).")
+        tip(self.sim_h, "Sensor height of the simulated 'Custom' camera, in pixels.")
+        tip(self.sim_px, "Pixel size of the simulated 'Custom' camera. Try your own camera's sensor here.")
+        for w in (self.sim_w, self.sim_h, self.sim_px):
+            w.valueChanged.connect(self._sim_changed)
+        lay.addWidget(g)
+
+        g = QGroupBox("Image scale")
+        self.scale_label = QLabel("")
+        self.scale_label.setWordWrap(True)
+        self.scale_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        QVBoxLayout(g).addWidget(self.scale_label)
+        tip(self.scale_label, "What the telescope and camera give together. Planetary imagers often aim for a "
+                              "focal ratio of about 3.5 to 5 times the pixel size in µm (sharper seeing allows "
+                              "more).")
+        lay.addWidget(g)
+        lay.addStretch(1)
+        self.on_connected()
+
+    # ------------------------------------------------------------------ changes
+    def _name_changed(self) -> None:
+        self.ctx.settings.telescope = self.tel_name.text().strip()
+
+    def _optics_changed(self, *_) -> None:
+        s = self.ctx.settings
+        s.aperture_mm, s.focal_mm, s.barlow = self.aperture.value(), self.focal.value(), self.barlow.value()
+        self.win.apply_optics()
+        self._show()
+
+    def _pixel_changed(self, *_) -> None:
+        self.ctx.settings.pixel_um_override = self.px_size.value() if self.px_override.isChecked() else 0.0
+        self.win.apply_optics()
+        self._show()
+
+    def _sim_changed(self, *_) -> None:
+        s = self.ctx.settings
+        s.sim_sensor_w, s.sim_sensor_h, s.sim_pixel_um = int(self.sim_w.value()), int(self.sim_h.value()), \
+            self.sim_px.value()
+
+    # ------------------------------------------------------------------ display
+    def _is_sim(self) -> bool:
+        return getattr(self.ctx.camera, "sky", None) is not None
+
+    def on_connected(self) -> None:
+        cam = self.ctx.camera
+        if cam is not None and not self._is_sim() and not self.px_override.isChecked() \
+                and self.ctx.driver_pixel_um > 0:
+            self.px_size.blockSignals(True)
+            self.px_size.setValue(self.ctx.driver_pixel_um)  # a starting point if the override is turned on
+            self.px_size.blockSignals(False)
+        self.on_tick()  # enables the controls
+        self._show()
+
+    def on_tick(self) -> None:
+        busy = self.ctx.mosaic is not None and self.ctx.mosaic.active  # it plans and moves with the scale
+        self.focal.setEnabled(not busy)
+        self.barlow.setEnabled(not busy)
+        self.px_override.setEnabled(not busy and not self._is_sim())
+        self.px_size.setEnabled(self.px_override.isEnabled() and self.px_override.isChecked())
+        if self.isVisible():
+            self._show()  # the binning and the ROI can change
+
+    def _show(self) -> None:
+        s, cam = self.ctx.settings, self.ctx.camera
+        eff = s.effective_focal_mm
+        fr = eff / s.aperture_mm if s.aperture_mm > 0 else 0.0
+        self.optics_label.setText(f"Effective {eff:.0f} mm, f/{fr:.1f}")
+        if cam is None:
+            self.cam_label.setText("No camera connected.")
+            self.scale_label.setText("Connect a camera to see the image scale and field of view.")
+            return
+        i = cam.info
+        drv = self.ctx.driver_pixel_um
+        self.cam_label.setText(
+            f"{i.name}: {i.max_width} × {i.max_height} px of {drv:g} µm "
+            f"({i.max_width * drv / 1000:.1f} × {i.max_height * drv / 1000:.1f} mm)"
+            + ("" if abs(i.pixel_um - drv) < 1e-9 else f"; using {i.pixel_um:g} µm"))
+        sc1 = cam.pixel_scale(eff) / (cam.roi.bin if cam.roi else 1)  # bin 1
+        b = cam.roi.bin if cam.roi else 1
+        lines = [f"{sc1:.3f}\"/px" + (f" ({sc1 * b:.3f}\"/px at bin {b})" if b > 1 else ""),
+                 f"Full sensor: {i.max_width * sc1 / 60:.1f}′ × {i.max_height * sc1 / 60:.1f}′"]
+        if cam.roi is not None:
+            r = cam.roi
+            lines.append(f"Region of interest: {r.w * b * sc1 / 60:.1f}′ × {r.h * b * sc1 / 60:.1f}′ "
+                         f"({r.w} × {r.h} px)")
+        lo, hi = 3.5 * i.pixel_um, 5.0 * i.pixel_um
+        if fr > 0:
+            verdict = ("coarser than" if fr < lo else "finer than" if fr > hi else "within") \
+                + f" the usual f/{lo:.0f}–f/{hi:.0f}"
+            lines.append(f"Sampling: f/{fr:.1f} with {i.pixel_um:g} µm pixels, {verdict} "
+                         "(3.5–5 × the pixel size; good seeing allows finer).")
+        self.scale_label.setText("\n".join(lines))
 
 
 # =========================================================================== simulator

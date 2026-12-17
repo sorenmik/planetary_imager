@@ -39,9 +39,16 @@ def resolve_out_dir(text: str) -> Path:
 
 @dataclass
 class Settings:
-    focal_mm: float = 2500.0
+    # optics (Setup tab). Everything that converts pixels to arcseconds uses effective_focal_mm.
+    focal_mm: float = 2500.0  # the telescope's native focal length
+    barlow: float = 1.0  # Barlow (>1) or focal reducer (<1) factor
     aperture_mm: float = 254.0
     telescope: str = "Meade 10in SCT"
+    pixel_um_override: float = 0.0  # real camera: pixel size to use instead of the driver's; 0 = the driver's
+    # the "Simulator Custom" camera: any sensor
+    sim_sensor_w: int = 1936
+    sim_sensor_h: int = 1096
+    sim_pixel_um: float = 2.9
     observer: str = ""
     out_dir: str = DEFAULT_OUT_DIR
     target: str = "Jupiter"
@@ -122,6 +129,11 @@ class Settings:
     # learned per screw: change of the donut error vector (fraction of radius) per clockwise turn
     collimation_screw_response: list = field(default_factory=list)
     collimation_learn_turn: float = 0.125  # turn used while learning (1/8)
+
+    @property
+    def effective_focal_mm(self) -> float:
+        """Focal length at the sensor: the telescope's times the Barlow / reducer factor."""
+        return self.focal_mm * (self.barlow or 1.0)
 
     @classmethod
     def load(cls, path: Path | None = None) -> "Settings":

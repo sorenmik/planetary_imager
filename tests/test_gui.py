@@ -250,3 +250,67 @@ def test_adc_arrow_always_and_zero_based_plot(tmp_path):
         w.cam_btn.setChecked(False)
         w.close()
     assert Settings.load().adc_always_arrow is True  # remembered (in the test's temporary settings folder)
+
+
+def test_setup_tab_sets_the_image_scale(tmp_path):
+    """Telescope and Barlow on the Setup tab: the image scale everything uses, and the simulator, follow at
+    once; the 'Simulator Custom' camera has the sensor of the Setup tab; a real camera's pixel size can be
+    overridden."""
+    from PySide6.QtWidgets import QApplication
+
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.main_window import MainWindow
+    from planetary_imager.gui.panels import telescope_text
+    from planetary_imager.hardware.sim.camera import SimCamera
+    from planetary_imager.hardware.sim.sky import SimSky
+
+    app = QApplication.instance() or QApplication([])
+    s = Settings(out_dir=str(tmp_path), focal_mm=2000.0, aperture_mm=200.0, sim_sensor_w=1924, sim_sensor_h=1081,
+                 sim_pixel_um=3.0)
+    w = MainWindow(s)
+    w.show()
+    st = w.setup
+    try:
+        w.cam_combo.setCurrentText("Simulator Custom")
+        w.cam_btn.setChecked(True)
+        app.processEvents()
+        cam, sky = w.ctx.camera, w.ctx.sky
+        assert (cam.info.max_width, cam.info.max_height, cam.info.pixel_um) == (1920, 1080, 3.0)  # width: 8s
+        assert sky.optics.focal_mm == 2000.0 and sky.optics.aperture_mm == 200.0
+        b = cam.roi.bin
+        assert w.ctx.image_scale() == pytest.approx(206.265 * 3.0 * b / 2000.0)
+        assert not st.px_override.isEnabled()  # the simulator's pixel size is the Custom sensor's
+
+        stopped = []
+        w.moon.tracker = type("T", (), {"stop": lambda self: stopped.append(1)})()  # a Moon tracker running
+        st.barlow.setValue(2.0)
+        assert s.barlow == 2.0 and s.effective_focal_mm == 4000.0
+        assert stopped and w.moon.tracker is None  # its solve had the old scale: it solves afresh
+        assert "Image scale now" in w.logbox.toPlainText()
+        assert sky.optics.focal_mm == 4000.0  # the simulator renders the new scale ...
+        assert w.ctx.image_scale() == pytest.approx(206.265 * 3.0 * b / 4000.0)  # ... and the app measures it
+        assert "f/20.0" in st.optics_label.text()
+        st.aperture.setValue(250.0)
+        assert sky.optics.aperture_mm == 250.0
+        st.tel_name.setText("My 10in")
+        st.tel_name.editingFinished.emit()
+        assert telescope_text(s) == "My 10in f=4000mm (2000mm x2)"
+
+        # a real camera (no simulated sky behind it): its driver's pixel size, unless overridden
+        w.cam_btn.setChecked(False)
+        real = SimCamera(SimSky("jupiter"), "ASI120MC")
+        del real.sky
+        w.ctx.camera, w.ctx.driver_pixel_um = real, real.info.pixel_um
+        st.on_connected()
+        assert st.px_override.isEnabled() and st.px_size.value() == pytest.approx(3.75)
+        st.px_override.setChecked(True)
+        st.px_size.setValue(4.0)
+        assert real.info.pixel_um == 4.0 and s.pixel_um_override == 4.0
+        st.px_override.setChecked(False)
+        assert real.info.pixel_um == 3.75 and s.pixel_um_override == 0.0
+        w.ctx.camera = None
+    finally:
+        w.cam_btn.setChecked(False)
+        w.close()
+    s2 = Settings.load()
+    assert (s2.focal_mm, s2.barlow, s2.aperture_mm, s2.telescope) == (2000.0, 2.0, 250.0, "My 10in")
