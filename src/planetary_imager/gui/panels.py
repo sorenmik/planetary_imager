@@ -948,8 +948,11 @@ class AdcPanel(Panel):
             return
         r, f = self.result
         # start the arrow at the planet centre detected in the frame being shown (the green cross): the
-        # ADC result can be a few frames old (analysis is throttled) and uses its own (B+R)/2 centre
-        if ov.marker is not None:
+        # ADC result can be a few frames old (analysis is throttled) and uses its own (B+R)/2 centre.
+        # Surface (Moon, Sun): there is no planet centre, so start it at the middle of the preview.
+        if self.win.capture.object_type() == "surface":
+            sx, sy = f.roi.x + f.roi.w / 2, f.roi.y + f.roi.h / 2
+        elif ov.marker is not None:
             sx, sy = ov.marker
         else:
             sx, sy = f.roi.x + r.center[0], f.roi.y + r.center[1]
