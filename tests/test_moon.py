@@ -30,6 +30,20 @@ def test_phase_at_known_dates(when, lit, waxing):
     assert 29.3 * 60 < p.diameter_arcsec < 34.1 * 60
 
 
+
+def test_simulator_clock_sets_the_phase():
+    sky = SimSky("moon", seed=1)
+    sky.set_time(_utc("2024-04-23 23:49"))
+    assert sky.moon_phase().illuminated == pytest.approx(1.0, abs=0.02)
+    assert abs((sky.now() - _utc("2024-04-23 23:49")).total_seconds()) < 5  # the clock runs on from there
+    sky.set_time(datetime(2024, 4, 15, 19, 13, tzinfo=timezone.utc))
+    p = sky.moon_phase()
+    assert p.illuminated == pytest.approx(0.5, abs=0.02) and p.waxing
+    sky.set_time(_utc("2024-04-08 18:21").astimezone().replace(tzinfo=None))  # naive = local time
+    assert sky.moon_phase().illuminated == pytest.approx(0.0, abs=0.02)
+    sky.set_time(None)
+    assert abs((sky.now() - datetime.now(timezone.utc)).total_seconds()) < 5
+
 @pytest.mark.parametrize("cam_angle", [0.0, 23.0, 140.0])
 def test_lit_side_matches_the_simulated_camera(cam_angle):
     sky = SimSky("moon", seed=1)

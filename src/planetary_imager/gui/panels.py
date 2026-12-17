@@ -5,14 +5,15 @@ import html
 import math
 import threading
 import time
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtCore import QDateTime, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
-    QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
+    QButtonGroup, QCheckBox, QComboBox, QDateTimeEdit, QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
     QLineEdit, QPlainTextEdit, QPushButton, QSlider, QSpinBox, QStyle, QVBoxLayout, QWidget,
 )
 
@@ -1304,7 +1305,7 @@ class MosaicPanel(Panel):
         lay = QVBoxLayout(self)
         g = QGroupBox("Plan")
         self.diam = _spin(29.0, 34.5, s.moon_diam_arcmin, 0.1, 1, "′")
-        self.diam_auto = QCheckBox("From tonight's distance")
+        self.diam_auto = QCheckBox("From the Moon's distance")
         self.diam_auto.setChecked(s.moon_diam_auto)
         self.overlap = _spin(10, 50, int(s.mosaic_overlap * 100), 5, suffix=" %")
         self.skip_night = QCheckBox("Skip the night side")
@@ -1433,7 +1434,9 @@ class MosaicPanel(Panel):
         if run is not None and run.active:
             return  # the running mosaic owns the map and the stats
         orient, source = self._orientation_guess()
-        when = time.strftime("%H:%M")
+        sky = self.ctx.sky
+        now = sky.now().astimezone() if sky is not None else datetime.now().astimezone()
+        when = now.strftime("%H:%M" if now.date() == datetime.now().date() else "%Y-%m-%d %H:%M")
         self.phase_label.setText(f"Moon at {when}: {phase.describe()}. Orientation {source}.")
         cam = self.ctx.camera
         if cam is None:
@@ -2073,12 +2076,22 @@ class SimulatorPanel(Panel):
         self.scene.addItems(["jupiter", "saturn", "mars", "moon", "star"])
         self.scene.setCurrentText(win.ctx.settings.sim_scene)
         f.addRow("Scene", self.scene)
-        self.moon_lit = _spin(0, 100, 0, 5, suffix=" % lit")
-        self.moon_lit.setSpecialValueText("tonight's phase")
-        f.addRow("Moon phase", self.moon_lit)
-        tip(self.moon_lit, "Phase of the simulated Moon: tonight's real phase, or a lit fraction to practise with "
-                           "(the bright limb stays where it is tonight). The Moon mosaic tab plans with it.")
-        self.moon_lit.valueChanged.connect(self._moon_lit)
+        self._sim_when = None  # local datetime picked for the simulator; None = the real time
+        self.sim_time = QDateTimeEdit(QDateTime.currentDateTime())
+        self.sim_time.setCalendarPopup(True)
+        self.sim_time.setDisplayFormat("yyyy-MM-dd HH:mm")
+        tip(self.sim_time, "Date and time of the simulated sky. The Moon's phase, size and lit side follow it "
+                           "(the Moon is assumed to be up). The clock runs on from the moment picked. "
+                           "The Moon mosaic tab plans with it.")
+        self.sim_time.dateTimeChanged.connect(self._sim_time)
+        self.now_b = QPushButton("Now")
+        tip(self.now_b, "Go back to the real date and time.")
+        self.now_b.clicked.connect(self._sim_now)
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(self.sim_time, 1)
+        row.addWidget(self.now_b)
+        f.addRow("Date / time", row)
         self.sliders = {}
         for key, label, lo, hi, scale in (
             ("focus_pos", "Focus knob", -600, 800, 1), ("seeing_fwhm", "Seeing FWHM (\")", 3, 50, 10),
@@ -2140,8 +2153,7 @@ class SimulatorPanel(Panel):
         self.setEnabled(sky is not None)
         if sky is None:
             return
-        if self.moon_lit.value():
-            sky.set_moon_lit(self.moon_lit.value() / 100)
+        sky.set_time(self._sim_when)
         for key, (s, scale, lb) in self.sliders.items():
             s.blockSignals(True)
             s.setValue(int(round(getattr(sky.optics, key) * scale)))
@@ -2161,10 +2173,21 @@ class SimulatorPanel(Panel):
         sky.turn_screw(index, turns)
         self.on_connected()  # show the new collimation error / angle on the sliders
 
-    def _moon_lit(self, v: int) -> None:
+    def _sim_time(self, qdt: QDateTime) -> None:
+        self._sim_when = qdt.toPython().astimezone()  # the picker shows local time
+        self._apply_time()
+
+    def _sim_now(self) -> None:
+        self._sim_when = None
+        self.sim_time.blockSignals(True)
+        self.sim_time.setDateTime(QDateTime.currentDateTime())
+        self.sim_time.blockSignals(False)
+        self._apply_time()
+
+    def _apply_time(self) -> None:
         sky = self.ctx.sky
         if sky is not None:
-            sky.set_moon_lit(v / 100 if v else None)
+            sky.set_time(self._sim_when)
         self.win.mosaic.update_plan()
 
     def _scene(self, name: str) -> None:

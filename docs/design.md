@@ -509,8 +509,8 @@ flowchart LR
   east are on the sensor. Before the run the Mount tab calibration is used (or
   north up is assumed). The mosaic's own GoTo calibration measures it, and the plan
   is then redone with the measured orientation.
-* The tab shows a map of the Moon at tonight's phase with the tiles in capture
-  order, and an estimate: tiles, frames, SER files, disk space and duration at the
+* The tab shows a map of the Moon at the current phase (at the simulated date and
+  time in the simulator) with the tiles in capture order, and an estimate: tiles, frames, SER files, disk space and duration at the
   frame rate expected for the full sensor.
 * The grid is laid out **in camera pixel axes**, centred on the Moon's centre, so
   tiles are aligned with the sensor and the overlaps are exact rectangles.
@@ -740,8 +740,9 @@ GUI and then follows the advice until the error is in the green zone.
   "centre on object", Auto exposure (Once/Continuous, max exposure, target level),
   software stabilisation and margin, raw or debayered recording, output folder,
   target name, histogram.
-* **Simulator** tab (sim camera only): scene, seeing, focus knob, ADC dispersion,
-  collimation error and angle, drift, camera angle.
+* **Simulator** tab (sim camera only): scene, date and time (the Moon's phase
+  follows it), seeing, focus knob, ADC dispersion, collimation error and angle,
+  drift, camera angle.
 * Settings are saved to `config/settings.json` next to the executable (repository root when
   running from source): on close, and at once after a lock-on calibration or screw learning.
   Camera controls and the last applied ROI are pushed to the camera on connect; the lock-on

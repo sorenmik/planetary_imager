@@ -88,7 +88,8 @@ graph visible while working in another tab. Close the window to put the tab back
    switches to the full sensor (your ROI comes back afterwards), places the tiles
    by matching lunar features, and returns to the Moon's centre at the end. A
    preview PNG and `tiles.json` are saved next to the SER files. In the simulator
-   the Moon shows tonight's phase, or the phase set on the Simulator tab.
+   the Moon shows the phase at the date and time set on the Simulator tab (the
+   Moon is assumed to be up).
 8. **Collimation** tab:
    * *Donut*: a strongly defocused star.
    * *In-focus star*: fine tuning near focus.
