@@ -12,3 +12,4 @@ captures/
 # local settings and captures (next to the program)
 /config/
 /images/
+/data/

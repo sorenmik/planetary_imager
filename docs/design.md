@@ -148,6 +148,15 @@ src/planetary_imager/
   control/
     guiding.py            calibration + LockOn closed loop
     mosaic.py             planner, canvas, executor
+    field.py              field rotation (alt-az) and meridian flips
+  lunar/                  the real Moon
+    ephemeris.py          Moon / Sun, libration, axis angle, topocentric (Meeus)
+    maps.py               NASA LRO maps: download once, near-side cache
+    render.py             the Moon lit and turned as at a given moment
+    frame.py              MoonFrame: image px <-> sky <-> selenographic
+    solver.py             lunar plate solving
+    features.py           IAU feature names in an image (label overlay backend)
+    data/moon_features.csv
   gui/                    PySide6 widgets
 ```
 
@@ -245,10 +254,14 @@ flowchart TB
 ```
 
 * **Scenes** are procedural and the same on every run (fixed seed): Jupiter
-  (oblate, bands, limb darkening, Great Red Spot), Saturn (rings), Mars,
-  the Moon (maria, about 2000 craters with lit rims and shadows, a terminator, and
-  the limb), and a star (which shows the defocused SCT donut, including
-  the shadow of the 34 % secondary mirror and a collimation offset).
+  (oblate, bands, limb darkening, Great Red Spot), Saturn (rings), Mars, and a
+  star (which shows the defocused SCT donut, including the shadow of the 34 %
+  secondary mirror and a collimation offset).
+* **The Moon** is the real Moon (section 13a): the NASA maps rendered for the
+  simulated date and time, seen from the simulated site, so the lunar plate
+  solver and the feature names can be tried end to end. The scene is redrawn
+  when the libration or the light has moved on (about every half hour). Until the
+  maps are downloaded a procedural Moon stands in.
 * **Only the ROI is rendered**: one `cv2.warpAffine` from scene pixels to sensor
   pixels per frame, so the Moon at full sensor size stays fast.
 * **Seeing**: image tilt follows an AR(1) random process (about 1″ RMS), and the
@@ -638,6 +651,56 @@ preview is turned back by the field rotation since the calibration (alt-az, or
 * At the end (done, stopped or failed) the mount returns to the Moon's centre.
 
 ---
+
+## 13a. The real Moon: plate solving and feature names (`lunar/`)
+
+The same idea as the lunar plate solvers that appeared in late 2025 (Astronet's
+Lunar Image Inspector, SkySolver's Moon mode, LunarAtlas): render the real Moon
+for the moment and match the image against it. We know more than those tools
+(the time, the pixel scale, and usually the orientation and mirroring from the
+mount calibration), so the search is small.
+
+* **Ephemeris** (`ephemeris.py`): the Moon from Meeus ch. 47 (60 + 60 terms,
+  about 10″), the Sun (ch. 25), nutation (ch. 22, main terms), the topocentric
+  place (ch. 40; the parallax changes the libration by up to 1°), the total
+  libration, the position angle of the axis and the subsolar point (ch. 53).
+  Checked against Meeus' worked examples 47.a and 53.a.
+* **Maps** (`maps.py`): NASA SVS "CGI Moon Kit": LROC WAC colour mosaic at 8k
+  (1.3 km/px) and LOLA elevation at 16 px/deg (1.9 km/px), downloaded once
+  (115 MB) and reduced to longitudes ±100° (40 MB cache in `data/lunar/`).
+* **Rendering** (`render.py`): albedo × Lommel–Seeliger with terrain slopes from
+  LOLA, lit by the real Sun, seen with the libration and axis angle of the moment.
+  No cast shadows (near the terminator craters show their sunlit and shaded walls
+  but not the shadow they throw).
+* **Solver** (`solver.py`):
+  1. The image is reduced to about 2 km/px (at most 520 px) and band-passed
+     (difference of Gaussians, 1 and 6 px); so is a rendering of the whole disk
+     in the image's orientation. Faint fixed noise is added where the rendering
+     is blank, so normalised correlation cannot "match" empty sky.
+  2. The image is slid over the disk (`matchTemplate`, normalised correlation)
+     for each angle within ±3° in 1° steps (orientation known), or for every 4°
+     and both mirrorings at half the resolution first (orientation unknown).
+  3. The best place must beat the best elsewhere by 0.06 and score 0.25, else the
+     solve is refused rather than guessed.
+  4. The angle is refined with a parabola through the neighbouring angles, then
+     at twice the resolution a quarter step around it, and the position with it.
+  * On rendered test frames (1548×1040 at 0.4″/px): 1.5 s with a known
+    orientation, about 8 s blind; the field centre within 0.2–1 px; scores 0.9
+    against 0.1 for the runner-up. Not yet tried on real images.
+* **MoonFrame** (`frame.py`): the result: image px ↔ sky offset ↔ selenographic
+  latitude / longitude, plus `shifted()` to follow the image between solves.
+* **Feature names** (`features.py`): the IAU/USGS gazetteer (9,087 adopted
+  names; lettered satellite craters left out by default). `labels(frame, w, h)`
+  gives the named features whose centre is in the image and that are big enough
+  to show, with their position, size on the image and whether the Sun is up
+  there. This is the backend for a live label overlay: solve now and then in a
+  thread, follow the stabiliser's frame-to-frame shift in between.
+* **Mosaic**: after its GoTo calibration the mosaic plate solves the field, so it
+  knows where it starts relative to the Moon's centre; the Moon no longer has to
+  be centred by hand. If the solve fails it assumes the Moon is centred, as
+  before.
+* **Site**: OnStep's site (`:Gt#`, `:Gg#`; LX200 longitudes are west-positive),
+  else the latitude / longitude on the Mount tab.
 
 ## 14. Collimation helper (Meade 10" SCT)
 

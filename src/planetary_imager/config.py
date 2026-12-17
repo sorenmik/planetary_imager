@@ -95,6 +95,7 @@ class Settings:
     mount_rate: str = "center"
     mount_type: str = "eq"  # "eq" (equatorial) | "altaz": what turns the field on the sensor (control/field.py)
     latitude_deg: float = 56.0  # site latitude, used when the mount does not report one (alt-az)
+    longitude_deg: float = 10.0  # site longitude, east positive (the Moon's libration seen from here)
     lock_where: int = 0  # 0 sensor centre, 1 where it is now
     lock_kp: float = 0.7
     lock_deadband_px: float = 3.0

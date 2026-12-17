@@ -1,0 +1,177 @@
+"""NASA reference maps of the Moon: downloaded once, reduced to the side facing the Earth and cached.
+
+Source: NASA Scientific Visualization Studio, "CGI Moon Kit" (https://svs.gsfc.nasa.gov/4720), public
+domain: the LROC WAC colour mosaic (NASA/GSFC/Arizona State University) and the LOLA elevation model
+(NASA/GSFC), both simple cylindrical maps centred on 0° longitude.
+
+The cache (``data/lunar/moon_near_side_v2.npz`` next to the program) keeps longitudes -100..100° (the
+near side plus the libration zone): the albedo at 22.76 px/deg (about 1.3 km/px) and the elevation
+at 16 px/deg (about 1.9 km/px). The downloads (about 115 MB) are deleted once the cache is built.
+"""
+from __future__ import annotations
+
+import logging
+import math
+import threading
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+import cv2
+import numpy as np
+
+from ..config import app_dir
+
+log = logging.getLogger(__name__)
+
+SVS = "https://assets.science.nasa.gov/content/dam/science/cds/svs/a000000/a004700/a004720/"
+ALBEDO_FILE = "lroc_color_poles_8k.tif"  # 8192 x 4096 RGB, 48 MB
+DEM_FILE = "ldem_16.tif"  # 5760 x 2880 float32, km above 1737.4 km, 63 MB
+LON_MAX = 100.0  # cached longitudes: -LON_MAX..LON_MAX
+CACHE_NAME = "moon_near_side_v2.npz"  # (v2: albedo without sRGB decoding)
+CREDIT = ("Moon: NASA's Scientific Visualization Studio, CGI Moon Kit; LROC WAC mosaic NASA/GSFC/Arizona State "
+          "University; LOLA elevation NASA/GSFC. Names: IAU/USGS Gazetteer of Planetary Nomenclature.")
+
+
+def data_dir() -> Path:
+    return app_dir() / "data" / "lunar"
+
+
+@dataclass
+class LunarMaps:
+    """Cylindrical maps of longitudes -LON_MAX..LON_MAX (west to east), latitudes 90..-90 (top to bottom).
+
+    albedo: relative reflectance, 0..1. slope_e / slope_n: terrain slopes (dh / ground distance) toward the
+    east and the north, on the albedo's grid."""
+    albedo: np.ndarray
+    slope_e: np.ndarray
+    slope_n: np.ndarray
+    ppd: float  # pixels per degree
+
+    def to_px(self, lat, lon) -> tuple[np.ndarray, np.ndarray]:
+        """Map pixel coordinates (float, for cv2.remap) of selenographic positions."""
+        x = (np.asarray(lon) + LON_MAX) * self.ppd - 0.5
+        y = (90.0 - np.asarray(lat)) * self.ppd - 0.5
+        return x, y
+
+    @property
+    def km_per_px(self) -> float:
+        return math.radians(1.0) * 1737.4 / self.ppd
+
+
+_lock = threading.Lock()
+_maps: LunarMaps | None = None
+_status = "not loaded"
+
+
+def status() -> str:
+    return _status
+
+
+def cache_path() -> Path:
+    return data_dir() / CACHE_NAME
+
+
+def available() -> bool:
+    return _maps is not None or cache_path().exists()
+
+
+def get() -> LunarMaps | None:
+    """The maps, loaded on first use from the cache; None while they are not downloaded yet."""
+    global _maps, _status
+    if _maps is not None:
+        return _maps
+    with _lock:
+        if _maps is None and cache_path().exists():
+            try:
+                _maps = _load(cache_path())
+                _status = "ready"
+            except Exception as e:  # noqa: BLE001
+                log.exception("loading the Moon maps")
+                _status = f"could not load the Moon maps: {e}"
+    return _maps
+
+
+def ensure(progress: Callable[[str], None] | None = None) -> LunarMaps | None:
+    """Download and build the cache if needed (blocking; run it in a thread), then load the maps."""
+    global _status
+    say = progress or (lambda m: log.info(m))
+    if get() is not None:
+        return _maps
+    d = data_dir()
+    raw = d / "raw"
+    try:
+        raw.mkdir(parents=True, exist_ok=True)
+        for name in (ALBEDO_FILE, DEM_FILE):
+            dst = raw / name
+            if not dst.exists():
+                _status = f"downloading {name}"
+                say(f"Moon maps: downloading {name} from NASA (once)…")
+                _download(SVS + name, dst, say)
+        _status = "building the cache"
+        say("Moon maps: building the near-side cache…")
+        build_cache(raw / ALBEDO_FILE, raw / DEM_FILE, cache_path())
+        for name in (ALBEDO_FILE, DEM_FILE):
+            (raw / name).unlink(missing_ok=True)
+        say("Moon maps ready")
+    except Exception as e:  # noqa: BLE001
+        log.exception("Moon maps")
+        _status = f"Moon maps failed: {e}"
+        say(_status)
+        return None
+    return get()
+
+
+def _download(url: str, dst: Path, say: Callable[[str], None]) -> None:
+    tmp = dst.with_suffix(dst.suffix + ".part")
+    req = urllib.request.Request(url, headers={"User-Agent": "planetary-imager"})
+    with urllib.request.urlopen(req, timeout=60) as r, open(tmp, "wb") as out:
+        total = int(r.headers.get("Content-Length") or 0)
+        done, step = 0, 0
+        while chunk := r.read(1 << 20):
+            out.write(chunk)
+            done += len(chunk)
+            if total and done * 4 // total > step:  # every 25 %
+                step = done * 4 // total
+                say(f"  {dst.name}: {done * 100 // total} %")
+    tmp.replace(dst)
+
+
+def build_cache(albedo_tif: Path, dem_tif: Path, out: Path) -> None:
+    rgb = cv2.imread(str(albedo_tif), cv2.IMREAD_COLOR)  # BGR uint8, sRGB
+    dem = cv2.imread(str(dem_tif), cv2.IMREAD_UNCHANGED)
+    if rgb is None or dem is None:
+        raise RuntimeError("could not read the downloaded maps")
+    # the kit's colour map is close to proportional to the albedo already (maria about half as bright as the
+    # highlands, as on the real Moon); decoding it as sRGB would exaggerate that to about 1:7
+    c = rgb.astype(np.float32) / 255.0
+    gray = 0.0722 * c[..., 0] + 0.7152 * c[..., 1] + 0.2126 * c[..., 2]
+
+    def crop(img: np.ndarray) -> np.ndarray:
+        w = img.shape[1]
+        ppd = w / 360.0
+        x0, x1 = int(round((180 - LON_MAX) * ppd)), int(round((180 + LON_MAX) * ppd))
+        return img[:, x0:x1]
+
+    out.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(out, albedo=crop(gray).astype(np.float16), dem=crop(dem.astype(np.float32)).astype(np.float16),
+                        albedo_ppd=gray.shape[1] / 360.0, dem_ppd=dem.shape[1] / 360.0, lon_max=LON_MAX)
+
+
+def _load(path: Path) -> LunarMaps:
+    z = np.load(path)
+    albedo = z["albedo"].astype(np.float32)
+    dem = z["dem"].astype(np.float32)
+    ppd, dppd = float(z["albedo_ppd"]), float(z["dem_ppd"])
+    # slopes on the elevation grid: dh/dx with x the ground distance (km) east / north
+    km_deg = math.radians(1.0) * 1737.4
+    h, w = dem.shape
+    lat = 90.0 - (np.arange(h) + 0.5) / dppd
+    coslat = np.clip(np.cos(np.radians(lat)), 0.02, None)[:, None]
+    gx = cv2.Sobel(dem, cv2.CV_32F, 1, 0, ksize=3) / 8.0 * dppd / km_deg / coslat
+    gy = -cv2.Sobel(dem, cv2.CV_32F, 0, 1, ksize=3) / 8.0 * dppd / km_deg  # rows run southward
+    size = (albedo.shape[1], albedo.shape[0])
+    se = cv2.resize(gx.astype(np.float32), size, interpolation=cv2.INTER_LINEAR)
+    sn = cv2.resize(gy.astype(np.float32), size, interpolation=cv2.INTER_LINEAR)
+    return LunarMaps(albedo, se, sn, ppd)

@@ -1,5 +1,6 @@
 import math
 import time
+from datetime import datetime, timezone
 
 import numpy as np
 
@@ -27,7 +28,8 @@ def test_plan_mosaic_asi178():
 
 def _rig(scene="jupiter", roi=None):
     sky = SimSky(scene, seed=5)
-    sky.set_moon_lit(0.85, 90.0)  # fixed phase (the simulator otherwise shows tonight's)
+    sky.set_time(datetime(2026, 12, 21, 20, tzinfo=timezone.utc))  # the real Moon of a fixed moment: tests do not depend on today's date
+    sky.set_moon_lit(0.85, 90.0)  # fixed phase
     sky.optics.focus_pos = sky.optics.best_focus
     sky.optics.seeing_fwhm = 1.0
     mount = SimMount(sky, guide_rate=0.5)

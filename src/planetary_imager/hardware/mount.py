@@ -62,6 +62,10 @@ class Mount(ABC):
         """Site latitude, degrees."""
         return None
 
+    def get_longitude(self) -> float | None:
+        """Site longitude, degrees east positive."""
+        return None
+
     def get_pier_side(self) -> str | None:
         """'E' or 'W' (German equatorial), None when not known or not a German mount."""
         return None

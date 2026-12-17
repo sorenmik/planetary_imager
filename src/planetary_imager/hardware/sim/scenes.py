@@ -197,6 +197,20 @@ def moon(phase_illum: float = 0.85, limb_pa_deg: float = 90.0, diam: float = 186
     return Scene("moon", np.clip(img * 0.8, 0, 1).astype(np.float32), scale, 1.5e6, diam)
 
 
+def real_moon(view, maps) -> Scene:
+    """The real Moon (NASA LRO maps) as seen in `view` (lunar.ephemeris.MoonView): libration, axis angle and
+    lighting of the moment. North up, east to the right, like the other scenes."""
+    from ...lunar.render import render
+
+    diam = 2 * view.radius_arcsec
+    n = MOON_N
+    scale = diam * 1.04 / n
+    img = render(view, maps, np.array([[scale, 0.0], [0.0, -scale]]), ((n - 1) / 2, (n - 1) / 2), (n, n))
+    top = float(np.percentile(img[img > 0], 99.0)) if np.any(img > 0) else 1.0
+    img = cv2.GaussianBlur(img, (0, 0), 0.6) * (0.95 / max(top, 1e-6))
+    return Scene("moon", np.clip(img, 0, 1).astype(np.float32), scale, 1.5e6, diam)
+
+
 SCENES = {"jupiter": jupiter, "saturn": saturn, "mars": mars, "moon": moon}
 
 
