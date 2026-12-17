@@ -1053,8 +1053,22 @@ class MountPanel(Panel):
         self.plot.setLabel("bottom", "time", "s")
         box_plot(self.plot)
         self.plot.addLegend()
-        self.ex = self.plot.plot(pen=pg.mkPen((255, 100, 100), width=1.5), name="x")
-        self.ey = self.plot.plot(pen=pg.mkPen((100, 160, 255), width=1.5), name="y")
+        self.plot.setMouseEnabled(x=False, y=False)  # y range is managed (always symmetric about 0)
+        # 0 = on target: the goal, drawn as a distinct line (as on the ADC plot)
+        self.zero_line = pg.InfiniteLine(pos=0, angle=0, movable=False,
+                                         pen=pg.mkPen((90, 220, 120), width=2, style=Qt.PenStyle.DashLine),
+                                         label="0 = on target",
+                                         labelOpts={"position": 0.97, "color": (90, 220, 120), "anchors": [(1, 1), (1, 1)]})
+        self.plot.addItem(self.zero_line)
+        self.plot.setYRange(-5, 5, padding=0)
+        # every frame's error (faint), and the averaged errors the lock-on acts on (dots)
+        self.ex_fast = self.plot.plot(pen=pg.mkPen((255, 100, 100, 110), width=1))
+        self.ey_fast = self.plot.plot(pen=pg.mkPen((100, 160, 255, 110), width=1))
+        self.ex = self.plot.plot(pen=None, symbol="o", symbolSize=6, symbolPen=None,
+                                 symbolBrush=(255, 100, 100), name="x")
+        self.ey = self.plot.plot(pen=None, symbol="o", symbolSize=6, symbolPen=None,
+                                 symbolBrush=(100, 160, 255), name="y")
+        self._plot_t = 0.0
         lay.addWidget(self.plot, 1)
         self.cal_b.clicked.connect(self.calibrate)
         self.lock_b.toggled.connect(self.toggle_lock)
@@ -1078,7 +1092,9 @@ class MountPanel(Panel):
         tip(self.lock_b, "Start or stop lock-on: the mount is nudged to keep the object (green +) on the target "
                          "(blue ○). Calibrate first.")
         tip(self.err, "Lock-on state, current error and RMS error in pixels.")
-        tip(self.plot, "Lock-on error over time: x (red) and y (blue), in pixels.")
+        tip(self.plot, "Lock-on error over time: x (red) and y (blue), in pixels. The thin lines are every "
+                       "frame's own error (seeing jitter, and the correction pulses acting); the dots are the "
+                       "averaged errors the lock-on corrects (about one a second).")
 
     def _mount(self):
         m = self.ctx.mount
@@ -1380,11 +1396,33 @@ class MountPanel(Panel):
             e = lk.error_px
             self.err.setText(f"{lk.state}" + (f"  error {math.hypot(*e):.1f} px  rms {lk.rms_px:.1f}px"
                                                if e is not None else ""))
-            h = lk.history[-200:]
-            if h:
-                t0 = h[0][0]
-                self.ex.setData([a[0] - t0 for a in h], [a[1] for a in h])
-                self.ey.setData([a[0] - t0 for a in h], [a[2] for a in h])
+        self._update_plot()
+
+    def on_frame(self, f) -> None:
+        if time.monotonic() - self._plot_t > 0.1:  # ~10 redraws a second while the tab is visible
+            self._update_plot()
+
+    def _update_plot(self) -> None:
+        self._plot_t = time.monotonic()
+        lk = self.ctx.lock or self._centring
+        if lk is None:
+            return
+        h = lk.history[-200:]
+        fast = list(lk.fast)
+        if not h and not fast:
+            return
+        t0 = h[0][0] if h else fast[0][0]
+        fast = [a for a in fast if a[0] >= t0 - 2]
+        self.ex.setData([a[0] - t0 for a in h], [a[1] for a in h])
+        self.ey.setData([a[0] - t0 for a in h], [a[2] for a in h])
+        self.ex_fast.setData([a[0] - t0 for a in fast], [a[1] for a in fast])
+        self.ey_fast.setData([a[0] - t0 for a in fast], [a[2] for a in fast])
+        # symmetric about 0, at least +-5 px; single wild frames (a slew) do not squash the rest
+        vals = [abs(v) for a in h for v in a[1:]]
+        if fast:
+            vals.append(float(np.percentile(np.abs([v for a in fast for v in a[1:]]), 99)))
+        top = max(5.0, max(vals) * 1.15)
+        self.plot.setYRange(-top, top, padding=0)
 
     def overlay(self, ov, f=None) -> None:
         from ..control.guiding import SurfaceSource
