@@ -375,8 +375,13 @@ class GotoCalibration:
 
 class MosaicRunner:
     def __init__(self, engine: CaptureEngine, mount: Mount, arcsec_per_px: float, settings: MosaicSettings,
-                 log_cb: Callable[[str], None] | None = None, sky: SkyAngle | None = None) -> None:
+                 log_cb: Callable[[str], None] | None = None, sky: SkyAngle | None = None,
+                 locate: Callable[[np.ndarray, np.ndarray], tuple[float, float] | None] | None = None) -> None:
         self.engine, self.mount, self.s = engine, mount, settings
+        # lunar plate solver: (image, px_to_sky arcsec) -> the Moon's centre in image px, or None. With it the
+        # mosaic finds where it starts on the Moon; without, it assumes the Moon is centred
+        self.locate = locate
+        self.start_offset: np.ndarray | None = None  # solved: the start field's centre from the Moon's centre (px)
         # the sky's angle against the camera (alt-az field rotation, meridian flip): tiles are turned back
         # to the orientation the mosaic was calibrated with before they are matched and pasted
         self.sky = sky
@@ -502,7 +507,7 @@ class MosaicRunner:
                 self._say("could not set tracking rate")
             self._say(f"plan: {len(self.plan.tiles)} tiles ({self.plan.cols}x{self.plan.rows} grid)")
             self._calibrate(tap)
-            self.current = np.zeros(2)
+            self.current = self._find_start(tap)
             for tile in self.plan.tiles:
                 self._check_stop()
                 self.current_tile = tile
@@ -522,6 +527,31 @@ class MosaicRunner:
             self._return_to_centre()
             self._save(t_start)
             self._notify()
+
+    def _find_start(self, tap: FrameTap) -> np.ndarray:
+        """Where the field is on the Moon (moon px of the sensor centre), by plate solving it."""
+        if self.locate is None:
+            return np.zeros(2)
+        got = average_ds(tap, self.s.preview_frames, self.s.k)
+        if got is None:
+            return np.zeros(2)
+        img = got[0]
+        o = self.orientation
+        sky_to_px = np.column_stack([o.east, o.north]) / (self.scale / self.s.k)  # unit sky arcsec -> ds px
+        try:
+            centre = self.locate(img, np.linalg.inv(sky_to_px))
+        except Exception as e:  # noqa: BLE001
+            log.exception("lunar plate solve")
+            centre = None
+            self._say(f"plate solve failed: {e}")
+        if centre is None:
+            self._say("start position not solved: assuming the Moon is centred")
+            return np.zeros(2)
+        h, w = img.shape
+        off = (np.array([(w - 1) / 2, (h - 1) / 2]) - np.asarray(centre, float)) / self.s.k
+        self.start_offset = off
+        self._say(f"start position solved: {np.hypot(*off) * self.scale / 60:.1f}′ from the Moon's centre")
+        return off
 
     def _return_to_centre(self) -> None:
         """Point back at the Moon's centre (where the mosaic started), so the preview shows the Moon again."""

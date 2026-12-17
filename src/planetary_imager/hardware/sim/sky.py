@@ -18,9 +18,11 @@ import cv2
 import numpy as np
 
 from ...control.field import parallactic_angle
-from ...imaging.moon import MoonPhase, moon_phase
+from ...imaging.moon import MoonPhase
+from ...lunar import maps as lunar_maps
+from ...lunar.ephemeris import MoonView, Site, moon_view, view_with_lighting
 from ..camera import CameraInfo, Roi
-from .scenes import Scene, get_scene, moon
+from .scenes import Scene, get_scene, moon, real_moon
 
 if TYPE_CHECKING:
     from .mount import SimMount
@@ -111,16 +113,61 @@ class SimSky:
     # -- scene -----------------------------------------------------------
     @property
     def scene(self) -> Scene:
+        if self.scene_name == "moon" and self._scene is not None:
+            t = time.monotonic()
+            if t - getattr(self, "_stale_check", 0.0) > 5.0:  # the real Moon turns and its light moves slowly
+                self._stale_check = t
+                if self._scene_stale():
+                    self._scene = None
         if self._scene is None or self._scene.name != self.scene_name:
             if self.scene_name == "moon":
-                p = self.moon_phase()
-                # rounded, so the (slow to build) scene is reused while the phase hardly changes
-                key = (round(p.illuminated * 50) / 50, round(p.bright_limb_pa_deg / 5) * 5,
-                       round(p.diameter_arcsec / 10) * 10)
-                self._scene, self._scene_key = moon(*key), key
+                self._scene = self._moon_scene()
             else:
                 self._scene = get_scene(self.scene_name)
         return self._scene
+
+    def _moon_scene(self) -> Scene:
+        maps = lunar_maps.get()
+        if maps is not None:  # the real Moon of the simulated moment
+            v = self.moon_view()
+            self._scene_key = self._view_key(v)
+            return real_moon(v, maps)
+        p = self.moon_phase()  # (the maps are not downloaded yet: the made-up Moon)
+        key = (round(p.illuminated * 50) / 50, round(p.bright_limb_pa_deg / 5) * 5, round(p.diameter_arcsec / 10) * 10)
+        self._scene_key = key
+        return moon(*key)
+
+    @staticmethod
+    def _view_key(v: MoonView) -> tuple:
+        # rounded, so the scene (about a second to build) is reused while the view hardly changes
+        return ("real", round(v.l / 0.2), round(v.b / 0.2), round(v.p / 0.2), round(v.sun_l / 0.25),
+                round(v.sun_b / 0.25), round(v.radius_arcsec / 4))
+
+    def site(self) -> Site:
+        return Site(self.latitude, self.longitude)
+
+    def moon_view(self) -> MoonView:
+        """The Moon as the simulated observer sees it now (at the simulated time; lighting override applied)."""
+        now = self.now()
+        cached = getattr(self, "_view_cache", None)
+        if cached is not None and cached[0] == (now.replace(microsecond=0), self.latitude, self.longitude,
+                                                self.moon_lit_override, self.moon_limb_pa_override):
+            return cached[1]
+        v = moon_view(now, self.site())
+        if self.moon_lit_override is not None:
+            pa = v.bright_limb_pa if self.moon_limb_pa_override is None else self.moon_limb_pa_override
+            v = view_with_lighting(v, self.moon_lit_override, pa)
+        self._view_cache = ((now.replace(microsecond=0), self.latitude, self.longitude, self.moon_lit_override,
+                             self.moon_limb_pa_override), v)
+        return v
+
+    def _scene_stale(self) -> bool:
+        """The real Moon has turned or the light has moved on enough to draw it again."""
+        if self.scene_name != "moon" or self._scene is None or self._scene_key is None:
+            return False
+        if self._scene_key[0] != "real":
+            return lunar_maps.get() is not None
+        return self._view_key(self.moon_view()) != self._scene_key
 
     def now(self) -> datetime:
         """The simulated date and time (UTC). It runs on from the moment that was set."""
@@ -158,12 +205,8 @@ class SimSky:
 
     def moon_phase(self) -> MoonPhase:
         """The phase the simulated Moon shows (at the simulated time, or the override)."""
-        p = moon_phase(self.now())
-        if self.moon_lit_override is None:
-            return p
-        k = min(1.0, max(0.0, self.moon_lit_override))
-        pa = p.bright_limb_pa_deg if self.moon_limb_pa_override is None else self.moon_limb_pa_override
-        return MoonPhase(k, math.degrees(math.acos(2 * k - 1)), pa, p.diameter_arcsec, p.waxing)
+        v = self.moon_view()
+        return MoonPhase(v.illuminated, v.phase_angle, v.bright_limb_pa, 2 * v.radius_arcsec, v.waxing)
 
     def set_moon_lit(self, lit: float | None, limb_pa_deg: float | None = None) -> None:
         with self._lock:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from dataclasses import dataclass
 
@@ -367,6 +368,42 @@ class MainWindow(QMainWindow):
         self.log(f"Mount connected: {getattr(m, 'product', '') or m.name}")
         self.mount_panel.restore_calibration()
 
+    # -- the real Moon (lunar package) ---------------------------------------------------------
+    def ensure_lunar_maps(self) -> None:
+        """Download the NASA Moon maps in the background, once (about 115 MB; a 40 MB cache is kept)."""
+        from ..lunar import maps
+
+        if maps.available() or getattr(self, "_maps_thread", None) is not None:
+            return
+        self.log("The Moon maps (NASA LRO) are needed for plate solving the Moon and its names: downloading "
+                 "them once in the background (about 115 MB)")
+        self._maps_thread = threading.Thread(target=lambda: maps.ensure(self.log_threadsafe), daemon=True,
+                                             name="moon-maps")
+        self._maps_thread.start()
+
+    def lunar_site(self):
+        """Where we observe from: the simulator's site, the mount's, or the Mount tab's."""
+        from ..lunar.ephemeris import Site
+
+        ctx, s = self.ctx, self.ctx.settings
+        if ctx.sky is not None:
+            return ctx.sky.site()
+        lat = lon = None
+        if ctx.mount is not None:
+            try:
+                lat, lon = ctx.mount.get_latitude(), ctx.mount.get_longitude()
+            except Exception:  # noqa: BLE001
+                lat = lon = None
+        return Site(s.latitude_deg if lat is None else lat, s.longitude_deg if lon is None else lon)
+
+    def lunar_view(self):
+        """The Moon now (the simulated time with the simulated camera), seen from our site."""
+        from ..lunar.ephemeris import moon_view
+
+        if self.ctx.sky is not None:
+            return self.ctx.sky.moon_view()
+        return moon_view(None, self.lunar_site())
+
     def apply_mount_type(self) -> None:
         """Mount type / latitude changed (Mount tab): tell the field-rotation reader and the simulator."""
         ctx, s = self.ctx, self.ctx.settings
@@ -374,7 +411,7 @@ class MainWindow(QMainWindow):
             ctx.sky_angle.mount_type, ctx.sky_angle.latitude_deg = s.mount_type, s.latitude_deg
             ctx.sky_angle.invalidate()
         if ctx.sky is not None:
-            ctx.sky.mount_type, ctx.sky.latitude = s.mount_type, s.latitude_deg
+            ctx.sky.mount_type, ctx.sky.latitude, ctx.sky.longitude = s.mount_type, s.latitude_deg, s.longitude_deg
 
     def toggle_preview(self, on: bool) -> None:
         eng = self.ctx.engine

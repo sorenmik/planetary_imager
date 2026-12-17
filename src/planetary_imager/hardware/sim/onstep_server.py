@@ -78,6 +78,10 @@ class FakeOnStepServer:
                 lat = m.get_latitude()
                 a = int(round(abs(lat) * 60))
                 return f"{'-' if lat < 0 else '+'}{a // 60:02d}*{a % 60:02d}#"
+            if cmd == "Gg":  # LX200: west positive, sDDD*MM
+                lon = -m.get_longitude()
+                a = int(round(abs(lon) * 60))
+                return f"{'-' if lon < 0 else '+'}{a // 60:03d}*{a % 60:02d}#"
             if cmd == "Gm":
                 return (m.get_pier_side() or "N") + "#"
             if cmd.startswith("Sr"):

@@ -106,6 +106,10 @@ class SimMount(Mount):
         self._check()
         return self.sky.latitude
 
+    def get_longitude(self) -> float | None:
+        self._check()
+        return self.sky.longitude
+
     def get_pier_side(self) -> str | None:
         self._check()
         return self.sky.pier_side if self.sky.mount_type == "eq" else None

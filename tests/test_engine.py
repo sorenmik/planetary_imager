@@ -1,4 +1,5 @@
 import time
+from datetime import datetime, timezone
 
 import numpy as np
 
@@ -77,16 +78,17 @@ def _moon_drift_run(crop: bool, keeper: bool, margin: int, seconds: float, drift
     from planetary_imager.imaging.tracking import phase_shift
 
     sky = SimSky("moon", seed=2)
+    sky.set_time(datetime(2026, 12, 21, 20, tzinfo=timezone.utc))  # a fixed moment: the same real Moon every run
     sky.set_moon_lit(0.85, 90.0)
     sky.optics.focus_pos = sky.optics.best_focus
     sky.optics.seeing_fwhm = 0.8
     sky.optics.drift_ra, sky.optics.drift_dec = drift
     cam = SimCamera(sky, realtime=False)
     cam.open()
-    cam.set_control("exposure", 2500)
+    cam.set_control("exposure", 8000)
     cam.set_control("gain", 70)
-    # a spot on the lit surface, away from the limb
-    cam.set_roi(Roi(1000, 700, 512 + 2 * margin, 384 + 2 * margin, 1))
+    # cratered highland on the lit surface of the real Moon at the fixed moment, away from the limb
+    cam.set_roi(Roi(250, 1150, 512 + 2 * margin, 384 + 2 * margin, 1))
     st = Stabilizer(StabilizerSettings(crop_enabled=crop, margin=margin, output=(512, 384), roi_keeper=keeper,
                                        min_move_interval_s=0.2, mode="surface"))
     eng = CaptureEngine(cam, st)

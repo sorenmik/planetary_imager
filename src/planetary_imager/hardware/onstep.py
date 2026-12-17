@@ -95,7 +95,7 @@ def format_dec(d: float) -> str:
 
 
 _RA_RE = re.compile(r"^(\d+):(\d+)(?::(\d+(?:\.\d+)?)|\.(\d))$")
-_DEC_RE = re.compile(r"^([+-]?)(\d+)[*:\xdf°](\d+)(?:[:'](\d+(?:\.\d+)?))?$")
+_DEC_RE = re.compile(r"^([+-]?)(\d+)[*:\xdf°](\d+)(?:[:'](\d+(?:\.\d+)?))?$")  # also latitude / longitude
 
 
 def parse_ra(s: str) -> float:
@@ -181,6 +181,13 @@ class OnStepMount(Mount):
     def get_latitude(self) -> float | None:
         try:
             return parse_dec(self.command(":Gt#", "hash"))
+        except MountError:
+            return None
+
+    def get_longitude(self) -> float | None:
+        """LX200 counts longitude west-positive (sDDD*MM); returned east-positive."""
+        try:
+            return -parse_dec(self.command(":Gg#", "hash"))
         except MountError:
             return None
 

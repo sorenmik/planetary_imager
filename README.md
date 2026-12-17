@@ -90,12 +90,18 @@ graph visible while working in another tab. Close the window to put the tab back
 7. **Moon mosaic** tab: the map shows tonight's Moon (phase and size are
    calculated) with the planned tiles, and the plan line says how many frames,
    files, gigabytes and minutes the mosaic will take. Tiles entirely on the night
-   side are left out. Roughly centre the Moon and press **Start mosaic**: it
-   switches to the full sensor (your ROI comes back afterwards), places the tiles
-   by matching lunar features, and returns to the Moon's centre at the end. A
+   side are left out. Point at any part of the Moon and press **Start mosaic**: it
+   switches to the full sensor (your ROI comes back afterwards), plate solves the
+   field against a map of the Moon to find where it starts, places the tiles by
+   matching lunar features, and returns to the Moon's centre at the end. A
    preview PNG and `tiles.json` are saved next to the SER files. In the simulator
-   the Moon shows the phase at the date and time set on the Simulator tab (the
-   Moon is assumed to be up).
+   the Moon is the real Moon (NASA maps) at the date and time set on the
+   Simulator tab, seen from your site (the Moon is assumed to be up).
+
+   The Moon maps (NASA LRO, public domain) are downloaded once, in the
+   background, the first time the Moon is used (about 115 MB; a 40 MB cache is
+   kept in `data/lunar/` next to the program). Set your site's latitude and
+   longitude on the Mount tab (OnStep's own site is used when it reports one).
 8. **Collimation** tab:
    * *Donut*: a strongly defocused star.
    * *In-focus star*: fine tuning near focus.
@@ -122,3 +128,7 @@ The ZWO SDK is not bundled (ZWO licence); users install it themselves.
 ## Licence
 
 MIT - see [LICENSE](LICENSE). Free to use, change and share; no warranty.
+
+Moon data: NASA's Scientific Visualization Studio, "CGI Moon Kit" (LROC WAC mosaic,
+NASA/GSFC/Arizona State University; LOLA elevation, NASA/GSFC), and the IAU/USGS
+Gazetteer of Planetary Nomenclature for the feature names. All public domain.

@@ -48,6 +48,7 @@ def test_simulator_clock_sets_the_phase():
 def test_lit_side_matches_the_simulated_camera(cam_angle):
     sky = SimSky("moon", seed=1)
     sky.optics.camera_angle_deg = cam_angle
+    sky.set_time(datetime(2026, 12, 21, 20, tzinfo=timezone.utc))
     sky.set_moon_lit(0.4)
     phase = sky.moon_phase()
     cam = SimCamera(sky, realtime=False)

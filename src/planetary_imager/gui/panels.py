@@ -500,6 +500,8 @@ class CapturePanel(Panel):
         if eng is not None:
             eng.stabilizer.s.mode = kind
             eng.stabilizer.reset()
+        if surface:
+            self.win.ensure_lunar_maps()  # (the Moon's plate solving and names; downloaded once)
         mp = getattr(self.win, "mount_panel", None)
         if mp is not None and not mp.lock_b.isChecked():
             mp.update_track_mode()
@@ -947,15 +949,19 @@ class MountPanel(Panel):
             self.mount_type.addItem(name, key)
         self.mount_type.setCurrentIndex(max(0, self.mount_type.findData(s.mount_type)))
         self.latitude = _spin(-90.0, 90.0, s.latitude_deg, 0.5, 1, "°")
+        self.longitude = _spin(-180.0, 180.0, s.longitude_deg, 0.5, 1, "°")
         self.field_label = QLabel("")
         self.field_label.setWordWrap(True)
         grid.addWidget(tip(QLabel("Type"), "How the mount moves the telescope."), 0, 0)
         grid.addWidget(self.mount_type, 0, 1)
         grid.addWidget(tip(QLabel("Latitude"), "Latitude of your site."), 0, 2)
         grid.addWidget(self.latitude, 0, 3)
-        grid.addWidget(self.field_label, 1, 0, 1, 4)
+        grid.addWidget(tip(QLabel("Longitude"), "Longitude of your site, east positive."), 0, 4)
+        grid.addWidget(self.longitude, 0, 5)
+        grid.addWidget(self.field_label, 1, 0, 1, 6)
         grid.setColumnStretch(1, 1)
         grid.setColumnStretch(3, 1)
+        grid.setColumnStretch(5, 1)
         tip(self.mount_type, "Equatorial: the camera turns with the RA axis, so the sky keeps its angle on the "
                              "sensor, except after a meridian flip (180°). The flip is read from the mount and "
                              "the calibration is turned with it.\n"
@@ -964,7 +970,11 @@ class MountPanel(Panel):
                              "the calibration and the Moon mosaic are turned with it.\n"
                              "Changing the type needs a new calibration.")
         tip(self.latitude, "Latitude of your site (north positive). Used for the field rotation on an alt-az "
-                           "mount when the mount does not report its site latitude.")
+                           "mount and for the Moon's libration, when the mount does not report its site.")
+        tip(self.longitude, "Longitude of your site (east positive). With the latitude it gives the Moon's "
+                            "libration as seen from here (lunar plate solving and feature names), when the "
+                            "mount does not report its site.")
+        self.longitude.valueChanged.connect(self._longitude_changed)
         tip(self.field_label, "How the sky is turned against the camera now, and how far it has turned since "
                               "the calibration (this is compensated).")
         self.mount_type.currentIndexChanged.connect(self._mount_type_changed)
@@ -1104,6 +1114,10 @@ class MountPanel(Panel):
             self.ctx.calibration = None
             self.cal_info.setText("not calibrated (the mount type changed)")
             self.win.log("Mount type changed: calibrate lock-on again")
+
+    def _longitude_changed(self, v: float) -> None:
+        self.ctx.settings.longitude_deg = v
+        self.win.apply_mount_type()
 
     def _latitude_changed(self, v: float) -> None:
         self.ctx.settings.latitude_deg = v
@@ -1407,9 +1421,10 @@ class MosaicPanel(Panel):
                        [(None, self.phase_label, 2)],
                        [(None, self.plan, 2)]])
         lay.addWidget(g)
-        howto = QLabel("Centre the Moon (roughly) in the field, then Start. The mosaic uses the full sensor "
-                       "(your ROI comes back afterwards). The mount is calibrated with two small GoTo moves, "
-                       "then each tile is placed by matching lunar features with the tiles already taken. "
+        howto = QLabel("Point at the Moon (any part of it), then Start. The mosaic uses the full sensor "
+                       "(your ROI comes back afterwards). The mount is calibrated with two small GoTo moves, the "
+                       "field is plate solved against a map of the Moon to find where it starts, then each tile "
+                       "is placed by matching lunar features with the tiles already taken. "
                        "Tracking is set to lunar.")
         howto.setWordWrap(True)
         lay.addWidget(howto)
@@ -1595,7 +1610,8 @@ class MosaicPanel(Panel):
                 self._restore_camera()
                 return
         ms = self._settings(phase, orient)
-        run = MosaicRunner(eng, ctx.mount, cam.pixel_scale(ctx.settings.focal_mm), ms, self._log, sky=ctx.sky_angle)
+        run = MosaicRunner(eng, ctx.mount, cam.pixel_scale(ctx.settings.focal_mm), ms, self._log, sky=ctx.sky_angle,
+                           locate=self._locate)
         if not run.plan.tiles:
             self.win.log("Moon mosaic: nothing to capture (new Moon)")
             self._restore_camera()
@@ -1608,6 +1624,22 @@ class MosaicPanel(Panel):
         self.win.log(f"Moon mosaic started: {len(run.plan.tiles)} tiles")
         run.start()
         self._dirty = True
+
+    def _locate(self, img, px_to_sky):
+        """Lunar plate solve for the mosaic's start (runs in the mosaic thread)."""
+        from ..lunar import maps
+        from ..lunar.solver import solve
+
+        m = maps.get()
+        if m is None:
+            self._log("Moon maps not downloaded yet: cannot plate solve the start")
+            return None
+        sol = solve(img, self.win.lunar_view(), m, px_to_sky)
+        where = sol.centre_selen
+        self._log(f"plate solve: {sol.message} (score {sol.score:.2f} vs {sol.runner_up:.2f}, {sol.seconds:.1f} s)"
+                  + (f", field centre at {abs(where[0]):.1f}°{'N' if where[0] >= 0 else 'S'} "
+                     f"{abs(where[1]):.1f}°{'E' if where[1] >= 0 else 'W'}" if sol.ok and where else ""))
+        return sol.frame.centre if sol.ok else None
 
     def stop(self) -> None:
         if self.ctx.mosaic:
@@ -2327,3 +2359,5 @@ class SimulatorPanel(Panel):
             sky.set_scene(name)
             self.win.log(f"Simulator scene: {name}")
         self.win.capture.set_object_type("surface" if name == "moon" else "planet")
+        if name == "moon":
+            self.win.ensure_lunar_maps()
