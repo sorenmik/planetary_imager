@@ -314,3 +314,22 @@ def test_setup_tab_sets_the_image_scale(tmp_path):
         w.close()
     s2 = Settings.load()
     assert (s2.focal_mm, s2.barlow, s2.aperture_mm, s2.telescope) == (2000.0, 2.0, 250.0, "My 10in")
+
+
+def test_mosaic_map_overlap_area():
+    """The overlaps of neighbouring tiles are one area: inside where two or four tiles meet, not where only
+    one tile is."""
+    from PySide6.QtCore import QPointF, QRectF
+    from PySide6.QtWidgets import QApplication
+
+    from planetary_imager.gui.moon_map import overlap_path
+
+    QApplication.instance() or QApplication([])
+    # a 2 x 2 grid of 100 x 80 tiles with 25 % overlap
+    rects = [QRectF(c * 75, r * 60, 100, 80) for r in range(2) for c in range(2)]
+    path = overlap_path(rects)
+    assert path.contains(QPointF(87, 20))  # left and right tile of the top row
+    assert path.contains(QPointF(87, 70))  # where all four meet
+    assert not path.contains(QPointF(30, 30))  # only the first tile
+    assert path.boundingRect() == QRectF(0, 0, 175, 140)
+    assert overlap_path(rects[:1]).isEmpty()
