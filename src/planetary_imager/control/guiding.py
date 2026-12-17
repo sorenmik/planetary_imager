@@ -96,7 +96,10 @@ class SurfaceSource(PositionSource):
 
 
 def average_position(tap: FrameTap, src: PositionSource, seconds: float = 0.6, min_frames: int = 3,
-                     timeout: float = 10.0) -> tuple[float, float] | None:
+                     timeout: float = 10.0,
+                     on_point: Callable[[Frame, tuple[float, float]], None] | None = None) -> tuple[float, float] | None:
+    """Median position of the object over the frames exposed in the next `seconds`. on_point: called with
+    every frame's own position (e.g. for a live error plot)."""
     since = time.time()
     tap.clear()
     pts = []
@@ -108,6 +111,8 @@ def average_position(tap: FrameTap, src: PositionSource, seconds: float = 0.6, m
         p = src.position(f)
         if p is not None:
             pts.append(p)
+            if on_point is not None:
+                on_point(f, p)
         if time.monotonic() - t0 >= seconds and len(pts) >= min_frames:
             break
     if len(pts) < min_frames:
@@ -225,7 +230,10 @@ class LockOn:
         self._integral = np.zeros(2)
         self.state = "idle"
         self.error_px: np.ndarray | None = None
-        self.history: list[tuple[float, float, float]] = []  # (t, ex, ey)
+        self.history: list[tuple[float, float, float]] = []  # (t, ex, ey): the averaged errors acted on
+        # every frame's own error (t = exposure start), also while a correction pulse moves the field:
+        # for watching (seeing jitter, the pulses acting), not for steering
+        self.fast: list[tuple[float, float, float]] = []
         self.last_pulses = (0.0, 0.0)
         self.position: tuple[float, float] | None = None  # last measured position of the object
 
@@ -251,12 +259,36 @@ class LockOn:
             return float("nan")
         return float(np.sqrt(np.mean([ex * ex + ey * ey for _, ex, ey in h])))
 
+    def _record(self, f: Frame, p: tuple[float, float]) -> None:
+        e = self.target - np.asarray(p, float)
+        self.fast.append((f.exposure_start, float(e[0]), float(e[1])))
+        if len(self.fast) > 30000:
+            del self.fast[:-20000]
+
+    def _watch(self, tap: FrameTap, seconds: float) -> None:
+        """Wait `seconds` (a pulse is running) while still measuring every frame for the live plot."""
+        end = time.monotonic() + seconds
+        while not self._stop.is_set():
+            left = end - time.monotonic()
+            if left <= 0:
+                return
+            f = tap.get(timeout=min(left, 0.2))
+            if f is None:
+                continue
+            try:
+                p = self.src.position(f)
+            except Exception:  # noqa: BLE001
+                p = None
+            if p is not None:
+                self._record(f, p)
+
     def _run(self) -> None:
         tap = self.engine.add_tap(64)
         last_ok = time.monotonic()
         try:
             while not self._stop.is_set():
-                p = average_position(tap, self.src, seconds=self.s.interval_s, timeout=self.s.interval_s * 3)
+                p = average_position(tap, self.src, seconds=self.s.interval_s, timeout=self.s.interval_s * 3,
+                                     on_point=self._record)
                 if p is None:
                     self.state = "lost"
                     if time.monotonic() - last_ok > self.s.lost_timeout_s:
@@ -286,7 +318,7 @@ class LockOn:
                     self.mount.pulse_guide("E" if ms_ra > 0 else "W", int(abs(ms_ra)))
                 if abs(ms_dec) >= 10:
                     self.mount.pulse_guide("N" if ms_dec > 0 else "S", int(abs(ms_dec)))
-                time.sleep(max(abs(ms_ra), abs(ms_dec)) / 1000 + 0.05)
+                self._watch(tap, max(abs(ms_ra), abs(ms_dec)) / 1000 + 0.05)  # (the pulse runs meanwhile)
                 self.mount.wait_idle(timeout=30)
         except Exception:  # noqa: BLE001
             log.exception("lock-on")
