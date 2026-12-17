@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import QDateTime, Qt, QTimer, QUrl
+from PySide6.QtCore import QDateTime, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QDateTimeEdit, QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
@@ -107,6 +107,15 @@ def box_plot(plot: "pg.PlotWidget") -> None:
     """Framed plot area ("box on": a line on all four sides) and a faint grid, for the analysis graphs."""
     plot.showGrid(x=True, y=True, alpha=0.25)
     plot.getPlotItem().getViewBox().setBorder(pg.mkPen(theme.MUTED, width=1))  # BORDER is too dark on black
+
+
+class _CompactPlot(pg.PlotWidget):
+    """A plot that asks for less height than pyqtgraph's 483 px. The tab's scroll area sizes the page from the
+    preferred heights (its wrapped labels make it height-for-width), so a tall plot forces a scrollbar; this
+    one still grows into any spare room."""
+
+    def sizeHint(self) -> QSize:
+        return QSize(400, 220)
 
 
 def telescope_text(s) -> str:
@@ -1046,7 +1055,8 @@ class MountPanel(Panel):
         lay.addWidget(g)
 
         g = QGroupBox("Lock-on (keep object centred with the mount)")
-        f = QFormLayout(g)
+        grid = QGridLayout(g)
+        grid.setVerticalSpacing(4)
         self.track_label = QLabel("")
         self.track_label.setWordWrap(True)
         self.cal_b = QPushButton("Calibrate")
@@ -1060,15 +1070,25 @@ class MountPanel(Panel):
         self.deadband = _spin(0.5, 50, s.lock_deadband_px, 0.5, 1, " px")
         self.where.setCurrentIndex(s.lock_where if 0 <= s.lock_where < self.where.count() else 0)
         self.err = QLabel("")
-        f.addRow("Track", self.track_label)
-        f.addRow(self.cal_b, self.cal_info)
-        f.addRow("Hold at", self.where)
-        f.addRow("Gain (Kp)", self.kp)
-        f.addRow("Deadband", self.deadband)
-        f.addRow(self.lock_b)
-        f.addRow(self.err)
+        # compact: the three settings share one row, the Lock button sits beside its status
+        grid.addWidget(QLabel("Track"), 0, 0)
+        grid.addWidget(self.track_label, 0, 1, 1, 5)
+        grid.addWidget(self.cal_b, 1, 0)
+        grid.addWidget(self.cal_info, 1, 1, 1, 5)
+        grid.addWidget(QLabel("Hold at"), 2, 0)
+        grid.addWidget(self.where, 2, 1)
+        grid.addWidget(QLabel("Gain (Kp)"), 2, 2)
+        grid.addWidget(self.kp, 2, 3)
+        grid.addWidget(QLabel("Deadband"), 2, 4)
+        grid.addWidget(self.deadband, 2, 5)
+        grid.addWidget(self.lock_b, 3, 0, 1, 2)
+        grid.addWidget(self.err, 3, 2, 1, 4)
+        grid.setColumnStretch(1, 2)
+        grid.setColumnStretch(3, 1)
+        grid.setColumnStretch(5, 1)
         lay.addWidget(g)
-        self.plot = pg.PlotWidget()
+        self.plot = _CompactPlot()
+        self.plot.setMinimumHeight(160)
         self.plot.setLabel("left", "error", "px")
         self.plot.setLabel("bottom", "time", "s")
         box_plot(self.plot)
