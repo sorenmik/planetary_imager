@@ -228,6 +228,18 @@ class OnStepMount(Mount):
     def set_tracking_rate(self, rate: str) -> None:
         self.command({"sidereal": ":TQ#", "lunar": ":TL#", "solar": ":TS#"}[rate])
 
+    # OnStep's GoTo rate presets (:SX93,n#): 1 = 200 % ... 5 = 50 % of the configured rate
+    _SLEW_PRESET = {200: 1, 150: 2, 100: 3, 75: 4, 50: 5}
+
+    def set_slew_speed(self, percent: int) -> bool:
+        n = self._SLEW_PRESET.get(int(percent))
+        if n is None:
+            raise ValueError(f"slew speed {percent} %: one of {sorted(self._SLEW_PRESET)}")
+        try:
+            return self.command(f":SX93,{n}#", "char") == "1"
+        except MountError:
+            return False
+
     def move(self, direction: str, rate: str = "center") -> None:
         self.command({"guide": ":RG#", "center": ":RC#", "find": ":RM#", "slew": ":RS#"}[rate])
         self.command(f":M{direction.lower()}#")

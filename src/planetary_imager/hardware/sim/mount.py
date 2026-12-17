@@ -8,7 +8,7 @@ from ..mount import SIDEREAL_ARCSEC_PER_S, Mount, MountError
 from .sky import SimSky
 
 RATES = {"guide": None, "center": 8.0, "find": 24.0, "slew": 240.0}  # x sidereal (guide uses guide_rate)
-SLEW_DEG_PER_S = 3.0
+# GoTo speed and acceleration: sky.optics.goto_deg_s / goto_accel_deg_s2 (Simulator tab) x the slew speed %
 
 
 class SimMount(Mount):
@@ -27,6 +27,8 @@ class SimMount(Mount):
         self._pulses: dict[str, float] = {}  # axis -> end time
         self._pulse_vel = [0.0, 0.0]
         self._slew: tuple[float, float] | None = None
+        self._slew_v = 0.0  # current GoTo speed, arcsec/s
+        self.slew_percent = 100
         self._track_rate = "sidereal"
         self.commands: list[str] = []  # log for tests
         sky.mount = self
@@ -34,7 +36,7 @@ class SimMount(Mount):
     def reset_to(self, ra: float, dec: float) -> None:
         with self._lock:
             self._ra, self._dec, self._t = ra, dec, self.sky.clock()
-            self._slew = None
+            self._slew, self._slew_v = None, 0.0
 
     # -- integration ---------------------------------------------------------
     def _advance(self, t: float) -> None:
@@ -57,19 +59,29 @@ class SimMount(Mount):
         if self._track_rate == "lunar":
             cosd = math.cos(math.radians(self._dec))
             self._apply(0, SimSky.MOON_RATE / cosd * dt)
-        # slew
+        # slew: speed up, cruise, slow down (in small steps, however long dt is)
         if self._slew is not None:
-            tra, tdec = self._slew
-            step = SLEW_DEG_PER_S * 3600 * dt  # arcsec
-            dra = ((tra - self._ra + 12) % 24 - 12) * 54000.0
-            ddec = (tdec - self._dec) * 3600.0
-            dist = math.hypot(dra, ddec)
-            if dist <= step:
-                self._ra, self._dec = tra, tdec
-                self._slew = None
-            else:
-                self._apply(0, dra / dist * step)
-                self._apply(1, ddec / dist * step)
+            o = self.sky.optics
+            f = self.slew_percent / 100
+            vmax = max(1.0, o.goto_deg_s * 3600 * f)  # arcsec/s
+            # like OnStep, which speeds up over a fixed distance: a slower GoTo also speeds up more gently
+            acc = max(1.0, o.goto_accel_deg_s2 * 3600 * f * f)
+            left = dt
+            while left > 0 and self._slew is not None:
+                h = min(left, 0.01)
+                left -= h
+                tra, tdec = self._slew
+                dra = ((tra - self._ra + 12) % 24 - 12) * 54000.0
+                ddec = (tdec - self._dec) * 3600.0
+                dist = math.hypot(dra, ddec)
+                self._slew_v = min(vmax, self._slew_v + acc * h, math.sqrt(2 * acc * dist) + acc * h)
+                step = self._slew_v * h
+                if dist <= max(step, 0.05):
+                    self._ra, self._dec = tra, tdec
+                    self._slew, self._slew_v = None, 0.0
+                else:
+                    self._apply(0, dra / dist * step)
+                    self._apply(1, ddec / dist * step)
         self._t = t
 
     def _apply(self, axis: int, coord_arcsec: float) -> None:
@@ -142,6 +154,12 @@ class SimMount(Mount):
             err = self.sky.rng.normal(0, self.goto_error_arcsec, 2)
             self._slew = (ra_h + err[0] / 54000.0, dec_deg + err[1] / 3600.0)
 
+    def set_slew_speed(self, percent: int) -> bool:
+        with self._lock:
+            self._advance(self.sky.clock())
+            self.slew_percent = int(percent)
+        return True
+
     def is_slewing(self) -> bool:
         with self._lock:
             self._advance(self.sky.clock())
@@ -150,7 +168,7 @@ class SimMount(Mount):
     def abort(self) -> None:
         with self._lock:
             self._advance(self.sky.clock())
-            self._slew = None
+            self._slew, self._slew_v = None, 0.0
             self._vel = [0.0, 0.0]
 
     def set_tracking_rate(self, rate: str) -> None:

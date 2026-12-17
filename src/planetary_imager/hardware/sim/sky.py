@@ -55,6 +55,10 @@ class Optics:
     drift_dec: float = -0.05
     pe_amplitude: float = 3.0  # periodic error amplitude arcsec (RA)
     pe_period_s: float = 480.0
+    # the simulated mount's GoTo: top speed at 100 % slew speed, and how fast it speeds up and slows down
+    # (a real mount takes a second or two even for a small move)
+    goto_deg_s: float = 2.0
+    goto_accel_deg_s2: float = 0.5
 
 
 def fast_blur(img: np.ndarray, sigma: float) -> np.ndarray:

@@ -113,6 +113,9 @@ class FakeOnStepServer:
             if cmd in ("TQ", "TL", "TS"):
                 m.set_tracking_rate({"TQ": "sidereal", "TL": "lunar", "TS": "solar"}[cmd])
                 return None
+            if cmd.startswith("SX93,"):  # GoTo rate preset 1..5 = 200 .. 50 %
+                pct = {"1": 200, "2": 150, "3": 100, "4": 75, "5": 50}.get(cmd[5:])
+                return "1" if pct is not None and m.set_slew_speed(pct) else "0"
             if cmd == "GU":
                 return ("" if m.is_slewing() else "N") + "p#"
         except Exception:  # noqa: BLE001
