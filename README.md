@@ -110,7 +110,10 @@ graph visible while working in another tab. Close the window to put the tab back
    files, gigabytes and minutes the mosaic will take. The tiles are fitted row by
    row to the Moon's sunlit part: the fewest tiles that keep the **Minimum
    overlap** (default 20 %; the plan shows the overlap it gave), so no tile is
-   wasted on a sliver of limb or on the night side. **Past the limb** (default
+   wasted on a sliver of limb or on the night side (with *Skip the night side*
+   the rows span only the sunlit height, the top and bottom rows are pulled in
+   toward the light, and a tile whose sunlit Moon the others already cover is
+   dropped). **Past the limb** (default
    10 % of a tile) makes the outer tiles reach beyond the limb and the
    terminator, so GoTo and plate-solving errors do not cut them off. Point at any
    part of the Moon and press **Start mosaic**: it

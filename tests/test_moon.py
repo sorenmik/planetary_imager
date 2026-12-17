@@ -106,3 +106,35 @@ def test_estimate_counts_frames_files_and_time():
     s.seconds_per_tile = 5.0  # the time limit wins
     e2 = estimate(p, s, fps=30.0, bytes_per_frame=1)
     assert e2.frames == 150 * n and e2.seconds < e.seconds
+
+
+@pytest.mark.parametrize("lit_frac, limb_pa", [(0.25, 250.0), (0.5, 270.0), (0.75, 60.0), (0.15, 0.0)])
+@pytest.mark.parametrize("sensor_deg, mirror", [(0.0, False), (35.0, False), (0.0, True), (-60.0, True)])
+def test_plan_covers_the_sunlit_part_with_lit_tiles(lit_frac, limb_pa, sensor_deg, mirror):
+    """Any phase, any sensor angle: every sunlit point is in a tile, a tile that is (almost) all night or sky
+    is there only because some sunlit Moon is in no other tile (a crescent's two horns in one row are fitted
+    apart, redundant tiles left out), and it never needs more tiles than covering the whole disk."""
+    a = math.radians(sensor_deg)
+    east = (math.cos(a), math.sin(a)) if mirror else (-math.cos(a), -math.sin(a))
+    o = SkyOrientation(east, (-math.sin(a), math.cos(a)) if not mirror else (math.sin(a), -math.cos(a)))
+    ph = MoonPhase(lit_frac, math.degrees(math.acos(2 * lit_frac - 1)), limb_pa, 1890.0, True)
+    tw, th = 3096, 2080
+    p = plan_mosaic(1890, 0.198, tw, th, 0.2, phase=ph, orientation=o, limb_margin=0.1)
+    R = p.radius_px
+    g = np.linspace(-R, R, 120)
+    gx, gy = np.meshgrid(g, g)
+    lit = lit_mask(gx, gy, R, ph, o)
+    for x, y in zip(gx[lit], gy[lit]):
+        assert any(abs(x - t.x) <= tw / 2 and abs(y - t.y) <= th / 2 for t in p.tiles), (x, y)
+    d = 0.1 * th / 2  # the tiles keep at least half the margin past the light
+    pts = np.concatenate([np.column_stack([gx[lit] + dx, gy[lit] + dy])
+                          for dx, dy in ((0, 0), (d, 0), (-d, 0), (0, d), (0, -d))])
+    for t in p.tiles:  # a poorly lit tile must at least be needed: sunlit Moon (or its margin) only it covers
+        tx, ty = np.meshgrid(np.linspace(t.x - tw / 2, t.x + tw / 2, 40), np.linspace(t.y - th / 2, t.y + th / 2, 30))
+        if lit_mask(tx, ty, R, ph, o).mean() > 0.10:
+            continue
+        mine = (np.abs(pts[:, 0] - t.x) <= tw / 2) & (np.abs(pts[:, 1] - t.y) <= th / 2)
+        others = [u for u in p.tiles if u is not t]
+        assert not all(any(abs(x - u.x) <= tw / 2 and abs(y - u.y) <= th / 2 for u in others)
+                       for x, y in pts[mine]), ("redundant", t.row, t.col)
+    assert len(p.tiles) <= len(plan_mosaic(1890, 0.198, tw, th, 0.2, limb_margin=0.1).tiles)

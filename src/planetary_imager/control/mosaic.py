@@ -83,46 +83,172 @@ def plan_mosaic(moon_diam_arcsec: float, arcsec_per_px: float, tile_w: int, tile
                 min_overlap: float = 0.2, phase: MoonPhase | None = None,
                 orientation: SkyOrientation | None = None, limb_margin: float = 0.0) -> MosaicPlan:
     """Tiles covering the Moon, fitted row by row: the fewest rows that span the Moon's height, and in each
-    row the fewest tiles that span the Moon's width in that row (only its sunlit part, with ``phase``), all
-    with at least min_overlap between neighbours. So no tile only grazes the limb or lies on the night side.
+    row the fewest tiles that span the Moon's width in that row, all with at least min_overlap between
+    neighbours. With ``phase`` only the sunlit part counts: each row covers the pieces of sunlit Moon in it
+    that the row above does not already cover (a crescent can have two, its horns), the tiles of the top and
+    bottom rows are moved in toward the light as far as their own sunlit part (and its margin) allows, and
+    the rows span either the sunlit height or the whole disk, whichever needs fewer tiles. So no tile only
+    grazes the limb or lies mostly on the night side.
     limb_margin: how far past the limb (and the terminator) the tiles reach, as a fraction of the tile's
     shorter side, so GoTo and plate-solving errors do not cut them off. ``orientation`` says where north and
     east are on the sensor (for the sunlit side)."""
     R = moon_diam_arcsec / arcsec_per_px / 2
     m = max(0.0, limb_margin) * min(tile_w, tile_h)
     Rp = R + m  # the disk the tiles must cover
-    lit = moon_lit_test(R, phase, orientation or SkyOrientation()) if phase is not None else None  # the real disk
-    cells: list[tuple[int, int, float, float]] = []
-    overlaps: list[float] = []
-    # the margin may shrink to half (each end) rather than cost a whole extra row or tile
-    ys = _fit(2 * Rp, tile_h, min_overlap, slack=m)
-    if len(ys) > 1:
-        overlaps.append(float(1 - (ys[1] - ys[0]) / tile_h))
-    rows = 0
-    for r, y in enumerate(ys):
-        near = max(0.0, abs(y) - tile_h / 2)  # the band's edge nearest the Moon's centre
-        if near >= R:
-            continue  # only the margin ring in this band: sky
-        half = math.sqrt(Rp * Rp - near * near)  # the (enlarged) disk's half width in this band
-        lo, hi = -half, half
-        if lit is not None:  # only the sunlit part of the band, and the margin around it (limb and terminator)
-            xs = np.linspace(-half, half, 600)
-            gx, gy = np.meshgrid(xs, np.linspace(y - tile_h / 2, y + tile_h / 2, 40))
-            mask = lit(gx, gy)
-            if mask.sum() < 0.001 * mask.size:  # nothing, or a few stray samples (new Moon): night
-                continue
-            on = mask.any(axis=0)
-            lo, hi = max(-half, xs[on].min() - m), min(half, xs[on].max() + m)
-        xs_row = _fit(hi - lo, tile_w, min_overlap, slack=m)
-        if len(xs_row) > 1:
-            overlaps.append(float(1 - (xs_row[1] - xs_row[0]) / tile_w))
-        c0 = (lo + hi) / 2
-        cells += [(r, c, c0 + x, y) for c, x in enumerate(xs_row)]
-        rows += 1
+    if phase is None:
+        cells, overlaps = _plan_rows(0.0, 2 * Rp, R, m, None, tile_w, tile_h, min_overlap)
+    else:
+        lit = moon_lit_test(R, phase, orientation or SkyOrientation())  # the real disk
+        g = np.linspace(-R, R, 500)
+        gx, gy = np.meshgrid(g, g)
+        mask = lit(gx, gy)
+        if mask.sum() < 0.001 * mask.size:  # nothing, or a few stray samples: new Moon
+            return MosaicPlan([], tile_w, tile_h, R, 0, min_overlap)
+        on_y = g[mask.any(axis=1)]
+        y0, y1 = max(-Rp, on_y.min() - m), min(Rp, on_y.max() + m)
+        # rows over the sunlit height (usually best) or over the whole disk: whichever needs fewer tiles, then
+        # whichever puts more of its tiles on sunlit Moon
+        best = None
+        for yc, span in (((y0 + y1) / 2, y1 - y0), (0.0, 2 * Rp)):
+            cells, overlaps = _plan_rows(yc, span, R, m, lit, tile_w, tile_h, min_overlap)
+            key = (len(cells), -_mean_lit(cells, lit, tile_w, tile_h))
+            if best is None or key < best[0]:
+                best = (key, cells, overlaps)
+        _, cells, overlaps = best
     order = _order_from_centre(cells, tile_w, tile_h)
     tiles = [Tile(i, r, c, x, y) for i, (r, c, x, y) in enumerate(order)]
     rng = (min(overlaps), max(overlaps)) if overlaps else (0.0, 0.0)
-    return MosaicPlan(tiles, tile_w, tile_h, R, rows, min_overlap, rng)
+    return MosaicPlan(tiles, tile_w, tile_h, R, len({r for r, _, _, _ in cells}), min_overlap, rng)
+
+
+def _mean_lit(cells: list, lit: LitTest, tile_w: float, tile_h: float) -> float:
+    """Mean share of the tiles that is sunlit Moon."""
+    if not cells:
+        return 0.0
+    f = []
+    for _, _, x, y in cells:
+        gx, gy = np.meshgrid(np.linspace(x - tile_w / 2, x + tile_w / 2, 30),
+                             np.linspace(y - tile_h / 2, y + tile_h / 2, 20))
+        f.append(float(lit(gx, gy).mean()))
+    return float(np.mean(f))
+
+
+def _lit_runs(on: np.ndarray, xs: np.ndarray, m: float) -> list[tuple[float, float]]:
+    """The separate stretches of True in `on` (sampled at xs), each widened by m; stretches whose widened
+    ends meet are merged."""
+    runs, start = [], None
+    for i, v in enumerate(on):
+        if v and start is None:
+            start = i
+        if start is not None and (not v or i == len(on) - 1):
+            end = i if v else i - 1
+            runs.append([xs[start] - m, xs[end] + m])
+            start = None
+    merged: list[list[float]] = []
+    for a, b in runs:
+        if merged and a <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    return [(a, b) for a, b in merged]
+
+
+def _plan_rows(yc: float, span_y: float, R: float, m: float, lit: LitTest | None, tile_w: float, tile_h: float,
+               min_overlap: float) -> tuple[list, list[float]]:
+    """Rows spanning span_y around yc, each fitted to the Moon (or its sunlit pieces) in its band: cells
+    (row, col, x, y) and the overlaps between neighbours."""
+    Rp = R + m
+    overlaps: list[float] = []
+    # the margin may shrink to half (each end) rather than cost a whole extra row or tile
+    ys = [yc + y for y in _fit(span_y, tile_h, min_overlap, slack=m)]
+    if len(ys) > 1:
+        overlaps.append(float(1 - (ys[1] - ys[0]) / tile_h))
+    cells: list[tuple[int, int, float, float]] = []
+    prev: list[tuple[int, int, float, float]] = []  # the row above (its tiles already cover part of this band)
+    for r, y in enumerate(ys):
+        near = max(0.0, abs(y) - tile_h / 2)  # the band's edge nearest the Moon's centre
+        if near >= R:
+            prev = []
+            continue  # only the margin ring in this band: sky
+        half = math.sqrt(Rp * Rp - near * near)  # the (enlarged) disk's half width in this band
+        segments = [(-half, half)]
+        if lit is not None:  # only the sunlit pieces not yet covered, and the margin around them
+            xs = np.linspace(-half, half, 600)
+            gx, gy = np.meshgrid(xs, np.linspace(y - tile_h / 2, y + tile_h / 2, 40))
+            mask = lit(gx, gy)
+            if mask.sum() < 0.001 * mask.size:  # nothing, or a few stray samples: night
+                prev = []
+                continue
+            for _, _, px, py in prev:
+                mask &= ~((np.abs(gx - px) <= tile_w / 2) & (np.abs(gy - py) <= tile_h / 2))
+            on = mask.any(axis=0)
+            if not on.any():
+                prev = []
+                continue  # all of it is in the row above already
+            segments = [(max(-half, a), min(half, b)) for a, b in _lit_runs(on, xs, m)]
+        row = []
+        for lo, hi in segments:
+            xs_row = _fit(hi - lo, tile_w, min_overlap, slack=m)
+            if len(xs_row) > 1:
+                overlaps.append(float(1 - (xs_row[1] - xs_row[0]) / tile_w))
+            row += [(lo + hi) / 2 + x for x in xs_row]
+        prev = [(r, c, x, y) for c, x in enumerate(sorted(row))]
+        cells += prev
+    if lit is not None:
+        cells = _nudge_edge_rows(cells, lit, tile_w, tile_h, m, overlaps)
+    cells = _drop_redundant(cells, R, m, lit, tile_w, tile_h)
+    return cells, overlaps
+
+
+def _drop_redundant(cells: list, R: float, m: float, lit: LitTest | None, tile_w: float, tile_h: float) -> list:
+    """Leave out tiles whose part of the Moon (sunlit part, with a phase), and half the margin around it, the
+    other tiles cover too: e.g. a horn tip just past the row above that the row below covers anyway. The
+    least sunlit tiles go first."""
+    g = np.linspace(-R, R, 160)
+    gx, gy = np.meshgrid(g, g)
+    on = (gx * gx + gy * gy <= R * R) if lit is None else lit(gx, gy)
+    px, py = gx[on], gy[on]
+    d = m / 2  # the points half a margin out too: what the tiles must still reach
+    pts = np.concatenate([np.column_stack([px + dx, py + dy]) for dx, dy in
+                          ((0, 0), (d, 0), (-d, 0), (0, d), (0, -d))])
+    inside = np.array([(np.abs(pts[:, 0] - x) <= tile_w / 2) & (np.abs(pts[:, 1] - y) <= tile_h / 2)
+                       for _, _, x, y in cells])  # tiles x points
+    if not len(cells):
+        return cells
+    keep = np.ones(len(cells), bool)
+    for i in np.argsort(inside[:, : len(px)].sum(axis=1)):  # the least of the Moon first
+        others = inside[keep & (np.arange(len(cells)) != i)]
+        if len(others) and np.all(others[:, inside[i]].any(axis=0)):
+            keep[i] = False
+    return [c for c, k in zip(cells, keep) if k]
+
+
+def _nudge_edge_rows(cells: list, lit: LitTest, tile_w: float, tile_h: float, m: float,
+                     overlaps: list[float]) -> list:
+    """Move each tile of the top and bottom rows in toward the next row, as far as its own sunlit part and
+    the margin past it still allow (a tile over a thin horn of the crescent need not reach as far out as
+    the row's highest light). Moving in only adds overlap with the next row, so coverage and the minimum
+    overlap are kept. Records the overlaps that result in `overlaps`."""
+    row_y = {r: y for r, _, _, y in cells}
+    rs = sorted(row_y, key=lambda r: row_y[r])
+    if len(rs) < 2:
+        return cells
+    edges = {rs[0]: row_y[rs[1]], rs[-1]: row_y[rs[-2]]}  # edge row -> y of the row next to it
+    out = []
+    for r, c, x, y in cells:
+        if r in edges:
+            y_next = edges[r]
+            gx, gy = np.meshgrid(np.linspace(x - tile_w / 2, x + tile_w / 2, 60),
+                                 np.linspace(y - tile_h / 2, y + tile_h / 2, 60))
+            on = lit(gx, gy)
+            if on.any():
+                if y_next > y:  # outer side is up (smaller y): the top edge must stay above the light + m
+                    y = min(max(y, gy[on].min() - m + tile_h / 2), y_next)
+                else:
+                    y = max(min(y, gy[on].max() + m - tile_h / 2), y_next)
+                overlaps.append(float(1 - abs(y_next - y) / tile_h))
+        out.append((r, c, x, y))
+    return out
 
 
 def _order_from_centre(cells: list, tile_w: float, tile_h: float) -> list:
