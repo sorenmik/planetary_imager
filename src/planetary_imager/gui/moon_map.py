@@ -1,6 +1,8 @@
 """Moon map of the mosaic tab: tonight's phase with the planned tiles on top, and the captured mosaic."""
 from __future__ import annotations
 
+import math
+
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPolygonF
@@ -44,6 +46,7 @@ class MoonMapView(QWidget):
         self.phase: MoonPhase | None = None
         self.orient = SkyOrientation()
         self.current: int | None = None  # index of the tile being taken
+        self.brightest: int | None = None  # index of the tile predicted to be the brightest (☀)
         self.mosaic: tuple[QImage, QRectF] | None = None  # captured image and its rect in moon px
         self._disk_key = None
         self._disk: QImage | None = None
@@ -154,6 +157,10 @@ class MoonMapView(QWidget):
             if not small:
                 p.setPen(pen_c)
                 p.drawText(r, Qt.AlignmentFlag.AlignCenter, str(t.index + 1))
+        if self.brightest is not None and 0 <= self.brightest < len(plan.tiles):
+            r = rects[self.brightest]
+            rad = max(3.0, min(9.0, 0.12 * min(r.width(), r.height())))
+            _draw_sun(p, QPointF(r.left() + 2.2 * rad, r.top() + 2.2 * rad), rad)
         if self.current is not None and 0 <= self.current < len(plan.tiles):
             t = plan.tiles[self.current]
             p.setPen(QPen(QColor(theme.ORANGE_HI), 3))
@@ -200,6 +207,19 @@ class MoonMapView(QWidget):
         if not self.orient.measured:
             p.setPen(QColor(theme.MUTED))
             p.drawText(QPointF(14, 88), "assumed")
+
+
+def _draw_sun(p: QPainter, c: QPointF, rad: float) -> None:
+    """A small sun (disk and eight rays): marks the brightest tile."""
+    col = QColor(255, 225, 90)
+    p.setPen(QPen(col, max(1.0, rad / 4)))
+    p.setBrush(col)
+    p.drawEllipse(c, rad * 0.55, rad * 0.55)
+    for i in range(8):
+        a = i * math.pi / 4
+        p.drawLine(QPointF(c.x() + 0.8 * rad * math.cos(a), c.y() + 0.8 * rad * math.sin(a)),
+                   QPointF(c.x() + 1.4 * rad * math.cos(a), c.y() + 1.4 * rad * math.sin(a)))
+    p.setBrush(Qt.BrushStyle.NoBrush)
 
 
 def mosaic_rect(canvas) -> QRectF:

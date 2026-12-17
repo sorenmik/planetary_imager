@@ -692,6 +692,7 @@ class MainWindow(QMainWindow):
             s.mosaic_overlap = self.mosaic.overlap.value() / 100
             s.mosaic_frames = int(self.mosaic.frames.value())
             s.mosaic_seconds = self.mosaic.seconds.value()
+            s.mosaic_expose_brightest = self.mosaic.expose_brightest.isChecked()
             s.adc_always_arrow = self.adc.always_arrow.isChecked()
             s.collimation_mode = self.collimation.mode.currentIndex()
         except Exception:  # noqa: BLE001
