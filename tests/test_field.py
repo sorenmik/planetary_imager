@@ -1,0 +1,180 @@
+import math
+import time
+from datetime import timedelta
+from types import SimpleNamespace
+
+import cv2
+import numpy as np
+import pytest
+
+from planetary_imager.capture.engine import CaptureEngine
+from planetary_imager.control.field import (SkyAngle, field_rotation_rate, parallactic_angle, rotate_sky,
+                                            sensor_turn, wrap180)
+from planetary_imager.control.guiding import DiskSource, LockOn, LockSettings, average_position, calibrate
+from planetary_imager.control.mosaic import MosaicRunner, highpass
+from planetary_imager.hardware.camera import Roi
+from planetary_imager.hardware.onstep import OnStepMount
+from planetary_imager.hardware.sim.camera import SimCamera
+from planetary_imager.hardware.sim.mount import SimMount
+from planetary_imager.hardware.sim.onstep_server import FakeOnStepServer
+from planetary_imager.hardware.sim.sky import SimSky
+from planetary_imager.imaging.moon import SkyOrientation
+
+
+def _at_hour_angle(sky: SimSky, ha_h: float) -> None:
+    """Move the simulated clock so the target is at this hour angle."""
+    sky.set_time(None)
+    d = (ha_h - sky.hour_angle() + 12) % 24 - 12
+    sky.set_time(sky.now() + timedelta(hours=d / 1.0027379))
+
+
+def test_parallactic_angle():
+    assert parallactic_angle(0.0, 20.0, 56.0) == pytest.approx(0.0, abs=1e-9)
+    assert parallactic_angle(2.0, 20.0, 56.0) > 0 > parallactic_angle(-2.0, 20.0, 56.0)
+    assert parallactic_angle(2.0, 20.0, 56.0) == pytest.approx(-parallactic_angle(-2.0, 20.0, 56.0))
+    # south of the zenith on the meridian the field turns fastest; 15°/h * cos(lat) / cos(alt) there
+    alt = 90 - (56.0 - 20.0)
+    assert abs(field_rotation_rate(0.0, 20.0, 56.0)) == pytest.approx(15.04 * math.cos(math.radians(56)) /
+                                                                 math.cos(math.radians(alt)), rel=0.01)
+
+
+@pytest.mark.parametrize("cam_angle", [0.0, 23.0, 140.0])
+def test_sim_sky_turns_as_the_compensation_assumes(cam_angle):
+    sky = SimSky("jupiter", seed=1)
+    sky.optics.camera_angle_deg = cam_angle
+    cam = SimCamera(sky, realtime=False)
+    sky.mount_type = "altaz"
+    _at_hour_angle(sky, -2.0)
+    a0, m0 = sky.field_angle(), np.linalg.inv(sky.sensor_to_sky_matrix(cam.info))  # sky -> sensor
+    _at_hour_angle(sky, 1.5)
+    a1, m1 = sky.field_angle(), np.linalg.inv(sky.sensor_to_sky_matrix(cam.info))
+    assert abs(wrap180(a1 - a0)) > 30
+    assert np.allclose(m1, rotate_sky(m0, a1 - a0), atol=1e-9)
+    # equatorial: only a meridian flip turns it, by 180°
+    sky.mount_type = "eq"
+    m0 = np.linalg.inv(sky.sensor_to_sky_matrix(cam.info))
+    _at_hour_angle(sky, 3.0)
+    assert np.allclose(np.linalg.inv(sky.sensor_to_sky_matrix(cam.info)), m0)
+    sky.flip()
+    assert np.allclose(np.linalg.inv(sky.sensor_to_sky_matrix(cam.info)), rotate_sky(m0, 180.0), atol=1e-9)
+
+
+def test_onstep_reports_time_site_and_pier_side():
+    sky = SimSky("jupiter", seed=1)
+    srv = FakeOnStepServer(SimMount(sky)).start()
+    m = OnStepMount.tcp(srv.host, srv.port)
+    m.connect()
+    try:
+        assert abs(wrap180((m.get_sidereal_time() - sky.sidereal_time()) * 15)) < 0.02
+        assert m.get_latitude() == pytest.approx(56.0)
+        assert m.get_pier_side() == "E"
+        sky.flip()
+        assert m.get_pier_side() == "W"
+        assert SkyAngle(m, "eq").read() == 180.0
+        sky.mount_type = "altaz"
+        assert m.get_pier_side() is None
+        a = SkyAngle(m, "altaz").read()
+        assert a == pytest.approx(sky.field_angle(), abs=0.2)
+    finally:
+        m.disconnect()
+        srv.close()
+
+
+def _rig():
+    sky = SimSky("jupiter", seed=5)
+    sky.optics.focus_pos = sky.optics.best_focus
+    sky.optics.seeing_fwhm = 1.0
+    sky.optics.drift_ra = sky.optics.drift_dec = 0.0
+    mount = SimMount(sky, guide_rate=0.5)
+    mount.connect()
+    cam = SimCamera(sky, realtime=False)
+    cam.open()
+    cam.set_control("exposure", 4000)
+    cam.set_control("gain", 250)
+    cam.set_roi(Roi(1048, 640, 1000, 800))
+    eng = CaptureEngine(cam)
+    eng.stabilizer.s.roi_keeper = False
+    eng.start()
+    return sky, mount, cam, eng
+
+
+@pytest.mark.parametrize("kind", ["altaz", "eq"])
+def test_calibration_follows_the_sky(kind):
+    """After field rotation (alt-az) or a meridian flip (eq) the turned calibration matches a new one, and
+    lock-on still brings the planet to the target."""
+    sky, mount, cam, eng = _rig()
+    sky.mount_type = kind
+    _at_hour_angle(sky, -2.5)
+    tap = eng.add_tap(32)
+    try:
+        sa = SkyAngle(mount, kind, max_age_s=0.0)
+        cal = calibrate(mount, tap, DiskSource(), step_ms=1000, sky=sa)
+        if kind == "altaz":
+            _at_hour_angle(sky, 1.0)  # the field turns by tens of degrees
+        else:
+            sky.flip()
+        assert abs(cal.turned_by(sa.read())) > 30
+        fresh = calibrate(mount, tap, DiskSource(), step_ms=1000, sky=sa)
+        turned = cal.at(sa.read())
+        assert abs(wrap180(turned.angle_deg - fresh.angle_deg)) < 6
+        # the old calibration, turned, holds the planet 120 px off the centre
+        target = (cam.info.max_width / 2 + 120, cam.info.max_height / 2 - 80)
+        lock = LockOn(eng, mount, cal, DiskSource(), target, LockSettings(interval_s=0.5), sky=sa)
+        lock.start()
+        time.sleep(10)
+        lock.stop()
+        assert math.dist(average_position(tap, DiskSource()), target) < 10
+    finally:
+        eng.stop()
+
+
+def test_mosaic_turns_tiles_back():
+    """A tile taken after the field turned is turned back to the calibration's orientation."""
+    sky = SimSky("moon", seed=2)
+    sky.set_moon_lit(0.9, 90.0)
+    sky.optics.seeing_fwhm = 0.5
+    sky.optics.focus_pos = sky.optics.best_focus
+    sky.optics.drift_ra = sky.optics.drift_dec = 0.0
+    sky.mount_type = "altaz"
+    cam = SimCamera(sky, realtime=False)
+    cam.open()
+    cam.set_control("exposure", 2500)
+    cam.set_control("gain", 70)
+    cam.set_roi(Roi(1048, 640, 1000, 800))
+    cam.start()
+
+    def grab():
+        img = cam.read_frame(5000).data.astype(np.float32)
+        return cv2.resize(img, (250, 200), interpolation=cv2.INTER_AREA)
+
+    _at_hour_angle(sky, -1.0)
+    a0 = sky.field_angle()
+    ref = grab()
+    m = np.linalg.inv(sky.sensor_to_sky_matrix(cam.info))  # sky -> sensor before
+    orient = SkyOrientation.from_object_motion(-m[:, 0], -m[:, 1])
+    _at_hour_angle(sky, 0.0)
+    turned = grab()
+    d = wrap180(sky.field_angle() - a0)
+    assert abs(d) > 8
+    def turned_back(angle):
+        fake = SimpleNamespace(sky=SimpleNamespace(read=lambda: angle), _angle0=a0, rotation_deg=0.0,
+                               orientation=orient, _say=lambda s: None)
+        return MosaicRunner._derotate(fake, turned)
+
+    def ncc(a, b, inner):  # high-pass: features, not the overall brightness
+        a, b = highpass(a)[inner], highpass(b)[inner]
+        a, b = a - a.mean(), b - b.mean()
+        return float((a * b).sum() / math.sqrt((a * a).sum() * (b * b).sum()))
+
+    back, valid = turned_back(a0 + d)
+    wrong, _ = turned_back(a0 - d)
+    inner = valid > 0.99
+    good = ncc(back, ref, inner)
+    # (the simulated Moon drifts a little between the grabs: the mosaic's shift matching takes care of that)
+    assert good > 0.3
+    assert good > ncc(wrong, ref, inner) + 0.2 and good > ncc(turned, ref, inner) + 0.2
+    for dd in (-1.5, 1.5):  # the match is best at the calculated angle
+        assert ncc(turned_back(a0 + d + dd)[0], ref, inner) < good
+    # and the sensor matrix turns a point the way the simulator does
+    k = sensor_turn(orient.east, orient.north, d)
+    assert abs(math.degrees(math.atan2(k[1, 0], k[0, 0]))) == pytest.approx(abs(d), abs=0.5)

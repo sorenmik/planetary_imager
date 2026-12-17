@@ -937,11 +937,43 @@ class MountPanel(Panel):
         lay = QVBoxLayout(self)
         self.pos_label = QLabel("not connected")
         lay.addWidget(self.pos_label)
+        from ..control.field import MOUNT_TYPES
+
+        s = win.ctx.settings
+        g = QGroupBox("Mount")
+        grid = QGridLayout(g)
+        self.mount_type = QComboBox()
+        for key, name in MOUNT_TYPES.items():
+            self.mount_type.addItem(name, key)
+        self.mount_type.setCurrentIndex(max(0, self.mount_type.findData(s.mount_type)))
+        self.latitude = _spin(-90.0, 90.0, s.latitude_deg, 0.5, 1, "°")
+        self.field_label = QLabel("")
+        self.field_label.setWordWrap(True)
+        grid.addWidget(tip(QLabel("Type"), "How the mount moves the telescope."), 0, 0)
+        grid.addWidget(self.mount_type, 0, 1)
+        grid.addWidget(tip(QLabel("Latitude"), "Latitude of your site."), 0, 2)
+        grid.addWidget(self.latitude, 0, 3)
+        grid.addWidget(self.field_label, 1, 0, 1, 4)
+        grid.setColumnStretch(1, 1)
+        grid.setColumnStretch(3, 1)
+        tip(self.mount_type, "Equatorial: the camera turns with the RA axis, so the sky keeps its angle on the "
+                             "sensor, except after a meridian flip (180°). The flip is read from the mount and "
+                             "the calibration is turned with it.\n"
+                             "Alt-az: the camera stays level with the horizon and the sky slowly turns on the "
+                             "sensor (field rotation). It is calculated from the mount's position and time, and "
+                             "the calibration and the Moon mosaic are turned with it.\n"
+                             "Changing the type needs a new calibration.")
+        tip(self.latitude, "Latitude of your site (north positive). Used for the field rotation on an alt-az "
+                           "mount when the mount does not report its site latitude.")
+        tip(self.field_label, "How the sky is turned against the camera now, and how far it has turned since "
+                              "the calibration (this is compensated).")
+        self.mount_type.currentIndexChanged.connect(self._mount_type_changed)
+        self.latitude.valueChanged.connect(self._latitude_changed)
+        lay.addWidget(g)
         g = QGroupBox("Manual")
         grid = QGridLayout(g)
         self.rate = QComboBox()
         self.rate.addItems(["guide", "center", "find", "slew"])
-        s = win.ctx.settings
         self.rate.setCurrentText(s.mount_rate)
         names = {"N": "north", "S": "south", "E": "east", "W": "west"}
         for txt, d, r, c in (("N", "N", 0, 1), ("W", "W", 1, 0), ("E", "E", 1, 2), ("S", "S", 2, 1)):
@@ -1012,7 +1044,8 @@ class MountPanel(Panel):
                               "Surface (Moon, Sun): the whole field, matched frame by frame. Click a spot in "
                               "the live view to bring it to the centre.")
         tip(self.cal_b, "Learn how mount moves show up on the sensor: each axis is nudged a little while the object "
-                        "is watched.\nNeeded once per session, and again after rotating the camera.")
+                        "is watched.\nKept for later sessions; needed again after rotating the camera in the "
+                        "focuser. Field rotation (alt-az) and meridian flips (equatorial) are compensated.")
         tip(self.cal_info, "Calibration result: camera angle of the RA axis, speed of each axis in pixels per "
                            "second, and how far from 90° the two axes are.")
         tip(self.where, "Sensor centre: bring the object to the middle of the sensor and hold it there.\n"
@@ -1057,6 +1090,50 @@ class MountPanel(Panel):
 
     def _surface(self) -> bool:
         return self.win.capture.object_type() == "surface"
+
+    def _mount_type_changed(self) -> None:
+        s = self.ctx.settings
+        kind = self.mount_type.currentData()
+        if kind == s.mount_type:
+            return
+        s.mount_type = kind
+        self.win.apply_mount_type()
+        if self.ctx.calibration is not None:
+            if self.ctx.lock:
+                self.lock_b.setChecked(False)
+            self.ctx.calibration = None
+            self.cal_info.setText("not calibrated (the mount type changed)")
+            self.win.log("Mount type changed: calibrate lock-on again")
+
+    def _latitude_changed(self, v: float) -> None:
+        self.ctx.settings.latitude_deg = v
+        self.win.apply_mount_type()
+
+    def _update_field(self) -> None:
+        from ..control.field import field_rotation_rate
+
+        sky = self.win.ctx.sky_angle
+        if sky is None:
+            self.field_label.setText("")
+            return
+        a = sky.read()
+        cal = self.ctx.calibration
+        turned = cal.turned_by(a) if cal is not None else 0.0
+        if a is None:
+            self.field_label.setText("The mount does not report its sidereal time: field rotation is not "
+                                     "compensated." if sky.mount_type == "altaz" else "")
+            return
+        if sky.mount_type == "eq":
+            side = {"E": "east", "W": "west"}.get(sky.pier_side or "")
+            txt = f"Telescope on the {side} side of the pier." if side else "Pier side not reported."
+            if abs(turned) > 90:
+                txt += " Meridian flip since the calibration: its axes are turned 180°."
+        else:
+            rate = field_rotation_rate(sky.hour_angle_h, sky.dec_deg, sky.latitude_used)
+            txt = f"Hour angle {sky.hour_angle_h:+.1f} h: the field turns {rate:+.1f}°/h."
+            if cal is not None and cal.sky_angle is not None:
+                txt += f" Turned {turned:+.1f}° since the calibration (compensated)."
+        self.field_label.setText(txt)
 
     def update_track_mode(self) -> None:
         """Follow the Object switch of the Capture tab."""
@@ -1120,7 +1197,7 @@ class MountPanel(Panel):
         src.aim(x, y)
         self._centring = LockOn(eng, m, cal, src, centre, LockSettings(kp=self.kp.value(), interval_s=0.5,
                                                                        deadband_px=max(3.0, self.deadband.value()),
-                                                                       once=True))
+                                                                       once=True), sky=self.ctx.sky_angle)
         self._centring.start()
         self.win.log("Centring the clicked spot")
 
@@ -1144,7 +1221,7 @@ class MountPanel(Panel):
         def run():
             tap = eng.add_tap(32)
             try:
-                cal = calibrate(m, tap, src, log_cb=self.win.log_threadsafe)
+                cal = calibrate(m, tap, src, log_cb=self.win.log_threadsafe, sky=self.ctx.sky_angle)
                 self.ctx.calibration = cal
                 self.win.bridge.call.emit(lambda: (self._show_cal(cal), self._store_cal(cal)))
             except Exception as e:  # noqa: BLE001
@@ -1173,6 +1250,7 @@ class MountPanel(Panel):
         s.guide_cal_j = (cal.J * self._bin()).tolist()
         s.guide_cal_camera, s.guide_cal_mount = s.camera_choice, s.mount_choice
         s.guide_cal_time = time.strftime("%Y-%m-%d %H:%M")
+        s.guide_cal_sky_angle, s.guide_cal_mount_type = cal.sky_angle, s.mount_type
         self.win.save_settings()
 
     def restore_calibration(self) -> None:
@@ -1180,12 +1258,15 @@ class MountPanel(Panel):
         from ..control.guiding import Calibration
 
         s = self.ctx.settings
-        if not s.guide_cal_j or s.guide_cal_camera != s.camera_choice or s.guide_cal_mount != s.mount_choice:
+        if not s.guide_cal_j or s.guide_cal_camera != s.camera_choice or s.guide_cal_mount != s.mount_choice \
+                or (s.guide_cal_mount_type or "eq") != s.mount_type:
             self.cal_info.setText("not calibrated")
             return
-        cal = Calibration(np.array(s.guide_cal_j, dtype=float) / self._bin())
+        angle = s.guide_cal_sky_angle if s.guide_cal_mount_type else None  # (older saves: no angle)
+        cal = Calibration(np.array(s.guide_cal_j, dtype=float) / self._bin(), angle)
         self.ctx.calibration = cal
-        self._show_cal(cal, f"\n(saved {s.guide_cal_time}; calibrate again if the camera was rotated)")
+        self._show_cal(cal, f"\n(saved {s.guide_cal_time}; calibrate again if the camera was rotated in the "
+                            "focuser)")
         self.win.log(f"Lock-on calibration from {s.guide_cal_time} restored")
 
     def forget_calibration_display(self) -> None:
@@ -1240,7 +1321,8 @@ class MountPanel(Panel):
                 return
             target = p
         self.ctx.lock = LockOn(eng, m, cal, src, target, LockSettings(kp=self.kp.value(),
-                                                                       deadband_px=self.deadband.value()))
+                                                                       deadband_px=self.deadband.value()),
+                               sky=self.ctx.sky_angle)
         self.ctx.lock.start()
         self.lock_b.setText("Unlock")
 
@@ -1254,6 +1336,7 @@ class MountPanel(Panel):
                 self.pos_label.setText(f"{getattr(m, 'name', 'mount')}  RA {format_ra(ra)}  Dec {format_dec(dec)}")
             except Exception as e:  # noqa: BLE001
                 self.pos_label.setText(f"mount error: {e}")
+        self._update_field()
         c = self._centring
         if c is not None and not c.active:
             self.win.log("Clicked spot centred" if c.state == "centred" else f"Centring stopped ({c.state})")
@@ -1393,6 +1476,8 @@ class MosaicPanel(Panel):
 
         cal = self.ctx.calibration
         if cal is not None:
+            sky = self.ctx.sky_angle
+            cal = cal.at(sky.read()) if sky is not None else cal  # turned with the sky since (alt-az, flip)
             return SkyOrientation.from_object_motion(cal.J[:, 0], cal.J[:, 1]), "from the Mount tab calibration"
         return SkyOrientation(), "assumed north up (calibrate on the Mount tab, or the mosaic measures it)"
 
@@ -1510,7 +1595,7 @@ class MosaicPanel(Panel):
                 self._restore_camera()
                 return
         ms = self._settings(phase, orient)
-        run = MosaicRunner(eng, ctx.mount, cam.pixel_scale(ctx.settings.focal_mm), ms, self._log)
+        run = MosaicRunner(eng, ctx.mount, cam.pixel_scale(ctx.settings.focal_mm), ms, self._log, sky=ctx.sky_angle)
         if not run.plan.tiles:
             self.win.log("Moon mosaic: nothing to capture (new Moon)")
             self._restore_camera()
@@ -2061,7 +2146,8 @@ class SimulatorPanel(Panel):
         "collimation_angle_deg": "Direction of the simulated miscollimation.",
         "drift_ra": "Simulated tracking error in RA. Lock-on (Mount tab) should cancel it.",
         "drift_dec": "Simulated tracking error in Dec. Lock-on (Mount tab) should cancel it.",
-        "camera_angle_deg": "Rotation of the camera relative to the RA/Dec axes. Calibration measures it.",
+        "camera_angle_deg": "Rotation of the camera in the focuser: against north (equatorial, east side of the "
+                            "pier) or against the vertical (alt-az). Calibrate lock-on again after turning it.",
     }
 
     def __init__(self, win) -> None:
@@ -2092,6 +2178,20 @@ class SimulatorPanel(Panel):
         row.addWidget(self.sim_time, 1)
         row.addWidget(self.now_b)
         f.addRow("Date / time", row)
+        self.mount_info = QLabel("")
+        self.mount_info.setWordWrap(True)
+        self.flip_b = QPushButton("Meridian flip")
+        self.flip_b.clicked.connect(self._flip)
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(self.mount_info, 1)
+        row.addWidget(self.flip_b)
+        f.addRow("Mount", row)
+        tip(self.mount_info, "The simulated mount is of the type chosen on the Mount tab, at its latitude. "
+                             "Alt-az: the field turns with the parallactic angle, set by the date and time "
+                             "(move the time an hour on to see it).")
+        tip(self.flip_b, "Equatorial: move the telescope to the other side of the pier. The image turns 180°; "
+                         "lock-on and the mosaic should keep working without a new calibration.")
         self.sliders = {}
         for key, label, lo, hi, scale in (
             ("focus_pos", "Focus knob", -600, 800, 1), ("seeing_fwhm", "Seeing FWHM (\")", 3, 50, 10),
@@ -2099,7 +2199,7 @@ class SimulatorPanel(Panel):
             ("collimation_error", "Collimation error (%)", 0, 30, 100),
             ("collimation_angle_deg", "Collimation angle (°)", 0, 359, 1),
             ("drift_ra", "Drift RA (\"/s)", -100, 100, 100), ("drift_dec", "Drift Dec (\"/s)", -100, 100, 100),
-            ("camera_angle_deg", "Camera angle (°)", 0, 359, 1),
+            ("camera_angle_deg", "Camera rotation (°)", 0, 359, 1),
         ):
             s = QSlider(Qt.Orientation.Horizontal)
             s.setRange(lo, hi)
@@ -2154,6 +2254,7 @@ class SimulatorPanel(Panel):
         if sky is None:
             return
         sky.set_time(self._sim_when)
+        self.win.apply_mount_type()
         for key, (s, scale, lb) in self.sliders.items():
             s.blockSignals(True)
             s.setValue(int(round(getattr(sky.optics, key) * scale)))
@@ -2173,6 +2274,33 @@ class SimulatorPanel(Panel):
         sky.turn_screw(index, turns)
         self.on_connected()  # show the new collimation error / angle on the sliders
 
+    def on_tick(self) -> None:
+        sky = self.ctx.sky
+        if sky is None:
+            return
+        ra, dec = sky.target_radec()
+        if sky.mount_type == "altaz":
+            from ..control.field import field_rotation_rate
+
+            ha = sky.hour_angle()
+            self.mount_info.setText(f"Alt-az at {sky.latitude:.1f}°: hour angle {ha:+.1f} h, field turned "
+                                    f"{sky.field_angle():+.1f}°, {field_rotation_rate(ha, dec, sky.latitude):+.1f}°/h")
+        else:
+            self.mount_info.setText(f"Equatorial, telescope on the {'east' if sky.pier_side == 'E' else 'west'} "
+                                    "side of the pier")
+        self.flip_b.setEnabled(sky.mount_type == "eq")
+
+    def _flip(self) -> None:
+        sky = self.ctx.sky
+        if sky is not None:
+            sky.flip()
+            sa = self.ctx.sky_angle
+            if sa is not None:
+                sa.invalidate()
+            self.win.log(f"Simulator: meridian flip, telescope now on the "
+                         f"{'east' if sky.pier_side == 'E' else 'west'} side of the pier")
+            self.on_tick()
+
     def _sim_time(self, qdt: QDateTime) -> None:
         self._sim_when = qdt.toPython().astimezone()  # the picker shows local time
         self._apply_time()
@@ -2188,6 +2316,8 @@ class SimulatorPanel(Panel):
         sky = self.ctx.sky
         if sky is not None:
             sky.set_time(self._sim_when)
+        if self.ctx.sky_angle is not None:
+            self.ctx.sky_angle.invalidate()
         self.win.mosaic.update_plan()
 
     def _scene(self, name: str) -> None:

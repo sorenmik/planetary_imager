@@ -53,6 +53,19 @@ class Mount(ABC):
     @abstractmethod
     def stop(self, direction: str | None = None) -> None: ...
 
+    # -- optional (None: the mount cannot tell) ---------------------------------
+    def get_sidereal_time(self) -> float | None:
+        """Local sidereal time, hours."""
+        return None
+
+    def get_latitude(self) -> float | None:
+        """Site latitude, degrees."""
+        return None
+
+    def get_pier_side(self) -> str | None:
+        """'E' or 'W' (German equatorial), None when not known or not a German mount."""
+        return None
+
     # -- helpers -------------------------------------------------------------
     def wait_idle(self, timeout: float = 120.0, poll: float = 0.1) -> None:
         t0 = time.monotonic()

@@ -72,6 +72,14 @@ class FakeOnStepServer:
                 return format_ra(m.get_radec()[0]) + "#"
             if cmd == "GD":
                 return format_dec(m.get_radec()[1]) + "#"
+            if cmd == "GS":
+                return format_ra(m.get_sidereal_time()) + "#"
+            if cmd == "Gt":  # low precision, as OnStep answers: sDD*MM
+                lat = m.get_latitude()
+                a = int(round(abs(lat) * 60))
+                return f"{'-' if lat < 0 else '+'}{a // 60:02d}*{a % 60:02d}#"
+            if cmd == "Gm":
+                return (m.get_pier_side() or "N") + "#"
             if cmd.startswith("Sr"):
                 self._target[0] = parse_ra(cmd[2:])
                 return "1"

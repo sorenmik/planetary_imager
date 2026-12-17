@@ -1,4 +1,4 @@
-"""Simulated equatorial mount coupled to a SimSky."""
+"""Simulated mount coupled to a SimSky (equatorial or alt-az: see SimSky.mount_type)."""
 from __future__ import annotations
 
 import math
@@ -97,6 +97,18 @@ class SimMount(Mount):
     def get_radec(self) -> tuple[float, float]:
         self._check()
         return self.true_radec()
+
+    def get_sidereal_time(self) -> float | None:
+        self._check()
+        return self.sky.sidereal_time()
+
+    def get_latitude(self) -> float | None:
+        self._check()
+        return self.sky.latitude
+
+    def get_pier_side(self) -> str | None:
+        self._check()
+        return self.sky.pier_side if self.sky.mount_type == "eq" else None
 
     def pulse_guide(self, direction: str, ms: int) -> None:
         self._check()

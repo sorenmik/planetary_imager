@@ -193,6 +193,8 @@ class Mount(ABC):
     def goto(ra_hours, dec_deg); def is_slewing() -> bool; def abort()
     def set_tracking_rate('sidereal'|'lunar'|'solar')
     def move(direction, rate) / stop(direction)     # manual jog buttons
+    # optional (None when the mount cannot tell): for field rotation / meridian flips
+    def get_sidereal_time() -> hours; def get_latitude() -> deg; def get_pier_side() -> 'E'|'W'
 ```
 
 ### OnStep driver (LX200 dialect)
@@ -208,6 +210,9 @@ class Mount(ABC):
 | Move / stop | `:Mn# :Ms# :Me# :Mw#` / `:Qn#`… / `:Q#` | (none) |
 | Rate | `:RG# :RC# :RM# :RS#` | (none) |
 | Tracking | `:TQ#` sidereal, `:TL#` lunar, `:TS#` solar | (none) |
+| Sidereal time | `:GS#` | `HH:MM:SS#` |
+| Site latitude | `:Gt#` | `sDD*MM#` |
+| Pier side | `:Gm#` | `E#`, `W#` or `N#` (none / not a German mount) |
 
 Transports: `SerialTransport(port, 9600)` and `TcpTransport(host, 9999)`. All I/O
 goes through one lock-protected `command(cmd, reply=...)` call, so the guider, the
@@ -259,6 +264,11 @@ flowchart TB
 * **SimMount**: the camera is rotated by a configurable angle (default 23°)
   relative to RA/Dec, so calibration actually has something to find. Pulses move
   the pointing at guide-rate × 15.04 ″/s, and gotos slew at a finite speed.
+* **Mount type**: the simulated mount follows the type and latitude on the Mount
+  tab. Equatorial: a *Meridian flip* button moves the telescope to the other side
+  of the pier, which turns the image 180°. Alt-az: the image turns with the
+  parallactic angle of the target, from the simulated date/time (sidereal time
+  at 10° E). The fake OnStep server answers `:GS#`, `:Gt#` and `:Gm#`.
 * **Fake OnStep server**: a TCP server that speaks the LX200 subset above on top
   of a SimMount. The real `OnStepMount` driver is tested against it, and it can
   be started on its own (`planetary-imager --fake-onstep 9999`) to test other
@@ -488,6 +498,28 @@ flowchart LR
 * Safety: the lock is released if the object is lost for 5 s, or if an error
   grows larger than half the frame.
 
+### Mount type: field rotation and meridian flips (`control/field.py`)
+
+A calibration is a snapshot of where the sky's east and north point on the
+sensor. `SkyAngle` reads how the sky is turned against the camera, in degrees:
+
+* **Equatorial**: 0, or 180 on the west side of the pier (`:Gm#`). Only a
+  meridian flip changes it.
+* **Alt-az**: the parallactic angle q (the position angle of the zenith seen
+  from the object), from the mount's sidereal time, RA/Dec and latitude:
+  `tan q = sin H / (tan φ cos δ − sin δ cos H)`. The latitude setting is used
+  when the mount does not report one. The field turns at
+  15°/h × cos φ cos A / cos h, fastest high in the south.
+
+The calibration stores the angle it was made at. Any matrix whose columns are
+what the sky's east and north do on the sensor is brought up to date with
+`X · T(now − then)`, where T is a 2×2 rotation acting on the sky side. This
+works whatever the camera's angle and mirroring, and it covers the lock-on axes
+(J), the Mount tab orientation used by the mosaic plan, and the saved
+calibration in later sessions. Guide pulses and GoTos are assumed to be in sky
+directions on both mount types: OnStep converts them for alt-az and reverses Dec
+on the other side of the pier. Changing the mount type clears the calibration.
+
 ---
 
 ## 13. Moon mosaic
@@ -555,6 +587,13 @@ flowchart TB
     Rec --> Paste[paste the averaged frame onto the canvas<br/>at its measured position]
     Paste --> Next
 ```
+
+**Field rotation during a mosaic.** The GoTo calibration at the start fixes
+the canvas orientation, and the tile positions are offsets on the sky, so the
+moves stay right as the field turns. Before a tile is matched and pasted, its
+preview is turned back by the field rotation since the calibration (alt-az, or
+180° after a flip), about the frame centre. Each tile's angle is saved in
+`tiles.json` (`rotation_deg`); the SER files themselves are not turned.
 
 ### Registration details (tuned against the simulator; see `tests/test_control.py`)
 
@@ -741,8 +780,9 @@ GUI and then follows the advice until the error is in the green zone.
   software stabilisation and margin, raw or debayered recording, output folder,
   target name, histogram.
 * **Simulator** tab (sim camera only): scene, date and time (the Moon's phase
-  follows it), seeing, focus knob, ADC dispersion, collimation error and angle,
-  drift, camera angle.
+  and, on alt-az, the field rotation follow it), mount state and a meridian flip
+  button, seeing, focus knob, ADC dispersion, collimation error and angle,
+  drift, camera rotation.
 * Settings are saved to `config/settings.json` next to the executable (repository root when
   running from source): on close, and at once after a lock-on calibration or screw learning.
   Camera controls and the last applied ROI are pushed to the camera on connect; the lock-on

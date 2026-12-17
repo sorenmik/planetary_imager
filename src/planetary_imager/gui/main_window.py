@@ -39,6 +39,7 @@ class AppContext:
     sequencer: Sequencer | None = None
     mount: Mount | None = None
     calibration: object | None = None
+    sky_angle: object | None = None  # control.field.SkyAngle of the connected mount
     lock: object | None = None
     mosaic: object | None = None
     fake_server: object | None = None
@@ -322,7 +323,7 @@ class MainWindow(QMainWindow):
                     pass
             if ctx.fake_server:
                 ctx.fake_server.close()
-            ctx.mount = ctx.fake_server = ctx.calibration = None
+            ctx.mount = ctx.fake_server = ctx.calibration = ctx.sky_angle = None
             self.mount_panel.forget_calibration_display()
             self.mount_btn.setText("Connect mount")
             return
@@ -357,11 +358,23 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Mount", f"Could not connect mount:\n{e}")
             self.mount_btn.setChecked(False)
             return
+        from ..control.field import SkyAngle
+
         ctx.mount = m
+        ctx.sky_angle = SkyAngle(m, s.mount_type, s.latitude_deg)
         s.mount_choice = choice
         self.mount_btn.setText("Disconnect mount")
         self.log(f"Mount connected: {getattr(m, 'product', '') or m.name}")
         self.mount_panel.restore_calibration()
+
+    def apply_mount_type(self) -> None:
+        """Mount type / latitude changed (Mount tab): tell the field-rotation reader and the simulator."""
+        ctx, s = self.ctx, self.ctx.settings
+        if ctx.sky_angle is not None:
+            ctx.sky_angle.mount_type, ctx.sky_angle.latitude_deg = s.mount_type, s.latitude_deg
+            ctx.sky_angle.invalidate()
+        if ctx.sky is not None:
+            ctx.sky.mount_type, ctx.sky.latitude = s.mount_type, s.latitude_deg
 
     def toggle_preview(self, on: bool) -> None:
         eng = self.ctx.engine

@@ -22,6 +22,7 @@ from ..hardware.camera import Frame
 from ..hardware.mount import Mount
 from ..imaging.debayer import bin2_luma
 from ..imaging.moon import MoonPhase, SkyOrientation, lit_mask
+from .field import SkyAngle, sensor_turn, wrap180
 
 log = logging.getLogger(__name__)
 
@@ -39,6 +40,7 @@ class Tile:
     my: float | None = None
     score: float | None = None
     file: str | None = None
+    rotation_deg: float = 0.0  # how far the field had turned against the first tile (alt-az, meridian flip)
 
 
 @dataclass
@@ -153,12 +155,15 @@ class Canvas:
         px, py = self.to_canvas(cx, cy)
         return int(round(px - w / 2)), int(round(py - h / 2))
 
-    def paste(self, img_ds: np.ndarray, cx: float, cy: float) -> None:
+    def paste(self, img_ds: np.ndarray, cx: float, cy: float, valid: np.ndarray | None = None) -> None:
+        """valid: 0..1 weight of each pixel (a turned tile has empty corners)."""
         h, w = img_ds.shape
         x0, y0 = self.footprint(cx, cy, w, h)
         yy, xx = np.mgrid[0:h, 0:w]
         feather = np.minimum(np.minimum(xx + 1, w - xx), np.minimum(yy + 1, h - yy)).astype(np.float32)
         feather = np.clip(feather / (0.08 * min(w, h)), 0.01, 1)
+        if valid is not None:
+            feather = feather * valid
         cx0, cy0 = max(0, x0), max(0, y0)
         cx1, cy1 = min(self.w, x0 + w), min(self.h, y0 + h)
         if cx1 <= cx0 or cy1 <= cy0:
@@ -370,8 +375,13 @@ class GotoCalibration:
 
 class MosaicRunner:
     def __init__(self, engine: CaptureEngine, mount: Mount, arcsec_per_px: float, settings: MosaicSettings,
-                 log_cb: Callable[[str], None] | None = None) -> None:
+                 log_cb: Callable[[str], None] | None = None, sky: SkyAngle | None = None) -> None:
         self.engine, self.mount, self.s = engine, mount, settings
+        # the sky's angle against the camera (alt-az field rotation, meridian flip): tiles are turned back
+        # to the orientation the mosaic was calibrated with before they are matched and pasted
+        self.sky = sky
+        self._angle0: float | None = None
+        self.rotation_deg = 0.0  # how far the field has turned since the calibration
         self.scale = arcsec_per_px
         self.log_cb = log_cb or (lambda m: log.info(m))
         self.orientation = settings.orientation or SkyOrientation()
@@ -474,6 +484,7 @@ class MosaicRunner:
         ang = math.degrees(math.atan2(self.cal.G[1, 0], self.cal.G[0, 0]))
         self._say(f"goto calibration done: RA axis at {ang:.1f}° on the sensor")
         self.orientation = SkyOrientation.from_object_motion(self.cal.G[:, 0], self.cal.G[:, 1])
+        self._angle0 = self.sky.read() if self.sky is not None else None
         if self.s.phase is not None and self.s.skip_night:
             before = len(self.plan.tiles)
             self._make_plan()  # now with the measured orientation of the sensor
@@ -542,7 +553,7 @@ class MosaicRunner:
             got = average_ds(tap, self.s.preview_frames, self.s.k)
             if got is None:
                 raise RuntimeError("no frames")
-            img, last = got
+            img, valid = self._derotate(got[0])
             if first_tile:
                 status, tile.score = "done", 1.0
                 break
@@ -586,12 +597,35 @@ class MosaicRunner:
             self._say(f"tile r{tile.row}c{tile.col}: dark, skipped")
             return
         self._record(tile)
+        tile.rotation_deg = round(self.rotation_deg, 2)
         if status == "done":  # only verified positions become reference for later tiles
-            self.canvas.paste(img, measured[0], measured[1])
-        self.canvas_all.paste(img, measured[0], measured[1])
+            self.canvas.paste(img, measured[0], measured[1], valid)
+        self.canvas_all.paste(img, measured[0], measured[1], valid)
         tile.status = status
         self._say(f"tile {tile.index + 1}/{len(self.plan.tiles)} r{tile.row}c{tile.col} {tile.status}"
                   f" (score {tile.score:.2f})")
+
+    def _derotate(self, img: np.ndarray) -> tuple[np.ndarray, np.ndarray | None]:
+        """Turn a (downsampled) tile back to the orientation of the calibration, about its centre, if the
+        field has turned since. Returns the image and its valid area (None: untouched)."""
+        a = self.sky.read() if self.sky is not None and self._angle0 is not None else None
+        if a is None:
+            return img, None
+        d = wrap180(a - self._angle0)
+        if abs(d - self.rotation_deg) > 1.0:
+            self._say(f"field turned {d:+.1f}° since the calibration: tiles are turned back to match")
+        self.rotation_deg = d
+        if abs(d) < 0.05:
+            return img, None
+        k = sensor_turn(self.orientation.east, self.orientation.north, d)
+        h, w = img.shape
+        c = np.array([(w - 1) / 2, (h - 1) / 2])
+        mat = np.hstack([k, (c - k @ c)[:, None]]).astype(np.float32)  # calibration-frame px -> frame px now
+        flags = cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP
+        out = cv2.warpAffine(img, mat, (w, h), flags=flags, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+        valid = cv2.warpAffine(np.ones_like(img), mat, (w, h), flags=flags, borderMode=cv2.BORDER_CONSTANT,
+                               borderValue=0)
+        return out, valid
 
     def _canvas_level(self) -> float:
         valid = self.canvas.wt > 0.2
