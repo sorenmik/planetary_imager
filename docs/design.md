@@ -282,6 +282,17 @@ flowchart LR
     GUI[GUI 30 Hz timer] --> Latest
 ```
 
+* The **stabiliser** has two modes, chosen with the Object switch on the Capture
+  tab (not detected automatically: at the Moon's limb the disk finder would find
+  the lit patch and chase its centre, and switching methods mid-recording would
+  make the frame jump):
+  * *planet*: the disk centre is found in every frame (`locate_disk`);
+  * *surface* (Moon, Sun): each frame is matched against a reference frame by
+    phase correlation on a copy about 320 px wide (≈1.3 ms at 640×480, ≈6 ms at
+    full sensor), and the crop follows the measured shift. ROI moves of the
+    keeper are included in the measured shift, so the reference stays valid. A
+    poor match (clouds, blur) keeps the last crop; 3 s without a good match takes
+    a new reference.
 * The **acquire thread** only reads, stabilises and hands frames on. ctypes
   releases the GIL during `ASIGetVideoData`, and numpy releases it for large
   operations.
@@ -424,6 +435,23 @@ Focus is done by hand, so the tool is a **live meter with memory**:
 
 ## 12. Mount lock-on
 
+### What is tracked
+
+Set by the Object switch (Capture tab):
+
+* **Planet**: the disk centre (`DiskSource`).
+* **Surface** (Moon, Sun): the whole field (`SurfaceSource`). Each frame is matched
+  against a reference frame by phase correlation on a small copy, as the surface
+  stabiliser does, so every crater in view contributes and no single feature can be
+  lost. The source reports where one point of the surface is now: by default the
+  reference frame's centre, so Lock holds the field where it is. A click in the
+  live view re-aims the source at the clicked spot and sets the target to the frame
+  centre. With Lock on, the spot is then held there; without, a one-off loop
+  (`LockSettings.once`) moves it to the centre and lets go.
+
+An earlier version tracked one 160 px patch around a clicked crater. It was lost as
+soon as that crater left the frame or blurred, and it needed an extra click.
+
 ### Calibration
 
 ```mermaid
@@ -474,8 +502,9 @@ flowchart LR
 * **Phase** (`imaging/moon.py`): low-precision Sun and Moon positions (Meeus ch. 25
   and 47, main terms) give the lit fraction, the position angle of the bright limb
   and the apparent diameter. The Moon is treated as a sphere: a point is lit when
-  its surface faces the Sun. Tiles with less than 3 % lit area are left out of the
-  plan (their neighbours' overlap covers the sliver).
+  its surface faces the Sun. Tiles with less than 6 % lit area are left out of the
+  plan (their neighbours' overlap covers the sliver, and near the terminator such a
+  sliver is too dim to register on anyway).
 * **Orientation**: whether a tile is on the night side depends on where north and
   east are on the sensor. Before the run the Mount tab calibration is used (or
   north up is assumed). The mosaic's own GoTo calibration measures it, and the plan

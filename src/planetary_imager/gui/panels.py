@@ -12,7 +12,7 @@ import pyqtgraph as pg
 from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
+    QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
     QLineEdit, QPlainTextEdit, QPushButton, QSlider, QSpinBox, QStyle, QVBoxLayout, QWidget,
 )
 
@@ -30,6 +30,7 @@ from . import theme
 if TYPE_CHECKING:
     from .main_window import MainWindow
 
+SURFACE_WORDS = ("moon", "lunar", "luna", "måne", "sun", "solar", "solen")  # target names -> Surface
 ROI_PRESETS = ["320x240", "480x480", "640x480", "800x600", "1024x768", "1280x960", "Full"]
 
 
@@ -201,6 +202,7 @@ class CapturePanel(Panel):
         self.bin.addItems(["1"])
         b1 = QPushButton("Apply (centre of sensor)")
         b2 = QPushButton("Centre on object")
+        self.centre_b = b2
         tip(b1, "Apply the chosen ROI size and binning, centred on the sensor.")
         tip(b2, "Apply the chosen ROI size, centred on the planet currently detected in the image "
                 "(the green + on the live view).")
@@ -264,7 +266,19 @@ class CapturePanel(Panel):
         row.addWidget(ob)
         self.debayer = QCheckBox("Save debayered RGB (default: raw Bayer, best for stacking)")
         self.debayer.setChecked(s.debayer_on_save)
-        f.addRow("Target", self.target)
+        # what kind of object: decides how stabilising, ROI following and lock-on find it
+        self.planet_b = QPushButton("Planet")
+        self.surface_b = QPushButton("Surface (Moon, Sun)")
+        self._object_group = QButtonGroup(self)
+        for btn in (self.planet_b, self.surface_b):
+            btn.setCheckable(True)
+            self._object_group.addButton(btn)
+        trow = QHBoxLayout()
+        trow.addWidget(self.target, 1)
+        trow.addWidget(QLabel("Object"))
+        trow.addWidget(self.planet_b)
+        trow.addWidget(self.surface_b)
+        f.addRow("Target", trow)
         f.addRow("Folder", row)
         f.addRow(self.debayer)
         lay.addWidget(g)
@@ -350,6 +364,16 @@ class CapturePanel(Panel):
         tip(self.target, "Name of the object, used in the file names (e.g. Jupiter).\n"
                          "Jupiter, Saturn or Mars also enable the rotation-time hint on the Sequence tab.")
         tip(self.out_dir, "Folder where the SER files and their capture logs are saved.")
+        tip(self.planet_b, "Planet: software stabilising, ROI following and lock-on follow the centre of the "
+                           "planet's disk (the green +).")
+        tip(self.surface_b, "Surface (Moon, Sun): the frame is full of surface, there is no disk to find. "
+                            "Software stabilising, ROI following and lock-on hold the whole field instead "
+                            "(click a spot to centre it).\nChosen automatically when the target is the Moon "
+                            "or the Sun; you can override it.")
+        self.set_object_type(self.ctx.settings.object_type, announce=False)
+        self.planet_b.clicked.connect(lambda: self.set_object_type("planet"))
+        self.surface_b.clicked.connect(lambda: self.set_object_type("surface"))
+        self.target.editingFinished.connect(self._target_edited)
         tip(self.debayer, "Off (recommended): save the raw Bayer data. Stacking programs (AutoStakkert!, PIPP) "
                           "convert it to colour better.\nOn: save colour RGB frames (3× larger files).")
         tip(self.stretch, "Brighten the preview to show faint detail. Display only: the saved data is not changed.")
@@ -423,6 +447,7 @@ class CapturePanel(Panel):
     def store_settings(self, s) -> None:
         """Copy this tab's values into the settings (saved by the main window)."""
         s.target = self.target.text()
+        s.object_type = self.object_type()
         s.out_dir = self.out_dir.text()
         s.debayer_on_save = self.debayer.isChecked()
         s.ae_max_exposure_ms = self.ae_max.value()
@@ -449,12 +474,44 @@ class CapturePanel(Panel):
         if eng.recording:
             return  # controls are locked while recording (see on_tick); never change frame size mid-file
         st = eng.stabilizer.s
+        st.mode = self.object_type()
         st.crop_enabled = self.crop.isChecked()
         st.margin = self.margin.value()
         st.roi_keeper = self.keeper.isChecked()
-        eng.stabilizer._last_xy = None
+        eng.stabilizer.reset()
         if reapply:
             self.apply_roi(keep_position=True)
+
+    # ------------------------------------------------------------------ planet / surface
+    def object_type(self) -> str:
+        return "surface" if self.surface_b.isChecked() else "planet"
+
+    def set_object_type(self, kind: str, announce: bool = True) -> None:
+        """Planet: follow the disk. Surface (Moon, Sun): follow surface features. Drives the stabiliser,
+        ROI following, the 'Centre on object' button and the default lock-on source."""
+        surface = kind == "surface"
+        changed = surface != self.surface_b.isChecked() or not (self.planet_b.isChecked() or surface)
+        (self.surface_b if surface else self.planet_b).setChecked(True)
+        self.centre_b.setEnabled(not surface)
+        eng = self.ctx.engine
+        if eng is not None and eng.recording:
+            return  # never change how frames are cropped inside a SER file (the buttons are locked then)
+        if eng is not None:
+            eng.stabilizer.s.mode = kind
+            eng.stabilizer.reset()
+        mp = getattr(self.win, "mount_panel", None)
+        if mp is not None and not mp.lock_b.isChecked():
+            mp.update_track_mode()
+        if changed and announce:
+            self.win.log("Object: surface — stabilising and ROI following use surface features" if surface
+                         else "Object: planet — stabilising and ROI following use the planet's disk")
+
+    def _target_edited(self) -> None:
+        """Preset the object type from the target name (Moon, Sun -> surface). Can be overridden."""
+        name = self.target.text().strip().lower()
+        kind = "surface" if any(w in name for w in SURFACE_WORDS) else "planet"
+        if kind != self.object_type():
+            self.set_object_type(kind)
 
     def _browse(self) -> None:
         d = QFileDialog.getExistingDirectory(self, "Output folder", str(resolve_out_dir(self.out_dir.text())))
@@ -568,7 +625,7 @@ class CapturePanel(Panel):
     def on_tick(self) -> None:
         eng = self.ctx.engine
         recording = eng is not None and eng.recording
-        for w in (self.crop, self.margin):  # would change the frame size inside the SER file
+        for w in (self.crop, self.margin, self.planet_b, self.surface_b):  # would change the frames mid-file
             w.setEnabled(not recording)
         cam = self.ctx.camera
         if cam is not None and "temperature" in cam.controls():
@@ -915,8 +972,8 @@ class MountPanel(Panel):
 
         g = QGroupBox("Lock-on (keep object centred with the mount)")
         f = QFormLayout(g)
-        self.mode = QComboBox()
-        self.mode.addItems(["Planet disk", "Lunar feature (click the image)"])
+        self.track_label = QLabel("")
+        self.track_label.setWordWrap(True)
         self.cal_b = QPushButton("Calibrate")
         self.cal_info = QLabel("not calibrated")
         self.cal_info.setWordWrap(True)
@@ -926,10 +983,9 @@ class MountPanel(Panel):
         self.lock_b.setCheckable(True)
         self.kp = _spin(0.1, 1.0, s.lock_kp, 0.05, 2)
         self.deadband = _spin(0.5, 50, s.lock_deadband_px, 0.5, 1, " px")
-        self.mode.setCurrentIndex(s.lock_mode if 0 <= s.lock_mode < self.mode.count() else 0)
         self.where.setCurrentIndex(s.lock_where if 0 <= s.lock_where < self.where.count() else 0)
         self.err = QLabel("")
-        f.addRow("Track", self.mode)
+        f.addRow("Track", self.track_label)
         f.addRow(self.cal_b, self.cal_info)
         f.addRow("Hold at", self.where)
         f.addRow("Gain (Kp)", self.kp)
@@ -947,10 +1003,13 @@ class MountPanel(Panel):
         lay.addWidget(self.plot, 1)
         self.cal_b.clicked.connect(self.calibrate)
         self.lock_b.toggled.connect(self.toggle_lock)
-        self.feature_pick: tuple[float, float] | None = None
+        self._centring = None  # one-off LockOn that brings a clicked spot to the centre
+        self._reaiming = False  # a clicked spot is on its way to the centre (stabiliser paused)
         tip(self.pos_label, "Mount position (RA / Dec) as reported by the mount.")
-        tip(self.mode, "What to keep centred:\nPlanet disk: found automatically.\n"
-                       "Lunar feature: click a crater or other feature in the live view first.")
+        tip(self.track_label, "What lock-on follows, set by the Object switch on the Capture tab:\n"
+                              "Planet: the planet's disk, found automatically.\n"
+                              "Surface (Moon, Sun): the whole field, matched frame by frame. Click a spot in "
+                              "the live view to bring it to the centre.")
         tip(self.cal_b, "Learn how mount moves show up on the sensor: each axis is nudged a little while the object "
                         "is watched.\nNeeded once per session, and again after rotating the camera.")
         tip(self.cal_info, "Calibration result: camera angle of the RA axis, speed of each axis in pixels per "
@@ -995,25 +1054,74 @@ class MountPanel(Panel):
             except Exception as e:  # noqa: BLE001
                 self.win.log(f"tracking: {e}")
 
-    def _source(self):
-        from ..control.guiding import DiskSource, FeatureSource
+    def _surface(self) -> bool:
+        return self.win.capture.object_type() == "surface"
 
-        if self.mode.currentIndex() == 0:
+    def update_track_mode(self) -> None:
+        """Follow the Object switch of the Capture tab."""
+        if self._surface():
+            self.track_label.setText("Whole field (Object: Surface). Click a spot in the live view to "
+                                     "centre it.")
+            self.where.setCurrentIndex(1)  # the field is held where it is
+            self.where.setEnabled(False)
+        else:
+            self.track_label.setText("Planet disk (Object: Planet)")
+            self.where.setEnabled(True)
+            self.where.setCurrentIndex(self.ctx.settings.lock_where)
+
+    def _source(self):
+        from ..control.guiding import DiskSource, SurfaceSource
+
+        if not self._surface():
             return DiskSource()
         f = self.ctx.engine.latest() if self.ctx.engine else None
-        if f is None or self.feature_pick is None:
-            self.win.log("Click a lunar feature in the image first")
+        if f is None:
+            self.win.log("No image yet")
             return None
-        src = FeatureSource()
-        if not src.set_reference(f, *self.feature_pick):
-            self.win.log("Feature too close to the edge")
-            return None
+        src = SurfaceSource()
+        src.set_reference(f)
         return src
 
     def picked(self, x: float, y: float) -> None:
-        self.feature_pick = (x, y)
-        if self.mode.currentIndex() == 1:
-            self.win.log(f"Feature selected at ({x:.0f}, {y:.0f})")
+        """Click in the live view (Surface): bring that spot to the centre of the field. With lock-on
+        running it is held there afterwards; otherwise the mount stops once it is centred."""
+        from ..control.guiding import LockOn, LockSettings, SurfaceSource
+
+        if not self._surface():
+            return
+        m, eng, cal, cam = self.ctx.mount, self.ctx.engine, self.ctx.calibration, self.ctx.camera
+        if m is None or eng is None or cam is None:
+            self.win.log("Connect a mount to centre a clicked spot")
+            return
+        if cal is None:
+            self.win.log("Calibrate (Mount tab) to centre a clicked spot")
+            return
+        if eng.recording:
+            self.win.log("Stop recording before centring a spot (the frames would jump)")
+            return
+        # the stabiliser holds the current field; while the mount moves it on purpose it must let go,
+        # and afterwards hold the new field (see on_tick)
+        eng.stabilizer.pause(True)
+        self._reaiming = True
+        centre = (cam.roi.x + cam.roi.w / 2, cam.roi.y + cam.roi.h / 2)
+        lk = self.ctx.lock
+        if lk is not None and isinstance(lk.src, SurfaceSource):
+            lk.src.aim(x, y)
+            lk.target = np.array(centre)
+            lk.state = "correcting"  # (not "locked" until it has measured the new error)
+            self.win.log("Lock-on: centring the clicked spot")
+            return
+        if self._centring is not None:
+            self._centring.stop()
+        src = self._source()
+        if src is None:
+            return
+        src.aim(x, y)
+        self._centring = LockOn(eng, m, cal, src, centre, LockSettings(kp=self.kp.value(), interval_s=0.5,
+                                                                       deadband_px=max(3.0, self.deadband.value()),
+                                                                       once=True))
+        self._centring.start()
+        self.win.log("Centring the clicked spot")
 
     def calibrate(self) -> None:
         from ..control.guiding import calibrate
@@ -1022,8 +1130,12 @@ class MountPanel(Panel):
         if m is None or eng is None or not eng.running:
             self.win.log("Need a mount and a running preview")
             return
+        surface = self._surface()
+        if surface:
+            eng.stabilizer.pause(True)  # the stabiliser would hold the field the pulses are meant to move
         src = self._source()
         if src is None:
+            eng.stabilizer.pause(False)
             return
         self.cal_b.setEnabled(False)
         self.cal_info.setText("calibrating…")
@@ -1039,6 +1151,8 @@ class MountPanel(Panel):
                 self.win.bridge.call.emit(lambda: self.cal_info.setText("failed"))
             finally:
                 eng.remove_tap(tap)
+                if surface:
+                    eng.stabilizer.pause(False)
                 self.win.bridge.call.emit(lambda: self.cal_b.setEnabled(True))
 
         threading.Thread(target=run, daemon=True).start()
@@ -1078,18 +1192,31 @@ class MountPanel(Panel):
 
     def store_settings(self, s) -> None:
         s.mount_rate = self.rate.currentText()
-        s.lock_mode, s.lock_where = self.mode.currentIndex(), self.where.currentIndex()
+        if self.where.isEnabled():  # (Surface forces "where it is now" without changing the choice)
+            s.lock_where = self.where.currentIndex()
         s.lock_kp, s.lock_deadband_px = self.kp.value(), self.deadband.value()
+
+    def _resume_stabiliser(self) -> None:
+        self._reaiming = False
+        eng = self.ctx.engine
+        if eng is not None:
+            eng.stabilizer.pause(False)  # hold the field as it is now
 
     def toggle_lock(self, on: bool) -> None:
         from ..control.guiding import LockOn, LockSettings
 
         if not on:
+            if self._reaiming:
+                self._resume_stabiliser()
             if self.ctx.lock:
                 self.ctx.lock.stop()
             self.ctx.lock = None
             self.lock_b.setText("Lock")
+            self.update_track_mode()  # the Object switch may have changed while locked
             return
+        if self._centring is not None:  # a lock replaces a running "centre the clicked spot"
+            self._centring.stop()
+            self._centring = None
         m, eng, cal = self._mount(), self.ctx.engine, self.ctx.calibration
         if m is None or eng is None or cal is None:
             self.win.log("Calibrate first")
@@ -1126,7 +1253,15 @@ class MountPanel(Panel):
                 self.pos_label.setText(f"{getattr(m, 'name', 'mount')}  RA {format_ra(ra)}  Dec {format_dec(dec)}")
             except Exception as e:  # noqa: BLE001
                 self.pos_label.setText(f"mount error: {e}")
-        lk = self.ctx.lock
+        c = self._centring
+        if c is not None and not c.active:
+            self.win.log("Clicked spot centred" if c.state == "centred" else f"Centring stopped ({c.state})")
+            self._centring = None
+        if self._reaiming:
+            lock = self.ctx.lock
+            if self._centring is None and (lock is None or lock.state == "locked"):  # the spot has arrived
+                self._resume_stabiliser()
+        lk = self.ctx.lock or self._centring
         if lk is not None:
             e = lk.error_px
             self.err.setText(f"{lk.state}" + (f"  error {math.hypot(*e):.1f} px  rms {lk.rms_px:.1f}px"
@@ -1137,14 +1272,23 @@ class MountPanel(Panel):
                 self.ex.setData([a[0] - t0 for a in h], [a[1] for a in h])
                 self.ey.setData([a[0] - t0 for a in h], [a[2] for a in h])
 
-    def overlay(self, ov) -> None:
-        lk = self.ctx.lock
-        if lk is not None:
-            ov.target = tuple(lk.target)
-        if self.mode.currentIndex() == 1 and self.feature_pick:
+    def overlay(self, ov, f=None) -> None:
+        from ..control.guiding import SurfaceSource
+
+        lk = self.ctx.lock or self._centring
+        if lk is None:
+            return
+        ov.target = tuple(lk.target)
+        if isinstance(lk.src, SurfaceSource):
+            # located in the frame being shown (lock-on itself measures only about once a second)
+            pos = lk.src.locate(f) if f is not None else None
+            pos = pos or lk.position
+            if pos is None:
+                return
             col = QColor(255, 180, 0)
-            ov.circles.append((*self.feature_pick, 20, col))
-            ov.add_legend("circle", col, "Picked lunar feature (tracked for lock-on)")
+            ov.circles.append((*pos, 14, col))
+            ov.add_legend("circle", col, "Lock-on: the spot being held (moves to the blue ○)"
+                          if lk is self.ctx.lock else "Clicked spot, on its way to the centre (blue ○)")
 
 
 # =========================================================================== mosaic
@@ -2029,3 +2173,4 @@ class SimulatorPanel(Panel):
         if sky is not None:
             sky.set_scene(name)
             self.win.log(f"Simulator scene: {name}")
+        self.win.capture.set_object_type("surface" if name == "moon" else "planet")

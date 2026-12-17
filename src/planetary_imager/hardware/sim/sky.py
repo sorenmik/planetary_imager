@@ -94,6 +94,7 @@ class SimSky:
         self._scene_key: tuple | None = None
         # Moon scene: None = tonight's phase; a number = this lit fraction (bright limb as tonight)
         self.moon_lit_override: float | None = None
+        self.moon_limb_pa_override: float | None = None  # bright-limb position angle (tests); None = tonight's
         self.manual_offset = np.zeros(2)  # pointing nudge when no mount (arcsec E,N)
         self.collimation_shift = np.zeros(2)  # image shift from secondary-screw turns (sensor-frame arcsec u,v)
 
@@ -117,11 +118,13 @@ class SimSky:
         if self.moon_lit_override is None:
             return p
         k = min(1.0, max(0.0, self.moon_lit_override))
-        return MoonPhase(k, math.degrees(math.acos(2 * k - 1)), p.bright_limb_pa_deg, p.diameter_arcsec, p.waxing)
+        pa = p.bright_limb_pa_deg if self.moon_limb_pa_override is None else self.moon_limb_pa_override
+        return MoonPhase(k, math.degrees(math.acos(2 * k - 1)), pa, p.diameter_arcsec, p.waxing)
 
-    def set_moon_lit(self, lit: float | None) -> None:
+    def set_moon_lit(self, lit: float | None, limb_pa_deg: float | None = None) -> None:
         with self._lock:
             self.moon_lit_override = lit
+            self.moon_limb_pa_override = limb_pa_deg
             if self.scene_name == "moon":
                 self._scene = None
 

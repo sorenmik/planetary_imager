@@ -1,11 +1,25 @@
-"""Keeps the planet centred: software crop every frame + hardware ROI recentring."""
+"""Keeps the object still: software crop every frame + hardware ROI recentring.
+
+Two modes:
+* planet: follow the centre of the planet's disk (found in every frame).
+* surface (Moon, Sun): the frame is full of surface, there is no disk to find. Each frame is matched
+  against a reference frame (phase correlation on a small copy) and the crop follows the measured shift,
+  so the same craters stay in the same place.
+"""
 from __future__ import annotations
 
 import time
 from dataclasses import dataclass, replace
 
+import numpy as np
+
 from ..hardware.camera import Camera, Frame, Roi, shift_bayer
-from ..imaging.tracking import locate_disk
+from ..imaging.tracking import locate_disk, phase_shift, small_luma
+
+SURFACE_WIDTH = 320  # width of the small copy used for surface matching (px)
+SURFACE_MIN_RESPONSE = 0.06  # phase-correlation peak below this: no reliable match (cloud, blur)
+SURFACE_GOOD_RESPONSE = 0.3  # above this the match is solid (shown as "good")
+SURFACE_RESET_S = 3.0  # no reliable match for this long: start again from a new reference
 
 
 @dataclass
@@ -17,6 +31,7 @@ class StabilizerSettings:
     roi_keeper: bool = True
     keep_fraction: float = 0.25  # move ROI when offset > this fraction of the available slack
     min_move_interval_s: float = 0.5
+    mode: str = "planet"  # "planet" or "surface"
 
 
 class Stabilizer:
@@ -25,6 +40,24 @@ class Stabilizer:
         self._last_move = 0.0
         self._last_xy: tuple[int, int] | None = None
         self.roi_moves = 0
+        # surface mode: small reference image, the frame centre it was taken at and when matching last worked
+        self._ref: np.ndarray | None = None
+        self._ref_scale = 1.0
+        self._last_good = 0.0
+        self.surface_response = 0.0  # last phase-correlation peak (match quality, for display/tests)
+        self.paused = False  # surface mode: while the mount moves the field on purpose (centring, calibration)
+
+    def pause(self, on: bool) -> None:
+        """Surface mode: stop holding the field while the mount moves it on purpose; on resume, hold the
+        field seen then (new reference)."""
+        self.paused = on
+        if not on:
+            self.reset()
+
+    def reset(self) -> None:
+        """Forget the crop position and the surface reference (new ROI, mode change, ...)."""
+        self._last_xy = None
+        self._ref = None
 
     def output_size(self, capture_roi: Roi) -> tuple[int, int]:
         if not self.s.crop_enabled:
@@ -36,17 +69,47 @@ class Stabilizer:
             w, h = capture_roi.w - 2 * self.s.margin, capture_roi.h - 2 * self.s.margin
         return max(16, w // 8 * 8), max(16, h // 2 * 2)
 
+    def _track_surface(self, frame: Frame) -> tuple[float, float] | None:
+        """Where the reference frame's centre is now (frame px), or None without a reliable match."""
+        small, f = small_luma(frame.data, SURFACE_WIDTH)
+        roi = frame.roi
+        now = time.monotonic()
+        if self._ref is None or self._ref.shape != small.shape:
+            self._ref, self._ref_scale, self._last_good = small, f, now
+            self.surface_response = 1.0
+            return roi.w / 2, roi.h / 2  # the reference defines the spot to hold still
+        dx, dy, r = phase_shift(self._ref, small)
+        self.surface_response = r if np.isfinite(r) else 0.0
+        if not (np.isfinite(r) and np.isfinite(dx) and np.isfinite(dy)) or r < SURFACE_MIN_RESPONSE:
+            if now - self._last_good > SURFACE_RESET_S:
+                self._ref = None  # lost for a while (clouds, a slew): hold the field seen next instead
+            return None
+        self._last_good = now
+        # the content moved by (dx, dy) small px since the reference; ROI moves of the keeper are included,
+        # because they shift the content in the frame too
+        return roi.w / 2 + dx / f, roi.h / 2 + dy / f
+
     def process(self, frame: Frame, camera: Camera | None) -> Frame:
         data = frame.data
-        disk = locate_disk(data, coarse=128)  # runs for every frame in the acquisition thread: keep it cheap
         roi = frame.roi
-        if disk is not None and disk.fill < 0.5:
-            px, py = disk.cx, disk.cy  # frame px
-            frame.meta["object"] = (roi.x + px, roi.y + py)  # binned sensor px
-            frame.meta["disk_r"] = disk.radius
-            self._maybe_move_roi(frame, px, py, camera)
+        px = py = None
+        if self.s.mode == "surface":
+            if self.paused:
+                px, py = roi.w / 2, roi.h / 2  # plain centre crop, no ROI moves
+                frame.meta["surface_match"] = -1.0  # (legend: paused)
+            elif self.s.crop_enabled or self.s.roi_keeper:  # nothing to do otherwise: save the time
+                pos = self._track_surface(frame)
+                frame.meta["surface_match"] = self.surface_response  # for the live view's legend
+                if pos is not None:
+                    px, py = pos
+                    self._maybe_move_roi(frame, px, py, camera)
         else:
-            px = py = None
+            disk = locate_disk(data, coarse=128)  # runs for every frame in the acquisition thread: keep it cheap
+            if disk is not None and disk.fill < 0.5:
+                px, py = disk.cx, disk.cy  # frame px
+                frame.meta["object"] = (roi.x + px, roi.y + py)  # binned sensor px
+                frame.meta["disk_r"] = disk.radius
+                self._maybe_move_roi(frame, px, py, camera)
         if not self.s.crop_enabled:
             return frame
         w, h = self.output_size(roi)

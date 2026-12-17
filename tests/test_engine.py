@@ -66,3 +66,78 @@ def test_sequencer_repeats(cam, tmp_path):
     assert len(files) == 2
     with SerReader(files[0]) as a, SerReader(files[1]) as b:
         assert b.timestamps[0] - a.timestamps[0] >= 0.95
+
+
+def _moon_drift_run(crop: bool, keeper: bool, margin: int, seconds: float, drift=(1.5, -1.0)):
+    """Moon with a steady drift: how far the saved frames move (px) between the first and the last."""
+    from planetary_imager.hardware.camera import Roi
+    from planetary_imager.hardware.sim.camera import SimCamera
+    from planetary_imager.hardware.sim.sky import SimSky
+    from planetary_imager.imaging.debayer import bin2_luma
+    from planetary_imager.imaging.tracking import phase_shift
+
+    sky = SimSky("moon", seed=2)
+    sky.set_moon_lit(0.85, 90.0)
+    sky.optics.focus_pos = sky.optics.best_focus
+    sky.optics.seeing_fwhm = 0.8
+    sky.optics.drift_ra, sky.optics.drift_dec = drift
+    cam = SimCamera(sky, realtime=False)
+    cam.open()
+    cam.set_control("exposure", 2500)
+    cam.set_control("gain", 70)
+    # a spot on the lit surface, away from the limb
+    cam.set_roi(Roi(1000, 700, 512 + 2 * margin, 384 + 2 * margin, 1))
+    st = Stabilizer(StabilizerSettings(crop_enabled=crop, margin=margin, output=(512, 384), roi_keeper=keeper,
+                                       min_move_interval_s=0.2, mode="surface"))
+    eng = CaptureEngine(cam, st)
+    eng.start()
+    try:
+        t0 = time.time()
+        while eng.latest() is None and time.time() - t0 < 30:  # the simulated Moon takes a moment to build
+            time.sleep(0.05)
+        time.sleep(0.5)
+        first = eng.latest()
+        time.sleep(seconds)
+        last = eng.latest()
+    finally:
+        eng.stop()
+        cam.close()
+    a, b = bin2_luma(first.data), bin2_luma(last.data)
+    dx, dy, _ = phase_shift(a, b)
+    return 2 * float(np.hypot(dx, dy)), st
+
+
+def test_surface_stabilizer_holds_the_moon_still():
+    moved_off, _ = _moon_drift_run(crop=False, keeper=False, margin=64, seconds=4)
+    moved_on, st = _moon_drift_run(crop=True, keeper=False, margin=64, seconds=4)
+    assert moved_off > 15  # the drift is really there
+    assert moved_on < 3, (moved_on, st.surface_response)
+
+
+def test_surface_roi_follow_keeps_the_same_field():
+    """The drift is far larger than the crop margin: only moving the ROI keeps the craters in place."""
+    moved, st = _moon_drift_run(crop=True, keeper=True, margin=24, seconds=5, drift=(3.0, -2.0))
+    assert st.roi_moves >= 1
+    assert moved < 4, (moved, st.surface_response)
+
+
+def test_surface_stabilizer_lets_go_while_paused():
+    """While the mount moves the field on purpose the crop stays centred; afterwards the new field is held."""
+    from planetary_imager.hardware.camera import Frame, Roi
+    from planetary_imager.hardware.sim import scenes
+
+    img = (scenes.moon(0.85, 90.0).image * 255).astype(np.uint8)
+
+    def frame(dx, dy):  # 448x368 read-out; the surface moved by (dx, dy)
+        y0, x0 = 1200 - dy, 1400 - dx
+        return Frame(img[y0:y0 + 368, x0:x0 + 448].copy(), Roi(100, 100, 448, 368, 1), "RGGB", 0.0, 0, {})
+
+    st = Stabilizer(StabilizerSettings(crop_enabled=True, margin=64, output=(320, 240), roi_keeper=False,
+                                       mode="surface"))
+    st.process(frame(0, 0), None)  # reference
+    assert st.process(frame(20, -10), None).roi.x - 100 == 64 + 20  # held: the crop follows the surface
+    st.pause(True)
+    assert st.process(frame(40, -20), None).roi.x - 100 == 64  # paused: plain centre crop
+    st.pause(False)
+    assert st.process(frame(40, -20), None).roi.x - 100 == 64  # the field seen now is the new reference
+    assert st.process(frame(50, -20), None).roi.x - 100 == 64 + 10
