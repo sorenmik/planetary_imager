@@ -108,7 +108,8 @@ graph visible while working in another tab. Close the window to put the tab back
 8. **Moon mosaic** tab: the map shows tonight's Moon (phase and size are
    calculated) with the planned tiles, and the plan line says how many frames,
    files, gigabytes and minutes the mosaic will take. Tiles entirely on the night
-   side are left out. Point at any part of the Moon and press **Start mosaic**: it
+   side are left out. **Past the limb** (default 10 % of a tile) makes the outer
+   tiles reach beyond the limb, so GoTo and plate-solving errors do not cut it off. Point at any part of the Moon and press **Start mosaic**: it
    switches to the full sensor (your ROI comes back afterwards), plate solves the
    field against a map of the Moon to find where it starts, places the tiles by
    matching lunar features, and returns to the Moon's centre at the end. While

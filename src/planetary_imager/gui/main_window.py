@@ -690,6 +690,7 @@ class MainWindow(QMainWindow):
             s.moon_diam_auto = self.mosaic.diam_auto.isChecked()
             s.mosaic_skip_night = self.mosaic.skip_night.isChecked()
             s.mosaic_overlap = self.mosaic.overlap.value() / 100
+            s.mosaic_limb_margin = self.mosaic.limb_margin.value() / 100
             s.mosaic_frames = int(self.mosaic.frames.value())
             s.mosaic_seconds = self.mosaic.seconds.value()
             s.mosaic_expose_brightest = self.mosaic.expose_brightest.isChecked()

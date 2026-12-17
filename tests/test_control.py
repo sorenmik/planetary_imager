@@ -3,6 +3,7 @@ import time
 from datetime import datetime, timezone
 
 import numpy as np
+import pytest
 
 from planetary_imager.capture.engine import CaptureEngine
 from planetary_imager.control.guiding import (DiskSource, LockOn, LockSettings, SurfaceSource, average_position,
@@ -161,7 +162,7 @@ def test_mosaic_skips_the_night_side(tmp_path):
         assert np.dot(run.orientation.north, true_north) > 0.99
         tiles = run.plan.tiles
         assert run.plan.night and len(tiles) + len(run.plan.night) == len(plan_mosaic(
-            s.moon_diam_arcsec, run.scale, 1548, 1040, 0.25).tiles)
+            s.moon_diam_arcsec, run.scale, 1548, 1040, 0.25, limb_margin=s.limb_margin).tiles)
         assert len([t for t in tiles if t.status == "skipped"]) <= 1, logs  # (almost) no dark tile visited
         assert len([t for t in tiles if t.file]) >= len(tiles) - 1, logs  # dim terminator tiles are recorded too
         # terminator tiles have little lit texture to match on: some are placed by dead reckoning
@@ -190,3 +191,23 @@ def test_predict_tile_peaks_finds_the_brightest_tile():
     assert (peaks > 0).all()
     mirrored = predict_tile_peaks(plan, render_moon, np.diag([-1.0, 1.0]))  # east is -x on this sensor
     assert plan.tiles[int(np.argmax(mirrored))].x == min(t.x for t in plan.tiles)
+
+
+@pytest.mark.parametrize("half", [False, True])
+def test_plan_reaches_past_the_limb(half):
+    """With a limb margin the tiles cover a ring past the limb (sunlit part, with a phase), so GoTo errors do
+    not cut the limb off; without, the grid can end right at it."""
+    from planetary_imager.imaging.moon import MoonPhase, SkyOrientation, lit_mask
+
+    R, tw, th, m = 1890 / 0.198 / 2, 3096, 2080, 0.15
+    phase = MoonPhase(0.5, 90.0, 90.0, 1890.0, True) if half else None
+    p = plan_mosaic(1890, 0.198, tw, th, 0.25, phase=phase, orientation=SkyOrientation(), limb_margin=m)
+    a = np.linspace(0, 2 * np.pi, 720, endpoint=False)
+    ring = (R + 0.95 * m * th) * np.column_stack([np.cos(a), np.sin(a)])
+    if half:  # only the sunlit side of the ring needs covering
+        ring = ring[lit_mask(ring[:, 0] * R / np.hypot(*ring[0]), ring[:, 1] * R / np.hypot(*ring[0]), R, phase,
+                             SkyOrientation())]
+        assert len(ring) > 200
+    covered = [any(abs(x - t.x) <= tw / 2 and abs(y - t.y) <= th / 2 for t in p.tiles) for x, y in ring]
+    assert all(covered)
+    assert len(p.tiles) >= len(plan_mosaic(1890, 0.198, tw, th, 0.25, phase=phase, orientation=SkyOrientation()).tiles)
