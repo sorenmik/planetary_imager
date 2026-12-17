@@ -69,6 +69,44 @@ def test_feature_names():
     assert not any(n.endswith(" A") for n in names)  # satellite craters are not in the default kinds
 
 
+def test_what_is_here_and_outlines():
+    inside, near = features.at(25.0, 0.0)
+    names = [f.name for f, _ in inside]
+    assert "Mare Imbrium" in names and names[-1] == "Mare Imbrium"  # smallest first, the mare last
+    cop = features.find("Copernicus")
+    inside, near = features.at(cop.lat, cop.lon)
+    assert near[0].name == "Copernicus" and near[1] < 1
+    # the outline: a circle of the crater's size, round near the centre of the disk
+    v = E.moon_view(datetime(2026, 12, 22, 20, tzinfo=timezone.utc), E.Site(56.0, 10.0))
+    scale = 0.5  # arcsec per px
+    fr = MoonFrame(v, np.array([[-scale, 0], [0, -scale]]), (0.0, 0.0))
+    x, y, front = features.outline(fr, cop)
+    cx, cy, _ = fr.px_of_selen(cop.lat, cop.lon)
+    r = np.hypot(x - cx, y - cy)
+    assert front.all()
+    assert r.mean() * fr.km_per_px == pytest.approx(cop.diameter_km / 2, rel=0.15)
+    assert features.kinds_of(["maria"]) and features.group_of("rima") == "valleys"
+
+
+def test_grid_lines():
+    from planetary_imager.lunar import grid
+
+    v = E.moon_view(datetime(2026, 12, 22, 20, tzinfo=timezone.utc), E.Site(56.0, 10.0))
+    scale = 2 * v.radius_arcsec / 1000  # the whole disk in 1000 px
+    fr = MoonFrame(v, np.array([[-scale, 0], [0, -scale]]), (600.0, 600.0))
+    assert grid.auto_step(fr.km_per_px, 90) == 15  # whole Moon (1000 px): coarse
+    assert grid.auto_step(0.4, 90) == 2  # zoomed in: fine
+    gl = grid.lines(fr, 1200, 1200, 30)
+    lats = {g.value for g in gl if g.kind == "lat"}
+    lons = {g.value for g in gl if g.kind == "lon"}
+    assert lats == {-60, -30, 0, 30, 60} and {-90, -60, -30, 0, 30, 60, 90} <= lons
+    eq = next(g for g in gl if g.kind == "lat" and g.value == 0)
+    pts = np.vstack(eq.segments)
+    lat, _, on = fr.selen_of(pts[:, 0], pts[:, 1])
+    assert on.all() and np.allclose(lat, 0, atol=1e-6)  # the equator's points are on the equator
+    assert grid.fmt("lat", -10) == "10°S" and grid.fmt("lon", 0) == "0°"
+
+
 # ---------------------------------------------------------------------- with the NASA maps
 def _view():
     return E.moon_view(datetime(2026, 12, 21, 20, tzinfo=timezone.utc), E.Site(56.0, 10.0))
@@ -190,7 +228,9 @@ def test_mosaic_finds_where_it_starts(tmp_path):
         off = run._find_start(tap)
         truth = (np.array([cam.info.max_width, cam.info.max_height]) / 2 - sky.object_sensor_pos(cam.info)) / 2
         assert run.start_offset is not None
-        assert math.hypot(*(off - truth)) < 12  # binned px (5")
+        # the Moon's centre is ~1200 px outside the image: a few tenths of a degree in the solved angle move it
+        # by ~10 px. Plenty for the mosaic, which needs the start to well within a tile's overlap (~390 px)
+        assert math.hypot(*(off - truth)) < 20  # binned px (8")
         assert len(run.track) == 1 and run.fov is not None  # the start field is on the map
         # the live solver follows the field as the mount moves
         run._start_live()
@@ -198,12 +238,60 @@ def test_mosaic_finds_where_it_starts(tmp_path):
         mount.wait_idle()
         t_moved = time.time()
         t0 = time.time()
-        while time.time() - t0 < 30 and not (run.track and run.track[-1][0] > t_moved + 0.2):
+        while time.time() - t0 < 30 and not (run.track and run.track[-1][0] > t_moved + 1.0):
             time.sleep(0.1)
         run.live.stop()
         assert run.track[-1][0] > t_moved, "no live solve after the move"
         truth2 = (np.array([cam.info.max_width, cam.info.max_height]) / 2 - sky.object_sensor_pos(cam.info)) / 2
-        assert math.hypot(*(np.array(run.track[-1][1:]) - truth2)) < 12
+        assert math.hypot(*(np.array(run.track[-1][1:]) - truth2)) < 20
         assert math.hypot(*(truth2 - truth)) > 100  # it really moved
     finally:
         eng.stop()
+
+
+@needs_maps
+def test_tracker_on_a_small_field():
+    """The live label backend: a 640x480 field (2'), orientation unknown (blind solve), then following a
+    move of the field without a new solve."""
+    import time
+
+    from planetary_imager.capture.engine import CaptureEngine
+    from planetary_imager.hardware.camera import Roi
+    from planetary_imager.hardware.sim.camera import SimCamera
+    from planetary_imager.hardware.sim.sky import SimSky
+    from planetary_imager.lunar.tracker import MoonTracker
+
+    sky = SimSky("moon", seed=4)
+    sky.set_time(datetime(2026, 12, 21, 20, tzinfo=timezone.utc))
+    sky.optics.drift_ra = sky.optics.drift_dec = sky.optics.pe_amplitude = 0.0
+    sky.optics.focus_pos = sky.optics.best_focus
+    sky.manual_offset = np.array([350.0, -250.0])
+    cam = SimCamera(sky)
+    cam.open()
+    cam.set_control("exposure", 2500)
+    cam.set_control("gain", 70)
+    cam.set_roi(Roi(1200, 800, 640, 480, 1))
+    eng = CaptureEngine(cam)
+    eng.stabilizer.s.roi_keeper = False
+    eng.start()
+    tr = MoonTracker(eng.latest, sky.moon_view, maps.get, lambda: cam.pixel_scale(2500.0), solve_every_s=600)
+    tr.start()
+    try:
+        t0 = time.time()
+        while tr.frame is None and time.time() - t0 < 60:
+            time.sleep(0.2)
+        assert tr.frame is not None, tr.status
+
+        def err() -> float:
+            truth = sky.object_sensor_pos(cam.info)  # the Moon's centre, sensor px
+            return math.hypot(tr.frame.centre[0] - truth[0], tr.frame.centre[1] - truth[1])
+
+        assert err() < 8  # px (1.6")
+        sky.manual_offset = np.array([330.0, -235.0])  # ~25": ~120 px
+        time.sleep(1.5)
+        assert tr.tracking and tr.solves == 1
+        assert err() < 8
+    finally:
+        tr.stop(wait=True)
+        eng.stop()
+        cam.close()

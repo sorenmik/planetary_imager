@@ -95,3 +95,63 @@ def labels(frame: MoonFrame, width: int, height: int, min_px: float = 12.0, kind
         out.append(Label(f, float(x[i]), float(y[i]), float(px[i]) / 2, lit))
     out.sort(key=lambda lb: -lb.feature.diameter_km)
     return out
+
+
+# label groups (Moon tab): group -> kinds. Order = how they are listed.
+GROUPS = {
+    "maria": ("mare", "lacus", "sinus", "palus", "planitia", "albedo"),
+    "craters": ("crater",),
+    "satellite craters": ("satellite crater",),
+    "mountains": ("mons", "promontorium"),
+    "valleys": ("vallis", "rima", "dorsum", "rupes", "catena"),
+    "landing sites": ("landing site", "astronaut name"),
+}
+DEFAULT_GROUPS = ("maria", "craters", "mountains", "valleys", "landing sites")
+
+
+def kinds_of(groups) -> tuple[str, ...]:
+    return tuple(k for g in groups for k in GROUPS.get(g, ()))
+
+
+def group_of(kind: str) -> str:
+    return next((g for g, ks in GROUPS.items() if kind in ks), "craters")
+
+
+def names() -> list[str]:
+    """Every feature name, for completion."""
+    return [f.name for f in load()]
+
+
+def outline(frame: MoonFrame, feature: Feature, n: int = 36) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The feature's rim as a circle on the sphere (its diameter), in the frame's px: (x, y, faces us).
+    Near the limb it is seen at an angle, as an ellipse."""
+    from .ephemeris import MOON_RADIUS_KM, selen_vector
+
+    c = selen_vector(feature.lat, feature.lon)
+    a = min(0.5 * feature.diameter_km / MOON_RADIUS_KM, 1.2)  # angular radius (rad)
+    # two directions perpendicular to the centre on the sphere
+    up = np.array([0.0, 0.0, 1.0]) if abs(c[2]) < 0.9 else np.array([1.0, 0.0, 0.0])
+    u = np.cross(c, up)
+    u /= np.linalg.norm(u)
+    v = np.cross(c, u)
+    t = np.linspace(0, 2 * np.pi, n, endpoint=False)
+    p = np.cos(a) * c + np.sin(a) * (np.cos(t)[:, None] * u + np.sin(t)[:, None] * v)
+    lat = np.degrees(np.arcsin(np.clip(p[:, 2], -1, 1)))
+    lon = np.degrees(np.arctan2(p[:, 1], p[:, 0]))
+    return frame.px_of_selen(lat, lon)
+
+
+def at(lat: float, lon: float) -> tuple[list[tuple[Feature, float]], tuple[Feature, float] | None]:
+    """What is at a selenographic point: the named features whose rim contains it, smallest first (lettered
+    satellite craters included), and the nearest feature centre. Distances in km from the centres."""
+    from .ephemeris import MOON_RADIUS_KM, selen_vector
+
+    la, lo, d = _arrays()
+    if not len(d):
+        return [], None
+    p = selen_vector(lat, lon)
+    dist = np.arccos(np.clip(selen_vector(la, lo) @ p, -1, 1)) * MOON_RADIUS_KM
+    feats = load()
+    inside = sorted(np.flatnonzero(dist <= d / 2), key=lambda i: d[i])
+    i = int(np.argmin(dist))
+    return [(feats[j], float(dist[j])) for j in inside], (feats[i], float(dist[i]))

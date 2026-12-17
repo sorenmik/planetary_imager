@@ -1,0 +1,214 @@
+"""Where the Moon is in the live preview, all the time: the backend of the live feature labels.
+
+A thread plate solves the newest frame every few seconds (lunar.solver) and, in between, follows the
+image's shift by phase correlation against the solved frame (a few ms). The result is a MoonFrame in
+sensor px (binned, as the live view's overlays), so it stays right when the ROI moves.
+
+The image orientation for the solve comes from, in order: the last solve (if recent), the mount
+calibration, or nothing (then every angle and both mirrorings are searched, ~8 s, once).
+"""
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from dataclasses import replace
+from typing import Callable
+
+import numpy as np
+
+from ..hardware.camera import Frame
+from ..imaging.tracking import phase_shift, small_luma
+from .ephemeris import MoonView
+from .frame import MoonFrame
+from .maps import LunarMaps
+
+log = logging.getLogger(__name__)
+
+SOLVE_WIDTH = 800  # px: the frame is shrunk to this width for the solve (the solver works at ~2 km/px)
+TRACK_WIDTH = 320  # px: small copies for following the shift between solves
+MIN_RESPONSE = 0.06  # phase correlation below this: not the same field (slew, clouds)
+LOST_S = 2.0  # no match for this long: solve again at once
+REUSE_ORIENTATION_S = 300.0  # a solve this recent gives the orientation for the next one
+
+
+class MoonTracker:
+    def __init__(self, latest: Callable[[], Frame | None], view: Callable[[], MoonView],
+                 maps: Callable[[], LunarMaps | None], scale: Callable[[], float],
+                 orientation: Callable[[], np.ndarray | None] = lambda: None,
+                 paused: Callable[[], bool] = lambda: False,
+                 solve_every_s: float = 10.0, track_hz: float = 8.0) -> None:
+        """latest: newest frame. view: the Moon now. maps: the reference maps (None: not there yet).
+        scale: arcsec per (binned) sensor px. orientation: sensor px -> sky (east, north) arcsec from the
+        mount calibration, or None. paused: no solves (e.g. while recording; following goes on)."""
+        self.latest, self.view, self.maps, self.scale = latest, view, maps, scale
+        self.orientation, self.paused = orientation, paused
+        self.solve_every_s, self.track_hz = solve_every_s, track_hz
+        self._lock = threading.Lock()
+        self._solved: MoonFrame | None = None  # sensor px, at the moment of the solve
+        self._ref: np.ndarray | None = None  # small copy of the solved frame
+        self._ref_scale = 1.0
+        self._ref_roi = None
+        self._shift = np.zeros(2)  # content shift since the solve, sensor px
+        self.t_solved = 0.0  # time.time() of the last good solve
+        self.t_tracked = 0.0  # last frame that matched the solved one
+        self.solving = False
+        self.status = "starting"
+        self.last_message = ""
+        self.solves = self.failures = 0
+        self._fails_in_row = 0
+        self._next_try = 0.0  # after failed solves: wait longer and longer (a featureless or dark field)
+        self._cache: tuple | None = None  # (key, MoonFrame) of the last frame_for()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    # -- state ------------------------------------------------------------------------
+    @property
+    def frame(self) -> MoonFrame | None:
+        """The Moon in sensor px now (None: not solved yet)."""
+        with self._lock:
+            if self._solved is None:
+                return None
+            return self._solved.shifted(*self._shift)
+
+    def frame_for(self, f: Frame | None) -> MoonFrame | None:
+        """The Moon in sensor px for exactly this frame: its own shift against the solved frame (a few ms),
+        so labels drawn on it sit still on the image even when the stabiliser holds the image still and the
+        thread's own following lags behind. Falls back to `frame` when the frame cannot be matched."""
+        with self._lock:
+            solved, ref, roi0 = self._solved, self._ref, self._ref_roi
+        if solved is None:
+            return None
+        if f is None or ref is None:
+            return self.frame
+        key = (id(ref), f.seq, f.roi)
+        c = self._cache
+        if c is not None and c[0] == key:
+            return c[1]
+        small, sc = small_luma(f.data, TRACK_WIDTH)
+        if small.shape != ref.shape or f.roi.bin != roi0.bin:
+            return self.frame
+        dx, dy, r = phase_shift(ref, small)
+        if not (np.isfinite(r) and r >= MIN_RESPONSE and np.isfinite(dx) and np.isfinite(dy)):
+            return self.frame
+        fr = solved.shifted(dx / sc + f.roi.x - roi0.x, dy / sc + f.roi.y - roi0.y)
+        self._cache = (key, fr)
+        return fr
+
+    @property
+    def tracking(self) -> bool:
+        """The current frames still match the solved field."""
+        return self._solved is not None and time.time() - self.t_tracked < LOST_S
+
+    # -- thread -----------------------------------------------------------------------
+    @property
+    def running(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def start(self) -> None:
+        if self.running:
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._loop, name="moon-tracker", daemon=True)
+        self._thread.start()
+
+    def stop(self, wait: bool = False) -> None:
+        self._stop.set()
+        if wait and self._thread is not None:
+            self._thread.join(timeout=20)
+
+    def reset(self) -> None:
+        """Forget the solve (e.g. the camera was turned)."""
+        with self._lock:
+            self._solved, self._ref = None, None
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            t0 = time.monotonic()
+            try:
+                self.step()
+            except Exception:  # noqa: BLE001
+                log.exception("moon tracker")
+                self.status = "error (see log)"
+            self._stop.wait(max(0.02, 1 / self.track_hz - (time.monotonic() - t0)))
+
+    def step(self) -> None:
+        f = self.latest()
+        if f is None:
+            self.status = "no frames"
+            return
+        followed = self._follow(f)
+        now = time.time()
+        due = self._solved is None or not followed and now - self.t_tracked > LOST_S \
+            or now - self.t_solved > self.solve_every_s
+        if due and not self.paused() and now >= self._next_try:
+            self._solve(f)
+
+    # -- following the shift between solves ----------------------------------------------
+    def _follow(self, f: Frame) -> bool:
+        ref, roi0 = self._ref, self._ref_roi
+        if ref is None:
+            return False
+        small, sc = small_luma(f.data, TRACK_WIDTH)
+        if small.shape != ref.shape or f.roi.bin != roi0.bin:
+            return False  # other ROI size or binning: needs a new solve
+        dx, dy, r = phase_shift(ref, small)
+        if not (np.isfinite(r) and r >= MIN_RESPONSE and np.isfinite(dx) and np.isfinite(dy)):
+            return False
+        # content moved (dx, dy) in the frame; an ROI move shifts the frame itself on the sensor
+        shift = np.array([dx / sc + f.roi.x - roi0.x, dy / sc + f.roi.y - roi0.y])
+        with self._lock:
+            self._shift = shift
+        self.t_tracked = time.time()
+        return True
+
+    # -- solving ------------------------------------------------------------------------
+    def _px_to_sky(self) -> tuple[np.ndarray | None, str]:
+        with self._lock:
+            solved = self._solved
+        if solved is not None and time.time() - self.t_solved < REUSE_ORIENTATION_S and self._fails_in_row < 2:
+            return solved.px_to_sky, "last solve"
+        m = self.orientation()
+        if m is not None and self._fails_in_row < 3:
+            return np.asarray(m, float), "mount calibration"
+        return None, "unknown"
+
+    def _solve(self, f: Frame) -> None:
+        from .solver import solve
+
+        maps = self.maps()
+        if maps is None:
+            self.status = "waiting for the Moon maps"
+            return
+        scale = self.scale()
+        m, source = self._px_to_sky()
+        blind = m is None
+        if blind:  # any start: the scale is what matters; all angles and mirrorings are tried
+            m = np.array([[-scale, 0.0], [0.0, -scale]])
+        img, k = small_luma(f.data, SOLVE_WIDTH)  # k: small px per frame px
+        self.solving = True
+        self.status = "solving (orientation unknown: all angles, ~10 s)" if blind else "solving"
+        try:
+            sol = solve(img, self.view(), maps, m / k, known_orientation=not blind)
+        finally:
+            self.solving = False
+        self.last_message = sol.message
+        if not sol.ok:
+            self.failures += 1
+            self._fails_in_row += 1
+            self._next_try = time.time() + min(30.0, 2.0 * self._fails_in_row)
+            self.status = f"not solved: {sol.message}"
+            return
+        fr = sol.frame
+        # small px -> sensor px of this frame
+        cx = (fr.centre[0] + 0.5) / k - 0.5 + f.roi.x
+        cy = (fr.centre[1] + 0.5) / k - 0.5 + f.roi.y
+        solved = replace(fr, px_to_sky=fr.px_to_sky * k, centre=(cx, cy))
+        ref, sc = small_luma(f.data, TRACK_WIDTH)
+        with self._lock:
+            self._solved, self._ref, self._ref_scale, self._ref_roi = solved, ref, sc, f.roi
+            self._shift = np.zeros(2)
+        self.t_solved = self.t_tracked = time.time()
+        self.solves += 1
+        self._fails_in_row = 0
+        self.status = f"solved (score {sol.score:.2f}, {sol.seconds:.1f} s, orientation from {source})"

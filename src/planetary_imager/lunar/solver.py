@@ -149,12 +149,19 @@ class _Search:
         # finds "perfect" matches there
         sd = float(ref[ref != 0].std()) if np.any(ref) else 1.0
         rng = np.random.default_rng(0)
-        self.ref = ref + (0.05 * sd * rng.standard_normal(ref.shape)).astype(np.float32)
+        self.noise = (0.05 * sd * rng.standard_normal(ref.shape)).astype(np.float32)
+        self.ref = ref + self.noise
+        self._ones = np.ones(ref.shape, np.float32)
 
     def match(self, deg: float, mirror: bool) -> tuple[float, tuple[float, float], float, np.ndarray]:
         ref = _rot_about(self.ref, self.c, deg, mirror)
+        if abs(_wrap180(deg)) > 1e-6 or mirror:  # the corners turned in from outside are blank: noise there too
+            gone = _rot_about(self._ones, self.c, deg, mirror) < 0.5
+            ref[gone] = self.noise[gone]
         res = cv2.matchTemplate(ref, self.templ, cv2.TM_CCOEFF_NORMED)
+        # a (near) perfect score only comes from a flat window (division by ~0), never from real terrain
         res = np.nan_to_num(res, nan=-1.0)
+        res[res > 0.995] = -1.0
         best, loc, second = _peaks(res, (max(4, self.tw // 4), max(4, self.th // 4)))
         return best, _subpixel(res, loc), second, res
 
