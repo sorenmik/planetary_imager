@@ -168,3 +168,25 @@ def test_mosaic_skips_the_night_side(tmp_path):
         assert len([t for t in tiles if t.status in ("done", "chained")]) >= 0.5 * len(tiles), logs
     finally:
         eng.stop()
+
+
+def test_predict_tile_peaks_finds_the_brightest_tile():
+    """A Moon that gets brighter to the right (+x): the right-most tiles are predicted brightest, and a tile
+    with only a sliver of Moon is judged by its lit part."""
+    from planetary_imager.control.mosaic import predict_tile_peaks
+
+    plan = plan_mosaic(1800.0, 1.0, 600, 400, 0.25)
+
+    def render_moon(px_to_sky, centre, shape):  # brightness = 1 + east (arcsec) / 1000 on the disk
+        h, w = shape
+        yy, xx = np.mgrid[0:h, 0:w].astype(float)
+        e = px_to_sky[0, 0] * (xx - centre[0]) + px_to_sky[0, 1] * (yy - centre[1])
+        n = px_to_sky[1, 0] * (xx - centre[0]) + px_to_sky[1, 1] * (yy - centre[1])
+        return np.where(e * e + n * n <= 900.0 ** 2, 1.0 + e / 1000.0, 0.0)
+
+    peaks = predict_tile_peaks(plan, render_moon, np.eye(2))  # map px = arcsec, x = east
+    best = plan.tiles[int(np.argmax(peaks))]
+    assert best.x == max(t.x for t in plan.tiles)
+    assert (peaks > 0).all()
+    mirrored = predict_tile_peaks(plan, render_moon, np.diag([-1.0, 1.0]))  # east is -x on this sensor
+    assert plan.tiles[int(np.argmax(mirrored))].x == min(t.x for t in plan.tiles)

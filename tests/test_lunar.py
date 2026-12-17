@@ -261,6 +261,67 @@ def test_mosaic_finds_where_it_starts(tmp_path):
 
 
 @needs_maps
+def test_mosaic_sets_the_exposure_on_the_brightest_tile(tmp_path):
+    """Started far over-exposed on the Moon's centre: the mosaic goes to the tile predicted to be the
+    brightest, runs auto exposure there, and then takes every tile with that one exposure without clipping."""
+    from planetary_imager.capture.engine import CaptureEngine
+    from planetary_imager.control.mosaic import MosaicRunner, MosaicSettings
+    from planetary_imager.hardware.sim.camera import SimCamera
+    from planetary_imager.hardware.sim.mount import SimMount
+    from planetary_imager.hardware.sim.sky import SimSky
+    from planetary_imager.imaging.autoexpose import AutoExposureSettings, measure_level
+    from planetary_imager.lunar.render import render
+    from planetary_imager.lunar.solver import solve
+
+    sky = SimSky("moon", seed=7)
+    sky.set_time(datetime(2026, 12, 21, 20, tzinfo=timezone.utc))  # waxing gibbous
+    sky.optics.focal_mm = 1300.0  # a few tiles only
+    sky.optics.drift_ra = sky.optics.drift_dec = sky.optics.pe_amplitude = 0.0
+    sky.optics.focus_pos = sky.optics.best_focus
+    mount = SimMount(sky, guide_rate=0.5, goto_error_arcsec=2.0)
+    mount.connect()
+    mount.set_tracking_rate("lunar")
+    cam = SimCamera(sky, realtime=False)
+    cam.open()
+    cam.set_control("exposure", 20000)  # far too long: the whole lit disk clips
+    cam.set_control("gain", 200)
+    cam.set_roi(cam.full_roi(2))
+    eng = CaptureEngine(cam)
+    eng.stabilizer.s.roi_keeper = False
+    eng.start()
+    view = sky.moon_view()
+    try:
+        s = MosaicSettings(frames_per_tile=2, settle_s=0.2, preview_frames=2, out_dir=str(tmp_path),
+                           live_solve=False, auto_exposure=AutoExposureSettings(target=0.75, max_exposure_us=10000))
+        logs = []
+        run = MosaicRunner(eng, mount, cam.pixel_scale(1300.0), s, log_cb=logs.append,
+                           solve=lambda img, m, quiet: solve(img, view, maps.get(), m).frame,
+                           render_moon=lambda m, c, shape: render(view, maps.get(), m, c, shape))
+        levels = {}
+        record = run._record
+
+        def measured(tile):  # each tile's level, at the exposure it is recorded with
+            f = eng.latest()
+            levels[tile.index] = (measure_level(f.data, f.bit_depth), f.exposure_us, f.gain)
+            record(tile)
+
+        run._record = measured
+        run.start()
+        run._thread.join(timeout=600)
+        assert run.state == "done", logs[-6:]
+        assert run.brightest is not None and run.exposure is not None, logs
+        assert run.exposure[0] < 20000  # auto exposure brought it down
+        assert {(e, g) for _, e, g in levels.values()} == {run.exposure}  # one exposure for every tile
+        worst = max(lv.clipped for lv, _, _ in levels.values())
+        assert worst < 0.01, (worst, logs)
+        top = max(lv.level for lv, _, _ in levels.values())
+        assert levels[run.brightest][0].level >= 0.85 * top  # the prediction picked (one of) the brightest
+        assert any("brightest tile" in m for m in logs)
+    finally:
+        eng.stop()
+
+
+@needs_maps
 def test_tracker_on_a_small_field():
     """The live label backend: a 640x480 field (2'), orientation unknown (blind solve), then following a
     move of the field without a new solve."""

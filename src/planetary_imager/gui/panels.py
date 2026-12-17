@@ -578,6 +578,13 @@ class CapturePanel(Panel):
         return AutoExposureSettings(target=self.ae_target.value() / 100, max_exposure_us=int(self.ae_max.value() * 1000),
                                     max_gain=g.max if g else 450)
 
+    def show_exposure(self, exposure_us: int, gain: int) -> None:
+        """Show exposure and gain set elsewhere (the Moon mosaic) without sending them to the camera again."""
+        self._loading = True
+        self.exp.setValue(exposure_us / 1000)
+        self.gain.setValue(gain)
+        self._loading = False
+
     def _ae_start_once(self) -> None:
         self._ae = AutoExposure(self._ae_settings())
         self._ae_once = True
@@ -589,6 +596,10 @@ class CapturePanel(Panel):
             return
         if self.ctx.engine.recording:
             return  # never change exposure or gain inside a SER file ("Auto once" waits until it ends)
+        if self.ctx.mosaic is not None and self.ctx.mosaic.active:
+            self._ae_once = False  # one exposure for every tile of a mosaic (the mosaic sets it itself)
+            self.ae_status.setText("exposure fixed during the Moon mosaic")
+            return
         active = self._ae_once or self.ae_cont.isChecked()
         if not active:
             return
@@ -1966,6 +1977,8 @@ class MosaicPanel(Panel):
         self.frames = _spin(0, 100000, s.mosaic_frames, 100)
         self.seconds = _spin(0, 600, s.mosaic_seconds, 5, 1, " s")
         self.seconds.setSpecialValueText("off")
+        self.expose_brightest = QCheckBox("Set the exposure on the brightest tile first")
+        self.expose_brightest.setChecked(s.mosaic_expose_brightest)
         self.phase_label = QLabel("")
         self.phase_label.setWordWrap(True)
         self.plan = QLabel("")
@@ -1974,6 +1987,7 @@ class MosaicPanel(Panel):
         _pair_grid(g, [[("Moon diameter", self.diam), (None, self.diam_auto)],
                        [("Overlap", self.overlap), (None, self.skip_night)],
                        [("Frames per tile", self.frames), ("Seconds per tile", self.seconds)],
+                       [(None, self.expose_brightest, 2)],
                        [(None, self.phase_label, 2)],
                        [(None, self.plan, 2)]])
         lay.addWidget(g)
@@ -2000,7 +2014,7 @@ class MosaicPanel(Panel):
         self.stop_b.clicked.connect(self.stop)
         for w in (self.diam, self.overlap, self.frames, self.seconds):
             w.valueChanged.connect(self.update_plan)
-        for w in (self.diam_auto, self.skip_night):
+        for w in (self.diam_auto, self.skip_night, self.expose_brightest):
             w.toggled.connect(self.update_plan)
         self.diam_auto.toggled.connect(lambda on: self.diam.setEnabled(not on))
         self.diam.setEnabled(not s.moon_diam_auto)
@@ -2016,6 +2030,12 @@ class MosaicPanel(Panel):
                           "features for placing the tiles and easier stitching.")
         tip(self.skip_night, "Leave out tiles that are entirely on the Moon's night side (from tonight's phase).\n"
                              "Turn off to capture the earthshine too.")
+        tip(self.expose_brightest, "Exposure and gain are the same for every tile (one exposure stitches "
+                                   "evenly), so the brightest tile decides them. With this on, the mosaic first "
+                                   "goes to the tile predicted to be the brightest (NASA Moon maps lit by tonight's "
+                                   "Sun; marked ☀ on the map), runs Auto exposure there with the Capture tab's "
+                                   "target level and limits, and keeps that for all tiles.\n"
+                                   "Off: the exposure set now is used for all tiles.")
         tip(self.frames, "Frames recorded per tile. 0 = use only the time limit.")
         tip(self.seconds, "Maximum seconds recorded per tile. 'off' = use only the frame limit.")
         tip(self.phase_label, "Tonight's Moon, and how the sensor is oriented on the sky (north/east arrows on "
@@ -2030,7 +2050,7 @@ class MosaicPanel(Panel):
         tip(self.map, "Tonight's Moon as the camera will see it, with the planned tiles in capture order.\n"
                       "Orange: planned. Green: placed by feature matching. Blue: placed via a neighbour. "
                       "Yellow: position not verified. Grey: skipped (dark). Dotted: night side, left out. "
-                      "Teal: where neighbouring tiles overlap.\n"
+                      "Teal: where neighbouring tiles overlap. ☀: the tile predicted to be the brightest.\n"
                       "The captured mosaic is drawn in as the tiles come in.\n"
                       "Magenta: the camera's field of view, plate solved from the live video against a map of "
                       "the Moon (dashed: the last solved one, e.g. while the mount moves), and the path it "
@@ -2079,7 +2099,36 @@ class MosaicPanel(Panel):
                               frames_per_tile=self.frames.value() or None,
                               seconds_per_tile=self.seconds.value() or None,
                               out_dir=str(resolve_out_dir(cp.out_dir.text())), debayer=cp.debayer.isChecked(),
-                              phase=phase, skip_night=self.skip_night.isChecked(), orientation=orient)
+                              phase=phase, skip_night=self.skip_night.isChecked(), orientation=orient,
+                              expose_on_brightest=self.expose_brightest.isChecked(),
+                              auto_exposure=cp._ae_settings())
+
+    def _render_moon(self):
+        """The Moon's predicted brightness now (lunar.render.render), or None without the Moon maps."""
+        from ..lunar import maps
+        from ..lunar.render import render
+
+        if not maps.available():
+            return None
+        view = self.win.lunar_view()
+        return lambda px_to_sky, centre, shape: render(view, maps.get(), px_to_sky, centre, shape)
+
+    def _brightest(self, plan, scale: float, orient) -> tuple[int, float] | None:
+        """Before the run: (index, peak relative to the median tile) of the tile predicted to be the brightest."""
+        from ..control.mosaic import predict_tile_peaks
+
+        rm = self._render_moon()
+        if rm is None or not plan.tiles:
+            return None
+        sky_to_map = np.column_stack([orient.east, orient.north]) / scale
+        try:
+            peaks = predict_tile_peaks(plan, rm, np.linalg.inv(sky_to_map))
+        except Exception:  # noqa: BLE001
+            return None
+        if not peaks.any():
+            return None
+        i = int(np.argmax(peaks))
+        return i, float(peaks[i] / np.median(peaks[peaks > 0]))
 
     def update_plan(self) -> None:
         from ..control.mosaic import estimate, plan_mosaic
@@ -2112,15 +2161,23 @@ class MosaicPanel(Panel):
         bpf = full.w * full.h * (2 if self.win.capture.bits.currentIndex() == 1 else 1) * (3 if s.debayer else 1)
         e = estimate(p, s, fps, bpf)
         self._last_estimate = time.monotonic()
+        self.map.brightest = None
         if not p.tiles:
             self.plan.setText("Nothing to capture: the Moon is (almost) new. Turn off 'Skip the night side' "
                               "for earthshine.")
         else:
             night = f" ({e.night} on the night side left out)" if e.night else ""
+            br = self._brightest(p, scale, orient)
+            if br is None:
+                bright = ("\nBrightest tile: needs the Moon maps (Moon tab)" if self.expose_brightest.isChecked()
+                          else "")
+            else:
+                bright = f"\nBrightest tile: {br[0] + 1} (predicted {br[1]:.2f}× the median tile)"
             self.plan.setText(
                 f"{e.tiles} tiles{night} of {full.w}×{full.h} px = {full.w * scale / 60:.1f}′×{full.h * scale / 60:.1f}′\n"
                 f"{e.frames:,} frames in {e.files} SER files · {fmt_bytes(e.bytes)} · "
-                f"≈ {fmt_duration(e.seconds)} at ~{e.fps:.0f} fps")
+                f"≈ {fmt_duration(e.seconds)} at ~{e.fps:.0f} fps" + bright)
+            self.map.brightest = br[0] if br is not None else None
         self._error = False
         style(self.plan, "mosaicStats", "font-weight: bold;")
         self.map.set_plan(p, phase, orient)
@@ -2172,12 +2229,13 @@ class MosaicPanel(Panel):
                 return
         ms = self._settings(phase, orient)
         run = MosaicRunner(eng, ctx.mount, cam.pixel_scale(ctx.settings.effective_focal_mm), ms, self._log,
-                           sky=ctx.sky_angle, solve=self._solve)
+                           sky=ctx.sky_angle, solve=self._solve, render_moon=self._render_moon())
         if not run.plan.tiles:
             self.win.log("Moon mosaic: nothing to capture (new Moon)")
             self._restore_camera()
             return
         run.on_update = lambda: setattr(self, "_dirty", True)
+        run.on_exposure = lambda e, g: self.win.bridge.call.emit(lambda: self.win.capture.show_exposure(e, g))
         ctx.mosaic = run
         self.logbox.clear()
         self._error = False
@@ -2241,6 +2299,7 @@ class MosaicPanel(Panel):
         self._dirty = False
         tiles = run.plan.tiles
         cur = tiles.index(run.current_tile) if run.active and run.current_tile in tiles else None
+        self.map.brightest = run.brightest
         self.map.set_plan(run.plan, run.s.phase, run.orientation, cur)
         with run._live_lock:
             fov, fov_t, ok, where = run.fov, run.fov_t, run.live_ok, run.fov_selen

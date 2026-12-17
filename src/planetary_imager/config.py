@@ -75,6 +75,7 @@ class Settings:
     mosaic_overlap: float = 0.25
     mosaic_frames: int = 300
     mosaic_seconds: float = 0.0
+    mosaic_expose_brightest: bool = True  # set the (fixed) exposure on the brightest tile first
     adc_always_arrow: bool = False  # draw the ADC dispersion arrow on the preview whatever tab is open
 
     # camera controls, pushed to the camera on connect (None = keep the camera's own value)

@@ -119,6 +119,13 @@ graph visible while working in another tab. Close the window to put the tab back
    the Moon is the real Moon (NASA maps) at the date and time set on the
    Simulator tab, seen from your site (the Moon is assumed to be up).
 
+   Exposure and gain are the same for every tile. With **Set the exposure on the
+   brightest tile first** (on by default), the mosaic predicts each tile's
+   brightness from the NASA maps lit by tonight's Sun (☀ on the map), goes to the
+   brightest tile, runs Auto exposure there (Capture tab target and limits) and
+   keeps that setting for all tiles, so no tile is over-exposed. The Capture
+   tab's Auto exposure is paused while a mosaic runs.
+
    The Moon maps (NASA LRO, public domain) are downloaded once, in the
    background, the first time the Moon is used (about 115 MB; a 40 MB cache is
    kept in `data/lunar/` next to the program). Set your site's latitude and

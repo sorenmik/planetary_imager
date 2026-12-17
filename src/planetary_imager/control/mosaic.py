@@ -20,6 +20,7 @@ import numpy as np
 from ..capture.engine import CaptureEngine, FrameTap, RecordSpec
 from ..hardware.camera import Frame
 from ..hardware.mount import Mount
+from ..imaging.autoexpose import AutoExposure, AutoExposureSettings, ExposureLevel, measure_level
 from ..imaging.debayer import bin2_luma
 from ..imaging.moon import MoonPhase, SkyOrientation, lit_mask
 from .field import SkyAngle, sensor_turn, wrap180
@@ -123,6 +124,34 @@ def _order_from_centre(cells: list) -> list:
         del left[(nxt[0], nxt[1])]
         cur = nxt
     return out
+
+
+# --------------------------------------------------------------------------- brightness
+# (px_to_sky, centre, shape) -> image of the Moon's predicted brightness (lunar.render.render of the moment)
+MoonRenderer = Callable[[np.ndarray, tuple[float, float], tuple[int, int]], np.ndarray]
+
+
+def predict_tile_peaks(plan: MosaicPlan, render_moon: MoonRenderer, map_to_sky: np.ndarray,
+                       size: int = 600, rim: float = 0.97) -> np.ndarray:
+    """Predicted peak brightness of each tile (model units: only the ratios between tiles mean something).
+    The peak is the 99.5th percentile of the tile's lit pixels, as auto exposure measures it.
+    map_to_sky: moon px -> sky (east, north) arcsec, in the plan's orientation. The outermost part of the
+    disk (beyond rim x the radius) is left out: the model (Lommel-Seeliger) is brightest right at the limb,
+    more than the real Moon, and would pick tiles that only touch a sliver of it."""
+    q = size / (2.1 * plan.radius_px)  # image px per moon px
+    c = (size - 1) / 2
+    img = render_moon(np.asarray(map_to_sky, float) / q, (c, c), (size, size))
+    yy, xx = np.ogrid[:size, :size]
+    img = np.where((xx - c) ** 2 + (yy - c) ** 2 <= (rim * plan.radius_px * q) ** 2, img, 0.0)
+    peaks = np.zeros(len(plan.tiles))
+    for i, t in enumerate(plan.tiles):
+        x0, x1 = int(max(0, c + (t.x - plan.tile_w / 2) * q)), int(min(size, c + (t.x + plan.tile_w / 2) * q + 1))
+        y0, y1 = int(max(0, c + (t.y - plan.tile_h / 2) * q)), int(min(size, c + (t.y + plan.tile_h / 2) * q + 1))
+        lit = img[y0:y1, x0:x1]
+        lit = lit[lit > 0]
+        if lit.size >= 20:
+            peaks[i] = float(np.percentile(lit, 99.5))
+    return peaks
 
 
 # --------------------------------------------------------------------------- canvas
@@ -325,6 +354,10 @@ class MosaicSettings:
     slew_s: float = 2.0  # typical GoTo time between neighbouring tiles (for the time estimate)
     live_solve: bool = True  # plate solve the live preview during the run (field of view and path on the map)
     live_interval_s: float = 1.0  # at most one live solve per this many seconds (none while recording)
+    # exposure and gain never change during the mosaic. With expose_on_brightest they are set first, by auto
+    # exposure on the tile predicted to be the brightest (needs the Moon maps), so no tile is over-exposed
+    expose_on_brightest: bool = True
+    auto_exposure: AutoExposureSettings = field(default_factory=AutoExposureSettings)
 
 
 @dataclass
@@ -381,8 +414,14 @@ class GotoCalibration:
 class MosaicRunner:
     def __init__(self, engine: CaptureEngine, mount: Mount, arcsec_per_px: float, settings: MosaicSettings,
                  log_cb: Callable[[str], None] | None = None, sky: SkyAngle | None = None,
-                 solve: Callable[[np.ndarray, np.ndarray, bool], MoonFrame | None] | None = None) -> None:
+                 solve: Callable[[np.ndarray, np.ndarray, bool], MoonFrame | None] | None = None,
+                 render_moon: MoonRenderer | None = None) -> None:
         self.engine, self.mount, self.s = engine, mount, settings
+        # the Moon's predicted brightness (lunar.render.render now): finds the brightest tile
+        self.render_moon = render_moon
+        self.brightest: int | None = None  # index of the tile the exposure was set on
+        self.exposure: tuple[int, int] | None = None  # (µs, gain) used for every tile
+        self.on_exposure: Callable[[int, int], None] | None = None  # the exposure was set (for the GUI)
         # lunar plate solver: (image, px_to_sky arcsec, quiet) -> where the Moon is in the image (MoonFrame), or
         # None. With it the mosaic finds where it starts on the Moon, and the live preview is solved during the
         # run (the field of view and its path on the map); without, it assumes the Moon is centred
@@ -520,9 +559,11 @@ class MosaicRunner:
             except Exception:  # noqa: BLE001
                 self._say("could not set tracking rate")
             self._say(f"plan: {len(self.plan.tiles)} tiles ({self.plan.cols}x{self.plan.rows} grid)")
+            self._usable_start_exposure(tap)
             self._calibrate(tap)
             self.current = self._find_start(tap)
             self._start_live()
+            self._set_exposure(tap)
             for tile in self.plan.tiles:
                 self._check_stop()
                 self.current_tile = tile
@@ -642,6 +683,78 @@ class MosaicRunner:
             self._say("back at the Moon's centre")
         except Exception:  # noqa: BLE001
             log.exception("returning to the Moon's centre")
+
+    # -- exposure ------------------------------------------------------------------------
+    def predict_peaks(self) -> np.ndarray | None:
+        """Predicted peak brightness of each tile (relative), or None without the Moon model."""
+        if self.render_moon is None or not self.plan.tiles:
+            return None
+        try:
+            return predict_tile_peaks(self.plan, self.render_moon, np.linalg.inv(self._sky_to_map()))
+        except Exception:  # noqa: BLE001
+            log.exception("predicting the tiles' brightness")
+            return None
+
+    def _usable_start_exposure(self, tap: FrameTap) -> None:
+        """Calibrating and plate solving need features: if the start field is badly over- or under-exposed,
+        auto expose it first (only with expose_on_brightest: otherwise the exposure is the user's)."""
+        if not self.s.expose_on_brightest:
+            return
+        frames = tap.frames(1, 10.0, since=time.time())
+        if not frames:
+            return
+        lv = measure_level(frames[-1].data, frames[-1].bit_depth)
+        if lv.clipped > 0.02 or lv.level < 0.1:
+            self._say(f"start field {'over' if lv.clipped > 0.02 else 'under'}-exposed (level {lv.level * 100:.0f}%, "
+                      f"clipped {lv.clipped * 100:.1f}%): auto exposure for the calibration first")
+            self._auto_expose(tap)
+
+    def _set_exposure(self, tap: FrameTap) -> None:
+        """Fix exposure and gain for the whole mosaic: with expose_on_brightest, by auto exposure on the tile
+        predicted to be the brightest (the tiles after it follow from there as usual)."""
+        if self.s.expose_on_brightest:
+            peaks = self.predict_peaks()
+            if peaks is None or not peaks.any():
+                self._say("brightest tile not known (no Moon maps): keeping the exposure as it is")
+            else:
+                tile = self.plan.tiles[int(np.argmax(peaks))]
+                self.brightest = tile.index
+                self._say(f"brightest tile: {tile.index + 1} (r{tile.row}c{tile.col}, predicted "
+                          f"{peaks[tile.index] / float(np.median(peaks[peaks > 0])):.2f}× the median tile): "
+                          "setting the exposure there")
+                self._notify()
+                target = np.array([tile.x, tile.y])
+                self._move(-(target - self.current))
+                self.current = target  # dead reckoning: nothing to register against yet
+                lv = self._auto_expose(tap)
+                if lv is not None:
+                    self._say(f"auto exposure on tile {tile.index + 1}: level {lv.level * 100:.0f}%, "
+                              f"clipped {lv.clipped * 100:.2f}%")
+        cam = self.engine.camera
+        self.exposure = (int(cam.get_control("exposure")), int(cam.get_control("gain")))
+        self._say(f"exposure fixed for the whole mosaic: {self.exposure[0] / 1000:.3g} ms, gain {self.exposure[1]}")
+        if self.on_exposure is not None:
+            self.on_exposure(*self.exposure)
+
+    def _auto_expose(self, tap: FrameTap, max_steps: int = 30) -> ExposureLevel | None:
+        """Auto exposure on the field in view until it converges (as the Capture tab's "Auto once")."""
+        cam = self.engine.camera
+        ae = AutoExposure(self.s.auto_exposure)
+        for _ in range(max_steps):
+            self._check_stop()
+            exp, gain = int(cam.get_control("exposure")), int(cam.get_control("gain"))
+            frames = [f for f in tap.frames(2, 10.0, since=time.time()) if (f.exposure_us, f.gain) == (exp, gain)]
+            if not frames:
+                continue  # frames from before the last change
+            f = frames[-1]
+            ch = ae.step(f.data, f.bit_depth, exp, gain)
+            if ch is None:
+                break
+            cam.set_control("exposure", ch[0])
+            cam.set_control("gain", ch[1])
+        else:
+            self._say("auto exposure did not settle: using the last setting")
+        return ae.last
 
     def _do_tile(self, tap: FrameTap, tile: Tile) -> None:
         target = np.array([tile.x, tile.y])
@@ -764,6 +877,8 @@ class MosaicRunner:
             meta = {
                 "started_utc": t_start, "arcsec_per_px": self.scale, "tile_w": self.plan.tile_w,
                 "tile_h": self.plan.tile_h, "settings": asdict(self.s),
+                "exposure_us": self.exposure[0] if self.exposure else None,
+                "gain": self.exposure[1] if self.exposure else None, "brightest_tile": self.brightest,
                 "tiles": [asdict(t) for t in self.plan.tiles],
                 # plate-solved field centres during the run: (unix time, x, y) in px from the Moon's centre
                 "solved_track": [[round(t, 2), round(x, 1), round(y, 1)] for t, x, y in self.track],
