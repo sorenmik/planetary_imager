@@ -2029,7 +2029,8 @@ class MosaicPanel(Panel):
         tip(self.stop_b, "Stop the mosaic. Tiles recorded so far are kept.")
         tip(self.map, "Tonight's Moon as the camera will see it, with the planned tiles in capture order.\n"
                       "Orange: planned. Green: placed by feature matching. Blue: placed via a neighbour. "
-                      "Yellow: position not verified. Grey: skipped (dark). Dotted: night side, left out.\n"
+                      "Yellow: position not verified. Grey: skipped (dark). Dotted: night side, left out. "
+                      "Teal: where neighbouring tiles overlap.\n"
                       "The captured mosaic is drawn in as the tiles come in.\n"
                       "Magenta: the camera's field of view, plate solved from the live video against a map of "
                       "the Moon (dashed: the last solved one, e.g. while the mount moves), and the path it "

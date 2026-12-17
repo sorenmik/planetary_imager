@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from ..imaging.moon import MoonPhase, SkyOrientation, lit_mask
@@ -20,6 +20,20 @@ STATUS_STYLE = {
 LIT = np.array([205, 200, 192], np.float32)  # RGB of the sunlit surface
 NIGHT = np.array([34, 34, 38], np.float32)
 LIVE = QColor(255, 80, 220)  # the live plate-solved field of view and its path
+OVERLAP = QColor(40, 220, 190, 85)  # where neighbouring tiles overlap
+
+
+def overlap_path(rects: list[QRectF]) -> QPainterPath:
+    """The area covered by two or more of the rectangles, as one path (filled once, also where three or four
+    tiles meet)."""
+    path = QPainterPath()
+    path.setFillRule(Qt.FillRule.WindingFill)
+    for i, a in enumerate(rects):
+        for b in rects[i + 1:]:
+            c = a.intersected(b)
+            if c.width() > 0 and c.height() > 0:
+                path.addRect(c)
+    return path.simplified()
 
 
 class MoonMapView(QWidget):
@@ -127,11 +141,13 @@ class MoonMapView(QWidget):
             p.setPen(night_pen)
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawRect(rect(t.x, t.y, plan.tile_w, plan.tile_h))
-        for t in plan.tiles:
+        rects = [rect(t.mx if t.mx is not None else t.x, t.my if t.my is not None else t.y, plan.tile_w,
+                      plan.tile_h) for t in plan.tiles]  # where each tile is (measured once it is taken)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(OVERLAP)
+        p.drawPath(overlap_path(rects))
+        for t, r in zip(plan.tiles, rects):
             pen_c, fill = STATUS_STYLE.get(t.status, STATUS_STYLE["pending"])
-            x = t.mx if t.mx is not None else t.x
-            y = t.my if t.my is not None else t.y
-            r = rect(x, y, plan.tile_w, plan.tile_h)
             p.setPen(QPen(pen_c, 1))
             p.setBrush(fill if fill is not None else Qt.BrushStyle.NoBrush)
             p.drawRect(r)
