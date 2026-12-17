@@ -5,7 +5,7 @@ import math
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from ..imaging.moon import MoonPhase, SkyOrientation, lit_mask
@@ -137,8 +137,8 @@ class MoonMapView(QWidget):
         # tiles
         small = plan.tile_w * s < 22
         font = QFont(self.font())
-        font.setPointSizeF(max(6.5, min(10.0, plan.tile_h * s / 4)))
-        p.setFont(font)
+        font.setPointSizeF(max(7.0, min(11.0, plan.tile_h * s / 5.0)))
+        font.setBold(True)
         night_pen = QPen(QColor(110, 110, 110, 150), 1, Qt.PenStyle.DotLine)
         for t in plan.night:
             p.setPen(night_pen)
@@ -154,13 +154,16 @@ class MoonMapView(QWidget):
             p.setPen(QPen(pen_c, 1))
             p.setBrush(fill if fill is not None else Qt.BrushStyle.NoBrush)
             p.drawRect(r)
-            if not small:
-                p.setPen(pen_c)
-                p.drawText(r, Qt.AlignmentFlag.AlignCenter, str(t.index + 1))
+        if not small:  # after all the fills, so no tile covers another's number
+            for t, r in zip(plan.tiles, rects):
+                pen_c = STATUS_STYLE.get(t.status, STATUS_STYLE["pending"])[0]
+                _draw_label(p, font, r.center(), str(t.index + 1), pen_c)
         if self.brightest is not None and 0 <= self.brightest < len(plan.tiles):
             r = rects[self.brightest]
             rad = max(3.0, min(9.0, 0.12 * min(r.width(), r.height())))
-            _draw_sun(p, QPointF(r.left() + 2.2 * rad, r.top() + 2.2 * rad), rad)
+            c = r.center()  # just left of the tile's number, on its line: always inside the tile
+            gap = 0.5 * QFontMetricsF(font).horizontalAdvance(str(self.brightest + 1)) + 1.8 * rad if not small else 0
+            _draw_sun(p, QPointF(c.x() - gap, c.y()), rad)
         if self.current is not None and 0 <= self.current < len(plan.tiles):
             t = plan.tiles[self.current]
             p.setPen(QPen(QColor(theme.ORANGE_HI), 3))
@@ -209,10 +212,34 @@ class MoonMapView(QWidget):
             p.drawText(QPointF(14, 88), "assumed")
 
 
+def _draw_label(p: QPainter, font: QFont, c: QPointF, text: str, color: QColor) -> None:
+    """Text centred on c, in color with a dark outline: readable on the lit Moon and on the night side."""
+    fm = QFontMetricsF(font)
+    path = QPainterPath()
+    path.addText(c.x() - fm.horizontalAdvance(text) / 2, c.y() + (fm.ascent() - fm.descent()) / 2, font, text)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(QPen(QColor(0, 0, 0, 210), max(2.0, font.pointSizeF() / 4), Qt.PenStyle.SolidLine,
+                  Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    p.drawPath(path)
+    solid = QColor(color)
+    solid.setAlpha(255)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(solid)
+    p.drawPath(path)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+
+
 def _draw_sun(p: QPainter, c: QPointF, rad: float) -> None:
     """A small sun (disk and eight rays): marks the brightest tile."""
     col = QColor(255, 225, 90)
-    p.setPen(QPen(col, max(1.0, rad / 4)))
+    halo = QPen(QColor(0, 0, 0, 200), max(1.0, rad / 4) + 2.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+    for pen in (halo, QPen(col, max(1.0, rad / 4), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)):
+        _sun_shape(p, c, rad, pen, pen.color())
+    p.setBrush(Qt.BrushStyle.NoBrush)
+
+
+def _sun_shape(p: QPainter, c: QPointF, rad: float, pen: QPen, col: QColor) -> None:
+    p.setPen(pen)
     p.setBrush(col)
     p.drawEllipse(c, rad * 0.55, rad * 0.55)
     for i in range(8):
