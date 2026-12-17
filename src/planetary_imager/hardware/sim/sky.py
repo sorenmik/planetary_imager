@@ -9,6 +9,7 @@ import math
 import threading
 import time
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
 import cv2
@@ -92,9 +93,10 @@ class SimSky:
         self.scene_name = scene
         self._scene: Scene | None = None
         self._scene_key: tuple | None = None
-        # Moon scene: None = tonight's phase; a number = this lit fraction (bright limb as tonight)
+        # Moon scene: phase at now() (real time + time_offset); a number = this lit fraction (bright limb as then)
         self.moon_lit_override: float | None = None
         self.moon_limb_pa_override: float | None = None  # bright-limb position angle (tests); None = tonight's
+        self.time_offset = timedelta(0)  # simulated date/time = real time + offset (the Moon is always up)
         self.manual_offset = np.zeros(2)  # pointing nudge when no mount (arcsec E,N)
         self.collimation_shift = np.zeros(2)  # image shift from secondary-screw turns (sensor-frame arcsec u,v)
 
@@ -112,9 +114,22 @@ class SimSky:
                 self._scene = get_scene(self.scene_name)
         return self._scene
 
+    def now(self) -> datetime:
+        """The simulated date and time (UTC). It runs on from the moment that was set."""
+        return datetime.now(timezone.utc) + self.time_offset
+
+    def set_time(self, when: datetime | None) -> None:
+        """Simulate this date and time (None: the real time). The Moon's phase, size and lit side follow."""
+        with self._lock:
+            if when is not None and when.tzinfo is None:
+                when = when.astimezone()  # naive = local time
+            self.time_offset = timedelta(0) if when is None else when - datetime.now(timezone.utc)
+            if self.scene_name == "moon":
+                self._scene = None
+
     def moon_phase(self) -> MoonPhase:
-        """The phase the simulated Moon shows (tonight's, or the override)."""
-        p = moon_phase()
+        """The phase the simulated Moon shows (at the simulated time, or the override)."""
+        p = moon_phase(self.now())
         if self.moon_lit_override is None:
             return p
         k = min(1.0, max(0.0, self.moon_lit_override))
