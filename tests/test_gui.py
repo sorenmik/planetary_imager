@@ -333,3 +333,32 @@ def test_mosaic_map_overlap_area():
     assert not path.contains(QPointF(30, 30))  # only the first tile
     assert path.boundingRect() == QRectF(0, 0, 175, 140)
     assert overlap_path(rects[:1]).isEmpty()
+
+
+def test_mosaic_map_is_saved_as_png(tmp_path):
+    """At the end of a run the planner map is saved next to the run's files, as it looks on screen."""
+    from types import SimpleNamespace
+
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication
+
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow(Settings(out_dir=str(tmp_path), sim_scene="moon"))
+    try:
+        w.cam_btn.setChecked(True)
+        app.processEvents()
+        w.mosaic.update_plan()
+        assert w.mosaic.map.plan is not None
+        img = w.mosaic.map.to_image(400, 300, 2.0)
+        assert (img.width(), img.height()) == (800, 600)
+        run = SimpleNamespace(files_prefix=tmp_path / "mosaic-20261217-120000")
+        w.mosaic._save_map(run)
+        saved = QImage(str(tmp_path / "mosaic-20261217-120000-map.png"))
+        assert not saved.isNull() and saved.height() == 1800
+        assert len({saved.pixel(x, saved.height() // 2) for x in range(0, saved.width(), 7)}) > 20  # not blank
+    finally:
+        w.cam_btn.setChecked(False)
+        w.close()

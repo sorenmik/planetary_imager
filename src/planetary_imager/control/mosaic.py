@@ -52,12 +52,10 @@ class MosaicPlan:
     tiles: list[Tile]
     tile_w: int
     tile_h: int
-    step_x: float
-    step_y: float
     radius_px: float
-    rows: int
-    cols: int
-    night: list[Tile] = field(default_factory=list)  # left out: entirely on the Moon's night side
+    rows: int  # rows that have tiles
+    min_overlap: float  # the overlap asked for: neighbours overlap at least this much (fraction of a tile)
+    overlap_range: tuple[float, float] = (0.0, 0.0)  # smallest and largest overlap the fit gave
 
 
 LitTest = Callable[[np.ndarray, np.ndarray], np.ndarray]  # (x, y) moon px -> lit?
@@ -67,64 +65,85 @@ def moon_lit_test(radius_px: float, phase: MoonPhase, orient: SkyOrientation) ->
     return lambda x, y: lit_mask(x, y, radius_px, phase, orient)
 
 
-def _tile_is_lit(lit: LitTest, x: float, y: float, w: int, h: int, n: int = 24, min_fraction: float = 0.06) -> bool:
-    """Is enough of the tile sunlit (sampled on an n x n grid)? A thin sliver is not worth a tile: its
-    neighbours' overlap covers it, and the runner would skip the tile as dark anyway."""
-    gx, gy = np.meshgrid(np.linspace(x - w / 2, x + w / 2, n), np.linspace(y - h / 2, y + h / 2, n))
-    return float(lit(gx, gy).mean()) >= min_fraction
+def _fit(span: float, size: float, min_overlap: float, slack: float = 0.0) -> list[float]:
+    """Centres (from the middle of the span) of the fewest tiles of `size` that cover `span` with at least
+    min_overlap between neighbours, spread evenly: the outer tiles end at the span's ends. `slack`: how much
+    of the span may be left uncovered (split over both ends) rather than add a tile for it; the tiles then
+    reach as far as they can with min_overlap."""
+    need = max(size, span - slack)
+    n = math.ceil((need - size) / ((1 - min_overlap) * size) - 1e-9) + 1
+    if n == 1:
+        return [0.0]
+    used = min(span, size + (n - 1) * (1 - min_overlap) * size)
+    step = (used - size) / (n - 1)
+    return [-(used - size) / 2 + i * step for i in range(n)]
 
 
-def plan_mosaic(moon_diam_arcsec: float, arcsec_per_px: float, tile_w: int, tile_h: int, overlap: float = 0.25,
-                margin_tiles: int = 0, phase: MoonPhase | None = None,
+def plan_mosaic(moon_diam_arcsec: float, arcsec_per_px: float, tile_w: int, tile_h: int,
+                min_overlap: float = 0.2, phase: MoonPhase | None = None,
                 orientation: SkyOrientation | None = None, limb_margin: float = 0.0) -> MosaicPlan:
-    """Grid of tiles covering the Moon. With ``phase``, tiles that lie entirely on the night side
-    are left out (listed in ``night``); ``orientation`` says where north and east are on the sensor.
-    limb_margin: how far past the limb the tiles reach, as a fraction of the tile's shorter side, so GoTo
-    and plate-solving errors do not cut off the limb (the Moon is planned as that much bigger)."""
+    """Tiles covering the Moon, fitted row by row: the fewest rows that span the Moon's height, and in each
+    row the fewest tiles that span the Moon's width in that row (only its sunlit part, with ``phase``), all
+    with at least min_overlap between neighbours. So no tile only grazes the limb or lies on the night side.
+    limb_margin: how far past the limb (and the terminator) the tiles reach, as a fraction of the tile's
+    shorter side, so GoTo and plate-solving errors do not cut them off. ``orientation`` says where north and
+    east are on the sensor (for the sunlit side)."""
     R = moon_diam_arcsec / arcsec_per_px / 2
-    Rp = R + max(0.0, limb_margin) * min(tile_w, tile_h)  # the disk the tiles must cover
-    sx, sy = tile_w * (1 - overlap), tile_h * (1 - overlap)
-    nx = max(1, math.ceil((2 * Rp - tile_w) / sx) + 1) + 2 * margin_tiles
-    ny = max(1, math.ceil((2 * Rp - tile_h) / sy) + 1) + 2 * margin_tiles
-    cells = []
-    for r in range(ny):
-        for c in range(nx):
-            x = (c - (nx - 1) / 2) * sx
-            y = (r - (ny - 1) / 2) * sy
-            # closest point of the tile rectangle to the moon centre
-            qx = max(abs(x) - tile_w / 2, 0)
-            qy = max(abs(y) - tile_h / 2, 0)
-            if math.hypot(qx, qy) < Rp + 0.02 * R or margin_tiles:
-                cells.append((r, c, x, y))
-    night = []
-    if phase is not None:
-        lit = moon_lit_test(Rp, phase, orientation or SkyOrientation())  # (a sunlit limb sliver counts)
-        keep = [cell for cell in cells if _tile_is_lit(lit, cell[2], cell[3], tile_w, tile_h)]
-        night = [Tile(-1, r, c, x, y, status="night") for r, c, x, y in cells if (r, c, x, y) not in keep]
-        cells = keep
-    order = _order_from_centre(cells)
+    m = max(0.0, limb_margin) * min(tile_w, tile_h)
+    Rp = R + m  # the disk the tiles must cover
+    lit = moon_lit_test(R, phase, orientation or SkyOrientation()) if phase is not None else None  # the real disk
+    cells: list[tuple[int, int, float, float]] = []
+    overlaps: list[float] = []
+    # the margin may shrink to half (each end) rather than cost a whole extra row or tile
+    ys = _fit(2 * Rp, tile_h, min_overlap, slack=m)
+    if len(ys) > 1:
+        overlaps.append(float(1 - (ys[1] - ys[0]) / tile_h))
+    rows = 0
+    for r, y in enumerate(ys):
+        near = max(0.0, abs(y) - tile_h / 2)  # the band's edge nearest the Moon's centre
+        if near >= R:
+            continue  # only the margin ring in this band: sky
+        half = math.sqrt(Rp * Rp - near * near)  # the (enlarged) disk's half width in this band
+        lo, hi = -half, half
+        if lit is not None:  # only the sunlit part of the band, and the margin around it (limb and terminator)
+            xs = np.linspace(-half, half, 600)
+            gx, gy = np.meshgrid(xs, np.linspace(y - tile_h / 2, y + tile_h / 2, 40))
+            mask = lit(gx, gy)
+            if mask.sum() < 0.001 * mask.size:  # nothing, or a few stray samples (new Moon): night
+                continue
+            on = mask.any(axis=0)
+            lo, hi = max(-half, xs[on].min() - m), min(half, xs[on].max() + m)
+        xs_row = _fit(hi - lo, tile_w, min_overlap, slack=m)
+        if len(xs_row) > 1:
+            overlaps.append(float(1 - (xs_row[1] - xs_row[0]) / tile_w))
+        c0 = (lo + hi) / 2
+        cells += [(r, c, c0 + x, y) for c, x in enumerate(xs_row)]
+        rows += 1
+    order = _order_from_centre(cells, tile_w, tile_h)
     tiles = [Tile(i, r, c, x, y) for i, (r, c, x, y) in enumerate(order)]
-    return MosaicPlan(tiles, tile_w, tile_h, sx, sy, R, ny, nx, night)
+    rng = (min(overlaps), max(overlaps)) if overlaps else (0.0, 0.0)
+    return MosaicPlan(tiles, tile_w, tile_h, R, rows, min_overlap, rng)
 
 
-def _order_from_centre(cells: list) -> list:
-    """Start at the tile nearest the centre; always continue to the nearest unvisited
-    neighbour of the visited set, so every tile overlaps something already captured."""
+def _order_from_centre(cells: list, tile_w: float, tile_h: float) -> list:
+    """Start at the tile nearest the centre; always continue to the nearest unvisited tile that overlaps one
+    already visited, so every tile overlaps something already captured (rows need not line up)."""
     if not cells:
         return []
-    left = {(r, c): (r, c, x, y) for r, c, x, y in cells}
-    cur = min(cells, key=lambda t: math.hypot(t[2], t[3]))
+
+    def touch(a, b) -> bool:  # the two tiles overlap (a real strip, not just an edge)
+        return abs(a[2] - b[2]) < 0.98 * tile_w and abs(a[3] - b[3]) < 0.98 * tile_h
+
+    left = list(cells)
+    cur = min(left, key=lambda t: math.hypot(t[2], t[3]))
     out = [cur]
-    del left[(cur[0], cur[1])]
-    visited = {(cur[0], cur[1])}
+    left.remove(cur)
     while left:
-        frontier = [v for k, v in left.items()
-                    if any((k[0] + dr, k[1] + dc) in visited for dr, dc in ((1, 0), (-1, 0), (0, 1), (0, -1)))]
-        pool = frontier or list(left.values())
-        nxt = min(pool, key=lambda t: (abs(t[0] - cur[0]) + abs(t[1] - cur[1]), math.hypot(t[2], t[3])))
+        pool = [t for t in left if any(touch(t, v) for v in out)] or left
+        nxt = min(pool, key=lambda t: (round(math.hypot((t[2] - cur[2]) / tile_w, (t[3] - cur[3]) / tile_h), 1),
+                                       math.hypot(t[2], t[3])))
         out.append(nxt)
-        visited.add((nxt[0], nxt[1]))
-        del left[(nxt[0], nxt[1])]
+        left.remove(nxt)
         cur = nxt
     return out
 
@@ -135,26 +154,29 @@ MoonRenderer = Callable[[np.ndarray, tuple[float, float], tuple[int, int]], np.n
 
 
 def predict_tile_peaks(plan: MosaicPlan, render_moon: MoonRenderer, map_to_sky: np.ndarray,
-                       size: int = 600, rim: float = 0.97) -> np.ndarray:
+                       size: int = 600, rim: float = 0.97, min_lit: float = 0.15) -> np.ndarray:
     """Predicted peak brightness of each tile (model units: only the ratios between tiles mean something).
     The peak is the 99.5th percentile of the tile's lit pixels, as auto exposure measures it.
     map_to_sky: moon px -> sky (east, north) arcsec, in the plan's orientation. The outermost part of the
     disk (beyond rim x the radius) is left out: the model (Lommel-Seeliger) is brightest right at the limb,
-    more than the real Moon, and would pick tiles that only touch a sliver of it."""
+    more than the real Moon, and would pick tiles that only touch a sliver of it. Tiles with less than
+    min_lit of their area on lit Moon get 0 (a field that is mostly sky is no place to set the exposure)."""
     q = size / (2.1 * plan.radius_px)  # image px per moon px
     c = (size - 1) / 2
     img = render_moon(np.asarray(map_to_sky, float) / q, (c, c), (size, size))
     yy, xx = np.ogrid[:size, :size]
     img = np.where((xx - c) ** 2 + (yy - c) ** 2 <= (rim * plan.radius_px * q) ** 2, img, 0.0)
-    peaks = np.zeros(len(plan.tiles))
+    peaks, counts = np.zeros(len(plan.tiles)), np.zeros(len(plan.tiles))
     for i, t in enumerate(plan.tiles):
         x0, x1 = int(max(0, c + (t.x - plan.tile_w / 2) * q)), int(min(size, c + (t.x + plan.tile_w / 2) * q + 1))
         y0, y1 = int(max(0, c + (t.y - plan.tile_h / 2) * q)), int(min(size, c + (t.y + plan.tile_h / 2) * q + 1))
         lit = img[y0:y1, x0:x1]
         lit = lit[lit > 0]
+        counts[i] = lit.size
         if lit.size >= 20:
             peaks[i] = float(np.percentile(lit, 99.5))
-    return peaks
+    enough = counts >= min_lit * plan.tile_w * plan.tile_h * q * q
+    return np.where(enough, peaks, 0.0) if enough.any() else peaks  # (a thin crescent: every tile is a sliver)
 
 
 # --------------------------------------------------------------------------- canvas
@@ -336,9 +358,8 @@ def average_ds(tap: FrameTap, n: int, k: float, timeout: float = 30.0) -> tuple[
 @dataclass
 class MosaicSettings:
     moon_diam_arcsec: float = 1890.0
-    overlap: float = 0.25
+    min_overlap: float = 0.2  # neighbouring tiles overlap at least this much (the fit decides how much more)
     limb_margin: float = 0.10  # tiles reach this far past the limb (fraction of the tile's shorter side)
-    margin_tiles: int = 0
     frames_per_tile: int | None = 500
     seconds_per_tile: float | None = None
     settle_s: float = 1.5
@@ -352,7 +373,7 @@ class MosaicSettings:
     out_dir: str = "captures"
     debayer: bool = False
     tracking_rate: str = "lunar"
-    phase: MoonPhase | None = None  # with a phase, night-side tiles are left out (see skip_night)
+    phase: MoonPhase | None = None  # with a phase, only the sunlit part is covered (see skip_night)
     skip_night: bool = True
     orientation: SkyOrientation | None = None  # sensor orientation guess until the goto calibration measures it
     slew_s: float = 2.0  # typical GoTo time between neighbouring tiles (for the time estimate)
@@ -367,7 +388,6 @@ class MosaicSettings:
 @dataclass
 class MosaicEstimate:
     tiles: int
-    night: int  # tiles left out on the night side
     frames: int  # frames recorded in total
     files: int  # SER files
     bytes: int
@@ -391,7 +411,7 @@ def estimate(plan: MosaicPlan, s: MosaicSettings, fps: float, bytes_per_frame: i
     move = s.slew_s + 0.2 + s.settle_s
     per_tile = move + look * 1.3 + rec_s + 0.5  # 1.3: some tiles need a correction move
     calib = 5 * (move + look)
-    return MosaicEstimate(n, len(plan.night), per_frame * n, n if per_frame else 0, per_frame * n * bytes_per_frame,
+    return MosaicEstimate(n, per_frame * n, n if per_frame else 0, per_frame * n * bytes_per_frame,
                           calib + n * per_tile, fps)
 
 
@@ -456,11 +476,12 @@ class MosaicRunner:
         self._thread: threading.Thread | None = None
         self.on_update: Callable[[], None] | None = None
         self.out_path: Path | None = None
+        self.files_prefix: Path | None = None  # <folder>/mosaic-<start time>: the run's -preview.png, -tiles.json
 
     def _make_plan(self) -> None:
         s, roi = self.s, self.engine.camera.roi
         phase = s.phase if s.skip_night else None
-        self.plan = plan_mosaic(s.moon_diam_arcsec, self.scale, roi.w, roi.h, s.overlap, s.margin_tiles,
+        self.plan = plan_mosaic(s.moon_diam_arcsec, self.scale, roi.w, roi.h, s.min_overlap,
                                 phase=phase, orientation=self.orientation, limb_margin=s.limb_margin)
         self.canvas = Canvas(self.plan, s.k)  # verified tiles only (registration reference)
         self.canvas_all = Canvas(self.plan, s.k)  # everything captured (preview, chaining)
@@ -550,8 +571,7 @@ class MosaicRunner:
         if self.s.phase is not None and self.s.skip_night:
             before = len(self.plan.tiles)
             self._make_plan()  # now with the measured orientation of the sensor
-            self._say(f"plan with the measured orientation: {len(self.plan.tiles)} tiles "
-                      f"({len(self.plan.night)} on the night side left out; was {before})")
+            self._say(f"plan with the measured orientation: {len(self.plan.tiles)} tiles (was {before})")
 
     def _run(self) -> None:
         tap = self.engine.add_tap(32)
@@ -562,7 +582,7 @@ class MosaicRunner:
                 self.mount.set_tracking_rate(self.s.tracking_rate)
             except Exception:  # noqa: BLE001
                 self._say("could not set tracking rate")
-            self._say(f"plan: {len(self.plan.tiles)} tiles ({self.plan.cols}x{self.plan.rows} grid)")
+            self._say(f"plan: {len(self.plan.tiles)} tiles in {self.plan.rows} rows")
             self._usable_start_exposure(tap)
             self._calibrate(tap)
             self.current = self._find_start(tap)
@@ -765,7 +785,7 @@ class MosaicRunner:
         cmd = self._move(-(target - self.current))
         expected_obs = -(target - self.current)
         # correct only when the error eats a large part of the overlap (coverage at risk)
-        ov = np.array([self.plan.tile_w - self.plan.step_x, self.plan.tile_h - self.plan.step_y])
+        ov = self.plan.min_overlap * np.array([self.plan.tile_w, self.plan.tile_h])  # at least this much
         limit = np.maximum(self.s.correct_fraction * ov, self.s.tolerance_frac * min(self.plan.tile_w, self.plan.tile_h))
         first_tile = not (self.canvas.wt > 0).any()
         measured = target.copy()
@@ -877,6 +897,7 @@ class MosaicRunner:
         try:
             d.mkdir(parents=True, exist_ok=True)
             stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime(t_start))
+            self.files_prefix = d / f"mosaic-{stamp}"
             cv2.imwrite(str(d / f"mosaic-{stamp}-preview.png"), self.canvas_all.to_uint8())
             meta = {
                 "started_utc": t_start, "arcsec_per_px": self.scale, "tile_w": self.plan.tile_w,

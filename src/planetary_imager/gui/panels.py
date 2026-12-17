@@ -1986,7 +1986,7 @@ class MosaicPanel(Panel):
         self.plan.setWordWrap(True)
         style(self.plan, "mosaicStats", "font-weight: bold;")
         _pair_grid(g, [[("Moon diameter", self.diam), (None, self.diam_auto)],
-                       [("Overlap", self.overlap), (None, self.skip_night)],
+                       [("Minimum overlap", self.overlap), (None, self.skip_night)],
                        [("Past the limb", self.limb_margin), (None, QLabel(""))],
                        [("Frames per tile", self.frames), ("Seconds per tile", self.seconds)],
                        [(None, self.expose_brightest, 2)],
@@ -2022,20 +2022,25 @@ class MosaicPanel(Panel):
         self.diam.setEnabled(not s.moon_diam_auto)
         self._dirty = False
         self._restore: tuple | None = None  # (ROI, bit depth, crop, follow, output) to put back after the run
+        self._save_map_pending = False
         self._error = False
         self._t_start = 0.0
         self._last_estimate = 0.0
         tip(self.diam, "Apparent diameter of the Moon, 29.3′ to 34.1′ depending on its distance. "
                        "Used to plan the grid of tiles.")
         tip(self.diam_auto, "Calculate the diameter from the Moon's distance right now.")
-        tip(self.overlap, "How much neighbouring tiles overlap.\nMore overlap = more tiles, but more shared "
-                          "features for placing the tiles and easier stitching.")
+        tip(self.overlap, "Neighbouring tiles overlap at least this much. Each row is fitted to the Moon's "
+                          "width there (only its sunlit part, with 'Skip the night side'), with the fewest tiles "
+                          "that keep this overlap, so the actual overlap is often more (shown in the plan).\n"
+                          "More overlap = more tiles, but more shared features for placing the tiles and easier "
+                          "stitching. Below about 15 % placing the tiles gets unreliable.")
         tip(self.limb_margin, "How far the outer tiles reach past the Moon's limb, as a share of a tile's "
                               "shorter side. GoTo and plate-solving errors move the tiles a little: without this "
-                              "margin a tile that just grazes the limb can cut it off.\nMore = more tiles; 0 = "
-                              "tiles end at the limb.")
-        tip(self.skip_night, "Leave out tiles that are entirely on the Moon's night side (from tonight's phase).\n"
-                             "Turn off to capture the earthshine too.")
+                              "margin a tile that just grazes the limb can cut it off. At least half of it is "
+                              "always kept; the rest only where it does not cost another tile.\nMore = more "
+                              "tiles; 0 = tiles end at the limb.")
+        tip(self.skip_night, "Cover only the sunlit part of the Moon (from tonight's phase), plus the 'past the "
+                             "limb' margin at the terminator.\nTurn off to capture the earthshine too.")
         tip(self.expose_brightest, "Exposure and gain are the same for every tile (one exposure stitches "
                                    "evenly), so the brightest tile decides them. With this on, the mosaic first "
                                    "goes to the tile predicted to be the brightest (NASA Moon maps lit by tonight's "
@@ -2055,7 +2060,7 @@ class MosaicPanel(Panel):
         tip(self.stop_b, "Stop the mosaic. Tiles recorded so far are kept.")
         tip(self.map, "Tonight's Moon as the camera will see it, with the planned tiles in capture order.\n"
                       "Orange: planned. Green: placed by feature matching. Blue: placed via a neighbour. "
-                      "Yellow: position not verified. Grey: skipped (dark). Dotted: night side, left out. "
+                      "Yellow: position not verified. Grey: skipped (dark). "
                       "Teal: where neighbouring tiles overlap. ☀: the tile predicted to be the brightest.\n"
                       "The captured mosaic is drawn in as the tiles come in.\n"
                       "Magenta: the camera's field of view, plate solved from the live video against a map of "
@@ -2101,7 +2106,7 @@ class MosaicPanel(Panel):
         from ..control.mosaic import MosaicSettings
 
         cp = self.win.capture
-        return MosaicSettings(moon_diam_arcsec=self.diam.value() * 60, overlap=self.overlap.value() / 100,
+        return MosaicSettings(moon_diam_arcsec=self.diam.value() * 60, min_overlap=self.overlap.value() / 100,
                               limb_margin=self.limb_margin.value() / 100,
                               frames_per_tile=self.frames.value() or None,
                               seconds_per_tile=self.seconds.value() or None,
@@ -2162,7 +2167,7 @@ class MosaicPanel(Panel):
         full = self._full_roi()
         scale = cam.pixel_scale(self.ctx.settings.effective_focal_mm)
         s = self._settings(phase, orient)
-        p = plan_mosaic(s.moon_diam_arcsec, scale, full.w, full.h, s.overlap,
+        p = plan_mosaic(s.moon_diam_arcsec, scale, full.w, full.h, s.min_overlap,
                         phase=phase if s.skip_night else None, orientation=orient, limb_margin=s.limb_margin)
         fps = self._fps_full()
         bpf = full.w * full.h * (2 if self.win.capture.bits.currentIndex() == 1 else 1) * (3 if s.debayer else 1)
@@ -2173,7 +2178,9 @@ class MosaicPanel(Panel):
             self.plan.setText("Nothing to capture: the Moon is (almost) new. Turn off 'Skip the night side' "
                               "for earthshine.")
         else:
-            night = f" ({e.night} on the night side left out)" if e.night else ""
+            lo, hi = (round(v * 100) for v in p.overlap_range)
+            ov = f" · overlap {lo} %" if lo == hi else f" · overlap {lo}–{hi} %"
+            night = " (sunlit part)" if s.skip_night and s.phase is not None else ""
             br = self._brightest(p, scale, orient)
             if br is None:
                 bright = ("\nBrightest tile: needs the Moon maps (Moon tab)" if self.expose_brightest.isChecked()
@@ -2181,7 +2188,8 @@ class MosaicPanel(Panel):
             else:
                 bright = f"\nBrightest tile: {br[0] + 1} (predicted {br[1]:.2f}× the median tile)"
             self.plan.setText(
-                f"{e.tiles} tiles{night} of {full.w}×{full.h} px = {full.w * scale / 60:.1f}′×{full.h * scale / 60:.1f}′\n"
+                f"{e.tiles} tiles{night} of {full.w}×{full.h} px = {full.w * scale / 60:.1f}′×{full.h * scale / 60:.1f}′"
+                f" in {p.rows} rows{ov if e.tiles > 1 else ''}\n"
                 f"{e.frames:,} frames in {e.files} SER files · {fmt_bytes(e.bytes)} · "
                 f"≈ {fmt_duration(e.seconds)} at ~{e.fps:.0f} fps" + bright)
             self.map.brightest = br[0] if br is not None else None
@@ -2301,6 +2309,7 @@ class MosaicPanel(Panel):
         if not run.active and self._restore is not None:
             self._restore_camera()
             self._dirty = True
+            self._save_map_pending = True  # once the map shows the final state (below)
         if not self._dirty:
             return
         self._dirty = False
@@ -2333,6 +2342,23 @@ class MosaicPanel(Panel):
         self.plan.setText(txt)
         red = run.state == "error" or self._error
         style(self.plan, "mosaicStats", "font-weight: bold;" + (" color: #ff5a4a;" if red else ""))
+        if self._save_map_pending and not run.active:
+            self._save_map_pending = False
+            self._save_map(run)
+
+    def _save_map(self, run) -> None:
+        """The planner map as it looks at the end of the run (tiles, their status, the captured preview, the
+        plate-solved path) as <prefix>-map.png next to the run's other files."""
+        if run.files_prefix is None or self.map.plan is None:
+            return
+        path = run.files_prefix.with_name(run.files_prefix.name + "-map.png")
+        hw, hh = self.map.extent()
+        h = 900
+        w = int(round(h * hw / hh))  # the shape of the map's content (the on-screen shape has empty sides)
+        if self.map.to_image(w, h).save(str(path)):
+            self._log(f"map saved: {path}")
+        else:
+            self._log(f"could not save the map: {path}")
 
 
 # =========================================================================== collimation
