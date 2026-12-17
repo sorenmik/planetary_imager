@@ -73,6 +73,7 @@ class Settings:
     moon_diam_auto: bool = True  # diameter from tonight's distance of the Moon
     mosaic_skip_night: bool = True  # leave out tiles that are entirely on the night side
     mosaic_overlap: float = 0.25
+    mosaic_limb_margin: float = 0.10  # how far tiles reach past the limb, fraction of the tile's shorter side
     mosaic_frames: int = 300
     mosaic_seconds: float = 0.0
     mosaic_expose_brightest: bool = True  # set the (fixed) exposure on the brightest tile first

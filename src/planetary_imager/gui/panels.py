@@ -1972,6 +1972,7 @@ class MosaicPanel(Panel):
         self.diam_auto = QCheckBox("From the Moon's distance")
         self.diam_auto.setChecked(s.moon_diam_auto)
         self.overlap = _spin(10, 50, int(s.mosaic_overlap * 100), 5, suffix=" %")
+        self.limb_margin = _spin(0, 100, int(round(s.mosaic_limb_margin * 100)), 5, suffix=" %")
         self.skip_night = QCheckBox("Skip the night side")
         self.skip_night.setChecked(s.mosaic_skip_night)
         self.frames = _spin(0, 100000, s.mosaic_frames, 100)
@@ -1986,6 +1987,7 @@ class MosaicPanel(Panel):
         style(self.plan, "mosaicStats", "font-weight: bold;")
         _pair_grid(g, [[("Moon diameter", self.diam), (None, self.diam_auto)],
                        [("Overlap", self.overlap), (None, self.skip_night)],
+                       [("Past the limb", self.limb_margin), (None, QLabel(""))],
                        [("Frames per tile", self.frames), ("Seconds per tile", self.seconds)],
                        [(None, self.expose_brightest, 2)],
                        [(None, self.phase_label, 2)],
@@ -2012,7 +2014,7 @@ class MosaicPanel(Panel):
         lay.addWidget(self.logbox)
         self.start_b.clicked.connect(self.start)
         self.stop_b.clicked.connect(self.stop)
-        for w in (self.diam, self.overlap, self.frames, self.seconds):
+        for w in (self.diam, self.overlap, self.limb_margin, self.frames, self.seconds):
             w.valueChanged.connect(self.update_plan)
         for w in (self.diam_auto, self.skip_night, self.expose_brightest):
             w.toggled.connect(self.update_plan)
@@ -2028,6 +2030,10 @@ class MosaicPanel(Panel):
         tip(self.diam_auto, "Calculate the diameter from the Moon's distance right now.")
         tip(self.overlap, "How much neighbouring tiles overlap.\nMore overlap = more tiles, but more shared "
                           "features for placing the tiles and easier stitching.")
+        tip(self.limb_margin, "How far the outer tiles reach past the Moon's limb, as a share of a tile's "
+                              "shorter side. GoTo and plate-solving errors move the tiles a little: without this "
+                              "margin a tile that just grazes the limb can cut it off.\nMore = more tiles; 0 = "
+                              "tiles end at the limb.")
         tip(self.skip_night, "Leave out tiles that are entirely on the Moon's night side (from tonight's phase).\n"
                              "Turn off to capture the earthshine too.")
         tip(self.expose_brightest, "Exposure and gain are the same for every tile (one exposure stitches "
@@ -2096,6 +2102,7 @@ class MosaicPanel(Panel):
 
         cp = self.win.capture
         return MosaicSettings(moon_diam_arcsec=self.diam.value() * 60, overlap=self.overlap.value() / 100,
+                              limb_margin=self.limb_margin.value() / 100,
                               frames_per_tile=self.frames.value() or None,
                               seconds_per_tile=self.seconds.value() or None,
                               out_dir=str(resolve_out_dir(cp.out_dir.text())), debayer=cp.debayer.isChecked(),
@@ -2156,7 +2163,7 @@ class MosaicPanel(Panel):
         scale = cam.pixel_scale(self.ctx.settings.effective_focal_mm)
         s = self._settings(phase, orient)
         p = plan_mosaic(s.moon_diam_arcsec, scale, full.w, full.h, s.overlap,
-                        phase=phase if s.skip_night else None, orientation=orient)
+                        phase=phase if s.skip_night else None, orientation=orient, limb_margin=s.limb_margin)
         fps = self._fps_full()
         bpf = full.w * full.h * (2 if self.win.capture.bits.currentIndex() == 1 else 1) * (3 if s.debayer else 1)
         e = estimate(p, s, fps, bpf)

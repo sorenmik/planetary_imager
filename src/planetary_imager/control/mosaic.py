@@ -76,13 +76,16 @@ def _tile_is_lit(lit: LitTest, x: float, y: float, w: int, h: int, n: int = 24, 
 
 def plan_mosaic(moon_diam_arcsec: float, arcsec_per_px: float, tile_w: int, tile_h: int, overlap: float = 0.25,
                 margin_tiles: int = 0, phase: MoonPhase | None = None,
-                orientation: SkyOrientation | None = None) -> MosaicPlan:
+                orientation: SkyOrientation | None = None, limb_margin: float = 0.0) -> MosaicPlan:
     """Grid of tiles covering the Moon. With ``phase``, tiles that lie entirely on the night side
-    are left out (listed in ``night``); ``orientation`` says where north and east are on the sensor."""
+    are left out (listed in ``night``); ``orientation`` says where north and east are on the sensor.
+    limb_margin: how far past the limb the tiles reach, as a fraction of the tile's shorter side, so GoTo
+    and plate-solving errors do not cut off the limb (the Moon is planned as that much bigger)."""
     R = moon_diam_arcsec / arcsec_per_px / 2
+    Rp = R + max(0.0, limb_margin) * min(tile_w, tile_h)  # the disk the tiles must cover
     sx, sy = tile_w * (1 - overlap), tile_h * (1 - overlap)
-    nx = max(1, math.ceil((2 * R - tile_w) / sx) + 1) + 2 * margin_tiles
-    ny = max(1, math.ceil((2 * R - tile_h) / sy) + 1) + 2 * margin_tiles
+    nx = max(1, math.ceil((2 * Rp - tile_w) / sx) + 1) + 2 * margin_tiles
+    ny = max(1, math.ceil((2 * Rp - tile_h) / sy) + 1) + 2 * margin_tiles
     cells = []
     for r in range(ny):
         for c in range(nx):
@@ -91,11 +94,11 @@ def plan_mosaic(moon_diam_arcsec: float, arcsec_per_px: float, tile_w: int, tile
             # closest point of the tile rectangle to the moon centre
             qx = max(abs(x) - tile_w / 2, 0)
             qy = max(abs(y) - tile_h / 2, 0)
-            if math.hypot(qx, qy) < R * (1 + 0.02) or margin_tiles:
+            if math.hypot(qx, qy) < Rp + 0.02 * R or margin_tiles:
                 cells.append((r, c, x, y))
     night = []
     if phase is not None:
-        lit = moon_lit_test(R, phase, orientation or SkyOrientation())
+        lit = moon_lit_test(Rp, phase, orientation or SkyOrientation())  # (a sunlit limb sliver counts)
         keep = [cell for cell in cells if _tile_is_lit(lit, cell[2], cell[3], tile_w, tile_h)]
         night = [Tile(-1, r, c, x, y, status="night") for r, c, x, y in cells if (r, c, x, y) not in keep]
         cells = keep
@@ -334,6 +337,7 @@ def average_ds(tap: FrameTap, n: int, k: float, timeout: float = 30.0) -> tuple[
 class MosaicSettings:
     moon_diam_arcsec: float = 1890.0
     overlap: float = 0.25
+    limb_margin: float = 0.10  # tiles reach this far past the limb (fraction of the tile's shorter side)
     margin_tiles: int = 0
     frames_per_tile: int | None = 500
     seconds_per_tile: float | None = None
@@ -457,7 +461,7 @@ class MosaicRunner:
         s, roi = self.s, self.engine.camera.roi
         phase = s.phase if s.skip_night else None
         self.plan = plan_mosaic(s.moon_diam_arcsec, self.scale, roi.w, roi.h, s.overlap, s.margin_tiles,
-                                phase=phase, orientation=self.orientation)
+                                phase=phase, orientation=self.orientation, limb_margin=s.limb_margin)
         self.canvas = Canvas(self.plan, s.k)  # verified tiles only (registration reference)
         self.canvas_all = Canvas(self.plan, s.k)  # everything captured (preview, chaining)
 
