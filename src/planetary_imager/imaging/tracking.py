@@ -97,55 +97,15 @@ def locate_disk(data: np.ndarray, coarse: int = 256) -> Disk | None:
                 d.bg, d.peak, d.fill)
 
 
-class FeatureTracker:
-    """Tracks a textured patch (lunar feature) with windowed phase correlation."""
-
-    def __init__(self, patch: int = 192) -> None:
-        self.patch = patch
-        self.ref: np.ndarray | None = None
-        self.ref_pos: tuple[float, float] | None = None  # patch centre in image coords
-        self.pos: tuple[float, float] | None = None
-        self.response = 0.0
-        self._win: np.ndarray | None = None
-
-    def _cut(self, img: np.ndarray, cx: float, cy: float) -> np.ndarray | None:
-        p = self.patch
-        x0, y0 = int(round(cx - p / 2)), int(round(cy - p / 2))
-        if x0 < 0 or y0 < 0 or x0 + p > img.shape[1] or y0 + p > img.shape[0]:
-            return None
-        sub = img[y0:y0 + p, x0:x0 + p].astype(np.float32)
-        sub = sub - sub.mean()
-        return sub
-
-    def set_reference(self, img: np.ndarray, cx: float, cy: float) -> bool:
-        p = min(self.patch, (min(img.shape[:2]) // 2) * 2)
-        self.patch = p
-        cx = float(np.clip(cx, p / 2, img.shape[1] - p / 2))
-        cy = float(np.clip(cy, p / 2, img.shape[0] - p / 2))
-        sub = self._cut(img, cx, cy)
-        if sub is None:
-            return False
-        self._win = cv2.createHanningWindow((p, p), cv2.CV_32F)
-        self.ref, self.ref_pos, self.pos = sub, (cx, cy), (cx, cy)
-        return True
-
-    def update(self, img: np.ndarray) -> tuple[float, float] | None:
-        """Returns the feature position in image coords, or None if lost."""
-        if self.ref is None or self.pos is None:
-            return None
-        p = self.patch
-        cx = float(np.clip(self.pos[0], p / 2, img.shape[1] - p / 2))
-        cy = float(np.clip(self.pos[1], p / 2, img.shape[0] - p / 2))
-        cur = self._cut(img, cx, cy)
-        if cur is None:
-            return None
-        (dx, dy), resp = cv2.phaseCorrelate(self.ref, cur, self._win)
-        self.response = float(resp)
-        if resp < 0.05:
-            return None
-        # cur window at (cx,cy) shows the feature displaced by (dx,dy) relative to ref
-        self.pos = (cx + dx, cy + dy)
-        return self.pos
+def small_luma(data: np.ndarray, width: int = 320) -> tuple[np.ndarray, float]:
+    """Small float copy of a frame for whole-frame matching, and its scale (small px per frame px).
+    Area averaging also blends the Bayer pattern into luminance."""
+    if data.ndim == 3:
+        data = data.mean(axis=2)
+    h, w = data.shape
+    f = min(1.0, width / w)
+    small = cv2.resize(data, (max(16, int(w * f)), max(16, int(h * f))), interpolation=cv2.INTER_AREA)
+    return small.astype(np.float32), f
 
 
 def phase_shift(a: np.ndarray, b: np.ndarray) -> tuple[float, float, float]:

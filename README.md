@@ -66,6 +66,10 @@ graph visible while working in another tab. Close the window to put the tab back
      and adds gain only when needed.
    * Optional: **Software stabilise** crops each frame around the planet, and
      **Move ROI** keeps the planet on the sensor.
+   * **Object** (next to Target): *Planet* follows the planet's disk; *Surface*
+     (Moon, Sun) locks on to surface features instead, so stabilising and ROI
+     following also work when the frame is full of craters. Typing Moon or Sun
+     as the target selects Surface.
 3. **Focus** tab: turn the focuser (in the simulator, the *Focus knob* on the
    Simulator tab) and watch the green curve and the "% of best" reading.
 4. **ADC** tab: shorten the blue arrow with the ADC prisms.
@@ -74,7 +78,9 @@ graph visible while working in another tab. Close the window to put the tab back
    `Target/YYYY-MM-DD/YYYY-MM-DD-HHMM_T-Target.ser` (WinJUPOS-style, midpoint UTC),
    each with a `.txt` file listing the settings.
 6. **Mount** tab: connect *Simulator* or *OnStep*, press **Calibrate**, then **Lock**.
-   For the Moon, choose *Lunar feature* and click a crater first.
+   What is tracked follows the Object switch: the planet's disk, or (Surface) the
+   whole field. On the Moon, click a crater in the live view to bring it to the
+   centre; with Lock on it is then held there.
 7. **Moon mosaic** tab: the map shows tonight's Moon (phase and size are
    calculated) with the planned tiles, and the plan line says how many frames,
    files, gigabytes and minutes the mosaic will take. Tiles entirely on the night

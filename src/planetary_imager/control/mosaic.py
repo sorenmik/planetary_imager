@@ -61,7 +61,7 @@ def moon_lit_test(radius_px: float, phase: MoonPhase, orient: SkyOrientation) ->
     return lambda x, y: lit_mask(x, y, radius_px, phase, orient)
 
 
-def _tile_is_lit(lit: LitTest, x: float, y: float, w: int, h: int, n: int = 24, min_fraction: float = 0.03) -> bool:
+def _tile_is_lit(lit: LitTest, x: float, y: float, w: int, h: int, n: int = 24, min_fraction: float = 0.06) -> bool:
     """Is enough of the tile sunlit (sampled on an n x n grid)? A thin sliver is not worth a tile: its
     neighbours' overlap covers it, and the runner would skip the tile as dark anyway."""
     gx, gy = np.meshgrid(np.linspace(x - w / 2, x + w / 2, n), np.linspace(y - h / 2, y + h / 2, n))
@@ -579,8 +579,9 @@ class MosaicRunner:
             measured, status = target.copy(), "unverified"
         self.current = measured
         tile.mx, tile.my = float(measured[0]), float(measured[1])
-        # skip tiles that are completely dark (night side / sky)
-        if not first_tile and float(np.percentile(img, 95)) < 0.05 * self._canvas_level():
+        # skip tiles that show nothing at all (sky, night side). Only a safety net: the plan already leaves
+        # out the night side, and lit ground near the terminator is dim (low Sun) but worth capturing
+        if not first_tile and float(np.percentile(img, 99.5)) < 0.04 * self._canvas_level():
             tile.status = "skipped"
             self._say(f"tile r{tile.row}c{tile.col}: dark, skipped")
             return

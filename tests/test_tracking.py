@@ -1,6 +1,6 @@
 
 from planetary_imager.hardware.sim import scenes
-from planetary_imager.imaging.tracking import FeatureTracker, find_disk, phase_shift
+from planetary_imager.imaging.tracking import find_disk, phase_shift
 
 
 def _moon_patch(dx=0, dy=0):
@@ -13,14 +13,6 @@ def test_phase_shift_sign():
     b = _moon_patch(-7, 4)  # content moves +7 in x, -4 in y
     dx, dy, r = phase_shift(a, b)
     assert abs(dx - 7) < 0.5 and abs(dy + 4) < 0.5
-
-
-def test_feature_tracker():
-    t = FeatureTracker(128)
-    assert t.set_reference(_moon_patch(), 256, 256)
-    pos = t.update(_moon_patch(-20, 15))
-    assert pos is not None
-    assert abs(pos[0] - 276) < 1 and abs(pos[1] - 241) < 1
 
 
 def test_find_disk(cam):

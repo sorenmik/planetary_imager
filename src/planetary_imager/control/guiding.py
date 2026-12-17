@@ -14,7 +14,7 @@ from ..capture.engine import CaptureEngine, FrameTap
 from ..hardware.camera import Frame
 from ..hardware.mount import Mount
 from ..imaging.debayer import luma
-from ..imaging.tracking import FeatureTracker, find_disk
+from ..imaging.tracking import find_disk, phase_shift, small_luma
 
 log = logging.getLogger(__name__)
 
@@ -38,25 +38,60 @@ class DiskSource(PositionSource):
         return f.roi.x + (d.cx + 0.5) / sc - 0.5, f.roi.y + (d.cy + 0.5) / sc - 0.5
 
 
-class FeatureSource(PositionSource):
-    """Lunar feature lock: reference patch around a clicked sensor position."""
+class SurfaceSource(PositionSource):
+    """Moon / Sun lock: the whole frame is matched against a reference frame (phase correlation on a
+    small copy, as the surface stabiliser does), so every crater in view helps and no single feature can
+    be lost. Reports where a chosen point of the surface is now (binned sensor px): by default the
+    reference frame's centre, i.e. "hold this field"."""
 
-    def __init__(self, patch: int = 160, max_side: int = 1024) -> None:
-        self.tracker = FeatureTracker(patch)
-        self.max_side = max_side
-        self._roi = None
+    def __init__(self, width: int = 320, min_response: float = 0.06) -> None:
+        self.width, self.min_response = width, min_response
+        self._ref: np.ndarray | None = None
+        self._ref_roi = None
+        self.point = (0.0, 0.0)  # the surface point reported, in sensor px at reference time
+        self.motion = (0.0, 0.0)  # how far the surface has moved on the sensor since the reference
+        self.response = 0.0
 
-    def set_reference(self, f: Frame, sensor_x: float, sensor_y: float) -> bool:
-        lum, sc = luma(f.data, self.max_side)
-        self._sc = sc
-        return self.tracker.set_reference(lum, (sensor_x - f.roi.x + 0.5) * sc - 0.5, (sensor_y - f.roi.y + 0.5) * sc - 0.5)
+    def set_reference(self, f: Frame, point: tuple[float, float] | None = None) -> None:
+        self._ref, self._scale = small_luma(f.data, self.width)
+        self._ref_roi = f.roi
+        self.point = point if point is not None else (f.roi.x + f.roi.w / 2, f.roi.y + f.roi.h / 2)
+        self.motion = (0.0, 0.0)
+        self.response = 1.0
+
+    def aim(self, x: float, y: float) -> None:
+        """Report this surface point from now on (sensor px as seen in the latest frames)."""
+        self.point = (x - self.motion[0], y - self.motion[1])
+
+    def _match(self, f: Frame) -> tuple[tuple[float, float], float] | None:
+        """(motion since the reference, response), without changing any state (safe from any thread)."""
+        ref, ref_roi = self._ref, self._ref_roi
+        if ref is None:
+            return None
+        small, sc = small_luma(f.data, self.width)
+        if small.shape != ref.shape:
+            return None  # other frame size (ROI changed): needs a new reference
+        dx, dy, r = phase_shift(ref, small)
+        r = r if np.isfinite(r) else 0.0
+        if not (np.isfinite(dx) and np.isfinite(dy)) or r < self.min_response:
+            return None
+        # content moved (dx, dy) in the frame; the frame itself (ROI / crop) moved by the ROI difference
+        return (dx / sc + f.roi.x - ref_roi.x, dy / sc + f.roi.y - ref_roi.y), r
+
+    def locate(self, f: Frame) -> tuple[float, float] | None:
+        """Where the point is in this frame, for display (does not change what lock-on uses)."""
+        m = self._match(f)
+        if m is None:
+            return None
+        return self.point[0] + m[0][0], self.point[1] + m[0][1]
 
     def position(self, f: Frame) -> tuple[float, float] | None:
-        lum, sc = luma(f.data, self.max_side)
-        p = self.tracker.update(lum)
-        if p is None:
+        m = self._match(f)
+        if m is None:
+            self.response = 0.0
             return None
-        return f.roi.x + (p[0] + 0.5) / sc - 0.5, f.roi.y + (p[1] + 0.5) / sc - 0.5
+        self.motion, self.response = m
+        return self.point[0] + self.motion[0], self.point[1] + self.motion[1]
 
 
 def average_position(tap: FrameTap, src: PositionSource, seconds: float = 0.6, min_frames: int = 3,
@@ -158,6 +193,7 @@ class LockSettings:
     deadband_px: float = 3.0
     max_pulse_ms: int = 2500
     lost_timeout_s: float = 5.0
+    once: bool = False  # stop as soon as the object is on target (centre a clicked spot, then let go)
 
 
 class LockOn:
@@ -173,6 +209,7 @@ class LockOn:
         self.error_px: np.ndarray | None = None
         self.history: list[tuple[float, float, float]] = []  # (t, ex, ey)
         self.last_pulses = (0.0, 0.0)
+        self.position: tuple[float, float] | None = None  # last measured position of the object
 
     @property
     def active(self) -> bool:
@@ -208,12 +245,16 @@ class LockOn:
                         self._integral[:] = 0
                     continue
                 last_ok = time.monotonic()
+                self.position = p
                 e = self.target - np.array(p)
                 self.error_px = e
                 self.history.append((time.time(), float(e[0]), float(e[1])))
                 del self.history[:-600]
                 if np.hypot(*e) < self.s.deadband_px:
                     self.state = "locked"
+                    if self.s.once:
+                        self.state = "centred"
+                        break
                     continue
                 self.state = "correcting"
                 self._integral = np.clip(self._integral + e, -50, 50)

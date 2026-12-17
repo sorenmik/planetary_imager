@@ -6,6 +6,7 @@ import time
 from dataclasses import dataclass
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QComboBox, QLabel, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSplitter,
     QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget,
@@ -140,6 +141,7 @@ class MainWindow(QMainWindow):
         self.adc = AdcPanel(self)
         self.mount_panel = MountPanel(self)
         self.mosaic = MosaicPanel(self)
+        self.mount_panel.update_track_mode()
         self.collimation = CollimationPanel(self)
         self.simulator = SimulatorPanel(self)
         # tab order: recording (capture, sequence), mount (mount, Moon mosaic), optics helpers
@@ -467,10 +469,12 @@ class MainWindow(QMainWindow):
         ov = Overlays()
         if "object" in f.meta:
             ov.marker = f.meta["object"]
+        if "surface_match" in f.meta:
+            self._surface_legend(ov, f.meta["surface_match"])
         for p in (self.adc, self.collimation):
             if p in visible:
                 p.overlay(ov)
-        self.mount_panel.overlay(ov)
+        self.mount_panel.overlay(ov, f)
         shown = f
         if raw is not None and raw is not f and self.capture.show_margin.isChecked():
             # stabilising: show everything read from the sensor, with the saved area outlined
@@ -478,6 +482,22 @@ class MainWindow(QMainWindow):
             ov.crop_box = (f.roi.x, f.roi.y, f.roi.w, f.roi.h)
         self.view.overlays = ov
         self.view.set_frame(shown)
+
+    @staticmethod
+    def _surface_legend(ov, r: float) -> None:
+        """What the surface stabiliser is locked on to, and how well the current frame matches."""
+        from ..capture.stabilizer import SURFACE_GOOD_RESPONSE, SURFACE_MIN_RESPONSE
+
+        if r < 0:
+            ov.add_legend("dot", QColor(140, 140, 140), "Surface lock paused: the mount is moving the field")
+            return
+        if r >= SURFACE_GOOD_RESPONSE:
+            col, state = QColor(90, 210, 120), "good"
+        elif r >= SURFACE_MIN_RESPONSE:
+            col, state = QColor(255, 200, 60), "weak (focus, seeing or clouds?)"
+        else:
+            col, state = QColor(255, 80, 70), "lost: holding the last position"
+        ov.add_legend("dot", col, f"Surface lock on the whole frame: match {state} ({r:.2f})")
 
     def _slow_tick(self) -> None:
         ctx = self.ctx

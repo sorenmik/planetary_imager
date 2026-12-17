@@ -45,6 +45,7 @@ class Settings:
     observer: str = ""
     out_dir: str = DEFAULT_OUT_DIR
     target: str = "Jupiter"
+    object_type: str = "planet"  # "planet" (follow the disk) or "surface" (Moon, Sun: follow surface features)
     zwo_lib: str = ""
     onstep_port: str = "COM3"
     onstep_baud: int = 9600
@@ -92,7 +93,6 @@ class Settings:
     # other tabs
     focus_metric: str = "laplacian"
     mount_rate: str = "center"
-    lock_mode: int = 0  # 0 planet disk, 1 lunar feature
     lock_where: int = 0  # 0 sensor centre, 1 where it is now
     lock_kp: float = 0.7
     lock_deadband_px: float = 3.0

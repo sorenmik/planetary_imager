@@ -162,7 +162,7 @@ class CaptureEngine:
         r = self.camera.set_roi(roi, bd)
         if was:
             self.camera.start()
-        self.stabilizer._last_xy = None
+        self.stabilizer.reset()
         return r
 
     # -- taps / preview ------------------------------------------------------------

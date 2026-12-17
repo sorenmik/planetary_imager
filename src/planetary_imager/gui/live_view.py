@@ -251,6 +251,11 @@ class LiveView(QWidget):
             elif symbol == "dashbox":
                 p.setPen(QPen(col, 1, Qt.PenStyle.DashLine))
                 p.drawRect(QRectF(c.x() - 8, c.y() - 5, 16, 10))
+            elif symbol == "dot":
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(col)
+                p.drawEllipse(c, 5, 5)
+                p.setBrush(Qt.BrushStyle.NoBrush)
             elif symbol in ("ring", "circle"):
                 p.setPen(QPen(col, 1.5))
                 p.drawEllipse(c, 6, 6)
