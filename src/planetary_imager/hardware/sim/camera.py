@@ -12,6 +12,15 @@ MODELS = {
                            area_align=1024),
     "ASI533MC": CameraInfo("ZWO ASI533MC (sim)", 3008, 3008, 3.76, True, "RGGB", 14, (1, 2, 3, 4)),
 }
+CUSTOM = "Custom"  # any sensor: custom_model() from the settings (Setup tab)
+
+
+def custom_model(width: int, height: int, pixel_um: float) -> CameraInfo:
+    """A simulated colour camera with the given sensor (width a multiple of 8, height of 2, as the ZWO SDK
+    wants)."""
+    w, h = max(64, int(width) // 8 * 8), max(64, int(height) // 2 * 2)
+    return CameraInfo(f"Custom {w}×{h} {pixel_um:g} µm (sim)", w, h, float(pixel_um), True, "RGGB", 14,
+                      (1, 2, 3, 4))
 
 _CONTROLS = {
     "gain": ControlRange("gain", 0, 510, 200, description="Gain (0.1 dB)"),
@@ -27,10 +36,12 @@ _CONTROLS = {
 
 
 class SimCamera(Camera):
-    def __init__(self, sky: SimSky, model: str = "ASI178MC", realtime: bool = True) -> None:
+    def __init__(self, sky: SimSky, model: str = "ASI178MC", realtime: bool = True,
+                 info: CameraInfo | None = None) -> None:
+        """model: a key of MODELS, or any name with info given (e.g. CUSTOM with custom_model())."""
         super().__init__()
         self.sky = sky
-        self.info = MODELS[model]
+        self.info = info if info is not None else MODELS[model]
         self.realtime = realtime
         self._values = {k: c.default for k, c in _CONTROLS.items()}
         self._seq = 0

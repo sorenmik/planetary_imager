@@ -59,7 +59,11 @@ or the ⇱ button at the end of the tab bar), e.g. keep the **Simulator** or the
 graph visible while working in another tab. Close the window to put the tab back.
 
 1. Choose **Simulator ASI178MC** (or your ZWO camera), press **Connect camera**, and
-   preview starts.
+   preview starts. On the **Setup** tab, enter your telescope: aperture, focal length
+   and the Barlow or reducer in use. The tab shows the resulting image scale ("/px),
+   field of view and sampling. Everything that converts pixels to arcseconds uses this:
+   the Moon labels and plate solving, the Moon mosaic, the ADC readout and the rotation
+   limit. **Simulator Custom** is a simulated camera with the sensor you enter there.
 2. **Capture** tab:
    * Pick an ROI size and press **Centre on object**.
    * Press **Auto once**: it uses the shortest exposure that reaches the target level,

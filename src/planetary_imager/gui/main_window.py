@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QColor
@@ -22,13 +22,13 @@ from . import theme
 from .live_view import LiveView, Overlays
 from .panels import (
     AdcPanel, CapturePanel, CollimationPanel, FocusPanel, MoonPanel, MosaicPanel, MountPanel, SequencePanel,
-    SimulatorPanel,
+    SetupPanel, SimulatorPanel,
     copy_tips_to_labels, tip,
 )
 
 log = logging.getLogger(__name__)
 
-SIM_MODELS = ["ASI178MC", "ASI120MC", "ASI533MC"]
+SIM_MODELS = ["ASI178MC", "ASI120MC", "ASI533MC", "Custom"]  # Custom: the sensor on the Setup tab
 MOUNT_CHOICES = ["None", "Simulator", "Simulator via OnStep protocol (TCP)", "OnStep (USB serial)", "OnStep (WiFi/TCP)"]
 
 
@@ -45,6 +45,13 @@ class AppContext:
     lock: object | None = None
     mosaic: object | None = None
     fake_server: object | None = None
+    driver_pixel_um: float = 0.0  # the connected camera's pixel size as its driver reports it
+
+    def image_scale(self) -> float | None:
+        """Arcsec per (binned) pixel of the connected camera at the effective focal length, or None."""
+        if self.camera is None:
+            return None
+        return self.camera.pixel_scale(self.settings.effective_focal_mm)
 
 
 class Bridge(QObject):
@@ -148,12 +155,13 @@ class MainWindow(QMainWindow):
         self.mosaic = MosaicPanel(self)
         self.mount_panel.update_track_mode()
         self.collimation = CollimationPanel(self)
+        self.setup = SetupPanel(self)
         self.simulator = SimulatorPanel(self)
         # tab order: recording (capture, sequence), mount (mount, Moon labels, Moon mosaic), optics helpers
-        # (focus, ADC, collimation), then the simulator.
+        # (focus, ADC, collimation), then the setup (telescope and camera) and the simulator.
         # The capture panel stays first: on connect it applies the ROI before the others see the camera.
         self.panels = [self.capture, self.sequence, self.mount_panel, self.moon, self.mosaic, self.focus, self.adc,
-                       self.collimation, self.simulator]
+                       self.collimation, self.setup, self.simulator]
         self._scroll: dict = {}  # panel -> its scroll area (the page in the tab widget / detached window)
         self._detached: dict = {}  # panel -> DetachedPanel window
         for p in self.panels:
@@ -210,6 +218,7 @@ class MainWindow(QMainWindow):
             self.statusBar().addPermanentWidget(w)
 
         self._last_seq = -1
+        self._applied_scale: float | None = None  # image scale of the last apply_optics (bin 1)
         self._last_analysis = 0.0
         self._last_preview = 0.0
         self.timer = QTimer(self)
@@ -283,9 +292,13 @@ class MainWindow(QMainWindow):
                 from ..hardware.sim.camera import SimCamera
                 from ..hardware.sim.sky import SimSky
 
-                ctx.sky = SimSky(self.ctx.settings.sim_scene)
-                ctx.sky.optics.focal_mm = self.ctx.settings.focal_mm
-                cam = SimCamera(ctx.sky, choice.split()[-1])
+                from ..hardware.sim.camera import CUSTOM, custom_model
+
+                s = self.ctx.settings
+                ctx.sky = SimSky(s.sim_scene)
+                model = choice.split()[-1]
+                info = custom_model(s.sim_sensor_w, s.sim_sensor_h, s.sim_pixel_um) if model == CUSTOM else None
+                cam = SimCamera(ctx.sky, model, info=info)
             else:
                 from ..hardware.zwo.zwo_camera import ZwoCamera
 
@@ -297,14 +310,16 @@ class MainWindow(QMainWindow):
             self.cam_btn.setChecked(False)
             return
         ctx.camera = cam
+        ctx.driver_pixel_um = cam.info.pixel_um
+        self.apply_optics(quiet=True)
         ctx.engine = CaptureEngine(cam)
         ctx.sequencer = Sequencer(ctx.engine)
         self.capture._stab(reapply=self.capture.crop.isChecked())
         ctx.settings.camera_choice = choice
         self.cam_btn.setText("Disconnect camera")
         self.log(f"Connected {cam.info.name}: {cam.info.max_width}×{cam.info.max_height}, "
-                 f"{cam.info.pixel_um} µm, {cam.pixel_scale(ctx.settings.focal_mm):.3f}\"/px at "
-                 f"{ctx.settings.focal_mm:.0f} mm")
+                 f"{cam.info.pixel_um:g} µm, {ctx.image_scale():.3f}\"/px at "
+                 f"{ctx.settings.effective_focal_mm:.0f} mm")
         for p in self.panels:
             p.on_connected()
         self.preview_btn.setChecked(True)
@@ -429,6 +444,32 @@ class MainWindow(QMainWindow):
             ctx.sky_angle.invalidate()
         if ctx.sky is not None:
             ctx.sky.mount_type, ctx.sky.latitude, ctx.sky.longitude = s.mount_type, s.latitude_deg, s.longitude_deg
+
+    def apply_optics(self, quiet: bool = False) -> None:
+        """Telescope or camera settings changed (Setup tab), or a camera connected: give the camera its pixel
+        size, the simulator the optics, and let everything that converts pixels to arcseconds start afresh."""
+        ctx, s = self.ctx, self.ctx.settings
+        cam = ctx.camera
+        old, self._applied_scale = self._applied_scale, None  # "/px at bin 1, as applied last
+        if cam is not None and not getattr(cam, "sky", None):  # a real camera: the pixel size override
+            px = s.pixel_um_override if s.pixel_um_override > 0 else ctx.driver_pixel_um
+            if px > 0 and px != cam.info.pixel_um:
+                cam.info = replace(cam.info, pixel_um=px)
+        if ctx.sky is not None:  # the simulator renders what the settings say the telescope is
+            ctx.sky.optics.focal_mm = s.effective_focal_mm
+            ctx.sky.optics.aperture_mm = s.aperture_mm
+        if cam is None:
+            return
+        new = self._applied_scale = cam.info.pixel_um * 206.265 / s.effective_focal_mm  # bin 1
+        if quiet or old is None or abs(new - old) < 1e-9 * old:
+            return
+        self.moon._stop_tracker()  # its last solve has the old scale; it starts again on the next tick
+        self.mosaic.update_plan()
+        self.log(f"Image scale now {ctx.image_scale():.3f}\"/px ({s.effective_focal_mm:.0f} mm, "
+                 f"{cam.info.pixel_um:g} µm)")
+        if ctx.calibration is not None:
+            self.log("If the image scale really changed on the telescope (another Barlow), calibrate lock-on "
+                     "again (Mount tab): its calibration is in pixels.")
 
     def toggle_preview(self, on: bool) -> None:
         eng = self.ctx.engine

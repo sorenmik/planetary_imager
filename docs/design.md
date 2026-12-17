@@ -35,8 +35,15 @@ with no hardware attached. The program runs on Windows and Linux.
 | ASI120MC | 1280 × 960 | 3.75 µm | 0.309 "/px | 6.6′ × 4.9′ |
 | ASI533MC | 3008 × 3008 | 3.76 µm | 0.310 "/px | 15.5′ × 15.5′ |
 
-`scale ["/px] = 206.265 × pixel_µm / focal_mm`. The focal length is a setting
-(default 2500 mm), because a Barlow lens changes it.
+`scale ["/px] = 206.265 × pixel_µm × bin / focal_mm`, with the effective focal length
+`focal_mm × barlow` from the Setup tab (`Settings.effective_focal_mm`; defaults 2500 mm, 1×).
+A real camera's pixel size and sensor come from the ZWO driver (optionally overridden on the
+Setup tab); the simulated cameras are the three above plus *Custom* (any sensor, set on the
+Setup tab). The simulator renders with the same focal length and aperture
+(`MainWindow.apply_optics` pushes them into `SimSky.optics`), so the simulated image has the
+scale the app assumes. Changing the scale restarts the Moon tracker (its last solve has the
+old scale) and replans the mosaic. The lock-on calibration is in pixels and is not rescaled:
+after swapping a Barlow, calibrate again.
 
 ---
 

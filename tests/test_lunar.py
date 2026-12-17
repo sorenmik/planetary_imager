@@ -162,27 +162,38 @@ def test_solver_blind_and_refusal():
 
 
 @needs_maps
-def test_solver_on_the_simulated_camera():
-    """The simulator shows the real Moon: a solve of its frame finds the true place."""
+@pytest.mark.parametrize("focal, sensor", [
+    (2500.0, None),  # the ASI178MC at the 10" SCT's own focal length
+    (1200.0, (1936, 1096, 2.9)),  # another telescope and a custom sensor (as set on the Setup tab)
+    (5000.0, None),  # a 2x Barlow: a field of 5'
+])
+def test_solver_on_the_simulated_camera(focal, sensor):
+    """The simulator shows the real Moon: a solve of its frame finds the true place, whatever the telescope
+    and camera, as long as the scale the solver is given is the one of the setup."""
     from planetary_imager.hardware.camera import Roi
-    from planetary_imager.hardware.sim.camera import SimCamera
+    from planetary_imager.hardware.sim.camera import CUSTOM, SimCamera, custom_model
     from planetary_imager.hardware.sim.sky import SimSky
     from planetary_imager.lunar.solver import solve
 
     sky = SimSky("moon", seed=4)
     sky.set_time(datetime(2026, 12, 21, 20, tzinfo=timezone.utc))
+    sky.optics.focal_mm = focal
     sky.optics.drift_ra = sky.optics.drift_dec = 0.0
     sky.optics.focus_pos = sky.optics.best_focus
-    sky.manual_offset = np.array([350.0, -250.0])  # pointing off the Moon's centre (arcsec E, N)
-    cam = SimCamera(sky, realtime=False)
+    sky.manual_offset = np.array([350.0, -250.0]) * min(1.0, 2500.0 / focal)  # off the Moon's centre (E, N)
+    if sensor is None:
+        cam = SimCamera(sky, realtime=False)
+    else:
+        cam = SimCamera(sky, CUSTOM, realtime=False, info=custom_model(*sensor))
     cam.open()
     cam.set_control("exposure", 2500)
     cam.set_control("gain", 70)
-    cam.set_roi(Roi(0, 0, 1548, 1040, 2))
+    cam.set_roi(cam.full_roi(2))
     cam.start()
     f = cam.read_frame(10000)
     img = f.data.astype(np.float32)
     m = sky.sensor_to_sky_matrix(cam.info) * 2  # arcsec per binned px
+    assert math.sqrt(abs(np.linalg.det(m))) == pytest.approx(cam.pixel_scale(focal))
     sol = solve(img, sky.moon_view(), maps.get(), m)
     assert sol.ok, sol.message
     truth = sky.object_sensor_pos(cam.info) / 2  # the Moon's centre in binned px
