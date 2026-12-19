@@ -1,7 +1,7 @@
 """Named lunar features (IAU / USGS Gazetteer of Planetary Nomenclature, public domain) and which of them
 are in an image. This is the backend for the live label overlay.
 
-Typical live use: solve a frame now and then (solver.solve, ~1-2 s, in a thread), follow the image's
+Typical live use: solve a frame now and then (solver.solve, up to ~0.5 s, in a thread), follow the image's
 shift between solves (MoonFrame.shifted, from the stabiliser's phase correlation), and ask labels() for
 what to draw on each displayed frame.
 """

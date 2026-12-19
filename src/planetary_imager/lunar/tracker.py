@@ -2,14 +2,17 @@
 
 A thread plate solves the newest frame every few seconds (lunar.solver) and, in between, follows the
 image's shift by phase correlation against the solved frame (a few ms). The result is a MoonFrame in
-sensor px (binned, as the live view's overlays), so it stays right when the ROI moves.
+sensor px (binned, as the live view's overlays), so it stays right when the ROI moves. While the following
+holds, a solve only has to confirm the place it gives (~0.05 s); the whole disk is searched (~0.5 s) at the
+start, when the field was lost, and once a minute.
 
 The image orientation for the solve comes from, in order: the last solve (if recent), the mount
-calibration, or nothing (then every angle and both mirrorings are searched, ~8 s, once).
+calibration, or nothing (then every angle and both mirrorings are searched, ~3 s, once).
 """
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 from dataclasses import replace
@@ -30,6 +33,8 @@ TRACK_WIDTH = 320  # px: small copies for following the shift between solves
 MIN_RESPONSE = 0.06  # phase correlation below this: not the same field (slew, clouds)
 LOST_S = 2.0  # no match for this long: solve again at once
 REUSE_ORIENTATION_S = 300.0  # a solve this recent gives the orientation for the next one
+WHOLE_EVERY_S = 60.0  # while following: search the whole disk again this often, else only around the place
+WHOLE_MOVE = 0.25  # ... and when the field has moved by this much of the frame since
 
 
 class MoonTracker:
@@ -50,6 +55,9 @@ class MoonTracker:
         self._ref_scale = 1.0
         self._ref_roi = None
         self._shift = np.zeros(2)  # content shift since the solve, sensor px
+        self._followed: Frame | None = None  # the frame the last _follow() matched (None: it did not)
+        # the last whole-disk solve: (time.time(), its runner-up score, the Moon's centre in frame px)
+        self._whole: tuple | None = None
         self.t_solved = 0.0  # time.time() of the last good solve
         self.t_tracked = 0.0  # last frame that matched the solved one
         self.solving = False
@@ -120,7 +128,7 @@ class MoonTracker:
     def reset(self) -> None:
         """Forget the solve (e.g. the camera was turned)."""
         with self._lock:
-            self._solved, self._ref = None, None
+            self._solved, self._ref, self._whole = None, None, None
 
     def _loop(self) -> None:
         while not self._stop.is_set():
@@ -147,6 +155,7 @@ class MoonTracker:
     # -- following the shift between solves ----------------------------------------------
     def _follow(self, f: Frame) -> bool:
         ref, roi0 = self._ref, self._ref_roi
+        self._followed = None
         if ref is None:
             return False
         small, sc = small_luma(f.data, TRACK_WIDTH)
@@ -160,6 +169,7 @@ class MoonTracker:
         with self._lock:
             self._shift = shift
         self.t_tracked = time.time()
+        self._followed = f
         return True
 
     # -- solving ------------------------------------------------------------------------
@@ -187,9 +197,17 @@ class MoonTracker:
             m = np.array([[-scale, 0.0], [0.0, -scale]])
         img, k = small_luma(f.data, SOLVE_WIDTH)  # k: small px per frame px
         self.solving = True
-        self.status = "solving (orientation unknown: all angles, ~10 s)" if blind else "solving"
+        self.status = "solving (orientation unknown: all angles, ~3 s)" if blind else "solving"
+        # followed since a solve whose orientation is used, not long after a whole-disk solve of about
+        # this field: the solver only has to look around the place the following gives
+        near, whole, fr = None, self._whole, self.frame
+        if source == "last solve" and self._followed is f and fr is not None and whole is not None \
+                and time.time() - whole[0] < WHOLE_EVERY_S:
+            c = (fr.centre[0] - f.roi.x, fr.centre[1] - f.roi.y)
+            if math.dist(c, whole[2]) < WHOLE_MOVE * max(f.data.shape[:2]):
+                near = (((c[0] + 0.5) * k - 0.5, (c[1] + 0.5) * k - 0.5), whole[1])
         try:
-            sol = solve(img, self.view(), maps, m / k, known_orientation=not blind)
+            sol = solve(img, self.view(), maps, m / k, known_orientation=not blind, near=near)
         finally:
             self.solving = False
         self.last_message = sol.message
@@ -208,6 +226,8 @@ class MoonTracker:
         with self._lock:
             self._solved, self._ref, self._ref_scale, self._ref_roi = solved, ref, sc, f.roi
             self._shift = np.zeros(2)
+            if not sol.near:
+                self._whole = (time.time(), sol.runner_up, (cx - f.roi.x, cy - f.roi.y))
         self.t_solved = self.t_tracked = time.time()
         self.solves += 1
         self._fails_in_row = 0

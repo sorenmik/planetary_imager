@@ -10,13 +10,19 @@ The image and the rendering are band-passed (craters and terrain, not overall br
 is slid over the whole rendered disk (normalised cross-correlation). The best place has to beat the
 next-best clearly, else the solve is refused rather than guessed. The winner is refined at twice the
 resolution in position and angle.
+
+The rendering is kept between solves (the Moon turns and the light moves slowly), and a caller that has
+followed the image since the last solve can say where the Moon is expected (`near`): then only that
+neighbourhood is searched, and the whole disk only if the match there is not beyond doubt.
 """
 from __future__ import annotations
 
 import logging
 import math
+import threading
 import time
-from dataclasses import dataclass, field
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field, replace
 
 import cv2
 import numpy as np
@@ -52,6 +58,7 @@ class Solution:
     seconds: float = 0.0
     message: str = ""
     candidates: list = field(default_factory=list)  # (score, angle, mirror) of the coarse search, best first
+    near: bool = False  # found by searching only around the expected place (solve's `near`)
 
     @property
     def centre_selen(self) -> tuple[float, float] | None:
@@ -62,19 +69,6 @@ class Solution:
 def bandpass(img: np.ndarray, small: float = 1.0, large: float = 6.0) -> np.ndarray:
     a = img.astype(np.float32)
     return cv2.GaussianBlur(a, (0, 0), small) - cv2.GaussianBlur(a, (0, 0), large)
-
-
-def _rot_about(img: np.ndarray, centre: tuple[float, float], deg: float, mirror: bool) -> np.ndarray:
-    """dst(p) = src(c + R(deg) * F * (p - c)), F = flip x when mirror: the reference seen through a
-    px_to_sky of M @ R(deg) @ F."""
-    t = math.radians(deg)
-    r = np.array([[math.cos(t), -math.sin(t)], [math.sin(t), math.cos(t)]])
-    if mirror:
-        r = r @ np.diag([-1.0, 1.0])
-    c = np.asarray(centre, float)
-    a = np.hstack([r, (c - r @ c)[:, None]]).astype(np.float32)
-    return cv2.warpAffine(img, a, (img.shape[1], img.shape[0]), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
-                          borderMode=cv2.BORDER_CONSTANT, borderValue=0)
 
 
 def _wrap180(a: float) -> float:
@@ -97,10 +91,12 @@ def _turned(m: np.ndarray, deg: float, mirror: bool) -> np.ndarray:
 def _peaks(res: np.ndarray, excl: tuple[int, int]) -> tuple[float, tuple[int, int], float]:
     """Best value and place, and the best value outside a window around it."""
     _, best, _, loc = cv2.minMaxLoc(res)
-    r2 = res.copy()
     x, y = loc
-    r2[max(0, y - excl[1]):y + excl[1] + 1, max(0, x - excl[0]):x + excl[0] + 1] = -1
-    _, second, _, _ = cv2.minMaxLoc(r2)
+    win = res[max(0, y - excl[1]):y + excl[1] + 1, max(0, x - excl[0]):x + excl[0] + 1]
+    keep = win.copy()
+    win[:] = -1
+    _, second, _, _ = cv2.minMaxLoc(res)
+    win[:] = keep
     return float(best), loc, float(second)
 
 
@@ -118,12 +114,109 @@ def _subpixel(res: np.ndarray, loc: tuple[int, int]) -> tuple[float, float]:
     return x + float(np.clip(dx, -1, 1)), y + float(np.clip(dy, -1, 1))
 
 
-class _Search:
-    """Reference and template at one resolution. near: (centre of the Moon in image px, margin in image px)
-    renders only the part of the disk around that place (for the refinement)."""
+def _to_ref(r_px: float, view: MoonView, m: np.ndarray) -> np.ndarray:
+    """2x2: px offsets from the Moon's centre in an image with px_to_sky m (arcsec, as `view` shows the
+    Moon) -> in a reference of r_px px per Moon radius. (There the pole is up: east = -x, north = -y; the
+    sky is turned from that by the position angle of the pole.)"""
+    t = math.radians(view.p)
+    r = np.array([[math.cos(t), -math.sin(t)], [math.sin(t), math.cos(t)]])
+    return -(r_px / view.radius_arcsec) * r @ m
 
-    def __init__(self, img: np.ndarray, view: MoonView, maps: LunarMaps, px_to_sky: np.ndarray, k: float,
-                 near: tuple[tuple[float, float], float] | None = None) -> None:
+
+class _Reference:
+    """The Moon rendered and band-passed at one resolution (r_px: px per Moon radius), with the Moon's north
+    pole up. The image's orientation, the axis' position angle and the exact apparent size come in when a
+    piece is cut out (cut), so one rendering serves the solves of many minutes. box: (x0, y0, x1, y1) in px
+    from the Moon's centre renders that part only (plus room for the field to drift), None the whole disk."""
+
+    PAD = 24  # px around what is asked for: the band-pass reaches about this far
+
+    def __init__(self, view: MoonView, maps: LunarMaps, r_px: float,
+                 box: tuple[float, float, float, float] | None = None) -> None:
+        self.view, self.maps, self.r_px = view, maps, r_px
+        lim = int(r_px) + self.PAD  # nothing but sky beyond
+        x0, y0, x1, y1 = -lim, -lim, lim, lim
+        if box is not None:
+            grow = self.PAD + int(max(box[2] - box[0], box[3] - box[1])) // 8
+            x0, y0 = max(x0, math.floor(box[0]) - grow), max(y0, math.floor(box[1]) - grow)
+            x1, y1 = min(x1, math.ceil(box[2]) + grow), min(y1, math.ceil(box[3]) + grow)
+        self.origin = (x0, y0)
+        # the part that is right: all but a rim at the cut edges (band-pass of a cut-off picture), and
+        # everything past the edges that lie in the sky
+        inf = float("inf")
+        self.valid = (-inf if x0 <= -lim else x0 + self.PAD, -inf if y0 <= -lim else y0 + self.PAD,
+                      inf if x1 >= lim else x1 - self.PAD, inf if y1 >= lim else y1 - self.PAD)
+        s = view.radius_arcsec / r_px
+        shape = (max(1, y1 - y0 + 1), max(1, x1 - x0 + 1))
+        pole_up = render(replace(view, p=0.0), maps, np.array([[-s, 0.0], [0.0, -s]]), (-x0, -y0), shape)
+        self.img = bandpass(pole_up)
+        self.sd = float(self.img[self.img != 0].std()) if np.any(self.img) else 1.0
+
+    def fits(self, view: MoonView, maps: LunarMaps, r_px: float,
+             box: tuple[float, float, float, float] | None) -> bool:
+        """Good for this view (libration within ~0.3 km on the ground, the Sun within 0.1 deg) and place?"""
+        v, inf = self.view, float("inf")
+        if maps is not self.maps or abs(self.r_px / r_px - 1) > 0.01 or abs(v.l - view.l) > 0.01 \
+                or abs(v.b - view.b) > 0.01 or abs(_wrap180(v.sun_l - view.sun_l)) > 0.1 \
+                or abs(v.sun_b - view.sun_b) > 0.1:
+            return False
+        x0, y0, x1, y1 = box or (-inf, -inf, inf, inf)
+        f = self.r_px / r_px
+        return self.valid[0] <= x0 * f and self.valid[1] <= y0 * f and x1 * f <= self.valid[2] \
+            and y1 * f <= self.valid[3]
+
+    def cut(self, view: MoonView, m: np.ndarray, centre: tuple[float, float], size: tuple[int, int]
+            ) -> np.ndarray:
+        """The reference as an image (w, h) with px_to_sky m and the Moon's centre at `centre` shows it,
+        with faint fixed noise: where the reference is blank (sky, night side) normalised correlation
+        would else find "perfect" matches."""
+        a = _to_ref(self.r_px, view, m)
+        t = -a @ np.asarray(centre, float) - np.asarray(self.origin, float)
+        out = cv2.warpAffine(self.img, np.hstack([a, t[:, None]]), size,
+                             flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_CONSTANT,
+                             borderValue=0)
+        n, amp = _noise(), np.float32(0.05 * self.sd)
+        for y in range(0, size[1], n.shape[0]):  # (the noise repeats; added in place: these are big)
+            for x in range(0, size[0], n.shape[1]):
+                part = out[y:y + n.shape[0], x:x + n.shape[1]]
+                part += amp * n[:part.shape[0], :part.shape[1]]
+        return out
+
+
+_refs: list[_Reference] = []  # the last few renderings, newest first (a whole disk at 2 km/px is 12 MB)
+_refs_lock = threading.Lock()  # (solves run in the tracker's and in the mosaic's thread)
+_noise_tile: np.ndarray | None = None
+
+
+def _reference(view: MoonView, maps: LunarMaps, r_px: float,
+               box: tuple[float, float, float, float] | None = None) -> _Reference:
+    with _refs_lock:
+        for r in _refs:
+            if r.fits(view, maps, r_px, box):
+                _refs.remove(r)
+                _refs.insert(0, r)
+                return r
+    r = _Reference(view, maps, r_px, box)
+    with _refs_lock:
+        _refs.insert(0, r)
+        del _refs[4:]
+    return r
+
+
+def _noise() -> np.ndarray:
+    """Fixed noise (the same for every solve), 1024 px square."""
+    global _noise_tile
+    if _noise_tile is None:
+        _noise_tile = np.random.default_rng(0).standard_normal((1024, 1024), dtype=np.float32)
+    return _noise_tile
+
+
+class _Search:
+    """The image at one working resolution, to slide over the reference."""
+
+    def __init__(self, img: np.ndarray, view: MoonView, maps: LunarMaps, px_to_sky: np.ndarray, k: float
+                 ) -> None:
+        self.view, self.maps = view, maps
         self.k = k  # working px per image px
         self.m = px_to_sky / k  # arcsec per working px
         h, w = img.shape
@@ -132,52 +225,79 @@ class _Search:
         self.templ = bandpass(small)
         lit = small > 0.15 * float(np.percentile(small, 99.5))
         self.texture = float(lit.mean())
-        if near is None:
-            # the whole disk, padded so the image may hang over the limb by up to half its size
-            r_px = view.radius_arcsec / math.sqrt(abs(np.linalg.det(self.m)))
-            side = int(2 * r_px + max(self.tw, self.th) + 8)
-            self.c = ((side - 1) / 2, (side - 1) / 2)
-            shape = (side, side)
-        else:
-            # a window around the image's expected place; the Moon's centre may lie far outside it
-            (cx, cy), margin = near
-            mw = int(round(margin * k))
-            shape = (self.th + 2 * mw, self.tw + 2 * mw)
-            self.c = ((cx + 0.5) * k - 0.5 + mw, (cy + 0.5) * k - 0.5 + mw)
-        ref = bandpass(render(view, maps, self.m, self.c, shape))  # (turning commutes with the band-pass)
-        # faint fixed noise where the reference is blank (sky, night side), else normalised correlation
-        # finds "perfect" matches there
-        sd = float(ref[ref != 0].std()) if np.any(ref) else 1.0
-        rng = np.random.default_rng(0)
-        self.noise = (0.05 * sd * rng.standard_normal(ref.shape)).astype(np.float32)
-        self.ref = ref + self.noise
-        self._ones = np.ones(ref.shape, np.float32)
+        self.r_px = view.radius_arcsec / math.sqrt(abs(np.linalg.det(self.m)))
+        # the whole disk, padded so the image may hang over the limb by up to half its size
+        self.side = int(2 * self.r_px + max(self.tw, self.th) + 8)
 
-    def match(self, deg: float, mirror: bool) -> tuple[float, tuple[float, float], float, np.ndarray]:
-        ref = _rot_about(self.ref, self.c, deg, mirror)
-        if abs(_wrap180(deg)) > 1e-6 or mirror:  # the corners turned in from outside are blank: noise there too
-            gone = _rot_about(self._ones, self.c, deg, mirror) < 0.5
-            ref[gone] = self.noise[gone]
+    def match(self, deg: float, mirror: bool, near: tuple[np.ndarray, float] | None = None
+              ) -> tuple[float, tuple[float, float], float]:
+        """The image turned by deg (and mirrored) against the reference: (best score, the Moon's centre in
+        image px there, best score elsewhere).
+
+        near None: the whole disk. near = (sky, margin): only where the image centre shows the sky offset
+        `sky` (arcsec east, north of the Moon's centre), +- margin image px."""
+        m = _turned(self.m, deg, mirror)
+        if near is None:
+            side = self.side
+            c = np.array([(side - 1) / 2, (side - 1) / 2])
+            size, box = (side, side), None
+            excl = (max(4, self.tw // 4), max(4, self.th // 4))
+        else:
+            sky, margin = near
+            mw = max(1, int(round(margin * self.k)))
+            size = (self.tw + 2 * mw, self.th + 2 * mw)
+            # the Moon's centre (maybe far outside) for this turn, the image in the middle of the window
+            c = mw + np.array([(self.tw - 1) / 2, (self.th - 1) / 2]) - np.linalg.solve(m, sky)
+            excl = (max(4, min(self.tw // 4, mw // 2)), max(4, min(self.th // 4, mw // 2)))
+            a = _to_ref(self.r_px, self.view, m)
+            corners = (np.array([[0, 0], [size[0], 0], [0, size[1]], [size[0], size[1]]]) - c) @ a.T
+            box = (*corners.min(axis=0), *corners.max(axis=0))
+        ref = _reference(self.view, self.maps, self.r_px, box).cut(self.view, m, c, size)
         res = cv2.matchTemplate(ref, self.templ, cv2.TM_CCOEFF_NORMED)
         # a (near) perfect score only comes from a flat window (division by ~0), never from real terrain
-        res = np.nan_to_num(res, nan=-1.0)
+        np.nan_to_num(res, copy=False, nan=-1.0)
         res[res > 0.995] = -1.0
-        best, loc, second = _peaks(res, (max(4, self.tw // 4), max(4, self.th // 4)))
-        return best, _subpixel(res, loc), second, res
+        best, loc, second = _peaks(res, excl)
+        x, y = _subpixel(res, loc)
+        return best, ((c[0] - x + 0.5) / self.k - 0.5, (c[1] - y + 0.5) / self.k - 0.5), second
 
-    def centre_in_image(self, top_left: tuple[float, float], deg: float, mirror: bool) -> tuple[float, float]:
-        """The Moon's centre in input-image px, from the template's top-left in the (turned) reference.
-        Turning about the reference centre keeps the Moon's centre at self.c."""
-        cx = (self.c[0] - top_left[0] + 0.5) / self.k - 0.5
-        cy = (self.c[1] - top_left[1] + 0.5) / self.k - 0.5
-        return cx, cy
+    def matches(self, trials: list[tuple[float, bool]], near: tuple[np.ndarray, float] | None = None
+                ) -> list[tuple]:
+        """(score, angle, mirror, Moon centre, score elsewhere) of each (angle, mirror)."""
+        def one(t: tuple[float, bool]) -> tuple:
+            best, centre, second = self.match(float(t[0]), t[1], near)
+            return best, float(t[0]), t[1], centre, second
+        if near is not None or len(trials) < 3:
+            return [one(t) for t in trials]
+        # whole-disk matches take up to 0.1 s each: a few side by side (OpenCV releases the GIL). Each
+        # needs about 20 bytes per px of the search: not more than ~250 MB at a time
+        _reference(self.view, self.maps, self.r_px)  # (rendered once, not by every thread)
+        with ThreadPoolExecutor(max(1, min(4, int(12e6 / self.side ** 2)))) as ex:
+            return list(ex.map(one, trials))
+
+
+def _runner_up(results: list[tuple], search: _Search) -> float:
+    """What the best of `results` (sorted, best first) has to beat: the best elsewhere in its own map, or
+    another orientation that put the image elsewhere."""
+    _, _, mir, centre, runner = results[0]
+    for r in results[1:]:
+        far = math.dist(r[3], centre) * search.k > max(search.tw, search.th) / 4
+        if far or r[2] != mir:
+            return max(runner, r[0])
+    return runner
 
 
 def solve(img: np.ndarray, view: MoonView, maps: LunarMaps, px_to_sky: np.ndarray,
-          known_orientation: bool = True, settings: SolveSettings | None = None) -> Solution:
+          known_orientation: bool = True, settings: SolveSettings | None = None,
+          near: tuple[tuple[float, float], float] | None = None) -> Solution:
     """Find the Moon in `img` (2-D, any brightness scale). px_to_sky: image px -> sky arcsec (east, north)
     with the best-known orientation and mirroring; its scale must be right. known_orientation=False searches
-    all angles and both mirrorings."""
+    all angles and both mirrorings.
+
+    near: (where the Moon's centre is expected in image px, the runner-up score of the last whole-disk
+    solve of this field): from following the image since a solve with this px_to_sky. Then only the
+    surroundings of that place are searched (much faster). The whole disk is searched after all unless the
+    match there is as clear as a whole-disk one has to be."""
     s = settings or SolveSettings()
     t0 = time.monotonic()
     m = np.asarray(px_to_sky, float)
@@ -190,67 +310,69 @@ def solve(img: np.ndarray, view: MoonView, maps: LunarMaps, px_to_sky: np.ndarra
     if coarse.texture < s.min_texture:
         return Solution(False, message=f"too little lit surface in view ({coarse.texture:.0%})",
                         seconds=time.monotonic() - t0)
-    n = int(round(s.angle_range_deg / s.angle_step_deg))
-    if known_orientation:
-        trials = [(i * s.angle_step_deg, False) for i in range(-n, n + 1)]
-    else:  # every angle at half the resolution, then a normal search around the three best
-        sweep = _Search(img, view, maps, m, k / 2)
-        found = []
-        for mir in (False, True):
-            for a in np.arange(0.0, 360.0, s.blind_step_deg):
-                found.append((sweep.match(float(a), mir)[0], float(a), mir))
-        found.sort(key=lambda r: -r[0])
-        trials = sorted({(round(a + i * s.angle_step_deg, 3) % 360, mir) for _, a, mir in found[:3]
-                         for i in range(-n // 2 - 1, n // 2 + 2)})
+    mid = np.array([(w - 1) / 2, (h - 1) / 2])
+    step = s.angle_step_deg
     results = []
-    for deg, mir in trials:
-        best, loc, second, _ = coarse.match(float(deg), mir)
-        results.append((best, float(deg), mir, loc, second))
-    results.sort(key=lambda r: -r[0])
-    best, deg, mir, loc, second = results[0]
-    # the runner-up: the best elsewhere in the same map, or another orientation that put the image elsewhere
-    runner = second
-    cpos = np.array(coarse.centre_in_image(loc, deg, mir))
-    for r in results[1:]:
-        other = np.array(coarse.centre_in_image(r[3], r[1], r[2]))
-        far = np.hypot(*(other - cpos)) * coarse.k > max(coarse.tw, coarse.th) / 4
-        if far or r[2] != mir:
-            runner = max(runner, r[0])
-            break
+    if near is not None and known_orientation:
+        # around the expected place, at the known angle and a step to either side. Trusted only when the
+        # known angle is the best, the place is well inside the window, and the match beats both the rest
+        # of the window and what the whole disk had to offer elsewhere the last time (else a wrong
+        # expectation could pass with the best of a few wrong places)
+        margin = max(32, max(coarse.tw, coarse.th) // 4) / k
+        results = coarse.matches([(0.0, False), (-step, False), (step, False)],
+                                 (m @ (mid - np.asarray(near[0], float)), margin))
+        runner = max(near[1], _runner_up(sorted(results, key=lambda r: -r[0]), coarse))
+        best = results[0][0]
+        if best < max(r[0] for r in results) or math.dist(results[0][3], near[0]) > margin / 2 \
+                or best < s.min_score or best - runner < s.min_margin:
+            results = []
+    windowed = bool(results)
+    if not windowed:
+        n = int(round(s.angle_range_deg / step))
+        if known_orientation:
+            trials = [(i * step, False) for i in range(-n, n + 1)]
+        else:  # every angle at half the resolution, then a normal search around the three best
+            sweep = _Search(img, view, maps, m, k / 2)
+            found = sweep.matches([(float(a), mir) for mir in (False, True)
+                                   for a in np.arange(0.0, 360.0, s.blind_step_deg)])
+            found.sort(key=lambda r: -r[0])
+            trials = sorted({(round(a + i * step, 3) % 360, mir) for _, a, mir, *_ in found[:3]
+                             for i in range(-n // 2 - 1, n // 2 + 2)})
+        results = coarse.matches(trials)
+        results.sort(key=lambda r: -r[0])
+        runner = _runner_up(results, coarse)
+    best, deg, mir, centre, _ = results[0]
     cands = [(round(r[0], 3), r[1], r[2]) for r in results[:5]]
     if best < s.min_score or best - runner < s.min_margin:
         return Solution(False, score=best, runner_up=runner, angle_deg=deg, mirrored=mir,
                         seconds=time.monotonic() - t0, candidates=cands,
                         message=f"no clear match (score {best:.2f}, next {runner:.2f})")
     # the angle between the tried ones (the peak is only about a degree wide on a big image): a parabola
-    # through the neighbours, then a check at twice the resolution a quarter step around it
-    step = s.angle_step_deg
+    # through the neighbours, then a check at twice the resolution a quarter step around it. From here on
+    # only around the place found (the image centre's place on the sky, which a turn leaves alone)
+    sky_c = _turned(m, deg, mir) @ (mid - np.asarray(centre))
     def coarse_at(d: float) -> float:
         for r in results:
             if r[2] == mir and abs(_wrap180(r[1] - d)) < 1e-6:
                 return r[0]
-        return coarse.match(d, mir)[0]
+        return coarse.match(d, mir, (sky_c, 4 / k))[0]
     d0 = deg + _parabola(coarse_at(deg - step), best, coarse_at(deg + step)) * step
-    centre = coarse.centre_in_image(loc, deg, mir)
     deg_f, score_f = deg, best
     fine_k = min(1.0, 2 * k)
-    # room for the coarse position error and for what turning by a step moves the window
-    fine = _Search(img, view, maps, m, fine_k, near=(centre, 4 / k + 0.08 * max(w, h))) if fine_k > k * 1.2 \
-        else coarse
+    fine = _Search(img, view, maps, m, fine_k) if fine_k > k * 1.2 else coarse
     q = step / 4
-    tried = [fine.match(d, mir)[0] for d in (d0 - q, d0, d0 + q)]
+    there = (sky_c, 4 / k)  # room for the coarse position error
+    tried = [fine.match(d, mir, there)[0] for d in (d0 - q, d0, d0 + q)]
     d1 = d0 + _parabola(*tried) * q
-    b, lc, _, _ = fine.match(d1, mir)
+    b, c_f, _ = fine.match(d1, mir, there)
     # accept the refinement only if it puts the image centre where the coarse search did (on the sky;
     # the Moon's centre itself may be far outside the image, where a small turn moves it a lot)
-    c_f = fine.centre_in_image(lc, d1, mir)
-    mid = np.array([(w - 1) / 2, (h - 1) / 2])
-    sky_c = _turned(m, deg, mir) @ (mid - np.asarray(centre))
     sky_f = _turned(m, d1, mir) @ (mid - np.asarray(c_f))
     if np.hypot(*(sky_f - sky_c)) < 3 * scale / k:
         centre, score_f, deg_f = c_f, b, d1
     frame = MoonFrame(view, _turned(m, deg_f, mir), (float(centre[0]), float(centre[1])))
-    sol = Solution(True, frame, score_f, runner, deg_f, mir, time.monotonic() - t0, "solved", cands)
+    sol = Solution(True, frame, score_f, runner, deg_f, mir, time.monotonic() - t0, "solved", cands,
+                   near=windowed)
     lat, lon, on = frame.selen_of((w - 1) / 2, (h - 1) / 2)
     sol._centre_selen = (float(lat), float(lon)) if bool(on) else None
     return sol

@@ -162,6 +162,40 @@ def test_solver_blind_and_refusal():
 
 
 @needs_maps
+def test_solver_near_the_expected_place():
+    """With the Moon's expected place (from following the image since the last solve) only that
+    neighbourhood is searched. A wrong expectation must never be believed: the whole disk is searched
+    then, and what is not the Moon is refused."""
+    from planetary_imager.lunar.solver import solve
+
+    v = _view()
+    m = 0.396 * np.diag([-1.0, -1.0])
+    img = _frame_at(v, m, 300.0, -400.0)
+    whole = solve(img, v, maps.get(), m)
+    assert whole.ok and not whole.near
+    c, m1 = whole.frame.centre, whole.frame.px_to_sky
+
+    def off(sol) -> float:  # px between this solve and the whole-disk one
+        return math.hypot(sol.frame.centre[0] - c[0], sol.frame.centre[1] - c[1])
+
+    sol = solve(img, v, maps.get(), m1, near=((c[0] + 6, c[1] - 4), whole.runner_up))  # the following is a bit off
+    assert sol.ok and sol.near and off(sol) < 0.5
+    assert sol.seconds < whole.seconds
+    # the expectation is wrong (also with nothing known about the rest of the disk): found all the same
+    for runner in (whole.runner_up, 0.0):
+        sol = solve(img, v, maps.get(), m1, near=((c[0] + 700, c[1] - 450), runner))
+        assert sol.ok and not sol.near and off(sol) < 0.5
+    # the image jumped to another field while the expectation stayed
+    sol = solve(_frame_at(v, m, -350.0, 250.0), v, maps.get(), m1, near=(c, whole.runner_up))
+    e2, n2 = sol.frame.sky_of(1548 / 2, 1040 / 2)
+    assert sol.ok and not sol.near and math.hypot(float(e2) + 350, float(n2) - 250) < 1.5
+    # not the Moon at all
+    rng = np.random.default_rng(3)
+    junk = np.clip(rng.normal(0.3, 0.1, (1040, 1548)), 0, 1).astype(np.float32)
+    assert not solve(junk, v, maps.get(), m1, near=(c, whole.runner_up)).ok
+
+
+@needs_maps
 @pytest.mark.parametrize("focal, sensor", [
     (2500.0, None),  # the ASI178MC at the 10" SCT's own focal length
     (1200.0, (1936, 1096, 2.9)),  # another telescope and a custom sensor (as set on the Setup tab)
