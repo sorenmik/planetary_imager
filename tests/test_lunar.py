@@ -389,8 +389,17 @@ def test_tracker_on_a_small_field():
         assert tr.frame is not None, tr.status
 
         def err() -> float:
-            truth = sky.object_sensor_pos(cam.info)  # the Moon's centre, sensor px
-            return math.hypot(tr.frame.centre[0] - truth[0], tr.frame.centre[1] - truth[1])
+            """Distance (px) between the tracker's Moon centre and the true one, averaged over ~1.2 s. The
+            tracker follows the seeing's image motion (here ~3 px rms per axis, new in every frame), which
+            the truth does not have: single instants are 3-10 px off however good the solve is. Its mean
+            (the tracker updates at 8 Hz: ten samples) leaves the solve's own error, 0-4 px in 100 runs."""
+            d = []
+            for _ in range(10):
+                truth = sky.object_sensor_pos(cam.info)  # the Moon's centre, sensor px
+                c = tr.frame.centre
+                d.append((c[0] - truth[0], c[1] - truth[1]))
+                time.sleep(1 / tr.track_hz)
+            return math.hypot(*np.mean(d, axis=0))
 
         assert err() < 8  # px (1.6")
         sky.manual_offset = np.array([330.0, -235.0])  # ~25": ~120 px
