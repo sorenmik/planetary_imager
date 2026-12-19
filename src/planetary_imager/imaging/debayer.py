@@ -33,6 +33,24 @@ def bin2_luma(raw: np.ndarray) -> np.ndarray:
     return g[0::2, 0::2] + g[0::2, 1::2] + g[1::2, 0::2] + g[1::2, 1::2]
 
 
+def shrink(img: np.ndarray, w: int, h: int) -> np.ndarray:
+    """Area-averaged float32 copy of ``img``, ``w`` x ``h`` px: cv2.resize(INTER_AREA), but fast.
+
+    OpenCV's area resize is 4-10x slower for a fractional factor than for a whole one. So a frame that
+    needs a fractional factor of 4 or more is first reduced to k x k block means, k an even whole number
+    (each block holds every Bayer colour equally often) that leaves a factor of 2 or more for the slow
+    resize, which then only sees a small image. Up to k - 1 rows and columns at the bottom and right edge
+    do not fill a block and are left out: the copy is stretched by that much (less than half a pixel of it).
+    """
+    sh, sw = img.shape[:2]
+    k = int(min(sw / w, sh / h) / 2) & ~1
+    if k >= 2 and (sw % w or sh % h):
+        ch, cw = sh // k, sw // k
+        # to float before the second step, so that 8-bit data is not rounded to whole numbers twice
+        img = cv2.resize(img[:ch * k, :cw * k], (cw, ch), interpolation=cv2.INTER_AREA).astype(np.float32)
+    return cv2.resize(img, (w, h), interpolation=cv2.INTER_AREA).astype(np.float32, copy=False)
+
+
 def luma(frame_data: np.ndarray, max_side: int = 0) -> tuple[np.ndarray, float]:
     """Luminance (float32) for analysis, optionally downsampled so the long side <= max_side.
 

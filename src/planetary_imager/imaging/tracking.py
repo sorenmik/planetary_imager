@@ -6,6 +6,8 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from .debayer import shrink
+
 
 @dataclass
 class Disk:
@@ -22,18 +24,30 @@ class Disk:
         return self.cx, self.cy
 
 
+def _levels(img: np.ndarray) -> tuple[float, float, float]:
+    """Background (5 %), peak (99.7 %) and the noise of the darker half of the image.
+
+    They only set a threshold and an SNR test, so a large image is sampled on a grid (an odd step, so that
+    raw Bayer data still gives every colour) and the three ranks come from one partial sort.
+    """
+    step = int(np.sqrt(img.size / 65536)) | 1
+    v = img[::step, ::step].ravel() if step > 1 else img.ravel()
+    n = v.size - 1
+    lo, mid, hi = int(0.05 * n), n // 2, round(0.997 * n)
+    v = np.partition(v, (lo, mid, hi))
+    return float(v[lo]), float(v[hi]), float(np.std(v[:mid + 1])) + 1e-3
+
+
 def find_disk(img: np.ndarray, min_snr: float = 8.0, min_area: int = 12) -> Disk | None:
     """Locate a bright object on dark sky by thresholded intensity-weighted moments."""
     if img.size == 0:
         return None
     small = img if img.dtype == np.float32 else img.astype(np.float32)
-    bg = float(np.percentile(small, 5))
-    peak = float(np.percentile(small, 99.7))
-    noise = float(np.std(small[small <= np.percentile(small, 50)])) + 1e-3
+    bg, peak, noise = _levels(small)
     if peak - bg < min_snr * noise:
         return None
     thr = bg + 0.3 * (peak - bg)
-    mask = (small > thr).astype(np.uint8)
+    mask = cv2.compare(small, thr, cv2.CMP_GT)
     n, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
     if n <= 1:
         return None
@@ -46,8 +60,8 @@ def find_disk(img: np.ndarray, min_snr: float = 8.0, min_area: int = 12) -> Disk
     pad = max(2, int(0.15 * max(w, h)))
     x0, y0 = max(0, x - pad), max(0, y - pad)
     x1, y1 = min(small.shape[1], x + w + pad), min(small.shape[0], y + h + pad)
-    sub = np.clip(small[y0:y1, x0:x1] - thr, 0, None)
-    m = cv2.moments(sub)
+    sub = cv2.subtract(small[y0:y1, x0:x1], thr)  # (with cv2.threshold: np.clip is slow on a full frame)
+    m = cv2.moments(cv2.threshold(sub, 0, 0, cv2.THRESH_TOZERO)[1])
     if m["m00"] <= 0:
         return None
     cx, cy = m["m10"] / m["m00"] + x0, m["m01"] / m["m00"] + y0
@@ -65,9 +79,7 @@ def locate_disk(data: np.ndarray, coarse: int = 256) -> Disk | None:
     if h < 4 or w < 4:
         return None
     f = min(1.0, coarse / max(h, w))
-    small = data if f == 1.0 else cv2.resize(data, (max(1, round(w * f)), max(1, round(h * f))),
-                                                interpolation=cv2.INTER_AREA)
-    small = small.astype(np.float32)
+    small = data.astype(np.float32) if f == 1.0 else shrink(data, max(1, round(w * f)), max(1, round(h * f)))
     if small.ndim == 3:
         small = small.mean(axis=2)
     sx, sy = small.shape[1] / w, small.shape[0] / h  # coarse px per frame px
@@ -82,13 +94,13 @@ def locate_disk(data: np.ndarray, coarse: int = 256) -> Disk | None:
     x1 = min(w, int(np.ceil((x + bw + pad) / sx)))
     y1 = min(h, int(np.ceil((y + bh + pad) / sy)))
     sub = data[y0:y1, x0:x1]
-    # 2x2 sums (Bayer-safe), back to mean pixel units so the coarse threshold applies
-    hh, ww = sub.shape[0] // 2 * 2, sub.shape[1] // 2 * 2
-    s = sub[:hh, :ww].astype(np.float32)
-    if s.ndim == 3:
-        s = s.mean(axis=2)
-    b = (s[0::2, 0::2] + s[0::2, 1::2] + s[1::2, 0::2] + s[1::2, 1::2]) * 0.25
-    m = cv2.moments(np.clip(b - thr, 0, None))
+    # 2x2 means (Bayer-safe), in pixel units so the coarse threshold applies
+    hh, ww = sub.shape[0] // 2, sub.shape[1] // 2
+    b = cv2.resize(sub[:hh * 2, :ww * 2], (ww, hh), interpolation=cv2.INTER_AREA)
+    if b.ndim == 3:
+        b = b.mean(axis=2)
+    b = cv2.subtract(b, thr, dtype=cv2.CV_32F)
+    m = cv2.moments(cv2.threshold(b, 0, 0, cv2.THRESH_TOZERO)[1])
     if m["m00"] <= 0:
         cx, cy = (d.cx + 0.5) / sx - 0.5, (d.cy + 0.5) / sy - 0.5
     else:  # pixel (i, j) of b covers frame px x0+2j .. x0+2j+1, centre x0+2j+0.5
@@ -100,12 +112,12 @@ def locate_disk(data: np.ndarray, coarse: int = 256) -> Disk | None:
 def small_luma(data: np.ndarray, width: int = 320) -> tuple[np.ndarray, float]:
     """Small float copy of a frame for whole-frame matching, and its scale (small px per frame px).
     Area averaging also blends the Bayer pattern into luminance."""
-    if data.ndim == 3:
-        data = data.mean(axis=2)
-    h, w = data.shape
+    h, w = data.shape[:2]
     f = min(1.0, width / w)
-    small = cv2.resize(data, (max(16, int(w * f)), max(16, int(h * f))), interpolation=cv2.INTER_AREA)
-    return small.astype(np.float32), f
+    small = shrink(data, max(16, int(w * f)), max(16, int(h * f)))
+    if small.ndim == 3:
+        small = small.mean(axis=2)
+    return small, f
 
 
 def phase_shift(a: np.ndarray, b: np.ndarray) -> tuple[float, float, float]:
