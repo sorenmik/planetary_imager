@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 
 from ..hardware.camera import Camera, Frame, Roi, shift_bayer
-from ..imaging.tracking import locate_disk, phase_shift, small_luma
+from ..imaging.tracking import frame_small_luma, locate_disk, phase_shift
 
 SURFACE_WIDTH = 320  # width of the small copy used for surface matching (px)
 SURFACE_MIN_RESPONSE = 0.06  # phase-correlation peak below this: no reliable match (cloud, blur)
@@ -71,7 +71,7 @@ class Stabilizer:
 
     def _track_surface(self, frame: Frame) -> tuple[float, float] | None:
         """Where the reference frame's centre is now (frame px), or None without a reliable match."""
-        small, f = small_luma(frame.data, SURFACE_WIDTH)
+        small, f = frame_small_luma(frame, SURFACE_WIDTH)
         roi = frame.roi
         now = time.monotonic()
         if self._ref is None or self._ref.shape != small.shape:

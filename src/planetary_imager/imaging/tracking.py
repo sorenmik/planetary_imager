@@ -125,6 +125,19 @@ def small_luma(data: np.ndarray, width: int = 320) -> tuple[np.ndarray, float]:
     return small, f
 
 
+def frame_small_luma(frame, width: int = 320) -> tuple[np.ndarray, float]:
+    """small_luma() of a frame's data, kept with the frame (in its meta), so that everything that matches
+    the same frame shrinks it once: the surface stabiliser, lock-on, the Moon tracker and the overlays
+    drawn on it (different threads: all only read the copy, do not change it). A cropped frame shares the
+    meta of the frame it was cut from: the entry says which data it belongs to."""
+    c = frame.meta.get("small_luma")
+    if c is not None and c[0] is frame.data and c[1] == width:
+        return c[2], c[3]
+    small, f = small_luma(frame.data, width)
+    frame.meta["small_luma"] = (frame.data, width, small, f)
+    return small, f
+
+
 def phase_shift(a: np.ndarray, b: np.ndarray) -> tuple[float, float, float]:
     """Shift (dx, dy, response) such that b ≈ a shifted by (dx, dy)."""
     a = a.astype(np.float32) - float(a.mean())

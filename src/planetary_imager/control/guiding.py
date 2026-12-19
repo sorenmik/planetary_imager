@@ -14,7 +14,7 @@ from ..capture.engine import CaptureEngine, FrameTap
 from ..hardware.camera import Frame
 from ..hardware.mount import Mount
 from ..imaging.debayer import luma
-from ..imaging.tracking import find_disk, phase_shift, small_luma
+from ..imaging.tracking import find_disk, frame_small_luma, phase_shift
 from .field import SkyAngle, rotate_sky, wrap180
 
 log = logging.getLogger(__name__)
@@ -54,7 +54,7 @@ class SurfaceSource(PositionSource):
         self.response = 0.0
 
     def set_reference(self, f: Frame, point: tuple[float, float] | None = None) -> None:
-        self._ref, self._scale = small_luma(f.data, self.width)
+        self._ref, self._scale = frame_small_luma(f, self.width)
         self._ref_roi = f.roi
         self.point = point if point is not None else (f.roi.x + f.roi.w / 2, f.roi.y + f.roi.h / 2)
         self.motion = (0.0, 0.0)
@@ -69,7 +69,7 @@ class SurfaceSource(PositionSource):
         ref, ref_roi = self._ref, self._ref_roi
         if ref is None:
             return None
-        small, sc = small_luma(f.data, self.width)
+        small, sc = frame_small_luma(f, self.width)
         if small.shape != ref.shape:
             return None  # other frame size (ROI changed): needs a new reference
         dx, dy, r = phase_shift(ref, small)

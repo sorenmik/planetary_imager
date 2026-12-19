@@ -21,7 +21,7 @@ from typing import Callable
 import numpy as np
 
 from ..hardware.camera import Frame
-from ..imaging.tracking import phase_shift, small_luma
+from ..imaging.tracking import frame_small_luma, phase_shift, small_luma
 from .ephemeris import MoonView
 from .frame import MoonFrame
 from .maps import LunarMaps
@@ -93,7 +93,7 @@ class MoonTracker:
         c = self._cache
         if c is not None and c[0] == key:
             return c[1]
-        small, sc = small_luma(f.data, TRACK_WIDTH)
+        small, sc = frame_small_luma(f, TRACK_WIDTH)
         if small.shape != ref.shape or f.roi.bin != roi0.bin:
             return self.frame
         dx, dy, r = phase_shift(ref, small)
@@ -158,7 +158,7 @@ class MoonTracker:
         self._followed = None
         if ref is None:
             return False
-        small, sc = small_luma(f.data, TRACK_WIDTH)
+        small, sc = frame_small_luma(f, TRACK_WIDTH)
         if small.shape != ref.shape or f.roi.bin != roi0.bin:
             return False  # other ROI size or binning: needs a new solve
         dx, dy, r = phase_shift(ref, small)
@@ -222,7 +222,7 @@ class MoonTracker:
         cx = (fr.centre[0] + 0.5) / k - 0.5 + f.roi.x
         cy = (fr.centre[1] + 0.5) / k - 0.5 + f.roi.y
         solved = replace(fr, px_to_sky=fr.px_to_sky * k, centre=(cx, cy))
-        ref, sc = small_luma(f.data, TRACK_WIDTH)
+        ref, sc = frame_small_luma(f, TRACK_WIDTH)
         with self._lock:
             self._solved, self._ref, self._ref_scale, self._ref_roi = solved, ref, sc, f.roi
             self._shift = np.zeros(2)
