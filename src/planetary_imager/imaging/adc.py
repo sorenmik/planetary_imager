@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from .debayer import bin2_luma, debayer
+from .debayer import debayer, shrink
 from .tracking import find_disk
 
 
@@ -28,28 +28,51 @@ class AdcResult:
         return math.degrees(math.atan2(self.dy, self.dx))
 
 
+def _ranks(img: np.ndarray, *fractions: float) -> list[float]:
+    """Values at the given ranks (0..1) of ``img``. They only set a background level and a threshold, so a
+    large image is sampled on a grid and the ranks come from one partial sort (np.percentile sorts it all)."""
+    step = int(np.sqrt(img.size / 16384)) | 1
+    v = img[::step, ::step].ravel() if step > 1 else img.ravel()
+    idx = [round(f * (v.size - 1)) for f in fractions]
+    v = np.partition(v, idx)
+    return [float(v[i]) for i in idx]
+
+
 def dispersion_vector(raw: np.ndarray, bayer: str | None) -> tuple[float, float, tuple[float, float]] | None:
     """Single-frame (dx, dy) = centroid_B - centroid_R in frame pixels."""
-    lum = bin2_luma(raw)
-    d = find_disk(lum)
+    fh, fw = raw.shape[:2]
+    if min(fh, fw) < 2:
+        return None
+    # where the planet is: only a box around it is needed, so a small copy of the frame will do
+    f = min(1.0, 128 / max(fh, fw))
+    small = shrink(raw, max(1, round(fw * f)), max(1, round(fh * f)))
+    d = find_disk(small if small.ndim == 2 else small.mean(axis=2))
     if d is None or d.fill > 0.6:
         return None
-    x, y, w, h = d.bbox
-    m = max(4, int(0.35 * max(w, h)))
-    x0, y0 = max(0, (x - m) * 2) & ~1, max(0, (y - m) * 2) & ~1
-    x1, y1 = min(raw.shape[1], (x + w + m) * 2), min(raw.shape[0], (y + h + m) * 2)
-    sub = raw[y0:y1, x0:x1]
-    bgr = debayer(sub, bayer).astype(np.float32)
-    lumf = bgr.sum(axis=2)
-    bg = np.percentile(lumf, 5)
-    pk = np.percentile(lumf, 99.5)
-    mask = (lumf > bg + 0.1 * (pk - bg)).astype(np.uint8)
-    mask = cv2.dilate(mask, np.ones((7, 7), np.uint8)).astype(bool)
+    x, y, w, h = (v / f for v in d.bbox)
+    m = max(8, 0.35 * max(w, h))
+    x0, y0 = max(0, int(x - m)) & ~1, max(0, int(y - m)) & ~1
+    x1, y1 = min(fw, math.ceil(x + w + m)), min(fh, math.ceil(y + h + m))
+    sub = raw[y0:y1 - (y1 - y0) % 2, x0:x1 - (x1 - x0) % 2]  # whole 2x2 blocks
+    # the planet and a little around it, from the 2x2 means (Bayer: luminance): a quarter of the pixels
+    lum = cv2.resize(sub, (sub.shape[1] // 2, sub.shape[0] // 2), interpolation=cv2.INTER_AREA)
+    if lum.ndim == 3:
+        lum = lum.sum(axis=2, dtype=np.float32)
+    bg, pk = _ranks(lum, 0.05, 0.995)
+    mask = cv2.dilate(cv2.compare(lum, bg + 0.1 * (pk - bg), cv2.CMP_GT), np.ones((5, 5), np.uint8))
+    mx, my, mw, mh = cv2.boundingRect(mask)
+    if mw == 0:
+        return None
+    # the colours are needed inside the mask only: demosaic just its box (at full resolution, so that blue
+    # and red are measured on the same pixels)
+    x0, y0 = x0 + 2 * mx, y0 + 2 * my
+    bgr = debayer(sub[2 * my:2 * (my + mh), 2 * mx:2 * (mx + mw)], bayer)
+    mask = cv2.resize(mask[my:my + mh, mx:mx + mw], (2 * mw, 2 * mh), interpolation=cv2.INTER_NEAREST)
     cents = []
     for ch in (0, 2):  # B, R
-        c = bgr[..., ch]
-        c = np.clip(c - np.percentile(c, 5), 0, None) * mask
-        mo = cv2.moments(c)
+        c = cv2.extractChannel(bgr, ch)
+        # background off; unsigned pixels stop at 0 by themselves, and outside the mask the result is 0
+        mo = cv2.moments(cv2.subtract(c, _ranks(c, 0.05)[0], mask=mask))
         if mo["m00"] <= 0:
             return None
         cents.append((mo["m10"] / mo["m00"], mo["m01"] / mo["m00"]))
