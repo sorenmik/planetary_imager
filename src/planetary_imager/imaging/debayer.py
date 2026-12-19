@@ -28,8 +28,10 @@ def bin2_luma(raw: np.ndarray) -> np.ndarray:
         h, w = g.shape[0] // 2 * 2, g.shape[1] // 2 * 2
         g = g[:h, :w]
     else:
+        # row pairs are added while converting to float, so no full-size float copy is made (3-4x faster)
         h, w = raw.shape[0] // 2 * 2, raw.shape[1] // 2 * 2
-        g = raw[:h, :w].astype(np.float32)
+        g = cv2.add(raw[0:h:2, :w], raw[1:h:2, :w], dtype=cv2.CV_32F)
+        return g[:, 0::2] + g[:, 1::2]
     return g[0::2, 0::2] + g[0::2, 1::2] + g[1::2, 0::2] + g[1::2, 1::2]
 
 

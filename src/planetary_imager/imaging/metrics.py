@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import collections
+import functools
 from dataclasses import dataclass
 
 import cv2
@@ -35,17 +36,27 @@ def brenner(img: np.ndarray) -> float:
     return float((d * d).mean()) / mu**2
 
 
+@functools.lru_cache(maxsize=8)
+def _fft_band(h: int, w: int, fh: int, fw: int, lo: float, hi: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Window for an h x w image, and the [lo, hi] annulus and all-but-DC weights for its fh x fw spectrum
+    (flat, one weight for the real and one for the imaginary part of every frequency)."""
+    r = np.hypot(np.fft.fftfreq(fw)[None, :], np.fft.fftfreq(fh)[:, None]) / 0.5
+    flat = lambda m: np.repeat(m.ravel(), 2).astype(np.float32)  # noqa: E731
+    return cv2.createHanningWindow((w, h), cv2.CV_32F), flat((r > lo) & (r < hi)), flat(r > 0.01)
+
+
 def fft_hf(img: np.ndarray, lo: float = 0.12, hi: float = 0.45) -> float:
     """Fraction of spectral power in the [lo, hi] x Nyquist annulus (DC excluded)."""
     h, w = img.shape
-    win = cv2.createHanningWindow((w, h), cv2.CV_32F)
-    f = np.fft.rfft2((img - img.mean()) * win)
-    p = np.abs(f) ** 2
-    fy = np.fft.fftfreq(h)[:, None]
-    fx = np.fft.rfftfreq(w)[None, :]
-    r = np.sqrt(fx**2 + fy**2) / 0.5
-    tot = p[r > 0.01].sum() + 1e-12
-    return float(p[(r > lo) & (r < hi)].sum() / tot) * 100
+    # the planet's box has a different size every time, and odd sizes make a slow FFT: the windowed
+    # image is padded with zeros to the next fast size (the same spectrum, sampled a little finer)
+    fh, fw = cv2.getOptimalDFTSize(h), cv2.getOptimalDFTSize(w)
+    win, band, tot = _fft_band(h, w, fh, fw, lo, hi)
+    x = cv2.multiply(cv2.subtract(img, float(cv2.mean(img)[0])), win)
+    x = cv2.copyMakeBorder(x, 0, fh - h, 0, fw - w, cv2.BORDER_CONSTANT, value=0)
+    f = cv2.dft(x, flags=cv2.DFT_COMPLEX_OUTPUT).ravel()
+    p = cv2.multiply(f, f).ravel()
+    return float(p.dot(band) / (p.dot(tot) + 1e-12)) * 100
 
 
 METRICS = {"laplacian": laplacian, "brenner": brenner, "fft": fft_hf}
@@ -55,7 +66,7 @@ def sharpness(lum: np.ndarray, method: str = "laplacian", crop: bool = True) -> 
     img = _region(lum) if crop else lum
     if min(img.shape) < 8:
         return 0.0
-    return METRICS[method](img.astype(np.float32))
+    return METRICS[method](img.astype(np.float32, copy=False))
 
 
 @dataclass

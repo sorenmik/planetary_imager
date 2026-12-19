@@ -48,7 +48,11 @@ def find_disk(img: np.ndarray, min_snr: float = 8.0, min_area: int = 12) -> Disk
         return None
     thr = bg + 0.3 * (peak - bg)
     mask = cv2.compare(small, thr, cv2.CMP_GT)
-    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    # labelling is the slow step: only the part of the mask that has anything in it is labelled
+    mx, my, mw, mh = cv2.boundingRect(mask)
+    if mw == 0:
+        return None
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask[my:my + mh, mx:mx + mw], connectivity=8)
     if n <= 1:
         return None
     # largest component (ignores hot pixels and moons)
@@ -57,6 +61,7 @@ def find_disk(img: np.ndarray, min_snr: float = 8.0, min_area: int = 12) -> Disk
     if area < min_area:
         return None
     x, y, w, h = (int(stats[k, i]) for i in (cv2.CC_STAT_LEFT, cv2.CC_STAT_TOP, cv2.CC_STAT_WIDTH, cv2.CC_STAT_HEIGHT))
+    x, y = x + mx, y + my
     pad = max(2, int(0.15 * max(w, h)))
     x0, y0 = max(0, x - pad), max(0, y - pad)
     x1, y1 = min(small.shape[1], x + w + pad), min(small.shape[0], y + h + pad)
