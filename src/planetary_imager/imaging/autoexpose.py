@@ -7,6 +7,18 @@ from dataclasses import dataclass
 import numpy as np
 
 
+CLIP_LEVEL = 0.985  # a pixel at or above this fraction of full scale counts as clipped (over-exposed)
+
+
+def full_scale(bit_depth: int) -> float:
+    return 255.0 if bit_depth == 8 else 65535.0
+
+
+def count_clipped(data: np.ndarray, bit_depth: int) -> int:
+    """How many pixel values of the frame are clipped (every value: a colour frame counts each channel)."""
+    return int(np.count_nonzero(data >= CLIP_LEVEL * full_scale(bit_depth)))
+
+
 @dataclass
 class AutoExposureSettings:
     target: float = 0.75  # histogram peak level as fraction of full scale
@@ -26,7 +38,7 @@ class ExposureLevel:
 
 
 def measure_level(data: np.ndarray, bit_depth: int) -> ExposureLevel:
-    maxv = 255.0 if bit_depth == 8 else 65535.0
+    maxv = full_scale(bit_depth)
     v = data.ravel()
     if v.size > 400_000:
         v = v[:: v.size // 200_000]
@@ -35,7 +47,7 @@ def measure_level(data: np.ndarray, bit_depth: int) -> ExposureLevel:
     if bright.size < 50:
         bright = v
     p = float(np.percentile(bright, 99.5))
-    clipped = float((bright >= 0.985 * maxv).sum()) / max(1, bright.size)
+    clipped = float((bright >= CLIP_LEVEL * maxv).sum()) / max(1, bright.size)
     return ExposureLevel(p / maxv, clipped)
 
 

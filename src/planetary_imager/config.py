@@ -115,6 +115,7 @@ class Settings:
     stretch: bool = False
     gamma: float = 1.0
     show_legend: bool = True
+    mark_clipped: bool = True  # stripes over over-exposed areas in the live view
     # other tabs
     focus_metric: str = "laplacian"
     mount_rate: str = "center"

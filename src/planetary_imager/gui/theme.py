@@ -131,6 +131,16 @@ def record_button_stylesheet() -> str:
             f"QPushButton:checked {{ background: {RECORDING}; color: white; border-color: #e53935; }}")
 
 
+def action_button_stylesheet() -> str:
+    """A panel's main action (e.g. Lock): orange outline and bold text; filled orange while it is on."""
+    return (f"QPushButton {{ background: {ORANGE_TINT}; color: {ORANGE_HI}; font-weight: 600;"
+            f" border: 1px solid {ORANGE}; border-radius: 4px; padding: 4px 14px; }}"
+            f"QPushButton:hover {{ background: {ORANGE_DARK}; }}"
+            f"QPushButton:disabled {{ background: {FIELD}; color: #5c5650; border-color: {BORDER}; }}"
+            f"QPushButton:checked {{ background: {ORANGE}; color: #140c02; border-color: {ORANGE_HI}; }}"
+            f"QPushButton:checked:hover {{ background: {ORANGE_HI}; }}")
+
+
 def caps_group_titles(root) -> None:
     """Group captions are shown in upper case (style sheets cannot change the case of text)."""
     from PySide6.QtWidgets import QGroupBox

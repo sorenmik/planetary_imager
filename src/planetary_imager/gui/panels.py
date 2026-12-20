@@ -24,7 +24,7 @@ from ..config import resolve_out_dir
 from ..hardware.camera import Frame
 from ..hardware.sim.scenes import SCENE_NAMES
 from ..imaging.adc import AdcAssistant
-from ..imaging.autoexpose import AutoExposure, AutoExposureSettings, measure_level
+from ..imaging.autoexpose import AutoExposure, AutoExposureSettings, count_clipped, measure_level
 from ..imaging.collimation import LimbAnalyzer, ScrewModel, analyze_donut, analyze_star, tilt_agreement
 from ..imaging.debayer import luma
 from ..imaging.metrics import FocusAssistant, sharpness
@@ -323,8 +323,12 @@ class CapturePanel(Panel):
         self.legend.setChecked(s.show_legend)
         self.object_view = QCheckBox("Object view")
         self.object_view.setChecked(s.object_view)
+        self.clipping = QCheckBox("Clipping")
+        self.clipping.setChecked(s.mark_clipped)
         win.view.stretch, win.view.gamma, win.view.show_legend = s.stretch, self.gamma.value() / 100, s.show_legend
+        win.view.mark_clipped = s.mark_clipped
         row.addWidget(self.stretch)
+        row.addWidget(self.clipping)
         row.addWidget(self.legend)
         row.addWidget(self.object_view)
         self.gamma_label = QLabel("Gamma")
@@ -339,11 +343,13 @@ class CapturePanel(Panel):
                                          brush=(255, 138, 0, 80))
         v.addWidget(self.hist)
         self.level = QLabel("")
+        self.level.setTextFormat(Qt.TextFormat.RichText)
         v.addWidget(self.level)
         lay.insertWidget(0, g)  # built last (it uses the view), shown first
         lay.addStretch(1)
         self.stretch.toggled.connect(lambda v: setattr(win.view, "stretch", v))
         self.legend.toggled.connect(lambda v: (setattr(win.view, "show_legend", v), win.view.update()))
+        self.clipping.toggled.connect(lambda v: setattr(win.view, "mark_clipped", v))
         self.object_view.toggled.connect(lambda v: win.object_view_changed())
         self.gamma.valueChanged.connect(lambda v: setattr(win.view, "gamma", v / 100))
         self._n = 0
@@ -430,7 +436,10 @@ class CapturePanel(Panel):
         self.gamma_label.setToolTip(self.gamma.toolTip())
         tip(self.hist, "Histogram of the pixel values (log scale). Left = black, right = full scale.\n"
                        "A spike at the right edge means clipped (over-exposed) pixels.")
-        tip(self.level, "Peak brightness of the image and the share of clipped pixels.")
+        tip(self.level, "Peak brightness of the image, and how many pixels are clipped (at full scale: "
+                        "over-exposed, their detail is lost) with their share of the object's pixels.")
+        tip(self.clipping, "Mark clipped (over-exposed) areas in the live view with moving red stripes. "
+                           "Display only: the saved data is not changed.")
 
     # -- helpers ---------------------------------------------------------------
     def _set(self, name: str, v: int) -> None:
@@ -513,6 +522,7 @@ class CapturePanel(Panel):
         s.crop_enabled, s.crop_margin = self.crop.isChecked(), int(self.margin.value())
         s.roi_keeper, s.show_margin = self.keeper.isChecked(), self.show_margin.isChecked()
         s.stretch, s.gamma, s.show_legend = self.stretch.isChecked(), self.gamma.value() / 100, self.legend.isChecked()
+        s.mark_clipped = self.clipping.isChecked()
 
     def _stab(self, reapply: bool = False) -> None:
         """Push the stabiliser settings to the engine; ``reapply`` re-reads the ROI so the sensor area
@@ -717,7 +727,14 @@ class CapturePanel(Panel):
             hist = np.bincount(sub >> 9, minlength=128)[:128]
         self.hist_curve.setData(np.log10(hist + 1))
         lv = measure_level(sub, f.bit_depth)
-        self.level.setText(f"peak {lv.level * 100:.0f}% of full scale, clipped {lv.clipped * 100:.2f}%")
+        n = count_clipped(d, f.bit_depth)
+        if n:
+            share = f" ({lv.clipped * 100:.2f}% of the object)" if lv.clipped >= 0.0001 else ""
+            count = f"{n:,}".replace(",", " ")  # (a thin space between thousands)
+            self.level.setText(f"peak {lv.level * 100:.0f}% of full scale  ·  <span style='color:{theme.ORANGE}'>"
+                               f"{count} pixel{'s' if n > 1 else ''} clipped{share}</span>")
+        else:
+            self.level.setText(f"peak {lv.level * 100:.0f}% of full scale  ·  no pixels clipped")
 
     def on_tick(self) -> None:
         eng = self.ctx.engine
@@ -1150,37 +1167,41 @@ class MountPanel(Panel):
         lay.addWidget(g)
 
         g = QGroupBox("Lock-on (keep object centred with the mount)")
-        grid = QGridLayout(g)
-        grid.setVerticalSpacing(4)
         self.track_label = QLabel("")
         self.track_label.setWordWrap(True)
         self.cal_b = QPushButton("Calibrate")
+        self.cal_b.setMinimumWidth(110)
         self.cal_info = QLabel("not calibrated")
         self.cal_info.setWordWrap(True)
+        self.cal_info.setTextFormat(Qt.TextFormat.RichText)
         self.where = QComboBox()
         self.where.addItems(["Sensor centre", "Where it is now"])
         self.lock_b = QPushButton("Lock")
         self.lock_b.setCheckable(True)
+        self.lock_b.setMinimumSize(140, 30)
+        self.lock_b.setStyleSheet(theme.action_button_stylesheet())
         self.kp = _spin(0.1, 1.0, s.lock_kp, 0.05, 2)
         self.deadband = _spin(0.5, 50, s.lock_deadband_px, 0.5, 1, " px")
         self.where.setCurrentIndex(s.lock_where if 0 <= s.lock_where < self.where.count() else 0)
-        self.err = QLabel("")
-        # compact: the three settings share one row, the Lock button sits beside its status
-        grid.addWidget(QLabel("Track"), 0, 0)
-        grid.addWidget(self.track_label, 0, 1, 1, 5)
-        grid.addWidget(self.cal_b, 1, 0)
-        grid.addWidget(self.cal_info, 1, 1, 1, 5)
-        grid.addWidget(QLabel("Hold at"), 2, 0)
-        grid.addWidget(self.where, 2, 1)
-        grid.addWidget(QLabel("Gain (Kp)"), 2, 2)
-        grid.addWidget(self.kp, 2, 3)
-        grid.addWidget(QLabel("Deadband"), 2, 4)
-        grid.addWidget(self.deadband, 2, 5)
-        grid.addWidget(self.lock_b, 3, 0, 1, 2)
-        grid.addWidget(self.err, 3, 2, 1, 4)
-        grid.setColumnStretch(1, 2)
-        grid.setColumnStretch(3, 1)
-        grid.setColumnStretch(5, 1)
+        self.err = QLabel("off")
+        style(self.err, "lockState", f"color: {theme.MUTED};")
+        cal_row = style(QWidget(), "lockCalRow", "background: transparent;")  # the result and its button
+        h = QHBoxLayout(cal_row)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.addWidget(self.cal_info, 1)
+        h.addWidget(self.cal_b, 0, Qt.AlignmentFlag.AlignTop)
+        lock_row = QHBoxLayout()  # the main action, with its state beside it
+        lock_row.setContentsMargins(0, 6, 0, 0)
+        lock_row.addWidget(self.lock_b)
+        lock_row.addSpacing(10)
+        lock_row.addWidget(self.err, 1)
+        grid = _pair_grid(g, [[("Follows", self.track_label, 2)],
+                              [("Calibration", cal_row, 2)],
+                              [("Hold at", self.where), ("Gain (Kp)", self.kp)],
+                              [(None, QHBoxLayout()), ("Deadband", self.deadband)],  # (empty: paints nothing)
+                              [(None, lock_row, 2)]])
+        grid.setVerticalSpacing(6)
+        grid.itemAtPosition(1, 0).widget().setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         lay.addWidget(g)
         self.plot = _CompactPlot()
         self.plot.setMinimumHeight(160)
@@ -1417,9 +1438,15 @@ class MountPanel(Panel):
         threading.Thread(target=run, daemon=True).start()
 
     def _show_cal(self, cal, note: str = "") -> None:
+        import html
+
         ra, dec = cal.px_per_s
-        self.cal_info.setText(f"RA axis {cal.angle_deg:.0f}°, {ra:.1f} / {dec:.1f} px/s, ortho err "
-                              f"{cal.orthogonality_error_deg:.1f}°" + note)
+        text = (f"RA axis at {cal.angle_deg:.0f}°, {ra:.1f} / {dec:.1f} px/s, axes "
+                f"{cal.orthogonality_error_deg:.1f}° from square")
+        if note:
+            text = (html.escape(text) + f"<br><span style='color:{theme.MUTED}; font-size:8pt'>"
+                    + html.escape(note) + "</span>")
+        self.cal_info.setText(text)
 
     def _bin(self) -> int:
         cam = self.ctx.camera
@@ -1446,8 +1473,8 @@ class MountPanel(Panel):
         angle = s.guide_cal_sky_angle if s.guide_cal_mount_type else None  # (older saves: no angle)
         cal = Calibration(np.array(s.guide_cal_j, dtype=float) / self._bin(), angle)
         self.ctx.calibration = cal
-        self._show_cal(cal, f"\n(saved {s.guide_cal_time}; calibrate again if the camera was rotated in the "
-                            "focuser)")
+        self._show_cal(cal, f"Saved {s.guide_cal_time}. Calibrate again if the camera was turned in the "
+                            "focuser.")
         self.win.log(f"Lock-on calibration from {s.guide_cal_time} restored")
 
     def forget_calibration_display(self) -> None:
@@ -1475,6 +1502,8 @@ class MountPanel(Panel):
                 self.ctx.lock.stop()
             self.ctx.lock = None
             self.lock_b.setText("Lock")
+            if self._centring is None:
+                self.err.setText("off")
             self.update_track_mode()  # the Object switch may have changed while locked
             return
         if self._centring is not None:  # a lock replaces a running "centre the clicked spot"
@@ -1529,7 +1558,7 @@ class MountPanel(Panel):
         lk = self.ctx.lock or self._centring
         if lk is not None:
             e = lk.error_px
-            self.err.setText(f"{lk.state}" + (f"  error {math.hypot(*e):.1f} px  rms {lk.rms_px:.1f}px"
+            self.err.setText(f"{lk.state}" + (f"  ·  error {math.hypot(*e):.1f} px  ·  rms {lk.rms_px:.1f} px"
                                                if e is not None else ""))
         self._update_plot()
 

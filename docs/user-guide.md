@@ -108,7 +108,12 @@ the old one and copy `config/settings.json` across.
   is full of craters. Picking the Moon or the Sun selects Surface; you can override it.
 * **Output**: target name, output folder (with a button to open it), and raw or debayered recording.
   Raw Bayer (the default) is the best input for stacking programs.
-* **Display**: stretch, gamma, the legend, and **Object view** on or off.
+* **Display**: stretch, gamma, the legend, **Object view** on or off, and **Clipping**: clipped
+  (over-exposed) areas get moving red stripes in the live view, so you see at once where detail is lost.
+  They are found on the camera's own values, before the stretch and gamma, so only real over-exposure is
+  marked, and a single clipped pixel still shows when the image is shown smaller. Below the histogram:
+  the peak level and how many pixels are clipped (orange when any are), with their share of the object.
+  A pixel counts as clipped at 98.5 % of full scale or more.
 
 ### The Object view
 
@@ -228,8 +233,10 @@ rather than continuous Auto.
 2. With the target in view, press **Calibrate**. A few guide pulses measure how the mount moves the
    image. The calibration is kept for later sessions; calibrate again only after turning the camera in
    the focuser or changing the Barlow.
-3. Press **Lock**. *Hold at* chooses the sensor centre or where the object is now. The graph shows the
-   error of every frame.
+3. Press **Lock** (it turns solid orange while on, with its state beside it). *Hold at* chooses the
+   sensor centre or where the object is now; *Gain* is how much of the error each correction takes
+   away, and errors smaller than the *Deadband* are left alone (seeing). The graph shows the error of
+   every frame.
 
 What is tracked follows Capture → Object: the planet's disk, or (Surface) the whole field.
 

@@ -30,6 +30,8 @@ The first release.
   and the longest capture before rotation smears detail (with a quiet warning when a capture is longer).
   Jupiter's Great Red Spot longitude is updated once a day from IMCCE's JGRS service (JUPOS), with
   Sky & Telescope as the fallback.
+- **Clipping**: over-exposed areas are striped in the live view (Capture → Display → Clipping), and the
+  histogram says how many pixels are clipped.
 - **Simulator** for everything: camera, mount (also as a fake OnStep device), seeing, focus, dispersion,
   collimation, and the Sun, the Moon and all the planets as they look at any date and time.
 - **Update check**: once a day the program asks GitHub whether a newer version is out (can be turned off).

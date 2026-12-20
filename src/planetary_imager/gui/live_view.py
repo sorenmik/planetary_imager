@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import time
 from dataclasses import dataclass, field
 
 import cv2
@@ -11,11 +12,43 @@ from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from ..hardware.camera import Frame
+from ..imaging.autoexpose import CLIP_LEVEL
 from . import theme
 
+CLIP_8 = math.ceil(CLIP_LEVEL * 255)  # clipped, in the 8-bit values the preview works with
+ZEBRA_BGR = (110, 50, 255)  # the stripes over clipped areas (a hot red, unlike any planet or the crosshair)
+ZEBRA_PERIOD = 8  # preview px from one stripe to the next (half of it coloured)
+COL_CLIPPED = QColor(ZEBRA_BGR[2], ZEBRA_BGR[1], ZEBRA_BGR[0])
 
-def preview_bgr(frame: Frame, max_side: int, stretch: bool = False, gamma: float = 1.0) -> tuple[np.ndarray, float]:
-    """Fast colour preview. Returns (uint8 BGR image, scale = preview px per frame px)."""
+
+def _clipped_mask(img: np.ndarray) -> np.ndarray | None:
+    """255 where any channel of the 8-bit BGR image is clipped, else 0; None when nothing is."""
+    if cv2.minMaxLoc(img.reshape(img.shape[0], -1))[1] < CLIP_8:
+        return None
+    b, g, r = cv2.split(img)
+    return cv2.threshold(cv2.max(cv2.max(b, g), r), CLIP_8 - 1, 255, cv2.THRESH_BINARY)[1]
+
+
+def _zebra(img: np.ndarray, mask: np.ndarray, phase: int) -> None:
+    """Diagonal stripes over the clipped areas (in place): coloured stripes with the image darkened between
+    them, so they stand out on any colour; `phase` moves them along."""
+    x, y, w, h = cv2.boundingRect(mask)
+    if w == 0:
+        return
+    m = mask[y:y + h, x:x + w] > 0
+    on = ((np.arange(y, y + h)[:, None] + np.arange(x, x + w)[None, :] + phase) % ZEBRA_PERIOD) < ZEBRA_PERIOD // 2
+    roi = img[y:y + h, x:x + w]
+    roi[m & on] = ZEBRA_BGR
+    off = m & ~on
+    roi[off] = roi[off] // 3
+
+
+def preview_bgr(frame: Frame, max_side: int, stretch: bool = False, gamma: float = 1.0,
+                mark_clipped: bool = False, phase: int = 0, info: dict | None = None) -> tuple[np.ndarray, float]:
+    """Fast colour preview. Returns (uint8 BGR image, scale = preview px per frame px). With mark_clipped,
+    clipped (over-exposed) areas get moving stripes; they are found before the stretch and gamma, on the
+    frame's own values, and a single clipped pixel still shows when the preview is scaled down. `info`, if
+    given, gets "clipped": whether any was marked."""
     # (OpenCV throughout: numpy's element-wise passes over a 6 Mpx frame, and its strided reads of every
     # other pixel, cost several times as much; this runs on the GUI thread for every displayed frame)
     d = frame.data
@@ -43,9 +76,13 @@ def preview_bgr(frame: Frame, max_side: int, stretch: bool = False, gamma: float
         img, scale = debayer(d, frame.bayer), 1.0
     else:
         img, scale = cv2.cvtColor(d, cv2.COLOR_GRAY2BGR), 1.0
+    clipped = _clipped_mask(img) if mark_clipped else None
     if max(img.shape[:2]) > max_side:
         f = max_side / max(img.shape[:2])
-        img = cv2.resize(img, (int(img.shape[1] * f), int(img.shape[0] * f)), interpolation=cv2.INTER_AREA)
+        size = (int(img.shape[1] * f), int(img.shape[0] * f))
+        img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
+        if clipped is not None:  # any clipped pixel under a preview pixel marks it
+            clipped = cv2.resize(clipped, size, interpolation=cv2.INTER_AREA)
         scale *= f
     # stretch and gamma as one table over the 256 levels (the image is 8-bit by now)
     lut = None
@@ -58,7 +95,14 @@ def preview_bgr(frame: Frame, max_side: int, stretch: bool = False, gamma: float
         lut = g if lut is None else g[lut]
     if lut is not None:
         img = cv2.LUT(img, lut)
-    return np.ascontiguousarray(img), scale
+    img = np.ascontiguousarray(img)
+    if clipped is not None:
+        if not img.flags.writeable or img is frame.data:
+            img = img.copy()
+        _zebra(img, clipped, phase)
+    if info is not None:
+        info["clipped"] = clipped is not None
+    return img, scale
 
 
 def _percentiles(img: np.ndarray, qs: tuple[float, ...]) -> list[float]:
@@ -122,11 +166,16 @@ class LiveView(QWidget):
         self.stretch = False
         self.gamma = 1.0
         self.show_legend = True
+        self.mark_clipped = True  # stripes over over-exposed areas
+        self.has_clipped = False  # the shown frame has some
         self._target_rect = QRectF()
 
     def set_frame(self, frame: Frame) -> None:
         side = int(max(self.width(), self.height()) * self.zoom * self.devicePixelRatioF())
-        img, sc = preview_bgr(frame, max(256, side), self.stretch, self.gamma)
+        phase = -int(time.monotonic() * 16) % ZEBRA_PERIOD  # the stripes crawl along (about 2 per second)
+        info: dict = {}
+        img, sc = preview_bgr(frame, max(256, side), self.stretch, self.gamma, self.mark_clipped, phase, info)
+        self.has_clipped = info.get("clipped", False)
         self._buf = img
         h, w = img.shape[:2]
         self._qimg = QImage(img.data, w, h, 3 * w, QImage.Format.Format_BGR888)
@@ -228,6 +277,8 @@ class LiveView(QWidget):
             p.drawLine(q + QPointF(-8, 0), q + QPointF(8, 0))
             p.drawLine(q + QPointF(0, -8), q + QPointF(0, 8))
             legend.append(("plus", COL_OBJECT, "Detected planet centre"))
+        if self.has_clipped:
+            legend.append(("zebra", COL_CLIPPED, "Clipped (over-exposed): no detail left here"))
         legend += o.legend
         for sx, sy, r, col in o.circles:
             p.setPen(QPen(col, 1.5))
@@ -342,6 +393,15 @@ class LiveView(QWidget):
             elif symbol == "box":
                 p.setPen(QPen(col, 1.5))
                 p.drawRect(QRectF(c.x() - 8, c.y() - 5, 16, 10))
+            elif symbol == "zebra":
+                r = QRectF(c.x() - 8, c.y() - 5, 16, 10)
+                p.save()
+                p.setClipRect(r)
+                p.fillRect(r, QColor(40, 40, 40))
+                p.setPen(QPen(col, 2.5))
+                for k in range(-12, 18, 5):
+                    p.drawLine(QPointF(r.left() + k, r.bottom()), QPointF(r.left() + k + 10, r.top()))
+                p.restore()
             elif symbol == "dashbox":
                 p.setPen(QPen(col, 1, Qt.PenStyle.DashLine))
                 p.drawRect(QRectF(c.x() - 8, c.y() - 5, 16, 10))

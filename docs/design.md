@@ -455,6 +455,12 @@ flowchart LR
 * **Preview** is "latest wins": the GUI takes the newest frame on a 30 ms timer, converts it for display
   and runs the open tab's analysis on it at up to 15 Hz. While recording the preview drops to ~10 Hz
   and the analysis tabs pause, so the camera and the writer get the processor.
+* **Clipped pixels** (`live_view.preview_bgr`): values at ≥ 98.5 % of full scale (`autoexpose.CLIP_LEVEL`,
+  shared with auto exposure) are found on the 8-bit frame before the resize, stretch and gamma (one
+  `minMaxLoc` when nothing is clipped). The mask is shrunk with the image by area averaging and every
+  non-zero preview pixel is marked, so a lone clipped pixel survives. Marked pixels get diagonal stripes
+  (a hot red, 4 px on, 4 px darkened) that crawl along with time, only inside the mask's bounding box.
+  The Capture tab counts the clipped values of the whole frame for the line under the histogram.
 * **Taps** are small bounded queues that background controllers (guider, mosaic) read frames from,
   without affecting acquisition.
 
