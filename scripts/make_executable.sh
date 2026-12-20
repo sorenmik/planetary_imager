@@ -66,6 +66,26 @@ if [ -n "$SDK_SUB" ] && [ -d "$SDK_SRC/$SDK_SUB" ]; then
 else
     warn "no bundled ZWO SDK library for $OS/$ARCH - the build will need ZWO_ASI_LIB"
 fi
+if [ "$OS" = windows ]; then  # the version in the .exe's Properties → Details (and in crash reports)
+    mkdir -p build
+    "$PY" - "$VERSION" build/version_info.txt <<'PYEOF'
+import re, sys
+version, path = sys.argv[1:]
+nums = tuple(int(n) for n in re.match(r"(\d+)\.(\d+)\.(\d+)", version).groups()) + (0,)
+strings = {"CompanyName": "", "FileDescription": "Planetary Imager", "FileVersion": version,
+           "InternalName": "planetary-imager", "LegalCopyright": "MIT licence",
+           "OriginalFilename": "planetary-imager.exe", "ProductName": "Planetary Imager", "ProductVersion": version}
+table = ", ".join(f"StringStruct({k!r}, {v!r})" for k, v in strings.items())
+open(path, "w", encoding="utf-8").write(f"""VSVersionInfo(
+  ffi=FixedFileInfo(filevers={nums}, prodvers={nums}, mask=0x3f, flags=0x0, OS=0x40004, fileType=0x1,
+                    subtype=0x0, date=(0, 0)),
+  kids=[StringFileInfo([StringTable('040904B0', [{table}])]),
+        VarFileInfo([VarStruct('Translation', [1033, 1200])])]
+)
+""")
+PYEOF
+    ARGS+=(--version-file build/version_info.txt)
+fi
 [ $ONEFILE = 1 ] && ARGS+=(--onefile) || ARGS+=(--onedir)
 if [ "$OS" = windows ] && [ $CONSOLE = 0 ]; then
     ARGS+=(--windowed)

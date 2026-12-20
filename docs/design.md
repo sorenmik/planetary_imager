@@ -42,6 +42,7 @@ It runs on Windows and Linux.
 17. [GUI](#17-gui)
 18. [Threading and safety](#18-threading-and-safety)
 19. [Testing and tools](#19-testing-and-tools)
+    [Versions and releases](#versions-and-releases)
 20. [Roadmap](#20-roadmap)
 
 ---
@@ -235,6 +236,7 @@ tools/
 | Mosaic (+ its live solver) | mount GoTos, recording of tiles | tap, mount, engine, solver |
 | Sequencer | start/stop recording | engine |
 | Moon maps | one-time download | — |
+| Update check | one request to GitHub, at most once a day | GUI (`Bridge.call`) |
 
 ---
 
@@ -1184,11 +1186,14 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
 | Focus | `FocusPanel` | metric, % of best, sharpness plot |
 | ADC | `AdcPanel` | dispersion readout, trend, plot, always show arrow |
 | Collimation | `CollimationPanel` | method, readout, advice, target, history plot, auto exposure, learn screws |
-| Setup | `SetupPanel` | telescope name, aperture, focal length, Barlow; camera and pixel size; simulated Custom sensor; image scale and sampling |
+| Setup | `SetupPanel` | telescope name, aperture, focal length, Barlow; camera and pixel size; simulated Custom sensor; image scale and sampling; program version and the update check |
 | Simulator | `SimulatorPanel` | scene, date and time, mount state and meridian flip, sliders, collimation screws |
 
 * **Detachable tabs**: double-click a tab, right-click → Detach, or ⇱: the panel moves into its own
   window and keeps receiving frames; closing the window puts it back in its place.
+* **Update bar** (above the live view, `UpdateBar`): shown when a newer version is out; hidden while
+  recording or running a mosaic. *What's new / download* opens the release page; *Skip this version*;
+  ✕ hides it until the next start.
 * **Timers**: a 30 ms timer takes the newest frame, runs auto exposure, the visible panels' analysis
   (≤ 15 Hz) and draws the overlays; a 500 ms timer updates panel states and the status bar.
 * **Theme**: dark, black and orange with white text (`gui/theme.py`), applied before any plot is created.
@@ -1227,6 +1232,7 @@ keeps them away from the real `config/settings.json`):
 | `test_onstep.py` | OnStep driver ↔ fake OnStep server (parsing, GoTo, pulses, site, pier side) |
 | `test_control.py`, `test_field.py` | calibration recovers the camera angle, the loop holds a drifting target; surface lock and click to centre; mosaic planning, night side, past the limb, brightest tile, a full simulated run; field rotation and flips |
 | `test_lunar.py` | ephemeris against Meeus, round trips, feature names and outlines, grid; solver (known, turned, blind, refused, near), on simulated cameras, the tracker; the mosaic finding its start |
+| `test_update.py` | version order, GitHub's answers (release, pre-release, none, errors), the update bar (shown, skipped, hidden while recording, offline), the version in a recording's `.txt` |
 | `test_gui.py` | the whole window: connect, preview, tabs, recording; tooltips everywhere; crop margin; detaching tabs; ADC arrow; Setup tab scale; mosaic map; Moon labels only on a followed Moon |
 
 Tools:
@@ -1238,6 +1244,34 @@ Tools:
 * `tools/docs/make_media.py`: renders the README's screenshots and animations by driving the real app
   off screen with the simulator (animated WebP; settings go to a temporary folder).
 
+No test goes online: a fixture replaces the update check.
+
+### Versions and releases
+
+```mermaid
+flowchart LR
+    V["__version__ = &quot;0.2.0&quot;<br/>src/planetary_imager/__init__.py"] --> T[window title, Setup tab, --version]
+    V --> S[each recording's .txt: Software=…]
+    V --> B["make_executable.sh<br/>planetary-imager-0.2.0-windows-x64.zip<br/>folder of the same name, .exe file properties"]
+    V --> R["make_release.sh 0.2.0<br/>tag v0.2.0, GitHub release<br/>(text: the CHANGELOG.md section)"]
+    R --> U["update.py in running copies:<br/>GET api.github.com/…/releases/latest"]
+```
+
+* **Semantic versions** `major.minor.patch`: a minor version adds features, a patch version only fixes.
+  One source, `__version__`; `pyproject.toml` reads it from there (hatch), the scripts with `sed`.
+* **The executable keeps its name** (`planetary-imager.exe`): shortcuts, firewall rules and Windows'
+  SmartScreen reputation stay with it across updates. The version is in the archive and folder name
+  and in the file properties (`--version-file`, written by `make_executable.sh`).
+* **Release notes are written once**: `## 0.2.0 — unreleased` in `CHANGELOG.md` and a row in the
+  README's Releases table. `make_release.sh` refuses to release without both, puts in the date, and
+  uses the changelog section as the GitHub release text.
+* **Update check** (`update.py`, Qt-free): `GET https://api.github.com/repos/sorenmik/planetary_imager/
+  releases/latest` with a plain `User-Agent`, 5 s timeout, no token (GitHub allows 60 such requests an
+  hour per address). Drafts and pre-releases are not offered; versions are compared as numbers, a
+  pre-release before its release. The answer is kept in the settings (`update_latest`, `update_checked_at`),
+  so the app asks at most once a day and still shows a found version on the next starts, also offline.
+  Failures are silent unless the user pressed *Check now*. No usage data is collected.
+
 ---
 
 ## 20. Roadmap
@@ -1245,7 +1279,8 @@ Tools:
 Done: core, simulators, SER, engine and GUI · ZWO driver · auto exposure, sequencer, stabiliser and ROI
 keeper · focus and ADC helpers · OnStep driver, lock-on, field rotation and meridian flips ·
 collimation tools with learned screws · lunar ephemeris, plate solver, live labels, Go to and click to
-centre · Moon mosaic fitted to the sunlit Moon · performance work.
+centre · Moon mosaic fitted to the sunlit Moon · performance work · versions, releases and the
+update check.
 
 Next:
 
@@ -1253,5 +1288,4 @@ Next:
   (QHYCCD, Player One, ToupTek family, SVBONY), the classic LX200 and EQMOD protocols
   ([section 4](#4-hardware-support)).
 * Motorised focusers, with the focus meter driving an automatic focus run.
-* The ZWO library inside the executable builds (today it must be put next to the executable).
 * Trying the plate solver and the mosaic registration on many real images.

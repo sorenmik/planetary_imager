@@ -3,10 +3,14 @@
 #
 #   scripts/make_release.sh 0.2.0                 bump to 0.2.0, test, build, tag v0.2.0, push, create release
 #   scripts/make_release.sh 0.2.0 --draft         create the release as a draft
-#   scripts/make_release.sh 0.2.0 --notes FILE    release notes from FILE (default: generated from commits)
+#   scripts/make_release.sh 0.2.0 --notes FILE    release notes from FILE (default: the "## 0.2.0" section
+#                                           of CHANGELOG.md)
 #   scripts/make_release.sh 0.2.0 --upload-only   only build and attach this OS's archive to the existing
 #                                           v0.2.0 release (run on the second OS, e.g. Linux after Windows)
 #   --skip-tests   do not run pytest first      --yes   do not ask before pushing
+#
+# Before a release: write what is new under "## 0.2.0 — unreleased" in CHANGELOG.md and add a row
+# "| 0.2.0 | unreleased | ... |" to the Releases table in README.md; the script puts in the date.
 #
 # Needs: a clean git working tree, a remote called "origin" on GitHub, and the GitHub CLI (gh)
 # logged in (gh auth login).
@@ -27,7 +31,7 @@ while [ $# -gt 0 ]; do
         --upload-only) UPLOAD_ONLY=1 ;;
         --skip-tests) SKIP_TESTS=1 ;;
         --yes|-y) YES=1 ;;
-        -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
         -*) die "unknown option: $1" ;;
         *) [ -z "$VERSION" ] || die "version given twice"; VERSION="${1#v}" ;;
     esac
@@ -76,14 +80,21 @@ git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1 && die 
 BRANCH="$(git rev-parse --abbrev-ref HEAD)"
 [ "$BRANCH" != HEAD ] || die "detached HEAD - check out a branch first"
 
+# --- what is new: CHANGELOG.md section and README.md table row -------------------------
+VERSION_RE="${VERSION//./\\.}"
+grep -qE "^## ${VERSION_RE}( |$)" CHANGELOG.md ||
+    die "CHANGELOG.md has no section '## $VERSION — unreleased': write what is new first"
+grep -qE "^\| *v?${VERSION_RE} *\|" README.md ||
+    die "README.md's Releases table has no row '| $VERSION | unreleased | ... |'"
+
 # --- bump version (rolled back if anything fails before the commit) ------------------
 OLD_VERSION="$(app_version)"
 INIT=src/planetary_imager/__init__.py
 COMMITTED=0
 rollback() {
-    if [ $COMMITTED = 0 ] && [ "$(app_version)" != "$OLD_VERSION" ]; then
-        warn "rolling back version change"
-        git checkout -- "$INIT"
+    if [ $COMMITTED = 0 ] && [ -n "$(git status --porcelain -- "$INIT" CHANGELOG.md README.md)" ]; then
+        warn "rolling back the version and date changes"
+        git checkout -- "$INIT" CHANGELOG.md README.md
     fi
 }
 trap rollback EXIT
@@ -114,10 +125,18 @@ echo "    remote  : $(git remote get-url origin)"
 echo "    asset   : $ARCHIVE"
 confirm "Commit the version bump, push $BRANCH + $TAG to origin and create the GitHub release?"
 
-if [ "$OLD_VERSION" != "$VERSION" ]; then
-    git add "$INIT"
-    git commit -q -m "Release $TAG"
+TODAY="$(date +%Y-%m-%d)"
+sed -i.bak -E "s/^(## ${VERSION_RE}) — unreleased/\1 — $TODAY/" CHANGELOG.md && rm -f CHANGELOG.md.bak
+sed -i.bak -E "s/^(\| *v?${VERSION_RE} *\|) *unreleased *\|/\1 $TODAY |/" README.md && rm -f README.md.bak
+if [ -z "$NOTES" ]; then  # the release text: this version's section of the changelog
+    mkdir -p dist
+    NOTES="dist/release-notes-$VERSION.md"
+    awk -v v="## $VERSION" 'index($0, v) == 1 && (length($0) == length(v) || substr($0, length(v) + 1, 1) == " ") \
+        { f = 1; next } f && /^## / { exit } f' CHANGELOG.md > "$NOTES"
+    [ -s "$NOTES" ] || die "the CHANGELOG.md section for $VERSION is empty"
 fi
+git add "$INIT" CHANGELOG.md README.md
+git diff --cached --quiet || git commit -q -m "Release $TAG"
 COMMITTED=1
 git tag -a "$TAG" -m "Planetary Imager $VERSION"
 git push origin "$BRANCH"
@@ -125,7 +144,7 @@ git push origin "$TAG"
 
 REL_ARGS=("$TAG" "$ARCHIVE" --title "Planetary Imager $VERSION")
 [ $DRAFT = 1 ] && REL_ARGS+=(--draft)
-if [ -n "$NOTES" ]; then REL_ARGS+=(--notes-file "$NOTES"); else REL_ARGS+=(--generate-notes); fi
+REL_ARGS+=(--notes-file "$NOTES")
 gh release create "${REL_ARGS[@]}"
 
 info "Released $TAG: $(gh release view "$TAG" --json url -q .url)"

@@ -13,6 +13,7 @@ from typing import Callable
 
 import numpy as np
 
+from .. import __version__
 from ..hardware.camera import Camera, Frame, Roi
 from ..imaging.debayer import debayer
 from ..imaging.ser import SerWriter
@@ -290,7 +291,8 @@ class CaptureEngine:
                 "End_UTC": _iso(last), "Exposure_ms": meta["exposure_ms"], "Gain": meta["gain"],
                 "ROI": f"{meta['roi'].x},{meta['roi'].y},{meta['roi'].w}x{meta['roi'].h} bin{meta['roi'].bin}",
                 "Bayer": meta["bayer"], "Debayered": rec.spec.debayer, "BitDepth": writer.bit_depth,
-                "Telescope": rec.spec.telescope, **{k: v for k, v in rec.spec.extra.items()},
+                "Telescope": rec.spec.telescope, "Software": f"Planetary Imager {__version__}",
+                **{k: v for k, v in rec.spec.extra.items()},
             }
             for k in ("offset", "wb_r", "wb_b", "bandwidth", "high_speed"):
                 try:

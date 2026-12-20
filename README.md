@@ -11,7 +11,7 @@ similar programs, and leaves processing to them. Every device has a simulator, s
 without a telescope.
 
 **[Install](#install)** · **[User guide](docs/user-guide.md)** · **[How it works](docs/design.md)** ·
-**[Supported hardware](#supported-hardware)**
+**[Supported hardware](#supported-hardware)** · **[Releases](#releases)**
 
 ---
 
@@ -90,6 +90,8 @@ and GoTo speed can all be changed, so every feature can be practised (and tested
 * **WinJUPOS-ready files:** `2026-12-20-2112_4-Jupiter.ser` (midpoint UTC) with a `.txt` file of the settings.
 * **Your optics:** telescope, Barlow or reducer, and camera give the image scale that everything uses.
 * **Detachable tabs:** keep the Focus graph or the Simulator open in its own window.
+* **New versions:** once a day it asks GitHub whether a newer version is out and says so in a small bar
+  (never during a recording; turn it off on the Setup tab). Nothing about you or your computer is sent.
 * **Fast:** the analysis keeps up with high frame rates on an ordinary laptop
   ([benchmarks](docs/design.md#16-performance-how-it-is-made-fast)).
 
@@ -105,6 +107,17 @@ and GoTo speed can all be changed, so every feature can be practised (and tested
 | **Computer** | Windows 10/11 (x64), Linux (x64; the ZWO libraries also for ARM64 / ARMv7) | |
 
 More detail (protocols, commands, what a new driver needs): [docs/design.md](docs/design.md#4-hardware-support).
+
+---
+
+## Releases
+
+| Version | Date | What is new |
+|---|---|---|
+| 0.1.0 | unreleased | First release: capture, auto exposure, centring and lock-on, focus / ADC / collimation helpers, Moon names and plate solving, Moon mosaics, OnStep, simulator, update check |
+
+Details: [CHANGELOG.md](CHANGELOG.md). Downloads: [GitHub releases](https://github.com/sorenmik/planetary_imager/releases)
+(`planetary-imager-<version>-windows-x64.zip`, `…-linux-x64.tar.gz`).
 
 ---
 
@@ -158,9 +171,19 @@ scripts/make_release.sh 0.2.0          # set version, test, build, tag v0.2.0, p
 scripts/make_release.sh 0.2.0 --upload-only   # on the other OS: add its build to the same release
 ```
 
-PyInstaller cannot cross-compile: build the Windows archive on Windows and the Linux one on Linux.
-The executable does not contain the ZWO library yet: put `ASICamera2.dll` (Windows) or
-`libASICamera2.so` (Linux) from `src/planetary_imager/hardware/zwo/sdk/` next to it, or set `ZWO_ASI_LIB`.
+The version lives in one place, `__version__` in `src/planetary_imager/__init__.py`. From there it
+reaches the window title, the Setup tab, each recording's `.txt` file, the archive and folder names, the
+Windows file properties of `planetary-imager.exe` and the git tag `v<version>`. To release:
+
+1. Write what is new under `## 0.2.0 — unreleased` in [CHANGELOG.md](CHANGELOG.md) and add a row
+   `| 0.2.0 | unreleased | … |` to the [Releases](#releases) table above.
+2. `scripts/make_release.sh 0.2.0`: sets the version, runs the tests, builds, puts today's date in both
+   places, commits, tags `v0.2.0`, pushes and creates the GitHub release with the changelog section as its
+   text. Running copies of the program then find it with their daily update check.
+3. On the other OS: `git checkout v0.2.0 && scripts/make_release.sh 0.2.0 --upload-only`.
+
+PyInstaller cannot cross-compile: build the Windows archive on Windows and the Linux one on Linux. The
+ZWO library is included in both.
 
 The screenshots and animations above are made by the program itself, with the simulator:
 `python tools/docs/make_media.py` ([tools/docs](tools/docs/make_media.py)).

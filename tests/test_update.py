@@ -1,0 +1,138 @@
+"""New versions: comparing versions, reading GitHub's answer, and the bar in the main window."""
+import io
+import json
+import os
+import time
+import urllib.error
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from planetary_imager import __version__, update  # noqa: E402
+
+REAL_LATEST_RELEASE = update.latest_release  # (conftest replaces it in every test: the tests never go online)
+
+
+def test_version_order():
+    assert update.parse_version("v0.2.0") == (0, 2, 0, 1)
+    assert update.parse_version("1.10.3") > update.parse_version("1.9.12")  # numbers, not text
+    assert update.parse_version("0.2.0-rc1") < update.parse_version("0.2.0")  # a pre-release comes first
+    assert update.parse_version("0.2.0+win") == update.parse_version("0.2.0")  # build metadata
+    assert update.parse_version("latest") is None and update.parse_version("") is None
+    assert update.is_newer("0.2.0", "0.1.9") and not update.is_newer("0.1.0", "0.1.0")
+    assert not update.is_newer("nonsense", "0.1.0") and not update.is_newer("", "0.1.0")
+
+
+def test_the_app_version_is_a_version():
+    assert update.parse_version(__version__) is not None
+
+
+def _answer(monkeypatch, payload=None, status=200):
+    """GitHub's answer to the next request (the real function, without the network)."""
+
+    def fake_urlopen(req, timeout):
+        assert req.full_url == update.LATEST_URL
+        if status != 200:
+            raise urllib.error.HTTPError(req.full_url, status, "status", {}, None)
+        return io.BytesIO(json.dumps(payload).encode())
+
+    monkeypatch.setattr(update.urllib.request, "urlopen", fake_urlopen)
+    return REAL_LATEST_RELEASE
+
+
+def test_latest_release_from_github(monkeypatch):
+    real = _answer(monkeypatch, {"tag_name": "v0.3.1", "html_url": "https://github.com/x/y/releases/tag/v0.3.1",
+                                 "draft": False, "prerelease": False})
+    rel = real()
+    assert rel == update.Release("0.3.1", "https://github.com/x/y/releases/tag/v0.3.1")
+    assert _answer(monkeypatch, {"tag_name": "v0.4.0-rc1", "prerelease": True})() is None
+    assert _answer(monkeypatch, {"tag_name": "nightly"})() is None
+    assert _answer(monkeypatch, status=404)() is None  # nothing released yet
+    with pytest.raises(urllib.error.HTTPError):
+        _answer(monkeypatch, status=403)()  # rate limited: an error, not "no release"
+
+
+def test_update_bar(tmp_path, monkeypatch):
+    """The bar shows a newer version (remembered or just found), hides while recording, and Skip / ✕ work."""
+    from PySide6.QtWidgets import QApplication
+
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+
+    def pump(sec):
+        t = time.time()
+        while time.time() - t < sec:
+            app.processEvents()
+            time.sleep(0.01)
+
+    newer = "99.0.0"
+    s = Settings(out_dir=str(tmp_path), update_latest=newer, update_checked_at=time.time())
+    w = MainWindow(s)
+    w.show()
+    try:
+        pump(0.8)
+        assert w.update_bar.isVisible() and newer in w.update_bar.text.text()
+        w.update_bar.skip_b.click()
+        pump(0.6)
+        assert not w.update_bar.isVisible() and s.update_skip == newer
+
+        # "Check now" finds an even newer one: shown again, and logged
+        monkeypatch.setattr(update, "latest_release", lambda: update.Release("99.1.0", "https://example.org/r"))
+        w.setup.check_now_b.click()
+        pump(0.8)
+        assert w.update_bar.isVisible() and s.update_latest == "99.1.0"
+        assert "99.1.0 is available" in w.logbox.toPlainText() and "99.1.0 is available" in w.setup.update_state.text()
+
+        # not while recording
+        w.cam_combo.setCurrentText("Simulator ASI120MC")
+        w.cam_btn.setChecked(True)
+        pump(0.8)
+        w.sequence.frames.setValue(400)
+        w.sequence.start()
+        pump(1.0)
+        assert w.ctx.engine.recording and not w.update_bar.isVisible()
+        w.ctx.sequencer.stop()
+        pump(1.5)
+        assert w.update_bar.isVisible()
+
+        w.update_bar.close_b.click()  # ✕: gone until the next start
+        pump(0.6)
+        assert not w.update_bar.isVisible()
+
+        # GitHub not reachable: nothing changes, the Setup tab says so
+        def offline():
+            raise OSError("offline")
+
+        monkeypatch.setattr(update, "latest_release", offline)
+        w.setup.check_now_b.click()
+        pump(0.8)
+        assert "could not reach GitHub" in w.setup.update_state.text() and s.update_latest == "99.1.0"
+
+        # off: no bar at all
+        w._update_dismissed = False
+        w.setup.check_updates.setChecked(False)
+        pump(0.6)
+        assert not w.update_bar.isVisible()
+    finally:
+        w.close()
+        pump(0.2)
+
+
+def test_recording_notes_the_software_version(tmp_path, cam):
+    from planetary_imager.capture.engine import CaptureEngine, RecordSpec
+
+    eng = CaptureEngine(cam)
+    eng.start()
+    try:
+        eng.start_recording(RecordSpec(out_dir=str(tmp_path), target="Jupiter", max_frames=5))
+        t0 = time.time()
+        while eng.recording and time.time() - t0 < 20:
+            time.sleep(0.05)
+        res = eng.last_result
+    finally:
+        eng.stop()
+    txt = res.path.with_suffix(".txt").read_text(encoding="utf-8")
+    assert f"Software=Planetary Imager {__version__}" in txt

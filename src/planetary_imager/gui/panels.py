@@ -2938,8 +2938,58 @@ class SetupPanel(Panel):
                               "focal ratio of about 3.5 to 5 times the pixel size in µm (sharper seeing allows "
                               "more).")
         lay.addWidget(g)
+
+        from .. import __version__
+
+        g = QGroupBox("Program")
+        self.version_label = QLabel(f"Planetary Imager {__version__}")
+        self.check_updates = QCheckBox("Look for new versions")
+        self.check_updates.setChecked(s.check_updates)
+        self.check_now_b = QPushButton("Check now")
+        self.update_state = QLabel("")
+        self.update_state.setWordWrap(True)
+        _pair_grid(g, [[("Version", self.version_label), (None, self.check_updates)],
+                       [(None, self.update_state), (None, self.check_now_b)]])
+        tip(self.version_label, "The version of this program (also in the window title and in every "
+                                "recording's .txt file).")
+        tip(self.check_updates, "Once a day, ask GitHub whether a newer version has been released, and say so in "
+                                "a bar above the live view (never during a recording). Only the release list is "
+                                "read; nothing about you or your computer is sent.")
+        tip(self.check_now_b, "Ask GitHub now whether a newer version has been released.")
+        tip(self.update_state, "What GitHub said the last time.")
+        self.check_updates.toggled.connect(self._check_updates_changed)
+        self.check_now_b.clicked.connect(lambda: self.win.check_for_update(manual=True))
+        lay.addWidget(g)
         lay.addStretch(1)
+        self.show_update_state()
         self.on_connected()
+
+    # ------------------------------------------------------------------ new versions
+    def _check_updates_changed(self, on: bool) -> None:
+        self.ctx.settings.check_updates = on
+        if on:
+            self.win.check_for_update()
+        self.win._show_update_bar()
+
+    def show_update_state(self, text: str | None = None) -> None:
+        """The last answer from GitHub (or `text`, e.g. while asking)."""
+        if text is None:
+            from datetime import datetime
+
+            from .. import update
+
+            s = self.ctx.settings
+            if not s.update_checked_at:
+                text = "not checked yet"
+            else:
+                when = datetime.fromtimestamp(s.update_checked_at).strftime("%Y-%m-%d %H:%M")
+                if not s.update_latest:
+                    text = f"no release published yet (checked {when})"
+                elif update.is_newer(s.update_latest):
+                    text = f"{s.update_latest} is available (checked {when})"
+                else:
+                    text = f"this is the newest version (checked {when})"
+        self.update_state.setText(text)
 
     # ------------------------------------------------------------------ changes
     def _name_changed(self) -> None:

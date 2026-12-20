@@ -63,6 +63,13 @@ first: its real value depends on the distance to the sensor.
 *Own pixel size* overrides the size the camera's driver reports (rarely needed). *Simulated camera
 'Custom'* lets you simulate your own sensor: choose *Simulator Custom* as the camera.
 
+**Program** shows the version you are running (also in the window title). With *Look for new versions*
+on, the program asks GitHub once a day whether a newer version has been released; if so, a thin bar
+above the live view says so, with a link to what is new and the downloads (never during a recording).
+*Skip this version* stops the reminder for that one; *Check now* asks at once. Only the list of
+releases is read: nothing about you or your computer is sent. To update, unpack the new version next to
+the old one and copy `config/settings.json` across.
+
 ## 4. Capture: exposure, region of interest, stabilising
 
 * **Camera**: exposure, gain, offset, white balance, USB bandwidth, bit depth (8 or 16), high-speed mode.
@@ -87,8 +94,8 @@ repeat every N minutes for a timelapse (measured start to start). Press **● Re
 
 Files are saved as `<Target>/YYYY-MM-DD/YYYY-MM-DD-HHMM_T-<Target>.ser`, where the time is the
 **midpoint** of the capture in UTC and T is tenths of a minute: WinJUPOS reads it directly. Each file
-gets a `.txt` file next to it with the camera, ROI, exposure, gain, frame rate, dropped frames and
-telescope.
+gets a `.txt` file next to it with the camera, ROI, exposure, gain, frame rate, dropped frames,
+telescope and the program's version.
 
 While recording, the analysis tabs (Focus, ADC, Collimation) pause and the preview slows to about 10
 frames a second, so the camera and the disk get the computer's time.

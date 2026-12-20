@@ -17,3 +17,6 @@ captures/
 # performance check: rendered frames and machine-local baselines (tools/perf/check.py)
 /tools/perf/data/
 /tools/perf/baseline*.json
+
+# written by PyInstaller on every build (scripts/make_executable.sh)
+*.spec

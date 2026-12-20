@@ -6,11 +6,11 @@ import threading
 import time
 from dataclasses import dataclass, replace
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QColor
+from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
-    QComboBox, QLabel, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSplitter,
-    QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget,
+    QComboBox, QFrame, QHBoxLayout, QLabel, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
+    QScrollArea, QSplitter, QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget,
 )
 
 from ..capture.engine import CaptureEngine
@@ -18,12 +18,13 @@ from ..capture.sequencer import Sequencer
 from ..config import Settings
 from ..hardware.camera import Camera
 from ..hardware.mount import Mount
+from .. import update
 from . import theme
 from .live_view import LiveView, Overlays
 from .panels import (
     AdcPanel, CapturePanel, CollimationPanel, FocusPanel, MoonPanel, MosaicPanel, MountPanel, SequencePanel,
     SetupPanel, SimulatorPanel,
-    copy_tips_to_labels, tip,
+    copy_tips_to_labels, style, tip,
 )
 
 log = logging.getLogger(__name__)
@@ -57,6 +58,45 @@ class AppContext:
 class Bridge(QObject):
     log = Signal(str)
     call = Signal(object)
+
+
+class UpdateBar(QFrame):
+    """A thin bar above the live view: a newer version is out. Never in the way: no dialog, and hidden while
+    recording."""
+
+    def __init__(self, win) -> None:
+        super().__init__()
+        self.win = win
+        style(self, "updateBar", f"background: {theme.ORANGE_TINT}; border-bottom: 1px solid {theme.ORANGE};")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(10, 3, 6, 3)
+        self.text = QLabel("")
+        self.open_b = QPushButton("What's new / download")
+        self.skip_b = QPushButton("Skip this version")
+        self.close_b = QToolButton()
+        self.close_b.setText("✕")
+        self.close_b.setAccessibleName("Close")
+        tip(self.text, "A newer version of Planetary Imager has been released on GitHub.")
+        tip(self.open_b, "Open the release page in the browser: what is new, and the downloads for Windows and "
+                         "Linux. Unpack the new version next to this one; copy config/settings.json over to keep "
+                         "your settings.")
+        tip(self.skip_b, "No reminder for this version (the next one will be shown).")
+        tip(self.close_b, "Hide until the program is started again.")
+        lay.addWidget(self.text, 1)
+        for w in (self.open_b, self.skip_b, self.close_b):
+            lay.addWidget(w)
+        self.open_b.clicked.connect(self._open)
+        self.skip_b.clicked.connect(win.skip_update)
+        self.close_b.clicked.connect(win.dismiss_update)
+        self.hide()
+
+    def show_release(self, version: str) -> None:
+        from .. import __version__
+
+        self.text.setText(f"Planetary Imager {version} is available (you have {__version__}).")
+
+    def _open(self) -> None:
+        QDesktopServices.openUrl(QUrl(self.win.ctx.settings.update_latest_url or update.RELEASES_PAGE))
 
 
 class DetachedPanel(QWidget):
@@ -202,7 +242,14 @@ class MainWindow(QMainWindow):
         split.setSizes([1000, 480])  # replaced on first show by _fit_tabs_width
         split.setStretchFactor(0, 1)  # when the window grows (e.g. maximizing), the live view gets the room
         split.setStretchFactor(1, 0)
-        self.setCentralWidget(split)
+        central = QWidget()
+        cl = QVBoxLayout(central)
+        cl.setContentsMargins(0, 0, 0, 0)
+        cl.setSpacing(0)
+        self.update_bar = UpdateBar(self)
+        cl.addWidget(self.update_bar)
+        cl.addWidget(split, 1)
+        self.setCentralWidget(central)
         self._split = split
         self._tabs_fitted = False
 
@@ -228,6 +275,11 @@ class MainWindow(QMainWindow):
         self.slow.timeout.connect(self._slow_tick)
         self.slow.start(500)
         self.log("Ready. Choose a camera (the simulator works without hardware) and press Connect.")
+        self._update_thread: threading.Thread | None = None
+        self._update_dismissed = False
+        age = time.time() - settings.update_checked_at
+        if settings.check_updates and not 0 <= age < update.CHECK_EVERY_S:
+            QTimer.singleShot(5000, self.check_for_update)  # (after the start: the camera comes first)
         if mode is not None:
             QTimer.singleShot(0, lambda: self._autostart(mode))
 
@@ -246,6 +298,74 @@ class MainWindow(QMainWindow):
             self.cam_btn.setChecked(True)
             if self.ctx.camera is not None:
                 self.mount_btn.setChecked(True)
+
+    # ------------------------------------------------------------------ new versions
+    def check_for_update(self, manual: bool = False) -> None:
+        """Ask GitHub, in a thread, whether a newer version has been released."""
+        if self._update_thread is not None and self._update_thread.is_alive():
+            return
+        if not manual and not self.ctx.settings.check_updates:
+            return
+
+        def run() -> None:
+            try:
+                rel, err = update.latest_release(), None
+            except Exception as e:  # noqa: BLE001  (offline, GitHub down, a proxy ...)
+                rel, err = None, e
+            self.bridge.call.emit(lambda: self._update_answer(rel, err, manual))
+
+        self.setup.show_update_state("asking GitHub …")
+        self._update_thread = threading.Thread(target=run, name="update-check", daemon=True)
+        self._update_thread.start()
+
+    def _update_answer(self, rel, err, manual: bool) -> None:
+        from .. import __version__
+
+        s = self.ctx.settings
+        if err is not None:
+            log.info("update check failed: %s", err)
+            if manual:
+                self.log(f"Could not reach GitHub to look for a new version ({err}).")
+            self.setup.show_update_state("could not reach GitHub")
+            return
+        s.update_checked_at = time.time()
+        s.update_latest = rel.version if rel is not None else ""
+        s.update_latest_url = rel.url if rel is not None else ""
+        if manual:
+            if rel is not None and update.is_newer(rel.version):
+                self.log(f"Planetary Imager {rel.version} is available (you have {__version__}): {rel.url}")
+                self._update_dismissed = False
+                if s.update_skip == rel.version:
+                    s.update_skip = ""  # asked for it: show it again
+            else:
+                self.log(f"You have the newest version ({__version__}).")
+        self.setup.show_update_state()
+        self._show_update_bar()
+
+    def update_available(self) -> str | None:
+        """The newer version to tell the user about, or None."""
+        s = self.ctx.settings
+        if s.check_updates and update.is_newer(s.update_latest) and s.update_latest != s.update_skip:
+            return s.update_latest
+        return None
+
+    def _show_update_bar(self) -> None:
+        """Show the bar when a newer version is out, but not while recording or running a mosaic."""
+        v = None if self._update_dismissed else self.update_available()
+        ctx = self.ctx
+        busy = (ctx.engine is not None and ctx.engine.recording) or bool(ctx.sequencer and ctx.sequencer.active) \
+            or bool(ctx.mosaic and ctx.mosaic.active)
+        if v is not None and not busy:
+            self.update_bar.show_release(v)
+        self.update_bar.setVisible(v is not None and not busy)
+
+    def skip_update(self) -> None:
+        self.ctx.settings.update_skip = self.ctx.settings.update_latest
+        self._show_update_bar()
+
+    def dismiss_update(self) -> None:
+        self._update_dismissed = True
+        self._show_update_bar()
 
     # ------------------------------------------------------------------ logging
     def log(self, msg: str) -> None:
@@ -616,6 +736,7 @@ class MainWindow(QMainWindow):
 
     def _slow_tick(self) -> None:
         ctx = self.ctx
+        self._show_update_bar()
         for p in self.panels:
             try:
                 p.on_tick()

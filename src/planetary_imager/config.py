@@ -128,6 +128,13 @@ class Settings:
     guide_cal_sky_angle: float | None = None  # the sky's angle against the camera at calibration (field.SkyAngle)
     guide_cal_mount_type: str = ""
 
+    # new versions (update.py): ask GitHub at most once a day; the answer is kept for the next starts
+    check_updates: bool = True
+    update_checked_at: float = 0.0  # time.time() of the last answer from GitHub
+    update_latest: str = ""  # the newest released version then, e.g. "0.2.0"
+    update_latest_url: str = ""  # its release page
+    update_skip: str = ""  # "Skip this version": no reminder for this one
+
     # learned per screw: change of the donut error vector (fraction of radius) per clockwise turn
     collimation_screw_response: list = field(default_factory=list)
     collimation_learn_turn: float = 0.125  # turn used while learning (1/8)
