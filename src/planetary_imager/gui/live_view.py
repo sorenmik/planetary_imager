@@ -16,20 +16,26 @@ from . import theme
 
 def preview_bgr(frame: Frame, max_side: int, stretch: bool = False, gamma: float = 1.0) -> tuple[np.ndarray, float]:
     """Fast colour preview. Returns (uint8 BGR image, scale = preview px per frame px)."""
+    # (OpenCV throughout: numpy's element-wise passes over a 6 Mpx frame, and its strided reads of every
+    # other pixel, cost several times as much; this runs on the GUI thread for every displayed frame)
     d = frame.data
-    if d.dtype == np.uint16:
-        d = (d >> 8).astype(np.uint8)
+    if d.dtype == np.uint16:  # the top 8 bits (the offset makes OpenCV's rounding equal d >> 8)
+        d = cv2.convertScaleAbs(d, alpha=1 / 256, beta=-0.498)
     if d.ndim == 3:
         img, scale = d, 1.0
     elif frame.bayer and max(d.shape) > max_side:
-        # superpixel debayer at half resolution (cheap, no interpolation)
-        p = frame.bayer
-        h, w = d.shape[0] // 2 * 2, d.shape[1] // 2 * 2
+        # superpixel debayer at half resolution (cheap, no interpolation). Each row pair read as a
+        # 2-channel image: its channels are the two Bayer columns, so cv2.split separates the planes
+        h2, w2 = d.shape[0] // 2, d.shape[1] // 2
+        q = d[:2 * h2, :2 * w2]
+        q = (q if q.flags.c_contiguous else np.ascontiguousarray(q)).reshape(h2, 2, w2, 2)
         planes = {}
-        for i, (dy, dx) in enumerate(((0, 0), (0, 1), (1, 0), (1, 1))):
-            planes.setdefault(p[i], []).append(d[dy:h:2, dx:w:2].astype(np.uint16))
-        g = (planes["G"][0] + planes["G"][1]) // 2
-        img = np.dstack([planes["B"][0], g, planes["R"][0]]).astype(np.uint8)
+        for i, plane in enumerate((*cv2.split(np.ascontiguousarray(q[:, 0])),
+                                   *cv2.split(np.ascontiguousarray(q[:, 1])))):
+            planes.setdefault(frame.bayer[i], []).append(plane)
+        # the greens' mean rounded down (-0.25: OpenCV rounds the halves to even)
+        g = cv2.addWeighted(planes["G"][0], 0.5, planes["G"][1], 0.5, -0.25)
+        img = cv2.merge([planes["B"][0], g, planes["R"][0]])
         scale = 0.5
     elif frame.bayer:
         from ..imaging.debayer import debayer
@@ -41,13 +47,32 @@ def preview_bgr(frame: Frame, max_side: int, stretch: bool = False, gamma: float
         f = max_side / max(img.shape[:2])
         img = cv2.resize(img, (int(img.shape[1] * f), int(img.shape[0] * f)), interpolation=cv2.INTER_AREA)
         scale *= f
+    # stretch and gamma as one table over the 256 levels (the image is 8-bit by now)
+    lut = None
     if stretch:
-        lo, hi = np.percentile(img, (0.5, 99.9))
-        img = np.clip((img.astype(np.float32) - lo) * (255.0 / max(1.0, hi - lo)), 0, 255).astype(np.uint8)
+        lo, hi = _percentiles(img, (0.5, 99.9))
+        lut = np.clip((np.arange(256, dtype=np.float64) - lo) * (255.0 / max(1.0, hi - lo)), 0, 255
+                      ).astype(np.uint8)
     if gamma != 1.0:
-        lut = (np.linspace(0, 1, 256) ** (1 / gamma) * 255).astype(np.uint8)
+        g = (np.linspace(0, 1, 256) ** (1 / gamma) * 255).astype(np.uint8)
+        lut = g if lut is None else g[lut]
+    if lut is not None:
         img = cv2.LUT(img, lut)
     return np.ascontiguousarray(img), scale
+
+
+def _percentiles(img: np.ndarray, qs: tuple[float, ...]) -> list[float]:
+    """np.percentile(img, qs) of a uint8 image, from its histogram (no sort: ~0.5 ms instead of ~20)."""
+    hist = cv2.calcHist([img.reshape(-1, 1)], [0], None, [256], [0, 256]).ravel()
+    cum = np.cumsum(hist, dtype=np.int64)
+    n = int(cum[-1])
+    out = []
+    for q in qs:
+        pos = q / 100 * (n - 1)  # as numpy's default ("linear"): between the order statistics around pos
+        k = int(math.floor(pos))
+        a, b = np.searchsorted(cum, [k, min(k + 1, n - 1)], side="right")
+        out.append(float(a + (b - a) * (pos - k)))
+    return out
 
 
 @dataclass
