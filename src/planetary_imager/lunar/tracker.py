@@ -21,7 +21,7 @@ from typing import Callable
 import numpy as np
 
 from ..hardware.camera import Frame
-from ..imaging.tracking import frame_small_luma, phase_shift, small_luma
+from ..imaging.tracking import frame_small_luma, frame_to_small, phase_shift, small_luma, small_to_frame
 from .ephemeris import MoonView
 from .frame import MoonFrame
 from .maps import LunarMaps
@@ -52,7 +52,6 @@ class MoonTracker:
         self._lock = threading.Lock()
         self._solved: MoonFrame | None = None  # sensor px, at the moment of the solve
         self._ref: np.ndarray | None = None  # small copy of the solved frame
-        self._ref_scale = 1.0
         self._ref_roi = None
         self._shift = np.zeros(2)  # content shift since the solve, sensor px
         self._followed: Frame | None = None  # the frame the last _follow() matched (None: it did not)
@@ -99,7 +98,7 @@ class MoonTracker:
         dx, dy, r = phase_shift(ref, small)
         if not (np.isfinite(r) and r >= MIN_RESPONSE and np.isfinite(dx) and np.isfinite(dy)):
             return self.frame
-        fr = solved.shifted(dx / sc + f.roi.x - roi0.x, dy / sc + f.roi.y - roi0.y)
+        fr = solved.shifted(dx / sc[0] + f.roi.x - roi0.x, dy / sc[1] + f.roi.y - roi0.y)
         self._cache = (key, fr)
         return fr
 
@@ -165,7 +164,7 @@ class MoonTracker:
         if not (np.isfinite(r) and r >= MIN_RESPONSE and np.isfinite(dx) and np.isfinite(dy)):
             return False
         # content moved (dx, dy) in the frame; an ROI move shifts the frame itself on the sensor
-        shift = np.array([dx / sc + f.roi.x - roi0.x, dy / sc + f.roi.y - roi0.y])
+        shift = np.array([dx / sc[0] + f.roi.x - roi0.x, dy / sc[1] + f.roi.y - roi0.y])
         with self._lock:
             self._shift = shift
         self.t_tracked = time.time()
@@ -195,7 +194,7 @@ class MoonTracker:
         blind = m is None
         if blind:  # any start: the scale is what matters; all angles and mirrorings are tried
             m = np.array([[-scale, 0.0], [0.0, -scale]])
-        img, k = small_luma(f.data, SOLVE_WIDTH)  # k: small px per frame px
+        img, k = small_luma(f.data, SOLVE_WIDTH)  # k: small px per frame px, along x and y
         self.solving = True
         self.status = "solving (orientation unknown: all angles, ~3 s)" if blind else "solving"
         # followed since a solve whose orientation is used, not long after a whole-disk solve of about
@@ -205,9 +204,10 @@ class MoonTracker:
                 and time.time() - whole[0] < WHOLE_EVERY_S:
             c = (fr.centre[0] - f.roi.x, fr.centre[1] - f.roi.y)
             if math.dist(c, whole[2]) < WHOLE_MOVE * max(f.data.shape[:2]):
-                near = (((c[0] + 0.5) * k - 0.5, (c[1] + 0.5) * k - 0.5), whole[1])
+                near = (frame_to_small(*c, k), whole[1])
         try:
-            sol = solve(img, self.view(), maps, m / k, known_orientation=not blind, near=near)
+            sol = solve(img, self.view(), maps, m @ np.diag([1 / k[0], 1 / k[1]]), known_orientation=not blind,
+                        near=near)
         finally:
             self.solving = False
         self.last_message = sol.message
@@ -219,12 +219,12 @@ class MoonTracker:
             return
         fr = sol.frame
         # small px -> sensor px of this frame
-        cx = (fr.centre[0] + 0.5) / k - 0.5 + f.roi.x
-        cy = (fr.centre[1] + 0.5) / k - 0.5 + f.roi.y
-        solved = replace(fr, px_to_sky=fr.px_to_sky * k, centre=(cx, cy))
-        ref, sc = frame_small_luma(f, TRACK_WIDTH)
+        cx, cy = small_to_frame(*fr.centre, k)
+        cx, cy = cx + f.roi.x, cy + f.roi.y
+        solved = replace(fr, px_to_sky=fr.px_to_sky @ np.diag(k), centre=(cx, cy))
+        ref, _ = frame_small_luma(f, TRACK_WIDTH)
         with self._lock:
-            self._solved, self._ref, self._ref_scale, self._ref_roi = solved, ref, sc, f.roi
+            self._solved, self._ref, self._ref_roi = solved, ref, f.roi
             self._shift = np.zeros(2)
             if not sol.near:
                 self._whole = (time.time(), sol.runner_up, (cx - f.roi.x, cy - f.roi.y))

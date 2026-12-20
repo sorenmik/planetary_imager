@@ -54,7 +54,7 @@ class SurfaceSource(PositionSource):
         self.response = 0.0
 
     def set_reference(self, f: Frame, point: tuple[float, float] | None = None) -> None:
-        self._ref, self._scale = frame_small_luma(f, self.width)
+        self._ref, _ = frame_small_luma(f, self.width)
         self._ref_roi = f.roi
         self.point = point if point is not None else (f.roi.x + f.roi.w / 2, f.roi.y + f.roi.h / 2)
         self.motion = (0.0, 0.0)
@@ -77,7 +77,7 @@ class SurfaceSource(PositionSource):
         if not (np.isfinite(dx) and np.isfinite(dy)) or r < self.min_response:
             return None
         # content moved (dx, dy) in the frame; the frame itself (ROI / crop) moved by the ROI difference
-        return (dx / sc + f.roi.x - ref_roi.x, dy / sc + f.roi.y - ref_roi.y), r
+        return (dx / sc[0] + f.roi.x - ref_roi.x, dy / sc[1] + f.roi.y - ref_roi.y), r
 
     def locate(self, f: Frame) -> tuple[float, float] | None:
         """Where the point is in this frame, for display (does not change what lock-on uses)."""

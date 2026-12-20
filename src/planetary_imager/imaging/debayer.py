@@ -35,6 +35,20 @@ def bin2_luma(raw: np.ndarray) -> np.ndarray:
     return g[0::2, 0::2] + g[0::2, 1::2] + g[1::2, 0::2] + g[1::2, 1::2]
 
 
+def _shrink_blocks(sw: int, sh: int, w: int, h: int) -> int:
+    """Side of the block means shrink() takes first (0: none)."""
+    k = int(min(sw / w, sh / h) / 2) & ~1
+    return k if k >= 2 and (sw % w or sh % h) else 0
+
+
+def shrink_cover(sw: int, sh: int, w: int, h: int) -> tuple[int, int]:
+    """The part (width, height from the top left corner) of an ``sw`` x ``sh`` image that shrink() spreads
+    over its ``w`` x ``h`` copy. Pixel centres map as OpenCV's resize does, edge onto edge:
+    x_img = (x_copy + 0.5) * cover_w / w - 0.5, and the same down the rows with their own factor."""
+    k = _shrink_blocks(sw, sh, w, h)
+    return (sw // k * k, sh // k * k) if k else (sw, sh)
+
+
 def shrink(img: np.ndarray, w: int, h: int) -> np.ndarray:
     """Area-averaged float32 copy of ``img``, ``w`` x ``h`` px: cv2.resize(INTER_AREA), but fast.
 
@@ -42,11 +56,11 @@ def shrink(img: np.ndarray, w: int, h: int) -> np.ndarray:
     needs a fractional factor of 4 or more is first reduced to k x k block means, k an even whole number
     (each block holds every Bayer colour equally often) that leaves a factor of 2 or more for the slow
     resize, which then only sees a small image. Up to k - 1 rows and columns at the bottom and right edge
-    do not fill a block and are left out: the copy is stretched by that much (less than half a pixel of it).
+    do not fill a block and are left out: the copy shows shrink_cover() of the image, not all of it.
     """
     sh, sw = img.shape[:2]
-    k = int(min(sw / w, sh / h) / 2) & ~1
-    if k >= 2 and (sw % w or sh % h):
+    k = _shrink_blocks(sw, sh, w, h)
+    if k:
         ch, cw = sh // k, sw // k
         # to float before the second step, so that 8-bit data is not rounded to whole numbers twice
         img = cv2.resize(img[:ch * k, :cw * k], (cw, ch), interpolation=cv2.INTER_AREA).astype(np.float32)

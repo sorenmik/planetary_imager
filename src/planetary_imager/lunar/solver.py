@@ -82,10 +82,12 @@ def _parabola(b0: float, b1: float, b2: float) -> float:
 
 
 def _turned(m: np.ndarray, deg: float, mirror: bool) -> np.ndarray:
-    """px_to_sky after turning the image by deg (and mirroring it): m @ R(deg) @ F."""
-    t = math.radians(deg)
+    """px_to_sky after turning the image by deg (and mirroring it): m @ R(deg) @ F for square pixels.
+    Done as the same turn on the sky, R(+-deg) @ m @ F, which is also right for an m whose px are not
+    quite square (a shrunk image has a whole number of rows and columns: see small_luma)."""
+    t = math.radians(deg if np.linalg.det(m) > 0 else -deg)
     r = np.array([[math.cos(t), -math.sin(t)], [math.sin(t), math.cos(t)]])
-    return m @ (r @ np.diag([-1.0, 1.0]) if mirror else r)
+    return r @ (m @ np.diag([-1.0, 1.0]) if mirror else m)
 
 
 def _peaks(res: np.ndarray, excl: tuple[int, int]) -> tuple[float, tuple[int, int], float]:
@@ -217,10 +219,11 @@ class _Search:
     def __init__(self, img: np.ndarray, view: MoonView, maps: LunarMaps, px_to_sky: np.ndarray, k: float
                  ) -> None:
         self.view, self.maps = view, maps
-        self.k = k  # working px per image px
-        self.m = px_to_sky / k  # arcsec per working px
         h, w = img.shape
         self.tw, self.th = max(8, int(round(w * k))), max(8, int(round(h * k)))
+        self.k = k  # working px per image px, about: exactly kx along x and ky along y (whole sizes)
+        self.kx, self.ky = self.tw / w, self.th / h
+        self.m = px_to_sky @ np.diag([1 / self.kx, 1 / self.ky])  # arcsec per working px
         small = cv2.resize(img.astype(np.float32), (self.tw, self.th), interpolation=cv2.INTER_AREA)
         self.templ = bandpass(small)
         lit = small > 0.15 * float(np.percentile(small, 99.5))
@@ -259,7 +262,7 @@ class _Search:
         res[res > 0.995] = -1.0
         best, loc, second = _peaks(res, excl)
         x, y = _subpixel(res, loc)
-        return best, ((c[0] - x + 0.5) / self.k - 0.5, (c[1] - y + 0.5) / self.k - 0.5), second
+        return best, ((c[0] - x + 0.5) / self.kx - 0.5, (c[1] - y + 0.5) / self.ky - 0.5), second
 
     def matches(self, trials: list[tuple[float, bool]], near: tuple[np.ndarray, float] | None = None
                 ) -> list[tuple]:
@@ -291,8 +294,8 @@ def solve(img: np.ndarray, view: MoonView, maps: LunarMaps, px_to_sky: np.ndarra
           known_orientation: bool = True, settings: SolveSettings | None = None,
           near: tuple[tuple[float, float], float] | None = None) -> Solution:
     """Find the Moon in `img` (2-D, any brightness scale). px_to_sky: image px -> sky arcsec (east, north)
-    with the best-known orientation and mirroring; its scale must be right. known_orientation=False searches
-    all angles and both mirrorings.
+    with the best-known orientation and mirroring; its scale must be right (the px need not be square: a
+    shrunk image's are not quite). known_orientation=False searches all angles and both mirrorings.
 
     near: (where the Moon's centre is expected in image px, the runner-up score of the last whole-disk
     solve of this field): from following the image since a solve with this px_to_sky. Then only the

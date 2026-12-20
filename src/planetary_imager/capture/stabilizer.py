@@ -42,7 +42,6 @@ class Stabilizer:
         self.roi_moves = 0
         # surface mode: small reference image, the frame centre it was taken at and when matching last worked
         self._ref: np.ndarray | None = None
-        self._ref_scale = 1.0
         self._last_good = 0.0
         self.surface_response = 0.0  # last phase-correlation peak (match quality, for display/tests)
         self.paused = False  # surface mode: while the mount moves the field on purpose (centring, calibration)
@@ -75,7 +74,7 @@ class Stabilizer:
         roi = frame.roi
         now = time.monotonic()
         if self._ref is None or self._ref.shape != small.shape:
-            self._ref, self._ref_scale, self._last_good = small, f, now
+            self._ref, self._last_good = small, now
             self.surface_response = 1.0
             return roi.w / 2, roi.h / 2  # the reference defines the spot to hold still
         dx, dy, r = phase_shift(self._ref, small)
@@ -87,7 +86,7 @@ class Stabilizer:
         self._last_good = now
         # the content moved by (dx, dy) small px since the reference; ROI moves of the keeper are included,
         # because they shift the content in the frame too
-        return roi.w / 2 + dx / f, roi.h / 2 + dy / f
+        return roi.w / 2 + dx / f[0], roi.h / 2 + dy / f[1]
 
     def process(self, frame: Frame, camera: Camera | None) -> Frame:
         data = frame.data

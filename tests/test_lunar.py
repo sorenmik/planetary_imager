@@ -410,3 +410,28 @@ def test_tracker_on_a_small_field():
         tr.stop(wait=True)
         eng.stop()
         cam.close()
+
+
+def test_solver_turn_is_the_same_for_square_pixels_and_right_for_others():
+    """_turned: for square px exactly the old m @ R @ F; for px that are not quite square (a shrunk image)
+    the turn of the unshrunk image, shrunk."""
+    import math
+
+    import numpy as np
+
+    from planetary_imager.lunar.solver import _turned
+
+    def old(m, deg, mirror):
+        t = math.radians(deg)
+        r = np.array([[math.cos(t), -math.sin(t)], [math.sin(t), math.cos(t)]])
+        return m @ (r @ np.diag([-1.0, 1.0]) if mirror else r)
+
+    t = math.radians(33.0)
+    rot = np.array([[math.cos(t), -math.sin(t)], [math.sin(t), math.cos(t)]])
+    k_inv = np.diag([1 / 0.2584, 1 / 0.2582])  # small px -> frame px
+    for m in (0.4 * rot, 0.4 * rot @ np.diag([1.0, -1.0]), np.array([[-0.4, 0.0], [0.0, -0.4]])):
+        for deg in (-3.0, 0.0, 1.5, 90.0, 200.0):
+            for mirror in (False, True):
+                assert np.allclose(_turned(m, deg, mirror), old(m, deg, mirror), atol=1e-12)
+                assert np.allclose(_turned(m @ k_inv, deg, mirror), old(m, deg, mirror) @ k_inv, atol=1e-12)
+

@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from .debayer import shrink
+from .debayer import shrink, shrink_cover
 
 
 @dataclass
@@ -114,18 +114,33 @@ def locate_disk(data: np.ndarray, coarse: int = 256) -> Disk | None:
                 d.bg, d.peak, d.fill)
 
 
-def small_luma(data: np.ndarray, width: int = 320) -> tuple[np.ndarray, float]:
-    """Small float copy of a frame for whole-frame matching, and its scale (small px per frame px).
-    Area averaging also blends the Bayer pattern into luminance."""
+def small_luma(data: np.ndarray, width: int = 320) -> tuple[np.ndarray, tuple[float, float]]:
+    """Small float copy of a frame for whole-frame matching, and its scale (small px per frame px) along x
+    and along y. Area averaging also blends the Bayer pattern into luminance.
+
+    The two scales differ a little (up to ~0.5 %), because the copy has a whole number of rows: pixel
+    centres map as frame x = (small x + 0.5) / scale[0] - 0.5 and frame y = (small y + 0.5) / scale[1] - 0.5
+    (small_to_frame), and a shift of (dx, dy) small px is (dx / scale[0], dy / scale[1]) frame px."""
     h, w = data.shape[:2]
-    f = min(1.0, width / w)
-    small = shrink(data, max(16, int(w * f)), max(16, int(h * f)))
+    ow, oh = max(16, min(w, width)), max(16, round(h * min(1.0, width / w)))
+    small = shrink(data, ow, oh)
     if small.ndim == 3:
         small = small.mean(axis=2)
-    return small, f
+    cw, ch = shrink_cover(w, h, ow, oh)
+    return small, (ow / cw, oh / ch)
 
 
-def frame_small_luma(frame, width: int = 320) -> tuple[np.ndarray, float]:
+def small_to_frame(x: float, y: float, scale: tuple[float, float]) -> tuple[float, float]:
+    """Frame px of a place in the small copy (pixel centres at whole numbers in both)."""
+    return (x + 0.5) / scale[0] - 0.5, (y + 0.5) / scale[1] - 0.5
+
+
+def frame_to_small(x: float, y: float, scale: tuple[float, float]) -> tuple[float, float]:
+    """Place in the small copy of a frame px."""
+    return (x + 0.5) * scale[0] - 0.5, (y + 0.5) * scale[1] - 0.5
+
+
+def frame_small_luma(frame, width: int = 320) -> tuple[np.ndarray, tuple[float, float]]:
     """small_luma() of a frame's data, kept with the frame (in its meta), so that everything that matches
     the same frame shrinks it once: the surface stabiliser, lock-on, the Moon tracker and the overlays
     drawn on it (different threads: all only read the copy, do not change it). A cropped frame shares the
