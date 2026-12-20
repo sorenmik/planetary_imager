@@ -176,6 +176,7 @@ class App:
     """The main window with the simulated camera and mount connected."""
 
     def __init__(self, size=SIZE, **settings) -> None:
+        settings.setdefault("object_view", False)  # (only the Object view's own shot shows it)
         s = Settings(out_dir=str(TMP / "captures"), **settings)
         self.w = w = MainWindow(s)
         w.resize(*size)
@@ -525,9 +526,13 @@ def simulator() -> None:
         sim = a.w.simulator
         o = a.sky.optics
         gif = Gif(scale=SCALE)
-        for scene, label, roi in (("jupiter", "Jupiter", "800x600"), ("saturn", "Saturn", "1024x768"),
-                                  ("mars", "Mars", "320x240"), ("moon", "The Moon (NASA maps, real phase)", "Full"),
+        setup = a.w.setup
+        for scene, label, roi in (("jupiter", "Jupiter as it is now, with its moons", "800x600"),
+                                  ("saturn", "Saturn", "1024x768"), ("mars", "Mars", "320x240"),
+                                  ("sun", "The Sun: today's sunspots (NASA SDO), 500 mm", "Full"),
+                                  ("moon", "The Moon (NASA maps, real phase)", "Full"),
                                   ("star", "A star: collimation practice", "640x480")):
+            setup.focal.setValue(500 if scene == "sun" else 2500)  # (the whole Sun on the sensor)
             sim.scene.setCurrentText(scene)
             if scene == "moon":
                 sim.sim_time.setDateTime(QDateTime(MOON_WHEN))
@@ -550,8 +555,84 @@ def simulator() -> None:
         a.close()
 
 
+def object_view() -> None:
+    """The Object view: Jupiter turned like the camera's image, three hours pass (the Great Red Spot comes
+    round, the moons move), then Saturn and the Sun, and the quiet warning for a capture that is too long."""
+    from datetime import timedelta, timezone
+
+    from planetary_imager.bodies.ephemeris import view as body_view
+    from planetary_imager.bodies.info import GRS_DEFAULT, grs_longitude, grs_transits
+
+    a = App(size=(1600, 900), sim_scene="jupiter", object_view=True)
+    try:
+        sim, w = a.w.simulator, a.w
+        # an evening when the Great Red Spot crosses the middle: start an hour and a half before
+        t = datetime(2027, 1, 15, 19, 0, tzinfo=timezone.utc)
+        _, nxt = grs_transits(body_view("jupiter", t), grs_longitude(t, *GRS_DEFAULT))
+        start = (nxt - timedelta(minutes=95)).astimezone().replace(tzinfo=None)
+        sim.sim_time.setDateTime(QDateTime(start))
+        pump(1.5)
+        a.roi("1024x768")
+        a.roi("1024x768", centre_on_object=True)
+        a.auto_exposure()
+        a.tab(w.mount_panel)
+        a.calibrate()  # (the Object view turns with the calibration)
+        a.tab(w.capture)
+        w.sequence.frames.setValue(0)
+        w.sequence.seconds.setValue(90)  # (a capture short enough: no warning until the end)
+        ov = w.object_view
+
+        def drawn() -> None:
+            pump(0.3)
+            wait_for(lambda: not ov._busy, 10)
+            pump(0.2)
+
+        ov.refresh(force=True)
+        drawn()
+        grab = lambda: w.view.grab().toImage()  # noqa: E731
+        gif = Gif(scale=0.8)
+        record(gif, grab, 3.0, 4, None, lambda img, t: caption(img, "Jupiter now, turned like the camera's image"))
+        steps = 30
+        for i in range(1, steps + 1):  # three hours, a step at a time (each scene drawn before the grab)
+            sim.sim_time.setDateTime(QDateTime(start + timedelta(minutes=180 * i / steps)))
+            pump_until(lambda: w.ctx.sky._scene is not None, 20, "scene")
+            pump(0.15)
+            drawn()
+            img = grab()
+            caption(img, f"+{180 * i / steps / 60:.1f} h: the Great Red Spot comes round, the moons move")
+            gif.add(img, 220)
+        gif.hold(1500)
+        for body, label, roi in (("saturn", "Saturn: the rings' tilt, the moons", "1024x768"),
+                                 ("sun", "The Sun (500 mm): today's sunspots, NOAA's numbers", "Full")):
+            w.setup.focal.setValue(500 if body == "sun" else 2500)  # (the whole Sun on the sensor)
+            w.capture.set_body(body)
+            pump(1.0)
+            a.roi(roi)
+            if roi != "Full":
+                a.roi(roi, centre_on_object=True)
+            a.auto_exposure()
+            ov.refresh(force=True)
+            drawn()
+            record(gif, grab, 3.0, 4, None, lambda img, t, s=label: caption(img, s))
+        w.setup.focal.setValue(2500)
+        w.capture.set_body("jupiter")
+        pump(1.0)
+        a.roi("1024x768", centre_on_object=True)
+        a.auto_exposure()
+        w.sequence.frames.setValue(0)
+        w.sequence.seconds.setValue(300)
+        ov.refresh(force=True)
+        drawn()
+        record(gif, grab, 3.5, 4, None,
+               lambda img, t: caption(img, "5 minutes is too long for Jupiter: a quiet warning"))
+        gif.hold(1500)
+        gif.save("object_view.webp")
+    finally:
+        a.close()
+
+
 SHOTS = {"hero": hero, "focus": focus, "adc": adc, "collimation": collimation, "lock": lock,
-         "moon_goto": moon_goto, "mosaic_plan": mosaic_plan, "simulator": simulator}
+         "moon_goto": moon_goto, "mosaic_plan": mosaic_plan, "simulator": simulator, "object_view": object_view}
 
 
 def main(names: list[str]) -> int:

@@ -53,6 +53,22 @@ class Settings:
     out_dir: str = DEFAULT_OUT_DIR
     target: str = "Jupiter"
     object_type: str = "planet"  # "planet" (follow the disk) or "surface" (Moon, Sun: follow surface features)
+    # the object imaged (bodies.catalog key, e.g. "jupiter"): its Object view and facts on the Capture tab.
+    # "" = generic (no Object view); None = from the target name (a body's name picks the body)
+    target_body: str | None = None
+    object_view: bool = True  # show the Object view in the corner of the preview
+    object_view_details: bool = False  # all the facts below the picture (else the main ones)
+    # how the sky lies on the sensor when nothing better is known (no lock-on calibration, no solved Moon):
+    # north's angle on the image (degrees clockwise from up) and whether a diagonal or mirror flips the image
+    view_north_angle: float = 0.0
+    view_mirrored: bool = False
+    # Jupiter's Great Red Spot: System II longitude on a date, and its drift (degrees per month)
+    grs_l2: float = 91.0
+    grs_date: str = "2026-06-01"
+    grs_drift: float = 1.75
+    grs_auto: bool = True  # take the values from the internet once a day (bodies.grs_online); off once edited
+    grs_source: str = ""  # where the values came from, e.g. "IMCCE (JUPOS)" ("": the built-in or typed ones)
+    grs_checked_at: float = 0.0  # time.time() of the last answer
     zwo_lib: str = ""
     onstep_port: str = "COM3"
     onstep_baud: int = 9600

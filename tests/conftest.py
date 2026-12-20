@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 import pytest
 
 from planetary_imager.hardware.sim.camera import SimCamera
@@ -23,6 +25,49 @@ def _no_update_check(monkeypatch):
         raise OSError("no network in tests")
 
     monkeypatch.setattr(update, "latest_release", offline)
+
+
+@pytest.fixture(autouse=True)
+def _no_sun_download(tmp_path, monkeypatch):
+    """Tests never download today's Sun (NASA SDO, NOAA): an empty cache in a temporary folder, offline."""
+    import planetary_imager.bodies.sun_data as sun_data
+
+    def offline(*a, **k):
+        raise OSError("no network in tests")
+
+    monkeypatch.setattr(sun_data, "download", offline)
+    monkeypatch.setattr(sun_data, "_source", sun_data.SunSource(tmp_path / "sun"))
+
+
+@pytest.fixture(autouse=True)
+def _no_grs_download(monkeypatch):
+    """Tests never ask IMCCE or Sky & Telescope for the Great Red Spot's longitude."""
+    import planetary_imager.bodies.grs_online as grs_online
+
+    def offline(*a, **k):
+        raise OSError("no network in tests")
+
+    monkeypatch.setattr(grs_online, "_get", offline)
+
+
+# the simulated planets look as they do at the simulated moment: tests use one fixed moment, Jupiter at
+# opposition (no phase), its moons more than 5 radii out and no shadow on the disk (the Moon keeps the real time)
+PLANET_WHEN = datetime(2027, 2, 11, 12, 0, tzinfo=timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def _fixed_planet_time(monkeypatch):
+    from planetary_imager.hardware.sim import sky as sim_sky
+    from planetary_imager.hardware.sim.scenes import BODIES
+
+    init = sim_sky.SimSky.__init__
+
+    def fixed(self, scene="jupiter", *a, **k):
+        init(self, scene, *a, **k)
+        if scene in BODIES:
+            self.set_time(PLANET_WHEN)
+
+    monkeypatch.setattr(sim_sky.SimSky, "__init__", fixed)
 
 
 @pytest.fixture

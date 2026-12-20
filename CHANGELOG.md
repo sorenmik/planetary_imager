@@ -23,6 +23,13 @@ The first release.
 - **Moon mosaics** fitted to the sunlit Moon, with automatic slews and tiles placed by matching lunar
   features.
 - **OnStep / OnStepX mounts** over USB or WiFi.
+- **Object view**: pick the Sun, the Moon or a planet on the Capture tab and a corner of the live view
+  shows it as it looks now (phase, axis, Jupiter's Great Red Spot and moons, Saturn's rings, Mars'
+  markings, today's sunspots from NASA SDO with NOAA's numbers), turned and mirrored like the camera's
+  image, with its rotation axis and direction, and facts: size, altitude, central meridian, moon events,
+  and the longest capture before rotation smears detail (with a quiet warning when a capture is longer).
+  Jupiter's Great Red Spot longitude is updated once a day from IMCCE's JGRS service (JUPOS), with
+  Sky & Telescope as the fallback.
 - **Simulator** for everything: camera, mount (also as a fake OnStep device), seeing, focus, dispersion,
-  collimation, the real Moon for any date.
+  collimation, and the Sun, the Moon and all the planets as they look at any date and time.
 - **Update check**: once a day the program asks GitHub whether a newer version is out (can be turned off).

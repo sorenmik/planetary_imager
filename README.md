@@ -64,6 +64,18 @@ You can also type a name such as *Plato* and press **Go to**.
 
 ![Clicking the crater Stadius: the mount brings it to the centre while the labels stay on the surface](docs/media/moon_goto.webp)
 
+### What you are looking at, turned like your camera sees it
+
+Pick the planet, the Moon or the Sun on the Capture tab. A small window in the corner of the live view
+shows it as it looks now: its phase and tilt, Jupiter's Great Red Spot and moons, Saturn's rings, Mars'
+markings and polar cap, today's sunspots (NASA SDO, with NOAA's numbers). It is turned and mirrored like
+your camera's image, with the rotation axis and an arrow for the way it turns. Below: its size, altitude,
+the best time tonight, central meridian, the Great Red Spot's next transit, the moons' transits and
+shadows, and the **longest capture** before the rotation smears detail at your resolution, with a quiet
+warning when the planned capture is longer.
+
+![The Object view: Jupiter as it is now, turned like the camera's image, with its axis, rotation and moons](docs/media/object_view.webp)
+
 ### Moon mosaics
 
 Point at any part of the Moon and press **Start mosaic**. The tiles are fitted to the sunlit part of
@@ -75,11 +87,13 @@ features, and the map shows the live field of view.
 
 ### A simulator for everything
 
-The simulator shows Jupiter, Saturn, Mars, a star and the real Moon (NASA maps, the real phase for any
-date). Seeing, focus, dispersion, collimation error, drift, camera rotation, mount type, meridian flips
-and GoTo speed can all be changed, so every feature can be practised (and tested) at your desk.
+The simulator shows the Sun, the Moon and every planet as they really look at any date and time: Jupiter
+turning with its moons and their shadows, Saturn's rings at the right tilt, the real Moon from NASA's
+maps, today's sunspots, and a star for collimation. Seeing, focus, dispersion, collimation error, drift,
+camera rotation, mount type, meridian flips and GoTo speed can all be changed, so every feature can be
+practised (and tested) at your desk.
 
-![The simulator's scenes: Jupiter with changing seeing, Saturn, Mars, the Moon and a defocused star](docs/media/simulator.webp)
+![The simulator's scenes: Jupiter with changing seeing, Saturn, Mars, the Sun, the Moon and a defocused star](docs/media/simulator.webp)
 
 ### And also
 
@@ -93,7 +107,7 @@ and GoTo speed can all be changed, so every feature can be practised (and tested
 * **New versions:** once a day it asks GitHub whether a newer version is out and says so in a small bar
   (never during a recording; turn it off on the Setup tab). Nothing about you or your computer is sent.
 * **Fast:** the analysis keeps up with high frame rates on an ordinary laptop
-  ([benchmarks](docs/design.md#16-performance-how-it-is-made-fast)).
+  ([benchmarks](docs/design.md#17-performance-how-it-is-made-fast)).
 
 ---
 

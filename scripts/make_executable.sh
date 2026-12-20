@@ -44,6 +44,7 @@ ARGS=(
     --collect-data pyqtgraph
     --add-data "src/planetary_imager/gui/icons:planetary_imager/gui/icons"  # theme arrows
     --add-data "src/planetary_imager/lunar/data:planetary_imager/lunar/data"  # IAU lunar feature names
+    --add-data "src/planetary_imager/bodies/data:planetary_imager/bodies/data"  # fitted orbits of moons
     --exclude-module tkinter
     --exclude-module matplotlib
     --exclude-module PySide6.QtWebEngineCore  # not used; keeps the bundle smaller

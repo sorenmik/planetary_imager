@@ -39,6 +39,8 @@ hardware) and press **Connect camera**; the preview starts. Then choose a mount 
 * **Live view** (left). Mouse wheel: zoom; double-click: fit. A legend in the corner explains the
   markers (turn it off on the Capture tab). On the Moon, a left click centres that spot (with a
   calibrated mount) and a right click tells you what is there (with the Moon labels on).
+* **Object view** (top right corner of the live view): the planet, the Moon or the Sun picked on the
+  Capture tab, as it looks now and turned like the image ([more](#the-object-view)).
 * **Tabs** (right): Capture, Sequence, Mount, Moon, Moon mosaic, Focus, ADC, Collimation, Setup and
   Simulator. Any tab can be opened in its own window: double-click the tab, right-click → *Detach*, or
   the ⇱ button at the end of the tab bar. That way you can keep the Focus graph or the Simulator in
@@ -57,11 +59,27 @@ Enter the telescope's **aperture**, its own **focal length** and the **Barlow or
 and whether the sampling suits planetary work (a focal ratio of about 3.5–5 × the pixel size in µm).
 
 Everything that converts pixels to arcseconds uses this: the Moon labels and plate solving, the Moon
-mosaic, the ADC readout and the rotation limit. If a plate solve keeps failing, check the Barlow factor
+mosaic, the ADC readout and the rotation limit (the aperture sets the telescope's resolution for it). If a plate solve keeps failing, check the Barlow factor
 first: its real value depends on the distance to the sensor.
 
 *Own pixel size* overrides the size the camera's driver reports (rarely needed). *Simulated camera
 'Custom'* lets you simulate your own sensor: choose *Simulator Custom* as the camera.
+
+**Camera orientation (Object view)**: where north is on the camera's image (degrees clockwise from the
+top) and whether the image is **mirrored**. A star diagonal or a flip mirror in front of the camera
+mirrors it; a camera straight behind a refractor, SCT or Newtonian does not. This is only used until
+lock-on is calibrated on the Mount tab: the calibration measures both, and follows the sky as it turns
+(alt-az mounts, meridian flips). The line below says where the orientation comes from now.
+
+**Jupiter's Great Red Spot**: its System II longitude on a date, and its drift per month. The spot
+drifts slowly and unevenly, so with **Update from the internet** on (the default) the program asks for
+the current values once a day: first IMCCE's JGRS service (Paris Observatory), which works from the JUPOS
+project's measurements and gives the longitude today and the drift over the last 60 days; if it does not
+answer, the values Sky & Telescope's transit page uses. Only the dates are sent. Offline, the last values
+are kept, and **Update now** asks again. To use your own value (from JUPOS, the BAA Jupiter Section or
+ALPO), just type it: that turns the updates off. The line below says where the values come from and the
+longitude they give for today. The Object view draws the spot there and says when it crosses the
+central meridian.
 
 **Program** shows the version you are running (also in the window title). With *Look for new versions*
 on, the program asks GitHub once a day whether a newer version has been released; if so, a thin bar
@@ -81,11 +99,68 @@ the old one and copy `config/settings.json` across.
   drift and most of the image motion disappear from the recording. **Move ROI to follow planet** moves
   the read-out area on the sensor when the planet wanders further. The saved size is always the ROI
   size you chose.
-* **Object** (next to *Target*): **Planet** follows the planet's disk. **Surface** (Moon, Sun) locks on
-  to the surface features instead, so stabilising and following also work when the frame is full of
-  craters. Typing *Moon* or *Sun* as the target selects Surface.
+* **Object**: what you are imaging: **Generic**, the **Sun**, the **Moon** or a planet from Mercury to
+  Neptune. Picking one fills in the target name, chooses Planet or Surface, and shows the **Object
+  view** (below). The simulator's sky follows. *Generic* is for anything else (a star, a comet): no
+  Object view. Typing a body's name as the target (*Jupiter*, *jup IR*, *Moon*) also picks it.
+* **Planet / Surface** (next to the object): **Planet** follows the planet's disk. **Surface** (Moon,
+  Sun) locks on to the surface features instead, so stabilising and following also work when the frame
+  is full of craters. Picking the Moon or the Sun selects Surface; you can override it.
 * **Output**: target name, output folder (with a button to open it), and raw or debayered recording.
   Raw Bayer (the default) is the best input for stacking programs.
+* **Display**: stretch, gamma, the legend, and **Object view** on or off.
+
+### The Object view
+
+![The Object view: Jupiter, its axis, the way it turns and its moons, turned like the camera's image](media/object_view.webp)
+
+With a planet, the Moon or the Sun picked, a small window in the top right corner of the live view shows
+it **as it looks now**, turned and mirrored the way your camera shows it:
+
+* the planet's phase, the tilt of its axis, its belts and markings: Jupiter's Great Red Spot and the
+  shadows of its moons, Saturn's rings (with the globe's shadow on them), Mars' dark markings and polar
+  cap for the season, Venus' and Mercury's phase. The Moon is drawn from NASA's maps (libration, phase).
+  The Sun is today's white-light image from NASA's Solar Dynamics Observatory, turned to the Sun's
+  rotation since it was taken, with NOAA's numbers on the sunspot groups (downloaded at most once an
+  hour, and kept: offline you see the last one, or a plain disk). Always use a proper solar filter.
+* the **rotation axis** (dashed, **N** at the north pole) and an **arrow** along the equator: the way
+  the planet turns, so the way features move across the disk;
+* **N** and **E** on the sky in the corner, and the moons' names (an arrow at the edge points to a moon
+  outside the picture).
+
+**How it is turned**: by the Moon's plate solve when there is one (Moon tab), else by the lock-on
+calibration (Mount tab), which also follows field rotation and meridian flips. Without either, it uses
+the north angle and mirroring on the Setup tab, and says so in orange: **drag the picture** to turn it
+until it matches the image, and use **⇋** if it is mirrored. Calibrating lock-on is the easy way.
+
+The facts below the picture: size, phase, altitude now and the best time tonight (when it crosses the
+meridian), central meridian longitudes (Jupiter: Systems I, II and III), when the Great Red Spot crosses
+the centre, the Moon's libration, the sunspot groups, and the **longest capture** (below). **ⓘ** shows
+everything: distance, brightness, distance from the Sun in the sky, axis angle and tilt, Saturn's ring
+opening, Mars' season, the next events of Jupiter's moons (transits, shadow transits, eclipses,
+occultations), and the focal ratio that suits your pixels. Click the title (or **–**) to fold the view up to its title line, and again to open it; it opens at every start.
+
+When the capture planned on the Sequence tab is longer than the longest capture, a short orange line
+says so. Nothing is stopped: a longer capture is fine if you derotate it (WinJUPOS) before stacking.
+
+#### How the longest capture is worked out
+
+A planet turns, so a feature at the centre of its disk moves across the sky at
+
+  v = ω · R · cos B   (arcseconds per second)
+
+where ω is the rotation as seen from the Earth, R the equatorial radius in arcseconds and B the latitude
+of the disk's centre. A capture is "too long" once a feature has moved by more than the finest detail the
+setup records:
+
+  t = blur / v = blur · P / (π · D · cos B)
+
+with P the rotation period and D the diameter. This is the rule of thumb planetary imagers know from
+Paolo Tanga (t = 1150 · P[hours] · blur / D, the same formula in other units). For *blur* the program
+takes the telescope's resolution by Dawes' limit, 116″ ÷ aperture in mm, or one pixel if a pixel is
+coarser. Example: Jupiter at 45″ with a 254 mm telescope (blur 0.46″): about 2 minutes. The Sun turns
+slowly but is large: about 3 minutes with the same telescope. For Venus the clouds count (they go round
+in about 4 days, while the planet below takes 243). The Moon keeps its face to us, so it has no limit. With derotation (WinJUPOS) captures can be several times longer.
 
 ## 5. Sequence: recording
 
@@ -99,6 +174,10 @@ telescope and the program's version.
 
 While recording, the analysis tabs (Focus, ADC, Collimation) pause and the preview slows to about 10
 frames a second, so the camera and the disk get the computer's time.
+
+With a planet or the Sun picked on the Capture tab, a line below the settings gives the **longest
+capture** before the rotation smears detail ([how it is worked out](#how-the-longest-capture-is-worked-out)),
+and adds a short orange warning when the frames or seconds set here take longer.
 
 ## 6. Focus
 
@@ -217,9 +296,12 @@ the solved path) are saved next to the SER files, to help with stitching (Micros
 
 ## 12. Simulator
 
-Active when a simulated camera is connected. **Scene**: Jupiter, Saturn, Mars, the Moon or a star.
-In the simulator the Moon is the real Moon (NASA maps) at the **date and time** set here, seen from
-your site (the Moon is assumed to be up).
+Active when a simulated camera is connected. **Scene**: Jupiter, Saturn, Mars, Venus, Mercury, Uranus,
+Neptune, the Moon, the Sun or a star. It follows the object picked on the Capture tab (and picks it).
+The planets and the Sun are drawn as they really look at the **date and time** set here: Jupiter turns
+(the Great Red Spot comes round) and its moons move, with their shadows; Saturn's rings are tilted as on
+that date; the Sun shows today's sunspots once its image has been downloaded. The Moon is the real Moon
+(NASA maps), seen from your site. The object is assumed to be up.
 
 Sliders: focus knob (replaces your hand on the focuser), seeing, dispersion and its angle,
 collimation error and angle, drift in RA and Dec (lock-on should cancel it), camera rotation, and the
@@ -246,6 +328,7 @@ Which other cameras and mounts are planned: [README](../README.md#supported-hard
   calibration. Settings from an older `~/.planetary_imager/settings.json` are taken over on first start.
 * **Captures** go to `images/<target>/<date>/` next to the program unless you choose another folder.
 * **Moon maps**: `data/lunar/` next to the program.
+* **Today's Sun** (the SDO image and NOAA's sunspot groups): `data/sun/` next to the program.
 
 ## 15. When something does not work
 
@@ -256,4 +339,7 @@ Which other cameras and mounts are planned: [README](../README.md#supported-hard
 | "Calibrate first" / click does nothing | Calibrate on the Mount tab; a click centres only in Surface mode and not while recording. |
 | Frames dropped while recording | The disk is too slow: watch the queue % in the status bar; use a smaller ROI or 8 bit. |
 | Lock-on drifts away after turning the camera | Calibrate again (the calibration is in pixels). |
+| The Object view is turned or mirrored wrong | Calibrate lock-on (Mount tab); without it, drag the picture to match and use ⇋ (or set it on the Setup tab). |
+| The Object view's Sun is a plain disk | Today's image needs the internet once; the messages say if the download failed. |
+| The Great Red Spot is in the wrong place | Setup tab: press **Update now**, or type a recent longitude from JUPOS, the BAA or ALPO. The online values are partly extrapolated, so they can be a few degrees off (each degree is about 1⅔ minutes of transit time). |
 | No ZWO camera found | Windows: the ZWO driver. Linux: the udev rules, then reconnect. `planetary-imager --zwo-probe` lists the cameras the SDK sees. |

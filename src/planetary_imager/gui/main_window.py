@@ -21,6 +21,7 @@ from ..hardware.mount import Mount
 from .. import update
 from . import theme
 from .live_view import LiveView, Overlays
+from .object_view import ObjectView, manual_px_to_sky
 from .panels import (
     AdcPanel, CapturePanel, CollimationPanel, FocusPanel, MoonPanel, MosaicPanel, MountPanel, SequencePanel,
     SetupPanel, SimulatorPanel,
@@ -225,6 +226,8 @@ class MainWindow(QMainWindow):
                  "Close that window to put the tab back.")
         det.clicked.connect(lambda: self.detach_panel(self._panel_at(self.tabs.currentIndex())))
         self.tabs.setCornerWidget(det, Qt.Corner.TopRightCorner)
+        self.object_view = ObjectView(self.view, self)  # the inset in the live view's top right corner
+        self.object_view_changed()
         self.logbox = QPlainTextEdit()
         self.logbox.setReadOnly(True)
         self.logbox.setMaximumBlockCount(500)
@@ -277,6 +280,10 @@ class MainWindow(QMainWindow):
         self.log("Ready. Choose a camera (the simulator works without hardware) and press Connect.")
         self._update_thread: threading.Thread | None = None
         self._update_dismissed = False
+        self._grs_thread: threading.Thread | None = None
+        from ..bodies.grs_online import RETRY_S
+
+        self._grs_last_try = time.time() - RETRY_S + 6.0  # the first try a few seconds after the start
         age = time.time() - settings.update_checked_at
         if settings.check_updates and not 0 <= age < update.CHECK_EVERY_S:
             QTimer.singleShot(5000, self.check_for_update)  # (after the start: the camera comes first)
@@ -416,6 +423,7 @@ class MainWindow(QMainWindow):
 
                 s = self.ctx.settings
                 ctx.sky = SimSky(s.sim_scene)
+                ctx.sky.grs = (s.grs_l2, s.grs_date, s.grs_drift)
                 model = choice.split()[-1]
                 info = custom_model(s.sim_sensor_w, s.sim_sensor_h, s.sim_pixel_um) if model == CUSTOM else None
                 cam = SimCamera(ctx.sky, model, info=info)
@@ -440,6 +448,9 @@ class MainWindow(QMainWindow):
         self.log(f"Connected {cam.info.name}: {cam.info.max_width}×{cam.info.max_height}, "
                  f"{cam.info.pixel_um:g} µm, {ctx.image_scale():.3f}\"/px at "
                  f"{ctx.settings.effective_focal_mm:.0f} mm")
+        if ctx.sky is not None and ctx.settings.sim_scene != "star":
+            # the simulated sky shows this object: the Capture tab's object is it
+            self.capture.set_body(ctx.settings.sim_scene, announce=False, follow_sim=False)
         for p in self.panels:
             p.on_connected()
         self.preview_btn.setChecked(True)
@@ -542,6 +553,139 @@ class MainWindow(QMainWindow):
         if self.ctx.sky is not None:
             return self.ctx.sky.moon_view()
         return moon_view(None, self.lunar_site())
+
+    # -- the object imaged (bodies package): the Object view, its facts and the rotation limit ------------
+    def body_changed(self, key: str, sync_sim: bool = True) -> None:
+        """The object picked on the Capture tab changed ("" = generic): the simulator shows it too."""
+        if not hasattr(self, "simulator"):
+            return  # (still building the window)
+        s = self.ctx.settings
+        if sync_sim and key and key != s.sim_scene:
+            self.simulator.show_scene(key)
+            s.sim_scene = key
+            if self.ctx.sky is not None:
+                self.ctx.sky.set_scene(key)
+                self.log(f"Simulator scene: {key}")
+            if key == "moon":
+                self.ensure_lunar_maps()
+        if key == "sun":
+            from ..bodies import sun_data
+
+            sun_data.source().refresh(self.log_threadsafe)  # today's image and sunspots (at most hourly)
+        self.sequence._hint()
+        self.object_view_changed()
+
+    def object_view_changed(self) -> None:
+        if hasattr(self, "object_view"):
+            self.object_view.refresh(force=True)
+
+    def body_now(self):
+        """The time the Object view is for: the simulated time with the simulated camera, else now (UTC)."""
+        from datetime import datetime, timezone
+
+        return self.ctx.sky.now() if self.ctx.sky is not None else datetime.now(timezone.utc)
+
+    def body_view(self):
+        """The picked object now (bodies.ephemeris.BodyView), seen from our site."""
+        from ..bodies.ephemeris import view
+
+        return view(self.capture.body_key(), self.body_now(), self.lunar_site())
+
+    def grs_longitude(self, when) -> float:
+        from ..bodies.info import grs_longitude
+
+        s = self.ctx.settings
+        return grs_longitude(when, s.grs_l2, s.grs_date, s.grs_drift)
+
+    def _maybe_update_grs(self) -> None:
+        """Once a day (an hour after a failure) ask the internet for the Great Red Spot's longitude."""
+        from ..bodies import grs_online
+
+        s = self.ctx.settings
+        now = time.time()
+        if not s.grs_auto or now - self._grs_last_try < grs_online.RETRY_S \
+                or 0 <= now - s.grs_checked_at < grs_online.CHECK_EVERY_S:
+            return
+        self.update_grs()
+
+    def update_grs(self, manual: bool = False) -> None:
+        """Fetch the Great Red Spot's longitude and drift in a thread (IMCCE JGRS, else Sky & Telescope)."""
+        from ..bodies import grs_online
+
+        if self._grs_thread is not None and self._grs_thread.is_alive():
+            return
+        self._grs_last_try = time.time()
+
+        def run() -> None:
+            try:
+                val, err = grs_online.fetch(), None
+            except Exception as e:  # noqa: BLE001
+                val, err = None, e
+            self.bridge.call.emit(lambda: self._grs_answer(val, err, manual))
+
+        self.setup.show_grs_state("asking …")
+        self._grs_thread = threading.Thread(target=run, name="grs-update", daemon=True)
+        self._grs_thread.start()
+
+    def _grs_answer(self, val, err, manual: bool) -> None:
+        s = self.ctx.settings
+        if err is not None:
+            log.info("GRS update failed: %s", err)
+            if manual:
+                self.log(f"Could not get the Great Red Spot's longitude ({err}); keeping the last values.")
+            self.setup.show_grs_state("could not update: using the last values")
+            return
+        if not s.grs_auto:  # turned off while asking
+            self.setup.show_grs_state()
+            return
+        changed = (round(s.grs_l2, 1), s.grs_date, round(s.grs_drift, 2)) != (val.l2, val.on, val.drift)
+        s.grs_l2, s.grs_date, s.grs_drift = val.l2, val.on, val.drift
+        s.grs_source, s.grs_checked_at = val.source, time.time()
+        if self.ctx.sky is not None:
+            self.ctx.sky.grs = (s.grs_l2, s.grs_date, s.grs_drift)
+        self.setup.show_grs_values()
+        if changed or manual:
+            self.log(f"Jupiter's Great Red Spot: System II {val.l2:.1f}° on {val.on}, drifting "
+                     f"{val.drift:+.2f}°/month ({val.source}).")
+            self.object_view_changed()
+
+    def sky_orientation(self):
+        """(unit-scale image px -> sky (east, north), where that comes from, set by hand?): the Moon's plate
+        solve, else the lock-on calibration turned with the sky since, else the Setup tab's angle and mirror."""
+        from ..lunar.tracker import conformal
+
+        if self.capture.body_key() == "moon":
+            tr = self.moon.tracker
+            fr = tr.frame if tr is not None else None
+            if fr is not None:
+                return conformal(fr.px_to_sky, 1.0), "Turned as the image: from the Moon's plate solve.", False
+        try:
+            m = self.moon._orientation()
+        except Exception:  # noqa: BLE001
+            m = None
+        if m is not None:
+            return conformal(m, 1.0), "Turned as the image: from the lock-on calibration (Mount tab).", False
+        s = self.ctx.settings
+        return (manual_px_to_sky(s.view_north_angle, s.view_mirrored),
+                f"Not calibrated: north set to {s.view_north_angle:.0f}° on the image"
+                + (", mirrored" if s.view_mirrored else "") + ". Calibrate lock-on (Mount tab) to turn it "
+                "automatically, or drag the picture to match the image.", True)
+
+    def info_context(self, bv, events=None):
+        """What bodies.info needs about this setup."""
+        from ..bodies import sun_data
+        from ..bodies.info import InfoContext
+
+        ctx, s = self.ctx, self.ctx.settings
+        cam = ctx.camera
+        ic = InfoContext(self.lunar_site(), s.aperture_mm, ctx.image_scale(), cam.info.pixel_um if cam else None,
+                         s.effective_focal_mm, self.sequence.capture_seconds(),
+                         self.grs_longitude(bv.when) if bv.body.key == "jupiter" else None, events)
+        if bv.body.key == "sun":
+            d = sun_data.source().get()
+            if d is not None:
+                ic.sun_regions, ic.sun_image_time, ic.sun_regions_date = d.regions, d.image_time, d.regions_date
+        return ic
 
     def apply_slew_speed(self) -> None:
         """Send the GoTo speed (Mount tab) to the mount."""
@@ -737,6 +881,11 @@ class MainWindow(QMainWindow):
     def _slow_tick(self) -> None:
         ctx = self.ctx
         self._show_update_bar()
+        self._maybe_update_grs()
+        try:
+            self.object_view.refresh()
+        except Exception:  # noqa: BLE001
+            log.exception("Object view")
         for p in self.panels:
             try:
                 p.on_tick()

@@ -35,15 +35,17 @@ It runs on Windows and Linux.
     [Live labels](#live-labels-the-moon-tracker) · [Feature names](#feature-names)
 14. [Moon mosaic](#14-moon-mosaic)
     [Planning](#planning) · [Running](#running-a-mosaic) · [Registration](#registration-on-lunar-features)
-15. [Collimation helper](#15-collimation-helper)
-16. [Performance: how it is made fast](#16-performance-how-it-is-made-fast)
+15. [The planets, the Sun and the Object view](#15-the-planets-the-sun-and-the-object-view)
+    [The rotation limit](#the-rotation-limit)
+16. [Collimation helper](#16-collimation-helper)
+17. [Performance: how it is made fast](#17-performance-how-it-is-made-fast)
     [Budget](#where-the-time-goes) · [Principles](#the-principles) · [Per feature](#feature-by-feature) ·
     [Benchmarks](#benchmarks) · [Keeping results identical](#keeping-the-results-the-same)
-17. [GUI](#17-gui)
-18. [Threading and safety](#18-threading-and-safety)
-19. [Testing and tools](#19-testing-and-tools)
+18. [GUI](#18-gui)
+19. [Threading and safety](#19-threading-and-safety)
+20. [Testing and tools](#20-testing-and-tools)
     [Versions and releases](#versions-and-releases)
-20. [Roadmap](#20-roadmap)
+21. [Roadmap](#21-roadmap)
 
 ---
 
@@ -185,7 +187,7 @@ src/planetary_imager/
     zwo/zwo_camera.py     ZwoCamera(Camera)
     zwo/sdk/              ZWO's libraries (Windows x64, Linux x64/arm64/armv7), udev rules
     sim/sky.py            SimSky: scenes, pointing, seeing, optics model
-    sim/scenes.py         procedural Jupiter, Saturn, Mars, Moon (fallback), star
+    sim/scenes.py         the planets and the Sun as at a moment (bodies.render), the Moon, a star
     sim/camera.py         SimCamera(Camera) and the simulated camera models
     sim/mount.py          SimMount(Mount)
     sim/onstep_server.py  fake OnStep device (LX200 over TCP)
@@ -218,9 +220,20 @@ src/planetary_imager/
     features.py           IAU feature names in an image (label overlay backend)
     grid.py               latitude / longitude lines
     data/moon_features.csv
-  gui/                    PySide6: main window, panels (tabs), live view, Moon map, collimation target, theme
+  bodies/                 the Sun, the Moon and the planets as they look now (the Object view)
+    catalog.py            sizes, IAU poles and rotation, Jupiter's Systems I and II, names
+    ephemeris.py          positions, distance, phase, axis on the sky, central meridians (BodyView)
+    moons.py              Galilean moons (Meeus), other moons (fitted orbits), transits, shadows, events
+    textures.py           drawn maps: Jupiter's belts and Great Red Spot, Saturn, Mars, the others
+    render.py             ray-traced globe, rings, shadows; the Sun from today's SDO image
+    sun_data.py           NASA SDO image + NOAA sunspot groups: download hourly, cache, offline
+    grs_online.py         the Great Red Spot's longitude and drift: IMCCE JGRS, else Sky & Telescope
+    info.py               the facts and the rotation limit
+    data/satellites.json  fitted orbits (scripts/fit_satellite_orbits.py, from JPL Horizons)
+  gui/                    PySide6: main window, panels (tabs), live view, Object view, Moon map, collimation
+                          target, theme
 tools/
-  perf/                   result + speed check for optimisation work (section 16)
+  perf/                   result + speed check for optimisation work (section 17)
   docs/make_media.py      the README's screenshots and animations, made with the simulator
 ```
 
@@ -236,7 +249,11 @@ tools/
 | Mosaic (+ its live solver) | mount GoTos, recording of tiles | tap, mount, engine, solver |
 | Sequencer | start/stop recording | engine |
 | Moon maps | one-time download | — |
+| Object view | draws the picture every 2 s; Jupiter's moon events every 10 min | GUI (`Bridge.call`) |
+| Sun data | NASA SDO image and NOAA regions, at most hourly, only while the Sun is picked | cache file |
+| Simulator scene | draws the planet again when it has turned (about every minute for Jupiter) | `SimSky` (lock) |
 | Update check | one request to GitHub, at most once a day | GUI (`Bridge.call`) |
+| Great Red Spot | one request to IMCCE (or Sky & Telescope), at most once a day | GUI (`Bridge.call`) |
 
 ---
 
@@ -290,7 +307,7 @@ class Camera(ABC):
 `Frame` holds: `data` (a 2-D uint8/uint16 array of raw Bayer data), `roi`, `bayer` ("RGGB" and so on,
 adjusted for the ROI's start position), `timestamp` (UTC, as a float), `seq` (frame number),
 `exposure_us`, `gain`, `bit_depth` and `meta` (a dict the pipeline uses to pass results along, e.g. the
-planet's position and the shared small copy, section 16).
+planet's position and the shared small copy, section 17).
 
 ROI rules (ZWO's, enforced in the base class): the width is a multiple of 8, the height a multiple of 2,
 and the start x and y are **even**, so the Bayer phase never changes. The ASI120 also needs
@@ -375,9 +392,15 @@ flowchart TB
     N --> M[Bayer mosaic → uint8/16]
 ```
 
-* **Scenes** are procedural and the same on every run (fixed seed): Jupiter (oblate, bands, limb
-  darkening, Great Red Spot), Saturn (rings), Mars, and a star, which shows the defocused donut of an
-  obstructed telescope (the shadow of a 34 % secondary mirror) including a collimation offset.
+* **The planets and the Sun** are drawn by the Object view's renderer
+  ([section 15](#15-the-planets-the-sun-and-the-object-view)) as they look at the simulated date and
+  time: the real phase, axis, central meridian, Great Red Spot, moons and their shadows, Saturn's ring
+  tilt, and the Sun from today's SDO image (with a fixed granulation texture for focusing). A scene is about
+  1100 px across (the Sun 3000 px); it is drawn again in a thread when the view's rounded key changes
+  (Jupiter's central meridian by 0.5°, a moon by 0.05 radii, …), and the old one is shown meanwhile.
+  Moons outside the scene image are drawn by the camera as small disks (`Scene.points`).
+* **A star** shows the defocused donut of an obstructed telescope (the shadow of a 34 % secondary mirror)
+  including a collimation offset.
 * **The Moon** is the real Moon (section 13): the NASA maps rendered for the simulated date and time,
   seen from the simulated site, so the plate solver and the feature names can be tried end to end. The
   scene is redrawn when the libration or the light has moved on (about every half hour). Until the maps
@@ -485,7 +508,7 @@ The stabiliser has two modes, chosen with the Object switch on the Capture tab. 
 automatically: at the Moon's limb a disk finder would find the lit patch and chase its centre, and
 switching methods in the middle of a recording would make the frame jump.
 
-* *Planet*: the disk centre is found in every frame (`locate_disk`, section 16).
+* *Planet*: the disk centre is found in every frame (`locate_disk`, section 17).
 * *Surface* (Moon, Sun): each frame is matched against a reference frame by phase correlation on a copy
   320 px wide, and the crop follows the measured shift. ROI moves of the keeper are included in the
   measured shift, so the reference stays valid. A poor match (clouds, blur) keeps the last crop; 3 s
@@ -551,7 +574,7 @@ Focus is done by hand, so the tool is a **live meter with memory**:
 * Method: turn the focuser slowly one way while watching the curve rise, peak and fall. Then come back
   until the readout is near 100 % of the best. "Reset best" starts a new pass.
 
-How the measurement stays at 1–5 ms per frame even on a full 6 Mpx frame: [section 16](#focus).
+How the measurement stays at 1–5 ms per frame even on a full 6 Mpx frame: [section 17](#focus).
 
 ---
 
@@ -840,9 +863,79 @@ step is a local "plate solve" against real lunar features. Tuned against the sim
   verified, worst position error 54 px (≈ 21″), with overlaps of 260 px vertically and 387 px
   horizontally.
 
+## 15. The planets, the Sun and the Object view
+
+`bodies/`. The Capture tab's object (`Settings.target_body`) picks a body; the Object view
+(`gui/object_view.py`) shows it in the corner of the live view, turned like the camera's image, with its
+facts. The same renderer draws the simulator's planets.
+
+* **Positions** (`ephemeris.py`): heliocentric positions from JPL's approximate Keplerian elements
+  (Standish, table 1: a few arcminutes for Saturn, better for the others), light time, precession to the
+  equator of date. Enough: what matters here is the orientation, not the place in the sky.
+* **Orientation**: the IAU WGCCRE rotation elements (pole α0, δ0 and the prime meridian W, with Neptune's
+  nutation term) give the body's rotation; `BodyView.to_sky` maps body axes to the sky (east, north,
+  toward us). From it: the sub-Earth and sub-solar points (planetographic; west longitudes for prograde
+  planets, east for Venus, Uranus, the Sun (Carrington) and the Moon), the north pole's position angle,
+  phase and the bright limb. Jupiter's Systems I and II follow from their rates. Checked against JPL
+  Horizons (`tests/test_bodies.py`): central meridian within 0.1°, axis angle within 0.03°.
+* **Moons** (`moons.py`): the Galilean moons from Meeus ch. 44 (about 1″; the orbits' small tilts are
+  left out), Saturn's six large moons, Uranus' four and Triton from Kepler orbits with precessing node
+  and pericentre, fitted to JPL Horizons vectors over 2022–2034 (`scripts/fit_satellite_orbits.py`,
+  Levenberg–Marquardt in NumPy; Titan to 0.15″). For each moon: in front of the disk, behind it, in the
+  planet's shadow, and where its shadow falls on the disk. `events()` steps through the next hours for
+  transits, shadow transits, occultations and eclipses.
+* **Maps** (`textures.py`): drawn, not photographed: Jupiter's belts and zones with festoons, ovals and
+  the Great Red Spot at its System II longitude; Saturn's bands and hexagon; Mars' classical albedo
+  markings and a polar cap sized for the season (Ls); plain maps for the others. Deterministic.
+* **Rendering** (`render.py`): each pixel's ray hits the flattened globe (an oblate ellipsoid); the hit
+  point gives the map colour, lit by Minnaert's law (phase and limb darkening come out right). Saturn's
+  rings have an optical depth profile, the globe's shadow on the rings and the rings' shadow on the
+  globe; moons cast shadows. The Moon uses `lunar.render`. **The Sun** re-projects the latest SDO HMI
+  continuum image: each visible point of the surface is turned back to where it was when the image was
+  taken (the Sun turns about 13° a day), divided by the image's own radial profile, and darkened with
+  our limb darkening; NOAA's region numbers sit at their Carrington longitude.
+* **Turned like the camera** (`MainWindow.sky_orientation`): the Moon's plate solve, else the lock-on
+  calibration turned with the sky since (`MoonPanel._orientation`, which follows alt-az field rotation
+  and flips), else the north angle and mirroring set by hand (Setup tab, or by dragging the picture). Only
+  the turn and the mirroring are used (`lunar.tracker.conformal`).
+* **Drawn on top** (`object_view.picture`): the axis (dashed, through the poles), an arrow along the
+  equator on the near side in the direction of rotation (computed in the body frame, so it is right for
+  Venus and Uranus and whatever the mirroring), N and E, the moons (an arrow at the edge for those
+  outside the picture), the Great Red Spot, Mars' markings, sunspot numbers.
+* **Today's Sun** (`sun_data.py`): `latest_1024_HMIIF.jpg` from sdo.gsfc.nasa.gov (its time from the
+  Last-Modified header) and `solar_regions.json` from NOAA SWPC, downloaded in a thread at most once an
+  hour while the Sun is picked, kept in `data/sun/`. Offline the last ones are used, with their age;
+  without any, a plain limb-darkened disk.
+* **The Great Red Spot's longitude** (`grs_online.py`): asked for once a day (an hour later after a
+  failure) while "Update from the internet" is on. First IMCCE's JGRS web service
+  (ssp.imcce.fr/webservices/vo-tools/jgrs: JUPOS measurements, interpolated, and extrapolated from the
+  last four), for today and 60 days earlier in one request, which gives the longitude and the drift.
+  If that fails, the sentence on Sky & Telescope's transit page ("…System II longitude 91° on June 1,
+  2026, with a continued drift of 1.75° per month…"), which the magazine updates about once a year.
+  Answers that do not parse, or drift faster than 10°/month, are refused. The values go into the
+  settings (`grs_l2`, `grs_date`, `grs_drift`, `grs_source`); typing a value turns the updates off.
+  Planetarium programs (Stellarium, SkySafari, Starry Night, Guide) keep a built-in value instead and
+  leave the correcting to the user.
+
+### The rotation limit
+
+A feature at the centre of the disk moves across the sky at v = ω · R · cos B (ω the rotation seen from
+the Earth, from the change of the central meridian over an hour; R the equatorial radius; B the sub-Earth
+latitude). The longest capture is the time to move by the finest detail recorded:
+
+    t = blur / v = blur · P / (π · D · cos B)
+
+This is the rule of thumb attributed to Paolo Tanga, usually written t = 1150 · P[h] · blur / D
+(the same formula with P in hours and D, blur in arcseconds), and used, for example, in ALPO-Japan and
+WinJUPOS discussions of derotation. *blur* is the telescope's resolution by Dawes' limit (116″ / aperture
+in mm) or one pixel when a pixel is coarser (`info.blur_allowed`). Venus uses its clouds' 4-day
+rotation (what is imaged, in UV), not the hidden surface's 243 days. Jupiter at 45″ with 254 mm: about
+2 minutes. The Sequence tab and the Object view warn, quietly, when the planned capture is longer
+(`info.capture_warning`); nothing is blocked, since derotation in WinJUPOS allows several times longer.
+
 ---
 
-## 15. Collimation helper
+## 16. Collimation helper
 
 For telescopes collimated with three screws whose defocused star shows a central obstruction
 (Schmidt-Cassegrains, Ritchey-Chrétiens, Newtonians and others). The modern workflow combines the
@@ -949,7 +1042,7 @@ three hidden screws through the GUI and then follows the advice until the error 
 
 ---
 
-## 16. Performance: how it is made fast
+## 17. Performance: how it is made fast
 
 Planetary cameras deliver 50–300 frames a second, and a full 6 Mpx frame is 6–12 MB. Everything that
 looks at frames has to keep up without dropping any, on an ordinary laptop, in Python.
@@ -1162,7 +1255,7 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
 
 ---
 
-## 17. GUI
+## 18. GUI
 
 ![The main window](media/hero.png)
 
@@ -1178,17 +1271,20 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
 
 | Tab | Panel | Holds |
 |---|---|---|
-| Capture | `CapturePanel` | display (stretch, gamma, legend) and histogram; camera controls; ROI, binning, stabilise, crop margin, move ROI; auto exposure; target, Object (Planet/Surface), output folder, raw/debayered |
-| Sequence | `SequencePanel` | frames, seconds, repeats, interval |
+| Capture | `CapturePanel` | display (stretch, gamma, legend, Object view) and histogram; camera controls; ROI, binning, stabilise, crop margin, move ROI; auto exposure; Object (Generic, Sun, Moon, planets) with Planet/Surface, target, output folder, raw/debayered |
+| Sequence | `SequencePanel` | frames, seconds, repeats, interval; the longest capture before rotation smears detail, with a quiet warning |
 | Mount | `MountPanel` | mount type, site, GoTo speed; manual N/S/E/W and rates; tracking; lock-on: calibrate, hold at, gain, deadband, Lock, error plot |
 | Moon | `MoonPanel` | labels on/off, density, outlines, lit side only, grid; what to label; find a feature, Go to; solve status |
 | Moon mosaic | `MosaicPanel` | diameter, overlap, past the limb, skip night side, frames/seconds per tile, exposure on the brightest tile; plan; Start/Stop; Moon map; log |
 | Focus | `FocusPanel` | metric, % of best, sharpness plot |
 | ADC | `AdcPanel` | dispersion readout, trend, plot, always show arrow |
 | Collimation | `CollimationPanel` | method, readout, advice, target, history plot, auto exposure, learn screws |
-| Setup | `SetupPanel` | telescope name, aperture, focal length, Barlow; camera and pixel size; simulated Custom sensor; image scale and sampling; program version and the update check |
+| Setup | `SetupPanel` | telescope name, aperture, focal length, Barlow; camera and pixel size; simulated Custom sensor; image scale and sampling; camera orientation for the Object view (north angle, mirrored); the Great Red Spot's longitude and drift (updated from IMCCE / Sky & Telescope once a day); program version and the update check |
 | Simulator | `SimulatorPanel` | scene, date and time, mount state and meridian flip, sliders, collimation screws |
 
+* **Object view** (`gui/object_view.py`, a child widget of the live view in its top right corner): the
+  picked body as it looks now, turned like the image, with its axis, rotation arrow and facts; ⓘ all the
+  facts, ⇋ mirror (orientation set by hand), – fold. It is drawn in a thread every 2 s.
 * **Detachable tabs**: double-click a tab, right-click → Detach, or ⇱: the panel moves into its own
   window and keeps receiving frames; closing the window puts it back in its place.
 * **Update bar** (above the live view, `UpdateBar`): shown when a newer version is out; hidden while
@@ -1205,7 +1301,7 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
 
 ---
 
-## 18. Threading and safety
+## 19. Threading and safety
 
 * Camera control changes (`set_control`) are protected by a lock in each driver; mount I/O goes through
   one locked `command()`.
@@ -1218,7 +1314,7 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
 
 ---
 
-## 19. Testing and tools
+## 20. Testing and tools
 
 `pytest` runs headless against the simulators (the GUI tests use Qt's offscreen platform, and a fixture
 keeps them away from the real `config/settings.json`):
@@ -1233,18 +1329,19 @@ keeps them away from the real `config/settings.json`):
 | `test_control.py`, `test_field.py` | calibration recovers the camera angle, the loop holds a drifting target; surface lock and click to centre; mosaic planning, night side, past the limb, brightest tile, a full simulated run; field rotation and flips |
 | `test_lunar.py` | ephemeris against Meeus, round trips, feature names and outlines, grid; solver (known, turned, blind, refused, near), on simulated cameras, the tracker; the mosaic finding its start |
 | `test_update.py` | version order, GitHub's answers (release, pre-release, none, errors), the update bar (shown, skipped, hidden while recording, offline), the version in a recording's `.txt` |
-| `test_gui.py` | the whole window: connect, preview, tabs, recording; tooltips everywhere; crop margin; detaching tabs; ADC arrow; Setup tab scale; mosaic map; Moon labels only on a followed Moon |
+| `test_bodies.py` | planets and the Sun against JPL Horizons (position, size, central meridian, tilt, axis angle), Galilean and Saturn's moons against Horizons, moon events, the rotation limit against Tanga's rule, the Great Red Spot's transit and its online sources (saved answers), the Object view's orientation and rotation arrow, the simulator's planet and Sun scenes |
+| `test_gui.py` | the whole window: connect, preview, tabs, recording; tooltips everywhere; crop margin; detaching tabs; ADC arrow; Setup tab scale; mosaic map; Moon labels only on a followed Moon; the object picker, Object view and rotation warning |
 
 Tools:
 
 * `planetary-imager --zwo-probe`: lists the ZWO cameras and their controls and measures the frame rate
   (hardware smoke test).
 * `planetary-imager --fake-onstep PORT`: the simulated OnStep controller, for testing other software.
-* `tools/perf/`: result and speed checks (section 16).
+* `tools/perf/`: result and speed checks (section 17).
 * `tools/docs/make_media.py`: renders the README's screenshots and animations by driving the real app
   off screen with the simulator (animated WebP; settings go to a temporary folder).
 
-No test goes online: a fixture replaces the update check.
+No test goes online: fixtures replace the update check and the download of today's Sun.
 
 ### Versions and releases
 
@@ -1274,13 +1371,14 @@ flowchart LR
 
 ---
 
-## 20. Roadmap
+## 21. Roadmap
 
 Done: core, simulators, SER, engine and GUI · ZWO driver · auto exposure, sequencer, stabiliser and ROI
 keeper · focus and ADC helpers · OnStep driver, lock-on, field rotation and meridian flips ·
 collimation tools with learned screws · lunar ephemeris, plate solver, live labels, Go to and click to
 centre · Moon mosaic fitted to the sunlit Moon · performance work · versions, releases and the
-update check.
+update check · the Object view (the Sun, the Moon and the planets as they look now) and real planets in
+the simulator.
 
 Next:
 
@@ -1289,3 +1387,5 @@ Next:
   ([section 4](#4-hardware-support)).
 * Motorised focusers, with the focus meter driving an automatic focus run.
 * Trying the plate solver and the mosaic registration on many real images.
+* Object view: H-alpha images of the Sun; labels on the live preview; matching the orientation from the
+  image itself (planets) when lock-on is not calibrated.

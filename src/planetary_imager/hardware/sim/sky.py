@@ -17,12 +17,17 @@ from typing import TYPE_CHECKING
 import cv2
 import numpy as np
 
+from ...bodies import ephemeris as body_ephemeris
+from ...bodies import moons as body_moons
+from ...bodies import sun_data
+from ...bodies.info import GRS_DEFAULT, grs_longitude
+from ...bodies.render import MOON_COLOUR
 from ...control.field import parallactic_angle
 from ...imaging.moon import MoonPhase
 from ...lunar import maps as lunar_maps
 from ...lunar.ephemeris import MoonView, Site, moon_view, view_with_lighting
 from ..camera import CameraInfo, Roi
-from .scenes import Scene, get_scene, moon, real_moon
+from .scenes import BODIES, Scene, body_scene, moon, real_moon, star
 
 if TYPE_CHECKING:
     from .mount import SimMount
@@ -102,6 +107,11 @@ class SimSky:
         self.scene_name = scene
         self._scene: Scene | None = None
         self._scene_key: tuple | None = None
+        # the planets and the Sun turn: drawn again in a thread when they look different (False: drawn once)
+        self.live_scenes = True
+        self.grs = GRS_DEFAULT  # Jupiter's Great Red Spot: (System II longitude, on date, drift per month)
+        self._body_build: threading.Thread | None = None
+        self._body_check = 0.0
         # Moon scene: phase at now() (real time + time_offset); a number = this lit fraction (bright limb as then)
         self.moon_lit_override: float | None = None
         self.moon_limb_pa_override: float | None = None  # bright-limb position angle (tests); None = tonight's
@@ -126,9 +136,58 @@ class SimSky:
         if self._scene is None or self._scene.name != self.scene_name:
             if self.scene_name == "moon":
                 self._scene = self._moon_scene()
+            elif self.scene_name in BODIES:
+                key, inputs = self._body_inputs()
+                self._scene, self._scene_key = body_scene(*inputs), key
             else:
-                self._scene = get_scene(self.scene_name)
+                self._scene = star()
+        elif self.scene_name in BODIES and self.live_scenes:
+            self._refresh_body()
         return self._scene
+
+    # -- the planets and the Sun, as at the simulated moment ------------------
+    def body_view(self):
+        """The simulated planet (or the Sun) as seen now (bodies.ephemeris.BodyView), None for other scenes."""
+        if self.scene_name not in BODIES:
+            return None
+        return body_ephemeris.view(self.scene_name, self.now(), self.site())
+
+    def _body_inputs(self) -> tuple[tuple, tuple]:
+        """(key, body_scene arguments) now. The key is rounded so the scene (a second or so to draw) is drawn
+        again only when it looks different: Jupiter and Mars turn half a degree in a minute or two."""
+        bv = self.body_view()
+        sats = body_moons.satellites(bv)
+        grs = grs_longitude(bv.when, *self.grs)
+        sun = sun_data.source().get() if bv.body.key == "sun" else None
+        step = {"jupiter": 0.5, "mars": 0.5, "sun": 0.05}.get(bv.body.key, 2.0)
+        key = (bv.body.key, round(bv.sub_obs_lon / step), round(bv.sub_obs_lat / 0.2), round(bv.pole_pa / 0.2),
+               round(bv.sub_sun_lon), round(bv.sub_sun_lat / 0.5), round(math.log(bv.radius_arcsec) / 0.005),
+               round(grs), None if sun is None else sun.image_time,
+               tuple((s.name, round(s.pos[0] / 0.05), round(s.pos[1] / 0.05), s.visible,
+                      None if s.shadow is None else (round(s.shadow[0] / 0.05), round(s.shadow[1] / 0.05)))
+                     for s in sats))
+        return key, (bv, sats, grs, sun)
+
+    def _refresh_body(self) -> None:
+        """Every couple of seconds: draw the planet again in a thread if it has turned (the old one is shown
+        until the new one is ready)."""
+        t = time.monotonic()
+        if t - self._body_check < 2.0 or (self._body_build is not None and self._body_build.is_alive()):
+            return
+        self._body_check = t
+        key, inputs = self._body_inputs()
+        if key == self._scene_key:
+            return
+        name = self.scene_name
+
+        def build() -> None:
+            sc = body_scene(*inputs)
+            with self._lock:
+                if self.scene_name == name and self._scene is not None and self._scene.name == name:
+                    self._scene, self._scene_key = sc, key
+
+        self._body_build = threading.Thread(target=build, name="sim-scene", daemon=True)
+        self._body_build.start()
 
     def _moon_scene(self) -> Scene:
         maps = lunar_maps.get()
@@ -178,12 +237,13 @@ class SimSky:
         return datetime.now(timezone.utc) + self.time_offset
 
     def set_time(self, when: datetime | None) -> None:
-        """Simulate this date and time (None: the real time). The Moon's phase, size and lit side follow."""
+        """Simulate this date and time (None: the real time). The Moon's phase, the planets' turn, moons and
+        sizes follow."""
         with self._lock:
             if when is not None and when.tzinfo is None:
                 when = when.astimezone()  # naive = local time
             self.time_offset = timedelta(0) if when is None else when - datetime.now(timezone.utc)
-            if self.scene_name == "moon":
+            if self.scene_name == "moon" or self.scene_name in BODIES:
                 self._scene = None
 
     def sidereal_time(self) -> float:
@@ -346,6 +406,8 @@ class SimSky:
                     chans.append(cv2.warpAffine(src, mat, (roi.w, roi.h), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
                                                 borderMode=cv2.BORDER_CONSTANT, borderValue=0))
                 img = np.dstack(chans)
+                if scene.points:
+                    self._render_points(img, scene, info, roi, scb, p, shifts, ang)
                 sigma_px = math.hypot(sigma_seeing, defocus) / scb
                 img = fast_blur(img, sigma_px)
                 if o.collimation_error > 0:
@@ -356,6 +418,28 @@ class SimSky:
                     img = (1 - k) * img + k * flare
                 rate = img * scene.flux * (b * b)
             return self._expose(info, rate, roi, exposure_us, gain, offset, wb_r, wb_b, bit_depth)
+
+    def _render_points(self, img, scene, info, roi, scb, p, shifts, ang) -> None:
+        """A planet's moons beyond the scene image: small sharp disks (blurred with the rest afterwards)."""
+        m = self.sensor_to_sky_matrix(info)
+        centre = np.array([info.max_width / 2, info.max_height / 2])
+        for e, n, r, radiance in scene.points:
+            # (binned pixel u covers sensor b*u .. b*(u+1): its centre is b*u + b/2, as in the scene warp)
+            pos = (np.linalg.solve(m, np.array([e, n]) - p) + centre) / roi.bin - 0.5 - np.array([roi.x, roi.y])
+            rp = max(r / scb, 0.3)
+            ext = int(rp + 3)
+            x0, x1 = int(max(0, pos[0] - ext)), int(min(roi.w, pos[0] + ext + 1))
+            y0, y1 = int(max(0, pos[1] - ext)), int(min(roi.h, pos[1] + ext + 1))
+            if x1 <= x0 or y1 <= y0:
+                continue
+            yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+            for ch in range(3):
+                du, dv = shifts[ch] * math.cos(ang), shifts[ch] * math.sin(ang)
+                d = np.hypot(xx - pos[0] - du, yy - pos[1] - dv)
+                cover = np.clip(rp - d + 0.5, 0, 1)
+                if rp < 1:  # smaller than a pixel: keep the light, spread over a pixel
+                    cover = np.clip(1 - d, 0, 1) * (math.pi * rp * rp)
+                img[y0:y1, x0:x1, ch] += cover * radiance * float(MOON_COLOUR[ch])
 
     def _render_star(self, info, roi, scb, p, sigma_seeing, defocus, shifts, ang) -> np.ndarray:
         o = self.optics
@@ -401,7 +485,7 @@ class SimSky:
             s = pat.sum()
             if s > 0:
                 img[y0:y1, x0:x1, ch] = pat / s
-        return img * get_scene("star").flux
+        return img * star().flux
 
     def _expose(self, info, rate_bgr, roi, exposure_us, gain, offset, wb_r, wb_b, bit_depth) -> np.ndarray:
         exp_s = exposure_us * 1e-6

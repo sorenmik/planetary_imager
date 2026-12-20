@@ -408,3 +408,105 @@ def test_moon_labels_only_on_a_followed_moon(tmp_path):
         w.moon.tracker = None
         w.cam_btn.setChecked(False)
         w.close()
+
+
+def test_object_picker_view_and_rotation_warning(tmp_path):
+    """Picking a body fills in the target, switches the simulator's sky and shows the Object view; Generic
+    hides it. The Sequence tab says how long a capture may be, and warns quietly when it is longer."""
+    import time
+
+    from PySide6.QtWidgets import QApplication
+
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow(Settings(out_dir=str(tmp_path), sim_scene="jupiter"))
+    try:
+        w.resize(1400, 900)
+        w.show()
+        w.cam_btn.setChecked(True)
+        app.processEvents()
+        assert w.capture.body_key() == "jupiter"  # the simulated sky's object
+        w.capture.set_body("saturn")
+        assert w.capture.target.text() == "Saturn" and w.capture.object_type() == "planet"
+        assert w.ctx.sky.scene_name == "saturn" and w.simulator.scene.currentText() == "saturn"
+        t = time.monotonic()
+        while w.object_view.canvas.state is None and time.monotonic() - t < 20:
+            app.processEvents()
+            time.sleep(0.02)
+        assert w.object_view.isVisible() and w.object_view.canvas.state is not None
+        assert "Longest capture" in w.object_view.facts.text()
+        assert "Not calibrated" in w.object_view.source.text()  # no lock-on calibration: set by hand
+        # clicking the title folds the view to its title line, and opens it again
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        ov = w.object_view
+        assert not ov.collapsed and ov.title.text().startswith("▾")
+        QTest.mouseClick(ov.title, Qt.MouseButton.LeftButton, pos=QPoint(10, 5))
+        assert ov.collapsed and not ov.canvas.isVisible() and ov.title.text().startswith("▸")
+        assert ov.height() < 60
+        QTest.mouseClick(ov.title, Qt.MouseButton.LeftButton, pos=QPoint(10, 5))
+        assert not ov.collapsed and ov.canvas.isVisible()
+        # the Moon: Surface, and the simulator follows
+        w.capture.set_body("moon")
+        assert w.capture.object_type() == "surface" and w.ctx.sky.scene_name == "moon"
+        # a target name picks the body
+        w.capture.target.setText("Mars 2026-12")
+        w.capture._target_edited()
+        assert w.capture.body_key() == "mars" and w.capture.object_type() == "planet"
+        # the rotation limit on the Sequence tab, and the warning for a capture longer than it
+        w.sequence.seconds.setValue(30)
+        assert "Longest capture for Mars" in w.sequence.hint.text() and "derotate" not in w.sequence.hint.text()
+        w.sequence.seconds.setValue(3000)
+        assert "derotate" in w.sequence.hint.text()
+        # Generic: no Object view, no limit
+        w.capture.set_body("")
+        w.object_view.refresh()
+        assert not w.object_view.isVisible() and w.sequence.hint.text() == ""
+        assert w.ctx.sky.scene_name == "mars"  # (the simulator keeps its sky)
+        # dragging the picture turns the hand-set orientation (and the Setup tab shows it)
+        w.capture.set_body("jupiter")
+        w.object_view.turn_by(30.0)
+        assert w.ctx.settings.view_north_angle == pytest.approx(30.0)
+        assert w.setup.view_angle.value() == pytest.approx(30.0)
+    finally:
+        w.cam_btn.setChecked(False)
+        w.close()
+
+
+def test_great_red_spot_updates_from_the_internet(tmp_path, monkeypatch):
+    """The Setup tab takes the Great Red Spot's longitude from IMCCE; typing a value turns the updates off."""
+    import time
+
+    from PySide6.QtWidgets import QApplication
+
+    from planetary_imager.bodies import grs_online
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.main_window import MainWindow
+
+    from test_bodies import JGRS_ANSWER
+
+    monkeypatch.setattr(grs_online, "_get", lambda url: JGRS_ANSWER.encode())
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow(Settings(out_dir=str(tmp_path)))
+    try:
+        s, setup = w.ctx.settings, w.setup
+        assert s.grs_auto and "built-in values" in setup.grs_note.text()
+        w.update_grs(manual=True)
+        t = time.monotonic()
+        while s.grs_source == "" and time.monotonic() - t < 10:
+            app.processEvents()
+            time.sleep(0.02)
+        assert (s.grs_l2, s.grs_date, s.grs_source) == (105.1, "2026-12-20", "IMCCE (JUPOS)")
+        assert setup.grs_l2.value() == 105.1 and setup.grs_date.text() == "2026-12-20"
+        assert "from IMCCE (JUPOS)" in setup.grs_note.text() and s.grs_auto  # not counted as typing
+        assert 0 <= time.time() - s.grs_checked_at < 60
+        setup.grs_l2.setValue(110.0)  # the user's own value
+        assert not s.grs_auto and not setup.grs_auto.isChecked() and s.grs_l2 == 110.0
+        assert "your values" in setup.grs_note.text()
+        w._maybe_update_grs()  # off: does not ask
+        assert w._grs_thread is None or not w._grs_thread.is_alive()
+    finally:
+        w.close()

@@ -19,8 +19,10 @@ from PySide6.QtWidgets import (
 
 from ..capture.engine import RecordSpec
 from ..capture.sequencer import SequenceSpec
+from ..bodies.catalog import BODIES, ORDER, by_name
 from ..config import resolve_out_dir
 from ..hardware.camera import Frame
+from ..hardware.sim.scenes import SCENE_NAMES
 from ..imaging.adc import AdcAssistant
 from ..imaging.autoexpose import AutoExposure, AutoExposureSettings, measure_level
 from ..imaging.collimation import LimbAnalyzer, ScrewModel, analyze_donut, analyze_star, tilt_agreement
@@ -170,7 +172,8 @@ class Panel(QWidget):
 # =========================================================================== capture
 class CapturePanel(Panel):
     title = "Capture"
-    tab_tip = "Camera settings, region of interest, auto exposure, output folder and histogram."
+    tab_tip = ("Camera settings, region of interest, auto exposure, the object being imaged (and its Object "
+               "view), output folder and histogram.")
 
     def __init__(self, win) -> None:
         super().__init__(win)
@@ -292,12 +295,18 @@ class CapturePanel(Panel):
         for btn in (self.planet_b, self.surface_b):
             btn.setCheckable(True)
             self._object_group.addButton(btn)
-        trow = QHBoxLayout()
-        trow.addWidget(self.target, 1)
-        trow.addWidget(QLabel("Object"))
-        trow.addWidget(self.planet_b)
-        trow.addWidget(self.surface_b)
-        f.addRow("Target", trow)
+        # which object: the Object view (its simulation turned like the camera sees it) and its facts
+        self.body = QComboBox()
+        self.body.addItem("Generic", "")
+        for key in ORDER:
+            self.body.addItem(BODIES[key].name, key)
+        self.body.setMinimumContentsLength(8)
+        orow = QHBoxLayout()
+        orow.addWidget(self.body, 1)
+        orow.addWidget(self.planet_b)
+        orow.addWidget(self.surface_b)
+        f.addRow("Object", orow)
+        f.addRow("Target", self.target)
         f.addRow("Folder", row)
         f.addRow(self.debayer)
         lay.addWidget(g)
@@ -312,9 +321,12 @@ class CapturePanel(Panel):
         self.stretch.setChecked(s.stretch)
         self.legend = QCheckBox("Legend")
         self.legend.setChecked(s.show_legend)
+        self.object_view = QCheckBox("Object view")
+        self.object_view.setChecked(s.object_view)
         win.view.stretch, win.view.gamma, win.view.show_legend = s.stretch, self.gamma.value() / 100, s.show_legend
         row.addWidget(self.stretch)
         row.addWidget(self.legend)
+        row.addWidget(self.object_view)
         self.gamma_label = QLabel("Gamma")
         row.addWidget(self.gamma_label)
         row.addWidget(self.gamma)
@@ -332,6 +344,7 @@ class CapturePanel(Panel):
         lay.addStretch(1)
         self.stretch.toggled.connect(lambda v: setattr(win.view, "stretch", v))
         self.legend.toggled.connect(lambda v: (setattr(win.view, "show_legend", v), win.view.update()))
+        self.object_view.toggled.connect(lambda v: win.object_view_changed())
         self.gamma.valueChanged.connect(lambda v: setattr(win.view, "gamma", v / 100))
         self._n = 0
         self._tips()
@@ -381,7 +394,15 @@ class CapturePanel(Panel):
                           "Paused while recording, so all frames in a SER file have the same settings.")
         tip(self.ae_status, "Measured brightness of the object and the share of clipped (over-exposed) pixels.")
         tip(self.target, "Name of the object, used in the file names (e.g. Jupiter).\n"
-                         "Jupiter, Saturn or Mars also enable the rotation-time hint on the Sequence tab.")
+                         "A planet's, the Moon's or the Sun's name also picks it under Object.")
+        tip(self.body, "What you are imaging. A planet, the Moon or the Sun gets the Object view in the corner "
+                       "of the preview: a simulation of it as it looks now (phase, axis, moons, the Great Red "
+                       "Spot, today's sunspots), turned and mirrored like your camera shows it, with facts such "
+                       "as its size, altitude and how long you can capture before its rotation blurs the "
+                       "detail.\nPicking one also fills in the target name and Planet or Surface.\n"
+                       "Generic: any other object (no Object view).")
+        tip(self.object_view, "Show the Object view in the top right corner of the preview (when a planet, the "
+                              "Moon or the Sun is picked under Object on the Capture tab).")
         tip(self.out_dir, "Folder where the SER files and their capture logs are saved.")
         tip(self.planet_b, "Planet: software stabilising, ROI following and lock-on follow the centre of the "
                            "planet's disk (the green +).")
@@ -393,6 +414,13 @@ class CapturePanel(Panel):
         self.planet_b.clicked.connect(lambda: self.set_object_type("planet"))
         self.surface_b.clicked.connect(lambda: self.set_object_type("surface"))
         self.target.editingFinished.connect(self._target_edited)
+        st = self.ctx.settings
+        key = st.target_body
+        if key is None:  # older settings: from the target name
+            b = by_name(st.target)
+            key = b.key if b is not None else ""
+        self.set_body(key, announce=False)
+        self.body.activated.connect(lambda _: self._body_picked())
         tip(self.debayer, "Off (recommended): save the raw Bayer data. Stacking programs (AutoStakkert!, PIPP) "
                           "convert it to colour better.\nOn: save colour RGB frames (3× larger files).")
         tip(self.stretch, "Brighten the preview to show faint detail. Display only: the saved data is not changed.")
@@ -467,6 +495,8 @@ class CapturePanel(Panel):
         """Copy this tab's values into the settings (saved by the main window)."""
         s.target = self.target.text()
         s.object_type = self.object_type()
+        s.target_body = self.body_key()
+        s.object_view = self.object_view.isChecked()
         s.out_dir = self.out_dir.text()
         s.debayer_on_save = self.debayer.isChecked()
         s.ae_max_exposure_ms = self.ae_max.value()
@@ -528,11 +558,46 @@ class CapturePanel(Panel):
                          else "Object: planet — stabilising and ROI following use the planet's disk")
 
     def _target_edited(self) -> None:
-        """Preset the object type from the target name (Moon, Sun -> surface). Can be overridden."""
+        """Preset the object type from the target name (Moon, Sun -> surface). Can be overridden. A body's
+        name also picks the body (another name keeps the one picked: "Jupiter IR" is still Jupiter)."""
         name = self.target.text().strip().lower()
+        b = by_name(name)
+        if b is not None and b.key != self.body_key():
+            self.set_body(b.key, fill_name=False)
+            return
         kind = "surface" if any(w in name for w in SURFACE_WORDS) else "planet"
         if kind != self.object_type():
             self.set_object_type(kind)
+
+    # ------------------------------------------------------------------ which object
+    def body_key(self) -> str:
+        """The picked body (bodies.catalog key), "" for Generic."""
+        return self.body.currentData() or ""
+
+    def _body_picked(self) -> None:
+        self.set_body(self.body_key())
+
+    def set_body(self, key: str, announce: bool = True, fill_name: bool = True, follow_sim: bool = True) -> None:
+        """Pick the object: the target name, Planet or Surface, the simulator's sky (when simulating) and the
+        Object view follow."""
+        i = self.body.findData(key or "")
+        self.body.setCurrentIndex(max(i, 0))
+        key = self.body_key()
+        self.ctx.settings.target_body = key
+        if key:
+            body = BODIES[key]
+            if fill_name and by_name(self.target.text()) is not body:
+                self.target.setText(body.name)
+            kind = "surface" if body.surface else "planet"
+            if kind != self.object_type():
+                self.set_object_type(kind, announce=announce)
+            if announce:
+                self.win.log(f"Object: {body.name}" + (" — the Object view shows it in the corner of the "
+                                                        "preview" if self.object_view.isChecked() else ""))
+            if key == "sun" and announce:
+                self.win.log("⚠ The Sun: only with a certified solar filter over the front of the telescope "
+                             "(and the finder covered). Never look through the eyepiece without one.")
+        self.win.body_changed(key, sync_sim=follow_sim)
 
     def _browse(self) -> None:
         d = QFileDialog.getExistingDirectory(self, "Output folder", str(resolve_out_dir(self.out_dir.text())))
@@ -677,7 +742,8 @@ class CapturePanel(Panel):
 # =========================================================================== sequence
 class SequencePanel(Panel):
     title = "Sequence"
-    tab_tip = "How long each capture is, and repeated captures for timelapses."
+    tab_tip = ("How long each capture is, and repeated captures for timelapses. Shows the longest capture "
+               "before the planet's rotation smears detail.")
 
     def __init__(self, win) -> None:
         super().__init__(win)
@@ -714,7 +780,8 @@ class SequencePanel(Panel):
         lay.addWidget(self.status)
         self.hint = QLabel("")
         self.hint.setWordWrap(True)
-        style(self.hint, "rotationHint", "color: #c90;")
+        style(self.hint, "rotationHint", f"color: {theme.MUTED};")
+        self.hint.setTextFormat(Qt.TextFormat.RichText)
         lay.addWidget(self.hint)
         lay.addStretch(1)
         self.frames.valueChanged.connect(self._hint)
@@ -731,24 +798,49 @@ class SequencePanel(Panel):
         tip(self.stop_b, "Stop the current capture and any remaining repeats. "
                          "The SER file recorded so far is kept.")
         tip(self.status, "Progress of the sequence and a summary of the last saved file.")
-        tip(self.hint, "Planets rotate: if a capture is longer than this limit, detail smears when stacking.")
+        tip(self.hint, "Planets (and the Sun) rotate: a capture longer than this smears detail when stacked. "
+                       "The limit is how long a feature at the centre of the disk takes to move by the finest "
+                       "detail the telescope resolves (Dawes' limit, or one pixel if that is coarser); the user "
+                       "guide shows how it is worked out. Pick the object on the Capture tab.")
+        self._hint_key: tuple | None = None
+
+    def capture_seconds(self) -> float | None:
+        """How long one capture of the planned sequence lasts (s), or None (no frame rate yet)."""
+        if self.seconds.value():
+            return float(self.seconds.value())
+        eng = self.ctx.engine
+        fps = eng.fps if eng is not None and eng.running else 0.0
+        if self.frames.value() and fps > 0.5:
+            return self.frames.value() / fps
+        return None
 
     def _hint(self) -> None:
-        # rotation limit rule of thumb: blur < 1 px from rotation at the planet's limb
-        t = self.win.capture.target.text().lower()
-        rot = {"jupiter": 9.925, "saturn": 10.55, "mars": 24.62}.get(t)
-        if rot is None or self.ctx.camera is None:
+        """The longest capture before the object's rotation smears detail, and a quiet warning if the planned
+        one is longer (bodies.info)."""
+        from ..bodies.info import blur_allowed, capture_warning, fmt_duration, rotation_limit_s
+
+        key = self.win.capture.body_key()
+        if not key or key == "moon":
             self.hint.setText("")
             return
-        diam = {"jupiter": 45.0, "saturn": 18.0, "mars": 15.0}[t]
-        scale = self.ctx.camera.pixel_scale(self.ctx.settings.effective_focal_mm)
-        r_px = diam / 2 / scale
-        limit_s = rot * 3600 / (2 * math.pi * r_px) * 1.0  # 1 px of limb motion
-        dur = self.seconds.value() or (self.frames.value() / max(1.0, self.win.ctx.engine.fps or 1))
-        msg = f"Rotation limit for {t.title()} at this sampling ≈ {limit_s:.0f} s (1 px at the centre of the disk)."
-        if dur > limit_s * 1.5:
-            msg += f" This capture (~{dur:.0f} s) is longer — use WinJUPOS derotation or shorten it."
-        self.hint.setText(msg)
+        try:
+            bv = self.win.body_view()
+        except Exception:  # noqa: BLE001
+            self.hint.setText("")
+            return
+        ctx = self.win.info_context(bv)
+        blur = blur_allowed(ctx.aperture_mm, ctx.scale_arcsec_px)
+        lim = rotation_limit_s(bv, blur)
+        if lim is None:
+            self.hint.setText("")
+            return
+        msg = html.escape(f"Longest capture for {bv.body.name} now: about {fmt_duration(lim)} (until its "
+                          f"rotation moves detail by {blur:.2f}″).")
+        warn = capture_warning(bv, ctx)
+        if warn:
+            msg += f" <span style='color:{theme.ORANGE}'>{html.escape(warn)}</span>"
+        if self.hint.text() != msg:
+            self.hint.setText(msg)
 
     def start(self) -> None:
         eng = self.ctx.engine
@@ -2867,7 +2959,9 @@ class SetupPanel(Panel):
     title = "Setup"
     tab_tip = ("Your telescope and camera: focal length, Barlow, aperture and pixel size. Together they give the "
                "image scale (arcseconds per pixel) used by the Moon labels and plate solving, the Moon mosaic, the "
-               "ADC readout and the planet rotation limit.")
+               "ADC readout and the planet rotation limit. Also: how the camera is turned (for the Object view, "
+               "until lock-on is calibrated) and the longitude of Jupiter's Great Red Spot (updated from the "
+               "internet once a day).")
 
     def __init__(self, win) -> None:
         super().__init__(win)
@@ -2939,6 +3033,60 @@ class SetupPanel(Panel):
                               "more).")
         lay.addWidget(g)
 
+        g = QGroupBox("Camera orientation (Object view)")
+        self.view_angle = _spin(0.0, 359.0, s.view_north_angle % 360.0, 1.0, 0, " °")
+        self.view_angle.setWrapping(True)
+        self.view_mirror = QCheckBox("Mirrored image (diagonal or flip mirror)")
+        self.view_mirror.setChecked(s.view_mirrored)
+        self.view_note = QLabel("")
+        self.view_note.setWordWrap(True)
+        _pair_grid(g, [[("North at", self.view_angle), (None, self.view_mirror)], [(None, self.view_note, 2)]])
+        tip(self.view_angle, "Where north is on the camera's image, in degrees clockwise from the top. Only used "
+                             "while lock-on is not calibrated (Mount tab): the calibration measures it, and turns "
+                             "the Object view with the sky. You can also drag the Object view's picture to turn "
+                             "it.")
+        tip(self.view_mirror, "The image is mirrored against the sky: a star diagonal or a flip mirror in front of "
+                              "the camera does this. A camera straight behind a refractor, SCT or Newtonian sees "
+                              "the sky turned but not mirrored. Only used while lock-on is not calibrated.")
+        tip(self.view_note, "Where the Object view's orientation comes from now.")
+        self.view_angle.valueChanged.connect(self._view_changed)
+        self.view_mirror.toggled.connect(self._view_changed)
+        lay.addWidget(g)
+
+        g = QGroupBox("Jupiter's Great Red Spot")
+        self.grs_l2 = _spin(0.0, 359.9, s.grs_l2, 1.0, 1, " °")
+        self.grs_l2.setWrapping(True)
+        self.grs_date = QLineEdit(s.grs_date)
+        self.grs_date.setPlaceholderText("YYYY-MM-DD")
+        self.grs_drift = _spin(-10.0, 10.0, s.grs_drift, 0.05, 2, " °/month")
+        self.grs_note = QLabel("")
+        self.grs_note.setWordWrap(True)
+        self.grs_auto = QCheckBox("Update from the internet")
+        self.grs_auto.setChecked(s.grs_auto)
+        self.grs_now_b = QPushButton("Update now")
+        _pair_grid(g, [[("Longitude (II)", self.grs_l2), ("On", self.grs_date)],
+                       [("Drift", self.grs_drift), (None, self.grs_auto)],
+                       [(None, self.grs_note), (None, self.grs_now_b)]])
+        tip(self.grs_l2, "The Great Red Spot's longitude in System II on the date beside it. It drifts slowly and "
+                         "unevenly, so it is taken from the internet once a day (see the box). To use your own "
+                         "value, from JUPOS, the BAA or ALPO, type it here: that turns the updates off. Used for "
+                         "the Object view and the time the spot crosses the central meridian.")
+        tip(self.grs_date, "The date the longitude holds for (year-month-day).")
+        tip(self.grs_drift, "How far the spot drifts in System II longitude per month (positive: toward higher "
+                            "longitudes). Recently about +1.5 to +2 °/month.")
+        tip(self.grs_auto, "Once a day, ask IMCCE's JGRS service (Paris Observatory, from the JUPOS "
+                           "measurements) for the longitude today and the drift over the last 60 days; if it does "
+                           "not answer, read the values on Sky & Telescope's transit page. Offline, the last values "
+                           "are kept. Only the dates are sent. Typing a value turns this off.")
+        tip(self.grs_now_b, "Ask now (and turn the updates on).")
+        tip(self.grs_note, "Where the values come from, and the longitude they give for today.")
+        self.grs_l2.valueChanged.connect(self._grs_changed)
+        self.grs_drift.valueChanged.connect(self._grs_changed)
+        self.grs_date.editingFinished.connect(self._grs_changed)
+        self.grs_auto.toggled.connect(self._grs_auto_changed)
+        self.grs_now_b.clicked.connect(self._grs_update_now)
+        lay.addWidget(g)
+
         from .. import __version__
 
         g = QGroupBox("Program")
@@ -2962,6 +3110,7 @@ class SetupPanel(Panel):
         lay.addWidget(g)
         lay.addStretch(1)
         self.show_update_state()
+        self.show_grs_state()
         self.on_connected()
 
     # ------------------------------------------------------------------ new versions
@@ -2990,6 +3139,84 @@ class SetupPanel(Panel):
                 else:
                     text = f"this is the newest version (checked {when})"
         self.update_state.setText(text)
+
+    # ------------------------------------------------------------------ the Object view
+    def _view_changed(self, *_) -> None:
+        s = self.ctx.settings
+        s.view_north_angle, s.view_mirrored = self.view_angle.value(), self.view_mirror.isChecked()
+        self.win.object_view_changed()
+
+    def show_view_orientation(self) -> None:
+        """The hand-set orientation changed elsewhere (dragged or mirrored in the Object view)."""
+        s = self.ctx.settings
+        for w, v in ((self.view_angle, round(s.view_north_angle) % 360), (self.view_mirror, s.view_mirrored)):
+            w.blockSignals(True)
+            w.setValue(v) if w is self.view_angle else w.setChecked(v)
+            w.blockSignals(False)
+
+    def _grs_changed(self, *_) -> None:
+        from datetime import date
+
+        s = self.ctx.settings
+        text = self.grs_date.text().strip()
+        try:
+            date.fromisoformat(text)
+        except ValueError:
+            self.grs_date.setText(s.grs_date)
+            text = s.grs_date
+        new = (round(self.grs_l2.value(), 1), text, round(self.grs_drift.value(), 2))
+        if new == (round(s.grs_l2, 1), s.grs_date, round(s.grs_drift, 2)):
+            return  # (e.g. the date field left without a change)
+        s.grs_l2, s.grs_date, s.grs_drift = self.grs_l2.value(), text, self.grs_drift.value()
+        s.grs_source = ""  # typed in: the user's own values
+        if s.grs_auto:
+            s.grs_auto = False
+            self.grs_auto.blockSignals(True)
+            self.grs_auto.setChecked(False)
+            self.grs_auto.blockSignals(False)
+        if self.ctx.sky is not None:
+            self.ctx.sky.grs = (s.grs_l2, s.grs_date, s.grs_drift)
+        self.show_grs_state()
+        self.win.object_view_changed()
+
+    def _grs_auto_changed(self, on: bool) -> None:
+        self.ctx.settings.grs_auto = on
+        if on:
+            self.win.update_grs(manual=True)
+        else:
+            self.show_grs_state()
+
+    def _grs_update_now(self) -> None:
+        if not self.grs_auto.isChecked():
+            self.grs_auto.setChecked(True)  # (asks)
+        else:
+            self.win.update_grs(manual=True)
+
+    def show_grs_values(self) -> None:
+        """The values changed from the internet: show them (without counting it as typing)."""
+        s = self.ctx.settings
+        for w, v in ((self.grs_l2, s.grs_l2), (self.grs_drift, s.grs_drift)):
+            w.blockSignals(True)
+            w.setValue(v)
+            w.blockSignals(False)
+        self.grs_date.setText(s.grs_date)
+        self.show_grs_state()
+
+    def show_grs_state(self, state: str | None = None) -> None:
+        """Where the values come from (or `state`, e.g. while asking) and the longitude today."""
+        from datetime import datetime, timezone
+
+        s = self.ctx.settings
+        if state is None:
+            if s.grs_source:
+                when = datetime.fromtimestamp(s.grs_checked_at).strftime("%Y-%m-%d") if s.grs_checked_at else ""
+                state = f"from {s.grs_source}" + (f", {when}" if when else "")
+            else:
+                from ..bodies.info import GRS_DEFAULT
+
+                state = "built-in values" if (s.grs_l2, s.grs_date, s.grs_drift) == GRS_DEFAULT else "your values"
+        lon = self.win.grs_longitude(datetime.now(timezone.utc))
+        self.grs_note.setText(f"{state}: today about {lon:.0f}°")
 
     # ------------------------------------------------------------------ changes
     def _name_changed(self) -> None:
@@ -3033,6 +3260,11 @@ class SetupPanel(Panel):
         self.px_size.setEnabled(self.px_override.isEnabled() and self.px_override.isChecked())
         if self.isVisible():
             self._show()  # the binning and the ROI can change
+            _, source, manual = self.win.sky_orientation()
+            if self.view_note.text() != source:
+                self.view_note.setText(source)
+            self.view_angle.setEnabled(manual)
+            self.view_mirror.setEnabled(manual)
 
     def _show(self) -> None:
         s, cam = self.ctx.settings, self.ctx.camera
@@ -3097,16 +3329,16 @@ class SimulatorPanel(Panel):
         lay.addWidget(self.note)
         f = QFormLayout()
         self.scene = QComboBox()
-        self.scene.addItems(["jupiter", "saturn", "mars", "moon", "star"])
+        self.scene.addItems(list(SCENE_NAMES))
         self.scene.setCurrentText(win.ctx.settings.sim_scene)
         f.addRow("Scene", self.scene)
         self._sim_when = None  # local datetime picked for the simulator; None = the real time
         self.sim_time = QDateTimeEdit(QDateTime.currentDateTime())
         self.sim_time.setCalendarPopup(True)
         self.sim_time.setDisplayFormat("yyyy-MM-dd HH:mm")
-        tip(self.sim_time, "Date and time of the simulated sky. The Moon's phase, size and lit side follow it "
-                           "(the Moon is assumed to be up). The clock runs on from the moment picked. "
-                           "The Moon mosaic tab plans with it.")
+        tip(self.sim_time, "Date and time of the simulated sky. The Moon's phase, size and lit side follow it, "
+                           "and the planets' turn, phase and moons (the object is assumed to be up). The clock "
+                           "runs on from the moment picked. The Moon mosaic tab and the Object view use it.")
         self.sim_time.dateTimeChanged.connect(self._sim_time)
         self.now_b = QPushButton("Now")
         tip(self.now_b, "Go back to the real date and time.")
@@ -3184,7 +3416,10 @@ class SimulatorPanel(Panel):
                 grid.addWidget(b, i + 2, j + 1)
         lay.addWidget(g)
         lay.addStretch(1)
-        tip(self.scene, "Object shown by the simulated camera. 'star' is for practising collimation.")
+        tip(self.scene, "Object shown by the simulated camera: the planets and the Sun as they look at the "
+                        "simulated date and time (moons, the Great Red Spot, today's sunspots once downloaded), "
+                        "the Moon, or a star for practising collimation.\nFollows the object picked on the "
+                        "Capture tab.")
         self.scene.currentTextChanged.connect(self._scene)
         self.on_connected()
 
@@ -3259,6 +3494,13 @@ class SimulatorPanel(Panel):
         if self.ctx.sky_angle is not None:
             self.ctx.sky_angle.invalidate()
         self.win.mosaic.update_plan()
+        self.win.object_view_changed()
+
+    def show_scene(self, name: str) -> None:
+        """Show `name` as the scene without acting on it (the Capture tab's object changed)."""
+        self.scene.blockSignals(True)
+        self.scene.setCurrentText(name)
+        self.scene.blockSignals(False)
 
     def _scene(self, name: str) -> None:
         sky = self.ctx.sky
@@ -3266,6 +3508,7 @@ class SimulatorPanel(Panel):
         if sky is not None:
             sky.set_scene(name)
             self.win.log(f"Simulator scene: {name}")
-        self.win.capture.set_object_type("surface" if name == "moon" else "planet")
+        # the Capture tab's object follows (a star: generic)
+        self.win.capture.set_body("" if name == "star" else name, announce=False, follow_sim=False)
         if name == "moon":
             self.win.ensure_lunar_maps()

@@ -1,7 +1,9 @@
-"""Procedural, deterministic scenes for the simulator.
+"""Scenes for the simulator.
 
-Each scene is an image (float32, BGR or gray) plus its angular scale in arcsec/px;
-the target centre is the image centre, north is up (row 0).
+Each scene is an image (float32, BGR or gray) plus its angular scale in arcsec/px; the target centre is the
+image centre, north is up (row 0) and east to the right. The planets and the Sun are drawn as they look at the
+simulated moment (bodies.render: phase, axis, Jupiter's Great Red Spot and moons, Saturn's rings, today's
+sunspots), the Moon from NASA's maps (or a made-up one until they are downloaded), and a star for collimation.
 """
 from __future__ import annotations
 
@@ -21,6 +23,8 @@ class Scene:
     arcsec_per_px: float
     flux: float  # electrons / s for radiance 1 at unit QE
     diameter_arcsec: float  # nominal object size
+    # small disks outside the image (a planet's moons): (east, north, radius) arcsec from the centre, radiance
+    points: tuple = ()
 
     @property
     def is_point(self) -> bool:
@@ -56,83 +60,49 @@ def _edge_alpha(r2: np.ndarray, radius_px: float) -> np.ndarray:
     return np.clip((1 - r) * radius_px + 0.5, 0, 1).astype(np.float32)
 
 
-@lru_cache(maxsize=None)
-def jupiter() -> Scene:
-    n, scale, diam = 1200, 0.06, 45.0
-    rad = diam / 2 / scale
-    xn, yn, r2 = _disk_coords(n, rad, 0.065)
-    inside = r2 < 1
-    mu = np.sqrt(np.clip(1 - r2, 0, 1))
-    lat = yn
-    turb = _noise((n, n), 6, 11, base=6)
-    band = (
-        0.5
-        + 0.22 * np.sin(lat * 9.5 + 0.6 * turb + 0.3)
-        + 0.10 * np.sin(lat * 23 + 1.2 * turb)
-        + 0.05 * _noise((n, n), 7, 12, base=16)
-    )
-    band = np.clip(band, 0, 1)
-    # colours: light zones cream, belts brown (BGR)
-    zone = np.array([0.80, 0.92, 0.98], np.float32)
-    belt = np.array([0.35, 0.50, 0.68], np.float32)
-    img = belt + (zone - belt) * band[..., None]
-    # Great red spot
-    gx, gy = xn - 0.35, yn - 0.38
-    grs = np.exp(-((gx / 0.16) ** 2 + (gy / 0.08) ** 2))
-    img = img * (1 - 0.6 * grs[..., None]) + 0.6 * grs[..., None] * np.array([0.35, 0.45, 0.85], np.float32)
-    img *= (0.25 + 0.75 * mu**0.6)[..., None]
-    img *= _edge_alpha(r2, rad)[..., None]
-    img[~inside] *= 0
-    return Scene("jupiter", img.astype(np.float32), scale, 1.3e6, diam)
+# the planets and the Sun as they look at the simulated moment (bodies.render): electrons / s at radiance 1
+BODY_FLUX = {"jupiter": 1.3e6, "saturn": 0.9e6, "mars": 1.0e6, "venus": 2.5e6, "mercury": 1.5e6,
+             "uranus": 0.5e6, "neptune": 0.35e6, "sun": 1.5e6}
+BODIES = tuple(BODY_FLUX)
+SCENE_PX = 1100  # the planets' scenes are about this wide (px)
+SUN_N = 3000  # the Sun's scene, as the Moon's
 
 
-@lru_cache(maxsize=None)
-def saturn() -> Scene:
-    n, scale, globe = 1200, 0.05, 18.0
-    rad = globe / 2 / scale
-    xn, yn, r2 = _disk_coords(n, rad, 0.098)
-    mu = np.sqrt(np.clip(1 - r2, 0, 1))
-    turb = _noise((n, n), 5, 21, base=6)
-    band = np.clip(0.6 + 0.15 * np.sin(yn * 12 + 0.4 * turb), 0, 1)
-    body = np.array([0.55, 0.78, 0.92], np.float32) * (band * (0.3 + 0.7 * mu**0.5))[..., None]
-    body *= _edge_alpha(r2, rad)[..., None]
-    # rings (tilt ~ 20 deg)
-    y, x = np.mgrid[0:n, 0:n].astype(np.float32)
-    c = (n - 1) / 2
-    tilt = np.sin(np.radians(20))
-    rx = (x - c) / rad
-    ry = (y - c) / (rad * tilt)
-    rr = np.sqrt(rx**2 + ry**2)
-    ring = np.zeros_like(rr)
-    ring += ((rr > 1.24) & (rr < 1.53)) * 0.35  # C/B
-    ring += ((rr > 1.53) & (rr < 1.95)) * 0.85  # B
-    ring += ((rr > 2.03) & (rr < 2.27)) * 0.6  # A (Cassini gap 1.95-2.03)
-    ring = cv2.GaussianBlur(ring, (0, 0), 1.0)
-    ring_col = np.array([0.6, 0.78, 0.88], np.float32) * ring[..., None]
-    # globe occludes rings behind (upper half, ry<0), rings occlude globe in front
-    behind = (ry < 0) & (r2 < 1)
-    ring_col[behind] = 0
-    front = (ry >= 0) & (ring > 0.05)
-    img = body.copy()
-    img[front] = 0
-    img += ring_col
-    return Scene("saturn", img.astype(np.float32), scale, 0.7e6, 42.0)
+def _granulation(n: int) -> np.ndarray:
+    """The Sun's granules and faculae, fixed on the scene (texture for focusing and surface tracking)."""
+    return 0.035 * _noise((n, n), 7, 61, base=48, persistence=0.65)
 
 
-@lru_cache(maxsize=None)
-def mars() -> Scene:
-    n, scale, diam = 800, 0.04, 16.0
-    rad = diam / 2 / scale
-    xn, yn, r2 = _disk_coords(n, rad)
-    mu = np.sqrt(np.clip(1 - r2, 0, 1))
-    marks = _noise((n, n), 6, 31, base=5)
-    albedo = np.clip(0.75 + 0.25 * np.tanh(marks * 2.5), 0.35, 1)
-    img = np.array([0.30, 0.48, 0.90], np.float32) * albedo[..., None]
-    cap = np.exp(-(((yn + 0.92) / 0.12) ** 2)) * (np.abs(xn) < 0.45)
-    img = img * (1 - cap[..., None]) + cap[..., None] * np.array([0.95, 0.97, 0.98], np.float32)
-    img *= (0.45 + 0.55 * mu**0.4)[..., None]
-    img *= _edge_alpha(r2, rad)[..., None]
-    return Scene("mars", img.astype(np.float32), scale, 0.9e6, diam)
+_GRANULES: dict[int, np.ndarray] = {}
+
+
+def body_scene(bv, sats, grs_l2: float, sun_data=None) -> Scene:
+    """A planet (or the Sun) as seen in `bv` (bodies.ephemeris.BodyView): north up, east to the right,
+    moons and their shadows included."""
+    from ...bodies.render import moon_radiance, render
+    from ...bodies.textures import RING_OUTER
+
+    key = bv.body.key
+    diam = bv.diameter_arcsec
+    if key == "sun":
+        n = SUN_N
+        scale = diam * 1.04 / n
+    else:
+        ext = 2 * bv.radius_arcsec * (RING_OUTER * 1.06 if key == "saturn" else 1.12)
+        scale = max(ext / SCENE_PX, 0.02)
+        n = int(math.ceil(ext / scale)) | 1
+    img = render(bv, np.array([[scale, 0.0], [0.0, -scale]]), ((n - 1) / 2, (n - 1) / 2), (n, n), sats=sats,
+                 grs_l2=grs_l2, draw_moons=True, sun=sun_data)
+    if key == "sun":
+        if n not in _GRANULES:
+            _GRANULES[n] = _granulation(n)
+        img *= (1.0 + _GRANULES[n])[..., None] * (img[..., 2:3] > 0)
+    # the moons beyond the image: drawn by the simulator's camera as small disks (Callisto is 26 radii out)
+    half = (n - 1) / 2 * scale
+    r = bv.radius_arcsec
+    points = tuple((float(s.pos[0]) * r, float(s.pos[1]) * r, s.radius * r, moon_radiance(s)) for s in sats or ()
+                   if not s.occulted and max(abs(s.pos[0]), abs(s.pos[1])) * r > half)
+    return Scene(key, np.clip(img, 0, 1).astype(np.float32), scale, BODY_FLUX[key], diam, points)
 
 
 MOON_N = 3000  # scene size (px); the disk fills 1/1.04 of it
@@ -211,10 +181,9 @@ def real_moon(view, maps) -> Scene:
     return Scene("moon", np.clip(img, 0, 1).astype(np.float32), scale, 1.5e6, diam)
 
 
-SCENES = {"jupiter": jupiter, "saturn": saturn, "mars": mars, "moon": moon}
+def star() -> Scene:
+    return Scene("star", np.zeros((1, 1), np.float32), 1.0, 4.0e7, 0.0)
 
 
-def get_scene(name: str) -> Scene:
-    if name == "star":
-        return Scene("star", np.zeros((1, 1), np.float32), 1.0, 4.0e7, 0.0)
-    return SCENES[name]()
+# what the Simulator tab offers: the Sun, the Moon and the planets as at the simulated moment, and a star
+SCENE_NAMES = ("jupiter", "saturn", "mars", "venus", "mercury", "uranus", "neptune", "moon", "sun", "star")
