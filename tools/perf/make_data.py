@@ -37,9 +37,20 @@ def roi_t(r):
     return (r.x, r.y, r.w, r.h, r.bin)
 
 
+def truth_of_last_frame(sky, info) -> np.ndarray:
+    """Where the target's centre is in the frame just rendered, sensor px with pixel centres at whole numbers:
+    at the moment it was rendered and with that frame's seeing tilt (SimSky.object_sensor_pos has neither,
+    and counts from the sensor's edge: the simulator draws pixel i at i + 0.5)."""
+    s = sky._seeing
+    m = sky.sensor_to_sky_matrix(info)
+    d = np.linalg.solve(m, -(sky.pointing(s.last_t) + s.tilt))
+    return d + np.array([info.max_width / 2, info.max_height / 2]) - 0.5
+
+
 def frame_rec(sky, cam):
     f = cam.read_frame(10000)
-    t = sky.object_sensor_pos(cam.info)
+    assert f.roi.bin == 1  # (truth_of_last_frame is for unbinned frames)
+    t = truth_of_last_frame(sky, cam.info)
     return dict(data=f.data, roi=roi_t(f.roi), bayer=f.bayer, bit_depth=f.bit_depth, seq=f.seq,
                 truth=(float(t[0]), float(t[1])))
 
