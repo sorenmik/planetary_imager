@@ -21,26 +21,46 @@ ZEBRA_PERIOD = 8  # preview px from one stripe to the next (half of it coloured)
 COL_CLIPPED = QColor(ZEBRA_BGR[2], ZEBRA_BGR[1], ZEBRA_BGR[0])
 
 
+_THIRD = (np.arange(256) // 3).astype(np.uint8)  # the image between the stripes
+_stripes: np.ndarray | None = None  # 255 on a stripe: ((x + y) % ZEBRA_PERIOD) < ZEBRA_PERIOD / 2
+
+
 def _clipped_mask(img: np.ndarray) -> np.ndarray | None:
     """255 where any channel of the 8-bit BGR image is clipped, else 0; None when nothing is."""
     if cv2.minMaxLoc(img.reshape(img.shape[0], -1))[1] < CLIP_8:
         return None
-    b, g, r = cv2.split(img)
-    return cv2.threshold(cv2.max(cv2.max(b, g), r), CLIP_8 - 1, 255, cv2.THRESH_BINARY)[1]
+    # (one pass: inRange marks the pixels whose every channel is below the clip level)
+    return cv2.bitwise_not(cv2.inRange(img, (0, 0, 0), (CLIP_8 - 1,) * 3))
+
+
+def _stripe_pattern(h: int, w: int, shift: int) -> np.ndarray:
+    """The stripes of an h x w area whose top left (x + y + phase) is `shift` (mod ZEBRA_PERIOD): a view of
+    a pattern made once (it only depends on x + y)."""
+    global _stripes
+    s = _stripes
+    if s is None or s.shape[0] < h or s.shape[1] < w + ZEBRA_PERIOD:
+        hh, ww = max(h, 0 if s is None else s.shape[0]), max(w + ZEBRA_PERIOD, 0 if s is None else s.shape[1])
+        s = np.where((np.arange(hh)[:, None] + np.arange(ww)[None, :]) % ZEBRA_PERIOD < ZEBRA_PERIOD // 2,
+                     np.uint8(255), np.uint8(0))
+        _stripes = s
+    return s[:h, shift:shift + w]
 
 
 def _zebra(img: np.ndarray, mask: np.ndarray, phase: int) -> None:
     """Diagonal stripes over the clipped areas (in place): coloured stripes with the image darkened between
     them, so they stand out on any colour; `phase` moves them along."""
+    # (OpenCV masks: numpy's boolean indexing cost ~20 ms when most of a preview is clipped)
     x, y, w, h = cv2.boundingRect(mask)
     if w == 0:
         return
-    m = mask[y:y + h, x:x + w] > 0
-    on = ((np.arange(y, y + h)[:, None] + np.arange(x, x + w)[None, :] + phase) % ZEBRA_PERIOD) < ZEBRA_PERIOD // 2
-    roi = img[y:y + h, x:x + w]
-    roi[m & on] = ZEBRA_BGR
-    off = m & ~on
-    roi[off] = roi[off] // 3
+    m = cv2.threshold(mask[y:y + h, x:x + w], 0, 255, cv2.THRESH_BINARY)[1]
+    on = cv2.bitwise_and(m, _stripe_pattern(h, w, (x + y + phase) % ZEBRA_PERIOD))
+    off = cv2.bitwise_xor(m, on)
+    roi = img[y:y + h, x:x + w]  # (a view: the copies below write into img)
+    cv2.copyTo(cv2.LUT(roi, _THIRD), off, roi)
+    colour = np.empty_like(roi)
+    colour[:] = ZEBRA_BGR
+    cv2.copyTo(colour, on, roi)
 
 
 def preview_bgr(frame: Frame, max_side: int, stretch: bool = False, gamma: float = 1.0,

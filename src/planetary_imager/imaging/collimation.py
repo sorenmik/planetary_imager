@@ -14,6 +14,37 @@ import numpy as np
 from .tracking import find_disk
 
 
+def _percentiles(img: np.ndarray, *qs: float) -> list[float]:
+    """np.percentile(img, q) for each q, the same numbers, without sorting the whole image (that was half
+    the time of an analysis on a full frame): a grid sample brackets each rank, and only the pixels inside
+    the bracket are sorted. (Exact, not sampled: the donut's threshold, and so its rim, depends on the 99.8 %
+    level, which a sample of the image only estimates.)"""
+    n = img.size
+    step = int(np.sqrt(n / 65536)) | 1
+    if step == 1:
+        return [float(np.percentile(img, q)) for q in qs]  # (one q at a time: an array of qs rounds otherwise)
+    flat = img.reshape(-1)
+    s = np.sort(img[::step, ::step].ravel())
+    out = []
+    for q in qs:
+        # between the k-th and (k+1)-th smallest, at t, with numpy's own arithmetic (so: the same numbers)
+        f = q / 100
+        pos = n * f + (1 + f * -1) - 1
+        k = min(max(math.floor(pos), 0), n - 1)
+        k1, t = min(k + 1, n - 1), pos - math.floor(pos)
+        j, d = int(f * (s.size - 1)), max(64, s.size // 100)
+        lo, hi = s[max(0, j - d)], s[min(s.size - 1, j + d + 1)]
+        below = cv2.countNonZero(cv2.compare(img, float(lo), cv2.CMP_LT))
+        sub = flat[(flat >= lo) & (flat <= hi)]
+        if not below <= k <= k1 < below + sub.size:  # (the sample missed: sort it all)
+            out.append(float(np.percentile(img, q)))
+            continue
+        v = np.partition(sub, (k - below, k1 - below))
+        a, b = v[k - below], v[k1 - below]
+        out.append(float(a + (b - a) * v.dtype.type(t) if t < 0.5 else b - (b - a) * v.dtype.type(1 - t)))
+    return out
+
+
 # --------------------------------------------------------------------------- donut
 @dataclass
 class DonutResult:
@@ -48,16 +79,20 @@ class DonutResult:
 
 def analyze_donut(lum: np.ndarray) -> DonutResult | None:
     img = cv2.GaussianBlur(lum.astype(np.float32), (0, 0), 1.0)
-    bg = float(np.percentile(img, 10))
-    pk = float(np.percentile(img, 99.8))
+    bg, pk = _percentiles(img, 10, 99.8)
     if pk - bg <= 0:
         return None
-    mask = (img > bg + 0.35 * (pk - bg)).astype(np.uint8)
+    mask = cv2.compare(img, bg + 0.35 * (pk - bg), cv2.CMP_GT)
     n, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
     if n <= 1:
         return None
     k = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
-    ring = (labels == k).astype(np.uint8)
+    # the rest needs only the ring's box (a few % of a frame), with a rim so the contours see it whole; the
+    # shadow lies inside the ring, so the opening below sees all of it too. Positions in the box: + (x0, y0)
+    x, y, w, h = (int(stats[k, i]) for i in (cv2.CC_STAT_LEFT, cv2.CC_STAT_TOP, cv2.CC_STAT_WIDTH,
+                                              cv2.CC_STAT_HEIGHT))
+    x0, y0 = max(0, x - 2), max(0, y - 2)
+    ring = (labels[y0:y + h + 2, x0:x + w + 2] == k).astype(np.uint8)
     contours, _ = cv2.findContours(ring, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
     if not contours:
         return None
@@ -67,9 +102,9 @@ def analyze_donut(lum: np.ndarray) -> DonutResult | None:
     mo = cv2.moments(filled, binaryImage=True)
     if mo["m00"] < 50:
         return None
-    ocx, ocy = mo["m10"] / mo["m00"], mo["m01"] / mo["m00"]
+    ocx, ocy = mo["m10"] / mo["m00"] + x0, mo["m01"] / mo["m00"] + y0
     orad = math.sqrt(mo["m00"] / math.pi)
-    hole = (filled & (1 - ring)).astype(np.uint8)
+    hole = filled & (1 - ring)
     hole = cv2.morphologyEx(hole, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     n2, l2, s2, _ = cv2.connectedComponentsWithStats(hole)
     if n2 <= 1:
@@ -80,11 +115,12 @@ def analyze_donut(lum: np.ndarray) -> DonutResult | None:
         return None
     # brightness plane over the ring (fit on the raw image: the blur would smear the edges)
     ys, xs = np.nonzero(ring)
+    ys, xs = ys + y0, xs + x0
     vals = lum[ys, xs].astype(np.float64) - bg
     A = np.column_stack([np.ones(len(xs)), (xs - ocx) / orad, (ys - ocy) / orad])
     (a, b, c), *_ = np.linalg.lstsq(A, vals, rcond=None)
     tilt = (b / a, c / a) if a > 0 else (0.0, 0.0)
-    return DonutResult((ocx, ocy), orad, (mh["m10"] / mh["m00"], mh["m01"] / mh["m00"]),
+    return DonutResult((ocx, ocy), orad, (mh["m10"] / mh["m00"] + x0, mh["m01"] / mh["m00"] + y0),
                        math.sqrt(mh["m00"] / math.pi), (float(tilt[0]), float(tilt[1])))
 
 
@@ -162,9 +198,9 @@ class StarSymmetry:
 
 
 def analyze_star(lum: np.ndarray) -> StarSymmetry | None:
-    img = lum.astype(np.float32)
-    bg = float(np.median(img))
-    img = np.clip(img - bg, 0, None)
+    img = lum if lum.dtype == np.float32 else lum.astype(np.float32)
+    bg = _percentiles(img, 50)[0]  # (the median)
+    img = cv2.max(cv2.subtract(img, bg), 0.0)
     sm = cv2.GaussianBlur(img, (0, 0), 1.0)
     _, mx, _, (px, py) = cv2.minMaxLoc(sm)
     if mx <= 0:
@@ -177,7 +213,7 @@ def analyze_star(lum: np.ndarray) -> StarSymmetry | None:
     if mc["m00"] <= 0:
         return None
     cx, cy = mc["m10"] / mc["m00"] + x0, mc["m01"] / mc["m00"] + y0
-    half = (sm > mx / 2).sum()
+    half = cv2.countNonZero(cv2.compare(sm, mx / 2, cv2.CMP_GT))
     fwhm = max(1.0, 2 * math.sqrt(half / math.pi))
     R = int(5 * fwhm) + 3
     yy, xx = np.mgrid[-R:R + 1, -R:R + 1]

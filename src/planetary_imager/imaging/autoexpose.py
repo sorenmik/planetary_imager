@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+import cv2
 import numpy as np
 
 
@@ -16,7 +17,10 @@ def full_scale(bit_depth: int) -> float:
 
 def count_clipped(data: np.ndarray, bit_depth: int) -> int:
     """How many pixel values of the frame are clipped (every value: a colour frame counts each channel)."""
-    return int(np.count_nonzero(data >= CLIP_LEVEL * full_scale(bit_depth)))
+    # (OpenCV: no full-size bool array; a colour frame's rows are read as one row of all its values)
+    if data.ndim == 3:
+        data = data.reshape(data.shape[0], -1)
+    return cv2.countNonZero(cv2.compare(data, math.ceil(CLIP_LEVEL * full_scale(bit_depth)), cv2.CMP_GE))
 
 
 @dataclass

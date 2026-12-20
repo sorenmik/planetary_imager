@@ -261,8 +261,8 @@ class _Search:
         ref = _reference(self.view, self.maps, self.r_px, box).cut(self.view, m, c, size)
         res = cv2.matchTemplate(ref, self.templ, cv2.TM_CCOEFF_NORMED)
         # a (near) perfect score only comes from a flat window (division by ~0), never from real terrain
-        np.nan_to_num(res, copy=False, nan=-1.0)
-        res[res > 0.995] = -1.0
+        cv2.patchNaNs(res, -1.0)  # (in place; np.nan_to_num also makes several full-size passes for inf)
+        res[res > 0.995] = -1.0  # (+inf included)
         best, loc, second = _peaks(res, excl)
         x, y = _subpixel(res, loc)
         return best, ((c[0] - x + 0.5) / self.kx - 0.5, (c[1] - y + 0.5) / self.ky - 0.5), second

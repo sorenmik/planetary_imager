@@ -1240,6 +1240,26 @@ Full 16-bit frame 15.9 → 7.3 ms (with Stretch 38–72 → 7–9 ms), 8-bit 11.
 from 78 % to 55 % busy at 28 fps. The picture is bit-identical (a test compares it with the plain NumPy
 version).
 
+* **Clipping stripes**: the mask is one `cv2.inRange` (every channel below the clip level, inverted), and
+  the stripes are drawn with OpenCV masks (`copyTo`, a lookup table for the darkening) from a stripe
+  pattern made once, instead of NumPy boolean indexing. A mostly over-exposed Moon: preview 31 → 14 ms;
+  a slightly clipped planet 10.4 → 8.6 ms. The clipped-value count under the histogram is
+  `cv2.countNonZero` of a `cv2.compare`: 3 → 1 ms. Both bit-identical.
+
+#### Collimation (GUI thread, ≤ 15 Hz)
+
+The donut and star analyses need a few percentiles of the whole image (background, peak, median).
+`collimation._percentiles` gives exactly `np.percentile`'s numbers without sorting the image: a grid
+sample brackets each rank, and only the pixels inside the bracket are sorted (the same arithmetic as
+NumPy's interpolation, so the same float). After the ring is found, everything else (contours, the
+shadow, moments, the brightness plane) works on the ring's bounding box only. On a full frame (the 900 px
+analysis image): donut 9–12 → 3–4 ms, star 6 → 2 ms (16-bit); identical results.
+
+#### Recording
+
+The SER writer hands the frame's memory to the file (`memoryview`) instead of copying it with `tobytes()`
+first: 0.9–1.8 → 0.1–0.2 ms per full frame in the writer thread.
+
 #### Plate solving
 
 * **The rendering is kept.** The Moon is rendered pole-up, in px per Moon radius, band-passed, and kept
@@ -1257,6 +1277,8 @@ version).
 * **Faster shading.** `render.shade` works in float32 with plain components instead of stacked vectors
   and repeated trigonometry, in 64-row chunks that stay in the processor's cache: 2.4–3.6× faster, the
   same picture (also the simulator's Moon).
+* **NaN in place.** The correlation maps' NaN (flat windows) are replaced with `cv2.patchNaNs`, in place
+  (`np.nan_to_num` also made several full-size passes for infinities): whole-disk solves ~5 % faster.
 
 Result: a solve while following takes **~0.01–0.06 s** (was 0.25–1.5 s every time), a whole-disk solve
 0.1–0.65 s, and a blind solve ~2.6 s instead of ~7 s.

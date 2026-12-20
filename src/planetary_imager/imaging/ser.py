@@ -59,7 +59,7 @@ class SerWriter:
             data = data.astype(dt)
         if self._start is None:
             self._start = timestamp
-        self._f.write(np.ascontiguousarray(data).tobytes())
+        self._f.write(memoryview(np.ascontiguousarray(data)))  # (no copy: .tobytes() costs ~1-2 ms a frame)
         self.timestamps.append(unix_to_ticks(timestamp))
 
     def _header(self) -> bytes:
