@@ -362,3 +362,49 @@ def test_mosaic_map_is_saved_as_png(tmp_path):
     finally:
         w.cam_btn.setChecked(False)
         w.close()
+
+
+def test_moon_labels_only_on_a_followed_moon(tmp_path):
+    """The Moon labels go away in Planet mode (another target: nothing to solve, and the old solve's
+    labels must not stay on the planet), and while the frames no longer match the solved field."""
+    from types import SimpleNamespace
+
+    from PySide6.QtWidgets import QApplication
+
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.live_view import Overlays
+    from planetary_imager.gui.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow(Settings(out_dir=str(tmp_path), moon_labels=True))
+    try:
+        w.cam_btn.setChecked(True)
+        t0 = time.time()
+        while w.ctx.engine.latest_pair()[0] is None and time.time() - t0 < 5:
+            app.processEvents()
+            time.sleep(0.01)
+        f = w.ctx.engine.latest_pair()[0]
+        stopped = []
+
+        def fake(**kw):  # a Moon tracker with its last solve
+            return type("T", (), {"stop": lambda self: stopped.append(1), "status": "solving", **kw})()
+
+        # lost the field: no labels at the last solve's place, and it says so
+        w.moon.tracker = fake(frame_for=lambda self, fr: SimpleNamespace(), tracking=False)
+        ov = Overlays()
+        w.moon.overlay(ov, f)
+        assert not ov.labels and any("lost the field" in t for t in ov.texts)
+
+        # Planet mode: the tracker stops, so no labels are drawn
+        w.capture.set_object_type("planet")
+        w.moon._tracker_engine = w.ctx.engine
+        w.moon.on_tick()
+        assert stopped and w.moon.tracker is None
+        assert "Planet mode" in w.moon.status.text()
+        ov = Overlays()
+        w.moon.overlay(ov, f)
+        assert not ov.labels and not ov.texts
+    finally:
+        w.moon.tracker = None
+        w.cam_btn.setChecked(False)
+        w.close()

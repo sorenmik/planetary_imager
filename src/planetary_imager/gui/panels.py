@@ -1703,7 +1703,9 @@ class MoonPanel(Panel):
     def on_tick(self) -> None:
         eng = self.ctx.engine
         self._margin_shown = self.win.capture.show_margin.isChecked()
-        want = self.on.isChecked() and eng is not None and eng.running
+        # (Planet mode: not the Moon's surface; nothing to solve, and the last solve's labels must go)
+        surface = self.win.capture.object_type() == "surface"
+        want = self.on.isChecked() and eng is not None and eng.running and surface
         if want and (self.tracker is None or self._tracker_engine is not eng):
             self._stop_tracker()
             self._start_tracker()
@@ -1711,7 +1713,9 @@ class MoonPanel(Panel):
             self._stop_tracker()
         tr = self.tracker
         if tr is None:
-            self.status.setText("Labels off." if not self.on.isChecked() else "Start the preview to see labels.")
+            self.status.setText("Labels off." if not self.on.isChecked()
+                                else "Labels pause in Planet mode (Capture → Object)." if not surface
+                                else "Start the preview to see labels.")
         else:
             fr = tr.frame
             where = self._field_centre(fr)
@@ -1761,6 +1765,9 @@ class MoonPanel(Panel):
         fr = tr.frame_for(f)  # matched to this very frame: the labels stay on the image
         if fr is None:
             ov.texts.append(f"Moon: {tr.status}")
+            return
+        if not tr.tracking:  # the frames no longer match the solved field (slew, clouds, another target)
+            ov.texts.append(f"Moon: lost the field, solving again ({tr.status})")
             return
         r = f.roi
         local = fr.offset(r.x, r.y)  # frame px of the shown frame
@@ -1812,8 +1819,7 @@ class MoonPanel(Panel):
         if self.grid.isChecked():
             self._grid_overlay(ov, local, r, s)
         age = time.time() - tr.t_solved
-        state = "" if tr.tracking else " · lost, solving again"
-        ov.texts.append(f"Moon: {self._field_centre(fr)} · {fr.km_per_px:.2f} km/px · solved {age:.0f} s ago{state}")
+        ov.texts.append(f"Moon: {self._field_centre(fr)} · {fr.km_per_px:.2f} km/px · solved {age:.0f} s ago")
         if self.info is not None:
             lat, lon, sx, sy, lines, t0 = self.info
             if lat is not None:  # stays on the clicked ground when the field moves
