@@ -13,3 +13,7 @@ captures/
 /config/
 /images/
 /data/
+
+# performance check: rendered frames and machine-local baselines (tools/perf/check.py)
+/tools/perf/data/
+/tools/perf/baseline*.json
