@@ -112,6 +112,11 @@ class MoonTracker:
         return fr
 
     @property
+    def fails_in_row(self) -> int:
+        """Solves that failed since the last good one."""
+        return self._fails_in_row
+
+    @property
     def tracking(self) -> bool:
         """The current frames still match the solved field."""
         return self._solved is not None and time.time() - self.t_tracked < LOST_S

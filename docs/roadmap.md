@@ -28,7 +28,8 @@ flips · collimation tools with learned screws · lunar ephemeris, plate solver,
 click to centre · Moon mosaic fitted to the sunlit Moon · performance work · versions, releases and the
 update check · the Object view (the Sun, the Moon and the planets as they look now) and real planets in
 the simulator · over-exposure highlight (moving stripes on clipped areas, the clipped-pixel count under
-the histogram).
+the histogram) · measuring the real image scale (on a planet's disk or by plate solving the Moon) and
+correcting the Barlow factor with it.
 
 ## 2. Next: more equipment
 
@@ -64,7 +65,6 @@ Go to, the mosaic) needs a mount it can talk to, so more hardware comes first.
 
 | Item | What | Why |
 |---|---|---|
-| **Measure the real image scale** | Measure the image scale from the planet's diameter in pixels (compared with its size tonight) or from a Moon plate solve, and offer to correct the Barlow factor on the Setup tab. | The real Barlow factor depends on the distance to the sensor. A wrong factor is the most common reason the Moon solve fails. |
 | **Seeing monitor** | A seeing reading from how the sharpness and image motion change over time, with a graph and a reading in the status bar. | Shows when it is worth recording. The focus meter already measures most of what is needed. |
 | **Recording triggered by seeing** | Optionally start a capture (or the next one in a sequence) only when the seeing is better than a threshold. | Uses the good moments of the night without someone watching the screen. |
 | **Quality gate** | Optionally leave out frames below a sharpness threshold while recording. Off by default. | Saves disk space at high frame rates. Stacking programs pick the best frames anyway, so this is about disk space, not quality. |

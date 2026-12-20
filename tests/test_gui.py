@@ -510,3 +510,69 @@ def test_great_red_spot_updates_from_the_internet(tmp_path, monkeypatch):
         assert w._grs_thread is None or not w._grs_thread.is_alive()
     finally:
         w.close()
+
+
+def test_setup_tab_measures_the_image_scale(tmp_path):
+    """The Setup tab measures the real image scale on the live image (the simulated telescope's Barlow is
+    10 % stronger than the one set) and sets the Barlow factor to it when asked; a measurement can be
+    stopped. The Moon tab points there when its solves keep failing."""
+    from PySide6.QtCore import QDateTime
+    from PySide6.QtWidgets import QApplication
+
+    from conftest import PLANET_WHEN
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    s = Settings(out_dir=str(tmp_path), focal_mm=2500.0, barlow=1.0, sim_scene="jupiter", target_body="jupiter")
+    w = MainWindow(s)
+    st = w.setup
+
+    def pump(sec, until=lambda: False):
+        t = time.time()
+        while time.time() - t < sec and not until():
+            app.processEvents()
+            time.sleep(0.01)
+
+    try:
+        st.measure_b.click()
+        assert "Start the preview" in st.measure_label.text()
+        w.cam_combo.setCurrentText("Simulator ASI178MC")
+        w.cam_btn.setChecked(True)
+        pump(5, lambda: w.ctx.engine.frames > 0)
+        sim = w.simulator
+        sim.sim_time.setDateTime(QDateTime.fromSecsSinceEpoch(int(PLANET_WHEN.timestamp())))  # Jupiter, no phase
+        sim.sliders["barlow_error_pct"][0].setValue(10)
+        sim.sliders["focus_pos"][0].setValue(int(w.ctx.sky.optics.best_focus))
+        w.capture.exp.setValue(2.0)  # (not over-exposed)
+        pump(1.0)
+
+        st.measure_b.click()  # ... and stopped at once
+        assert st.measure_b.text() == "Stop" and "Measuring" in st.measure_label.text()
+        st.measure_b.click()
+        pump(10, lambda: st._measuring is None)
+        assert st.measure_b.text() == "Measure" and st.measure_label.text() == "Stopped."
+
+        st.measure_b.click()
+        pump(60, lambda: st._measuring is None)
+        txt = st.measure_label.text()
+        assert "on Jupiter's disk" in txt and "Barlow factor 1.1" in txt, txt
+        assert not st.use_b.isHidden()
+        st.use_b.click()
+        assert s.barlow == pytest.approx(1.10, abs=0.008) and s.effective_focal_mm == pytest.approx(2750, rel=0.008)
+        assert "agrees with the Barlow factor set" in st.measure_label.text() and st.use_b.isHidden()
+        assert "from the measured image scale" in w.logbox.toPlainText()
+
+        # the Moon tab: plate solves keep failing (a fake tracker), so it points to the measurement
+        w.capture.set_object_type("surface")
+        w.moon.on.setChecked(True)
+        w.moon.tracker = type("T", (), {"stop": lambda self: None, "status": "not solved: no clear match",
+                                        "frame": None, "fails_in_row": 3, "t_solved": 0.0, "tracking": False,
+                                        "last_message": "no clear match (score 0.10, next 0.08)"})()
+        w.moon._tracker_engine = w.ctx.engine
+        w.moon.on_tick()
+        assert "Image scale → Measure" in w.moon.status.text()
+    finally:
+        w.moon.tracker = None
+        w.cam_btn.setChecked(False)
+        w.close()

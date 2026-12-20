@@ -36,7 +36,7 @@ It runs on Windows and Linux.
 14. [Moon mosaic](#14-moon-mosaic)
     [Planning](#planning) · [Running](#running-a-mosaic) · [Registration](#registration-on-lunar-features)
 15. [The planets, the Sun and the Object view](#15-the-planets-the-sun-and-the-object-view)
-    [The rotation limit](#the-rotation-limit)
+    [The rotation limit](#the-rotation-limit) · [Measuring the image scale](#measuring-the-image-scale)
 16. [Collimation helper](#16-collimation-helper)
 17. [Performance: how it is made fast](#17-performance-how-it-is-made-fast)
     [Budget](#where-the-time-goes) · [Principles](#the-principles) · [Per feature](#feature-by-feature) ·
@@ -80,6 +80,9 @@ simulator renders with the same focal length and aperture (`MainWindow.apply_opt
 `SimSky.optics`), so the simulated image has the scale the app assumes. Changing the scale restarts the
 Moon tracker (its last solve has the old scale) and replans the mosaic. The lock-on calibration is in
 pixels and is not rescaled: after swapping a Barlow, calibrate again.
+
+A Barlow's real factor depends on the distance to the sensor, so the Setup tab can measure the real scale
+on the live image and correct the Barlow factor with it ([measuring the image scale](#measuring-the-image-scale)).
 
 Simulated camera models, with the scale at 2500 mm as an example:
 
@@ -416,6 +419,10 @@ flowchart TB
   offsets the secondary-mirror shadow in a defocused star. Three hidden **collimation screws** (a
   direction and a gain per turn each) can be turned with buttons; turning one also moves the image
   (60″ per turn along the screw's direction), so the star has to be re-centred, as on a real telescope.
+* **Real Barlow off by** (a slider, `Optics.barlow_error_pct`): the scene is rendered at a scale this
+  many percent finer than the Setup tab's (`SimCamera.pixel_scale`), as with a Barlow further from the
+  sensor than its label assumes. Everything else still uses the Setup tab's scale, so the Moon solves
+  fail and the image scale measurement has something to find.
 * **SimMount**: the camera is rotated by a configurable angle (default 23°) relative to RA/Dec, so
   calibration actually has something to find. Pulses move the pointing at guide-rate × 15.04 ″/s.
   GoTos speed up, cruise and slow down (top speed and acceleration on the Simulator tab, scaled by the
@@ -728,6 +735,11 @@ flowchart TB
   0.29 px), the angle within 0.004°. With the orientation 4–7° off, solves are refused rather than
   placed wrongly.
 * Speed: see [benchmarks](#benchmarks). Not yet tried on many real images.
+* **Scale search** (`measure_scale`, `refine_scale`): the solve accepts only about ±3 % of scale error at
+  its usual resolution, but ±5 % at 4 km/px. So to measure the image scale it first solves at 4 km/px at
+  factors 1.05^j from 1.0 outward (0.6–1.6), keeps the best accepted score, then solves at the usual
+  resolution at 1 % steps (±4) around it and takes the peak of a parabola in log(factor). On rendered
+  frames the factor comes out within 0.1 %.
 
 ### Live labels: the Moon tracker
 
@@ -938,6 +950,59 @@ in mm) or one pixel when a pixel is coarser (`info.blur_allowed`). Venus uses it
 rotation (what is imaged, in UV), not the hidden surface's 243 days. Jupiter at 45″ with 254 mm: about
 2 minutes. The Sequence tab and the Object view warn, quietly, when the planned capture is longer
 (`info.capture_warning`); nothing is blocked, since derotation in WinJUPOS allows several times longer.
+
+### Measuring the image scale
+
+`imaging/scale.py`, started by the Setup tab's **Measure** (in a thread; the tab polls its state every
+500 ms). The result is a factor: the real focal length over the one set; **Use** sets the Barlow factor
+to the one set times it (the focal length is left as typed).
+
+**On a disk** (a planet, the Sun, the whole Moon): for 30 frames (at most 4 s, at least 5), fit the
+limb's equatorial radius in pixels and compare the median with the body's apparent radius
+(`BodyView.radius_arcsec`). Each frame (`fit_limb`):
+
+1. **Find the body** (`find_body`): threshold at a quarter of the way from the sky (2nd percentile) to
+   the brightest place, largest part. Unlike `locate_disk`, a small crescent in a whole sensor and the
+   Sun filling most of the frame are both found. It must not touch the frame's edges.
+2. **Edges along 360 rays** from the light's centre: the outermost place still above 25 % of the ray's
+   brightest (dark belts and maria inside do not count), and the steepest fall within 15 % of the
+   radius of it (sub-sample by a parabola).
+3. **An ellipse of known axis ratio** (polar over equatorial diameter from the ephemeris; Jupiter is 7 %
+   flatter) through the edges: its turn on the image is searched (every 4°, then a parabola); for each
+   turn the points are stretched so the ellipse becomes a circle, fitted geometrically (Gauss-Newton on
+   the distances, from the algebraic fit, which comes out small on a part of a circle).
+4. **On a phase only the bright limb**: the edges within ±60° of its middle; the rest of the outline is
+   the terminator, inside the limb. The middle is where the light's centre lies off the outline's centre
+   (≥ 90 % lit), or, on a crescent or a half phase, where the smoothed edges are nearest the light's
+   centre. Edges far off the ellipse (a moon beside the planet, noise) are dropped (4 × the robust
+   spread). At least 110° of limb and 40 px across are needed.
+5. **The limb itself** (`_limb`): a limb-darkened, blurred disk is steepest a little inside its limb (by
+   about half the blur), and noise moves the steepest places found inward a little more. So the median
+   profile across the limb (along the rays, from where the ellipse crosses each) is fitted (Levenberg-
+   Marquardt) with a model: a disk darkened as μ^k, blurred by a Gaussian (σ), with the blur of a round
+   disk (the 2-D Gaussian in polar coordinates: the 1-D kernel weighted by √(r′/r)(1 + σ²/8rr′), which
+   moves a blurred limb inward by about σ²/2R). Then again, only within 6σ inside the limb, so Jupiter's
+   belts do not bend the limb darkening fitted. The fitted edge moves the ellipse out.
+
+Refused, with the reason: Saturn (the rings hide the limb), a crescent under 20 % lit, a blur over 7 %
+of the radius (4 % on a phase: the edge model is too rough), more clipped pixels than 1 % of the lit
+area. The stated uncertainty is the frames' spread (the MAD over √n) and the method's own accuracy
+added in quadrature: 0.5 % on a full disk, 1.5 % on a phase.
+
+**On a Moon close-up** (the disk is not wholly in the frame): the plate solver's
+[scale search](#plate-solver) on the first frame (with the labels' last solve's orientation or the mount
+calibration's; else every angle, slower), then only the 1 % steps around it on two more frames; the
+median. 0.3 % accuracy.
+
+How close it comes (noise-free renders, then the simulated camera with seeing and noise):
+
+| Case | Error |
+|---|---|
+| Jupiter at opposition, Mars full, the Sun | ≤ 0.25 % (0.5 % on the camera), ≤ 0.3 %, 0.01 % |
+| Venus crescent and half phase | ≤ 0.4 % |
+| Mars gibbous, Jupiter 9° from opposition | up to −1.1 %, up to −1.4 % with more blur |
+| The whole Moon | 0.1 % |
+| A Moon close-up, plate solved | 0.1 % |
 
 ---
 
@@ -1336,7 +1401,8 @@ keeps them away from the real `config/settings.json`):
 | `test_lunar.py` | ephemeris against Meeus, round trips, feature names and outlines, grid; solver (known, turned, blind, refused, near), on simulated cameras, the tracker; the mosaic finding its start |
 | `test_update.py` | version order, GitHub's answers (release, pre-release, none, errors), the update bar (shown, skipped, hidden while recording, offline), the version in a recording's `.txt` |
 | `test_bodies.py` | planets and the Sun against JPL Horizons (position, size, central meridian, tilt, axis angle), Galilean and Saturn's moons against Horizons, moon events, the rotation limit against Tanga's rule, the Great Red Spot's transit and its online sources (saved answers), the Object view's orientation and rotation arrow, the simulator's planet and Sun scenes |
-| `test_gui.py` | the whole window: connect, preview, tabs, recording; tooltips everywhere; crop margin; detaching tabs; ADC arrow; Setup tab scale; mosaic map; Moon labels only on a followed Moon; the object picker, Object view and rotation warning |
+| `test_scale.py` | the limb of rendered planets (full, gibbous, crescent, nearly full), the scale measured on the simulated camera with a wrong Barlow, what cannot be measured (Saturn, over-exposed, blurred, cut by the frame, no frames), the Moon close-up scale search |
+| `test_gui.py` | the whole window: connect, preview, tabs, recording; tooltips everywhere; crop margin; detaching tabs; ADC arrow; Setup tab scale; mosaic map; Moon labels only on a followed Moon; the object picker, Object view and rotation warning; measuring the image scale and using it |
 
 Tools:
 

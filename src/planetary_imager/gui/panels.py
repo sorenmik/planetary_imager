@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import html
+import logging
 import math
 import threading
 import time
@@ -32,6 +33,8 @@ from . import theme
 
 if TYPE_CHECKING:
     from .main_window import MainWindow
+
+log = logging.getLogger(__name__)
 
 SURFACE_WORDS = ("moon", "lunar", "luna", "måne", "sun", "solar", "solen")  # target names -> Surface
 ROI_PRESETS = ["320x240", "480x480", "640x480", "800x600", "1024x768", "1280x960", "Full"]
@@ -1791,6 +1794,17 @@ class MoonPanel(Panel):
         p = np.column_stack([o.east, o.north]) / cam.pixel_scale(self.ctx.settings.effective_focal_mm)
         return np.linalg.inv(p)
 
+    def solved_orientation(self):
+        """Sensor px -> sky arcsec: the orientation of the labels' last solve if recent, else the mount
+        calibration's, else None (its scale is not to be trusted: only its turn and mirroring)."""
+        from ..lunar.tracker import REUSE_ORIENTATION_S
+
+        tr = self.tracker
+        fr = tr.frame if tr is not None else None
+        if fr is not None and time.time() - tr.t_solved < REUSE_ORIENTATION_S:
+            return fr.px_to_sky
+        return self._orientation()
+
     def _start_tracker(self) -> None:
         from ..lunar import maps
         from ..lunar.tracker import MoonTracker
@@ -1845,6 +1859,9 @@ class MoonPanel(Panel):
                 txt += (f"\nField centre {where}, {fr.km_per_px:.2f} km/px. "
                         f"Solved {time.time() - tr.t_solved:.0f} s ago"
                         + ("; following the image." if tr.tracking else "; lost the field, solving again."))
+            if tr.fails_in_row >= 3 and tr.last_message.startswith("no clear match"):
+                txt += ("\nThe solves keep failing. If the Barlow factor is off, so is the image scale the "
+                        "solve needs: measure it on the Setup tab (Image scale → Measure).")
             self.status.setText(txt)
         self._update_find_info()
         self._refine_goto()
@@ -3002,7 +3019,7 @@ class SetupPanel(Panel):
         self.tel_name.setPlaceholderText("e.g. C11, Newton 300/1500")
         self.aperture = _spin(10.0, 3000.0, s.aperture_mm, 1.0, 0, " mm")
         self.focal = _spin(50.0, 30000.0, s.focal_mm, 10.0, 0, " mm")
-        self.barlow = _spin(0.2, 8.0, s.barlow or 1.0, 0.1, 2, " ×")
+        self.barlow = _spin(0.2, 8.0, s.barlow or 1.0, 0.1, 3, " ×")
         self.optics_label = QLabel("")
         self.optics_label.setWordWrap(True)
         _pair_grid(g, [[("Name", self.tel_name, 2)],
@@ -3015,7 +3032,8 @@ class SetupPanel(Panel):
                         "200 mm f/10 telescope.")
         tip(self.barlow, "Barlow lens (above 1, e.g. 2 or 2.5) or focal reducer (below 1, e.g. 0.63) between "
                          "telescope and camera; 1 = none. The real factor depends on the distance to the sensor: "
-                         "if a plate solve on the Moon tab keeps failing, check it.")
+                         "measure it below (Image scale → Measure), above all if a plate solve on the Moon tab "
+                         "keeps failing.")
         self.tel_name.editingFinished.connect(self._name_changed)
         for w in (self.aperture, self.focal, self.barlow):
             w.valueChanged.connect(self._optics_changed)
@@ -3056,10 +3074,40 @@ class SetupPanel(Panel):
         self.scale_label = QLabel("")
         self.scale_label.setWordWrap(True)
         self.scale_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        QVBoxLayout(g).addWidget(self.scale_label)
+        self.measure_b = QPushButton("Measure")
+        self.use_b = QPushButton("Use")
+        self.use_b.setVisible(False)
+        self.measure_label = QLabel("")
+        self.measure_label.setWordWrap(True)
+        self.measure_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        v = QVBoxLayout(g)
+        v.addWidget(self.scale_label)
+        row = QHBoxLayout()
+        row.addWidget(self.measure_b)
+        row.addWidget(self.use_b)
+        row.addStretch(1)
+        v.addLayout(row)
+        v.addWidget(self.measure_label)
         tip(self.scale_label, "What the telescope and camera give together. Planetary imagers often aim for a "
                               "focal ratio of about 3.5 to 5 times the pixel size in µm (sharper seeing allows "
                               "more).")
+        tip(self.measure_b, "Measure the real image scale on the live image, for the object picked on the Capture "
+                            "tab: from the size of its disk compared with its size tonight (Jupiter, Mars, Venus, "
+                            "Mercury, the Sun, the whole Moon: the disk must be wholly in the frame and not "
+                            "over-exposed), or for a part of the Moon by plate solving it at many scales (up to "
+                            "half a minute; longer without the Mount tab's calibration). Gives the real Barlow "
+                            "factor, to use if you like.")
+        tip(self.use_b, "Set the Barlow factor to the measured one. The focal length stays as typed: with no "
+                        "Barlow the factor then says how far the real focal length is from it (an SCT's changes "
+                        "with where it is focused).")
+        tip(self.measure_label, "The last measurement: how and on what, the real focal length and image scale, "
+                                "and the Barlow factor they give.")
+        self.measure_b.clicked.connect(self._measure_clicked)
+        self.use_b.clicked.connect(self._use_measured)
+        self._measuring: threading.Thread | None = None
+        self._measure_stop = threading.Event()
+        self._measure_state: dict = {}  # written by the measuring thread: "progress", "result", "error"
+        self._measured = None  # (real effective focal length mm, ScaleResult) of the last measurement
         lay.addWidget(g)
 
         g = QGroupBox("Camera orientation (Object view)")
@@ -3247,6 +3295,114 @@ class SetupPanel(Panel):
         lon = self.win.grs_longitude(datetime.now(timezone.utc))
         self.grs_note.setText(f"{state}: today about {lon:.0f}°")
 
+    # ------------------------------------------------------------------ measuring the image scale
+    def _measure_clicked(self) -> None:
+        if self._measuring is not None:
+            self._measure_stop.set()  # (the button says Stop while it measures)
+            return
+        from ..imaging import scale as image_scale
+
+        ctx, win = self.ctx, self.win
+        eng, cam = ctx.engine, ctx.camera
+        key = win.capture.body_key()
+        why = ("Start the preview first." if eng is None or not eng.running or cam is None
+               else "Pick the object on the Capture tab first (Jupiter, Mars, Venus, the Sun, the Moon …)."
+               if not key
+               else "Not while the Moon mosaic runs." if ctx.mosaic is not None and ctx.mosaic.active else "")
+        if why:
+            self.measure_label.setText(why)
+            return
+        bv = win.body_view()
+        moon, orientation = None, None
+        if key == "moon":
+            from ..lunar import maps
+
+            win.ensure_lunar_maps()
+            moon = (win.lunar_view(), maps.get() if maps.available() else None)
+            orientation = win.moon.solved_orientation()
+        scale = ctx.image_scale()
+
+        def grab():
+            f, raw = eng.latest_pair()
+            return raw if raw is not None else f
+
+        state = self._measure_state = {"progress": "starting", "focal": ctx.settings.effective_focal_mm}
+        stop = self._measure_stop
+        stop.clear()
+
+        def run() -> None:
+            try:
+                state["result"] = image_scale.measure(grab, bv, scale, moon, orientation,
+                                                      progress=lambda t: state.__setitem__("progress", t),
+                                                      stop=stop.is_set)
+            except image_scale.ScaleError as e:
+                state["error"] = str(e)
+            except Exception:  # noqa: BLE001
+                log.exception("measuring the image scale")
+                state["error"] = "failed (see the log file)"
+
+        self._measuring = threading.Thread(target=run, name="image-scale", daemon=True)
+        self._measuring.start()
+        self.measure_b.setText("Stop")
+        self.use_b.setVisible(False)
+        self.measure_label.setText(f"Measuring on {bv.body.name} …")
+        win.log(f"Measuring the image scale on {bv.body.name}")
+
+    def _measure_tick(self) -> None:
+        """Show how far the measurement is, and its result once it is done."""
+        t, st = self._measuring, self._measure_state
+        if t is None:
+            return
+        if t.is_alive():
+            self.measure_label.setText(f"Measuring: {st.get('progress', '')} …")
+            return
+        self._measuring = None
+        self.measure_b.setText("Measure")
+        if "error" in st:
+            msg = "stopped" if st["error"] == "stopped" else f"could not measure: {st['error']}"
+            self.measure_label.setText(msg[0].upper() + msg[1:] + ".")
+            self.win.log(f"Image scale: {msg}")
+            return
+        r = st["result"]
+        self._measured = (st["focal"] * r.factor, r)
+        self._show_measured(log=True)
+
+    def _show_measured(self, log: bool = False) -> None:
+        """The last measurement against the Setup tab's values now (they may have changed since)."""
+        if self._measured is None:
+            return
+        focal, r = self._measured
+        s, cam = self.ctx.settings, self.ctx.camera
+        eff = s.effective_focal_mm
+        barlow = focal / s.focal_mm
+        off = focal / eff - 1
+        lines = [f"Measured {r.how}: real focal length {focal:.0f} mm ± {r.uncertainty:.1%}, "
+                 f"{off:+.1%} from the {eff:.0f} mm set."]
+        if cam is not None:
+            lines[0] += f" Image scale {206.265 * cam.info.pixel_um / focal:.3f}\"/px at bin 1."
+        good = 0.2 <= barlow <= 8.0
+        if abs(off) <= r.uncertainty:
+            lines.append(f"That agrees with the Barlow factor set ({s.barlow:.3f}×).")
+        elif good:
+            lines.append(f"Barlow factor {barlow:.3f}× instead of {s.barlow:.3f}×.")
+        else:
+            lines.append(f"That is a Barlow factor of {barlow:.2f}×, outside 0.2–8×: check the focal length.")
+        self.measure_label.setText(" ".join(lines))
+        self.use_b.setText(f"Use {barlow:.3f}×")
+        self.use_b.setVisible(good and abs(round(barlow, 3) - s.barlow) >= 0.0005)
+        if log:
+            self.win.log(f"Image scale measured {r.how}: real focal length {focal:.0f} mm "
+                         f"(± {r.uncertainty:.1%}), {off:+.1%} from the {eff:.0f} mm set; Barlow {barlow:.3f}×")
+
+    def _use_measured(self) -> None:
+        if self._measured is None:
+            return
+        barlow = round(self._measured[0] / self.ctx.settings.focal_mm, 3)
+        old = self.ctx.settings.barlow
+        self.barlow.setValue(barlow)  # (sets it, and everything that uses the scale starts afresh)
+        self.win.log(f"Barlow factor {old:.3f}× → {barlow:.3f}×, from the measured image scale")
+        self._show_measured()
+
     # ------------------------------------------------------------------ changes
     def _name_changed(self) -> None:
         self.ctx.settings.telescope = self.tel_name.text().strip()
@@ -3256,6 +3412,7 @@ class SetupPanel(Panel):
         s.aperture_mm, s.focal_mm, s.barlow = self.aperture.value(), self.focal.value(), self.barlow.value()
         self.win.apply_optics()
         self._show()
+        self._show_measured()
 
     def _pixel_changed(self, *_) -> None:
         self.ctx.settings.pixel_um_override = self.px_size.value() if self.px_override.isChecked() else 0.0
@@ -3285,6 +3442,8 @@ class SetupPanel(Panel):
         busy = self.ctx.mosaic is not None and self.ctx.mosaic.active  # it plans and moves with the scale
         self.focal.setEnabled(not busy)
         self.barlow.setEnabled(not busy)
+        self.use_b.setEnabled(not busy)
+        self._measure_tick()
         self.px_override.setEnabled(not busy and not self._is_sim())
         self.px_size.setEnabled(self.px_override.isEnabled() and self.px_override.isChecked())
         if self.isVisible():
@@ -3347,6 +3506,9 @@ class SimulatorPanel(Panel):
         "drift_dec": "Simulated tracking error in Dec. Lock-on (Mount tab) should cancel it.",
         "camera_angle_deg": "Rotation of the camera in the focuser: against north (equatorial, east side of the "
                             "pier) or against the vertical (alt-az). Calibrate lock-on again after turning it.",
+        "barlow_error_pct": "How far the simulated telescope's real Barlow factor is from the one on the Setup "
+                            "tab, in percent (positive: a longer focal length, a finer image scale). Practise "
+                            "measuring the image scale (Setup tab); with a wrong scale the Moon solves fail.",
     }
 
     def __init__(self, win) -> None:
@@ -3399,6 +3561,7 @@ class SimulatorPanel(Panel):
             ("collimation_angle_deg", "Collimation angle (°)", 0, 359, 1),
             ("drift_ra", "Drift RA (\"/s)", -100, 100, 100), ("drift_dec", "Drift Dec (\"/s)", -100, 100, 100),
             ("camera_angle_deg", "Camera rotation (°)", 0, 359, 1),
+            ("barlow_error_pct", "Real Barlow off by (%)", -30, 30, 1),
             ("goto_deg_s", "GoTo top speed (°/s)", 1, 60, 10),
             ("goto_accel_deg_s2", "GoTo acceleration (°/s²)", 1, 50, 10),
         ):

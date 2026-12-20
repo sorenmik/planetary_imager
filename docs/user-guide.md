@@ -62,6 +62,23 @@ Everything that converts pixels to arcseconds uses this: the Moon labels and pla
 mosaic, the ADC readout and the rotation limit (the aperture sets the telescope's resolution for it). If a plate solve keeps failing, check the Barlow factor
 first: its real value depends on the distance to the sensor.
 
+**Measure** (under the image scale) measures the real scale on the live image, for the object picked on
+the Capture tab, and tells you the Barlow factor that gives it:
+
+* **A planet, the Sun or the whole Moon**: the size of its disk in pixels against its size tonight. The
+  disk must be wholly in the frame, at least 40 px across, in focus and not over-exposed; it takes about
+  4 seconds (30 frames). On a phase (Venus, Mars, the Moon) only the lit limb counts. Saturn cannot be
+  measured (its rings hide the limb), nor a crescent under 20 % lit.
+* **A part of the Moon**: plate solved at many scales, from 0.6× to 1.6× the one set; the best match
+  gives the scale. 5–20 seconds, quicker with the Mount tab calibrated or the labels solved.
+
+The result is the real focal length (± how sure it is) and how far it is from the one set. If they differ
+by more than that, **Use 2.130×** (for example) sets the Barlow factor to it. The focal length stays as
+you typed it: with no Barlow, a factor of, say, 1.04× says the real focal length is 4 % longer (an SCT's
+changes with where its mirror is focused). Measure again after changing the Barlow or its spacers. How
+close it comes, on the simulator: a full disk within about 0.5 %, a phase within 1.5 %, a Moon solve
+within 0.3 %. The **Stop** button ends a measurement.
+
 *Own pixel size* overrides the size the camera's driver reports (rarely needed). *Simulated camera
 'Custom'* lets you simulate your own sensor: choose *Simulator Custom* as the camera.
 
@@ -269,6 +286,9 @@ seconds; with a calibrated mount it is quicker. After that it solves again in th
   it with the distance. **Go to** moves the mount there (needs the Mount tab calibration) and then
   centres it precisely.
 
+If the solves keep failing with "no clear match", the status line suggests measuring the image scale
+(Setup tab): a Barlow factor a few percent off is the most common reason.
+
 The Moon maps (NASA LRO, public domain) are downloaded once, in the background, the first time the
 Moon is used: about 115 MB, of which a 40 MB cache is kept in `data/lunar/` next to the program.
 
@@ -311,8 +331,9 @@ that date; the Sun shows today's sunspots once its image has been downloaded. Th
 (NASA maps), seen from your site. The object is assumed to be up.
 
 Sliders: focus knob (replaces your hand on the focuser), seeing, dispersion and its angle,
-collimation error and angle, drift in RA and Dec (lock-on should cancel it), camera rotation, and the
-GoTo top speed and acceleration. **Meridian flip** moves the simulated telescope to the other side of
+collimation error and angle, drift in RA and Dec (lock-on should cancel it), camera rotation, **real
+Barlow off by** (the simulated image's scale differs from the Setup tab's by this many percent: practise
+Image scale → Measure, and see the Moon solves fail), and the GoTo top speed and acceleration. **Meridian flip** moves the simulated telescope to the other side of
 the pier (equatorial). The **secondary screws** let you practise collimation and the screw learning.
 
 ## 13. Connecting your own equipment
@@ -341,7 +362,7 @@ Which other cameras and mounts are planned: [README](../README.md#supported-hard
 
 | Symptom | What to check |
 |---|---|
-| The Moon plate solve fails ("no clear match") | The image scale: focal length and especially the Barlow factor on the Setup tab. Focus, and enough lit surface in view. |
+| The Moon plate solve fails ("no clear match") | The image scale: focal length and especially the Barlow factor on the Setup tab (measure it: Setup → Image scale → Measure). Focus, and enough lit surface in view. |
 | No Moon labels | Capture → Object must be *Surface*; the preview must run; the Moon maps must have finished downloading (see the messages). |
 | "Calibrate first" / click does nothing | Calibrate on the Mount tab; a click centres only in Surface mode and not while recording. |
 | Frames dropped while recording | The disk is too slow: watch the queue % in the status bar; use a smaller ROI or 8 bit. |

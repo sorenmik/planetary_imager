@@ -32,6 +32,10 @@ The first release.
   Sky & Telescope as the fallback.
 - **Clipping**: over-exposed areas are striped in the live view (Capture → Display → Clipping), and the
   histogram says how many pixels are clipped.
+- **Measuring the real image scale** (Setup → Image scale → Measure): from the size of a planet's, the
+  Sun's or the whole Moon's disk against its size tonight, or by plate solving a part of the Moon at many
+  scales; then one click sets the Barlow factor that gives it. The Moon tab suggests it when the solves
+  keep failing, and the simulator can make its Barlow wrong on purpose to practise.
 - **Simulator** for everything: camera, mount (also as a fake OnStep device), seeing, focus, dispersion,
   collimation, and the Sun, the Moon and all the planets as they look at any date and time.
 - **Update check**: once a day the program asks GitHub whether a newer version is out (can be turned off).

@@ -103,6 +103,8 @@ practised (and tested) at your desk.
 * **Sequences:** N frames or T seconds, repeated every X minutes for timelapses.
 * **WinJUPOS-ready files:** `2026-12-20-2112_4-Jupiter.ser` (midpoint UTC) with a `.txt` file of the settings.
 * **Your optics:** telescope, Barlow or reducer, and camera give the image scale that everything uses.
+  **Measure** checks it on the live image (a planet's disk or a Moon plate solve) and corrects the
+  Barlow factor.
 * **Detachable tabs:** keep the Focus graph or the Simulator open in its own window.
 * **New versions:** once a day it asks GitHub whether a newer version is out and says so in a small bar
   (never during a recording; turn it off on the Setup tab). Nothing about you or your computer is sent.

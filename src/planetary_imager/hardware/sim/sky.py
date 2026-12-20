@@ -37,7 +37,10 @@ QE_BGR = np.array([0.52, 1.0, 0.92], np.float32)  # ~neutral at ZWO default WB (
 
 @dataclass
 class Optics:
-    focal_mm: float = 2500.0
+    focal_mm: float = 2500.0  # what the Setup tab says (focal length times the Barlow)
+    # how far the real Barlow factor is from that, in percent: the real focal length is longer by this much
+    # (the image scale finer). To try measuring the scale (Setup tab) without a telescope
+    barlow_error_pct: float = 0.0
     aperture_mm: float = 254.0
     seeing_fwhm: float = 1.5  # arcsec
     seeing_tau_s: float = 0.04  # tilt correlation time
@@ -328,7 +331,8 @@ class SimSky:
 
     # -- geometry helpers -------------------------------------------------
     def pixel_scale(self, info: CameraInfo) -> float:
-        return 206.265 * info.pixel_um / self.optics.focal_mm
+        """The real arcsec per (unbinned) px: at the real focal length, the Barlow's error included."""
+        return 206.265 * info.pixel_um / (self.optics.focal_mm * (1 + self.optics.barlow_error_pct / 100))
 
     def _sensor_rotation(self) -> np.ndarray:
         """Unit-scale rotation/flip: sensor-frame direction -> sky (east, north)."""

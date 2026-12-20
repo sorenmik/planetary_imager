@@ -400,3 +400,102 @@ def solve(img: np.ndarray, view: MoonView, maps: LunarMaps, px_to_sky: np.ndarra
     lat, lon, on = frame.selen_of((w - 1) / 2, (h - 1) / 2)
     sol._centre_selen = (float(lat), float(lon)) if bool(on) else None
     return sol
+
+
+# --------------------------------------------------------------------------- the image scale
+SCALE_COARSE = SolveSettings(km_per_px=4.0)  # coarse enough that a solve 5 % off the scale still succeeds
+SCALE_COARSE_STEP = 1.05
+SCALE_FINE_STEP = 1.01
+SCALE_FINE_STEPS = 4  # each side of the coarse result: covers half a coarse step and more
+
+
+@dataclass
+class ScaleSolve:
+    """The image's real scale, found by plate solving at many scales (measure_scale)."""
+    ok: bool
+    factor: float = 1.0  # real arcsec per px over the px_to_sky given
+    solution: Solution | None = None  # the solve at that scale
+    curve: list = field(default_factory=list)  # (factor, score, ok) of every solve, in the order made
+    seconds: float = 0.0
+    message: str = ""
+
+
+def _peak(curve: list[tuple[float, float, bool]]) -> float | None:
+    """The factor of the best score: a parabola through it and its neighbours (in log factor: the steps
+    are equal there); None if the best is at an end."""
+    pts = sorted((f, s) for f, s, _ in curve)
+    i = max(range(len(pts)), key=lambda j: pts[j][1])
+    if i == 0 or i == len(pts) - 1:
+        return None
+    (f0, s0), (f1, s1), (f2, s2) = pts[i - 1:i + 2]
+    step = (math.log(f2) - math.log(f0)) / 2
+    return math.exp(math.log(f1) + _parabola(s0, s1, s2) * step)
+
+
+def refine_scale(img: np.ndarray, view: MoonView, maps: LunarMaps, px_to_sky: np.ndarray,
+                 stop=lambda: False) -> ScaleSolve:
+    """The fine part of measure_scale: px_to_sky (orientation known, scale within ~3 %) solved at scales a
+    percent apart; the best score's place, between the steps. Also for more frames of the same field."""
+    t0 = time.monotonic()
+    m = np.asarray(px_to_sky, float)
+    curve, sols = [], {}
+    for j in range(-SCALE_FINE_STEPS, SCALE_FINE_STEPS + 1):
+        if stop():
+            return ScaleSolve(False, curve=curve, seconds=time.monotonic() - t0, message="stopped")
+        f = SCALE_FINE_STEP ** j
+        sol = solve(img, view, maps, m * f)
+        curve.append((f, sol.score if sol.ok else 0.0, sol.ok))
+        sols[f] = sol
+    f = _peak(curve)
+    if f is None:
+        best = max(curve, key=lambda c: c[1])
+        return ScaleSolve(False, best[0], sols[best[0]], curve, time.monotonic() - t0,
+                          "the best match is at the end of the scales tried" if best[2] else "no clear match")
+    sol = solve(img, view, maps, m * f)
+    if not sol.ok:
+        return ScaleSolve(False, f, sol, curve, time.monotonic() - t0, sol.message)
+    return ScaleSolve(True, f, sol, curve, time.monotonic() - t0, "measured")
+
+
+def measure_scale(img: np.ndarray, view: MoonView, maps: LunarMaps, px_to_sky: np.ndarray,
+                  known_orientation: bool = True, lo: float = 0.6, hi: float = 1.6,
+                  progress=lambda text: None, stop=lambda: False) -> ScaleSolve:
+    """The real image scale of a Moon image whose px_to_sky (the scale from the focal length set) may be
+    off by a factor lo..hi, as with a Barlow whose real factor depends on how far the sensor is from it.
+
+    A solve only succeeds within a few percent of the right scale, so the scale is searched: first at a
+    coarse resolution (4 km/px: 5 % off still solves) at scales 5 % apart, then around the best of those
+    at the solver's own resolution 1 % apart, and the best score's place found between the steps. Without
+    a known orientation the coarse solves try every angle (about 0.5 s each instead of 0.1 s).
+    progress(text) says how far it is; stop() ends it early."""
+    t0 = time.monotonic()
+    m = np.asarray(px_to_sky, float)
+    n_lo = math.floor(math.log(lo) / math.log(SCALE_COARSE_STEP))
+    n_hi = math.ceil(math.log(hi) / math.log(SCALE_COARSE_STEP))
+    # the given scale first and then ever further from it: a known orientation is found early
+    order = sorted(range(n_lo, n_hi + 1), key=lambda i: (abs(i), i))
+    curve, best = [], None
+    for done, i in enumerate(order):
+        if stop():
+            return ScaleSolve(False, curve=curve, seconds=time.monotonic() - t0, message="stopped")
+        f = SCALE_COARSE_STEP ** i
+        progress(f"coarse search: scale {f:.2f}× ({done + 1} of {len(order)})")
+        sol = solve(img, view, maps, m * f, known_orientation=known_orientation, settings=SCALE_COARSE)
+        if done == 0 and not sol.ok and sol.message.startswith("too little"):
+            return ScaleSolve(False, curve=curve, seconds=time.monotonic() - t0, message=sol.message)
+        curve.append((f, sol.score if sol.ok else 0.0, sol.ok))
+        if sol.ok and (best is None or sol.score > best[1].score):
+            best = (f, sol)
+    if best is None:
+        return ScaleSolve(False, curve=curve, seconds=time.monotonic() - t0,
+                          message=f"no clear match at any scale from {lo:g}× to {hi:g}× the one set")
+    f0, sol0 = best
+    progress(f"fine search around {f0:.2f}×")
+    # the coarse solve's turn and mirroring at the scale it was solved at (conformal: the given matrix
+    # may be a little skewed, the solve only turned it)
+    m0 = sol0.frame.px_to_sky
+    fine = refine_scale(img, view, maps, m0, stop)
+    fine.factor *= f0
+    fine.curve = curve + [(f * f0, s, o) for f, s, o in fine.curve]
+    fine.seconds = time.monotonic() - t0
+    return fine
