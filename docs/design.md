@@ -53,12 +53,12 @@ It runs on Windows and Linux.
 
 | In scope | Not in scope |
 |---|---|
-| Video cameras for planetary work (ZWO ASI now; more [planned](#4-hardware-support)) | Long-exposure deep-sky imaging, filter wheels |
+| Video cameras for planetary work (ZWO ASI now; more [planned](#4-hardware-support)) | Long-exposure deep-sky imaging |
 | Live view, region of interest (ROI), exposure, gain, offset, white balance, 8/16-bit, binning | Stacking, wavelets, derotation |
 | Auto exposure designed for planetary work | GoTo by object name (outside the Moon) |
 | SER recording, raw Bayer (default) or debayered RGB | Plate solving against star catalogues |
 | Sequences: N frames or T seconds, repeated every X minutes | Motorised focuser control (planned; the focus meter is ready for it) |
-| Keeping the object centred: software crop, hardware ROI move, mount lock-on | |
+| Keeping the object centred: software crop, hardware ROI move, mount lock-on | Filter wheels (planned, see the [roadmap](roadmap.md)) |
 | Focus helper (sharpness over time) | |
 | ADC helper (blue-red dispersion vector) | |
 | Collimation helper: defocused star, in-focus star, planet-limb hint, learned screws | |
@@ -1373,19 +1373,4 @@ flowchart LR
 
 ## 21. Roadmap
 
-Done: core, simulators, SER, engine and GUI · ZWO driver · auto exposure, sequencer, stabiliser and ROI
-keeper · focus and ADC helpers · OnStep driver, lock-on, field rotation and meridian flips ·
-collimation tools with learned screws · lunar ephemeris, plate solver, live labels, Go to and click to
-centre · Moon mosaic fitted to the sunlit Moon · performance work · versions, releases and the
-update check · the Object view (the Sun, the Moon and the planets as they look now) and real planets in
-the simulator.
-
-Next:
-
-* **More hardware**: ASCOM and INDI mounts first (they reach the most mounts), then native camera SDKs
-  (QHYCCD, Player One, ToupTek family, SVBONY), the classic LX200 and EQMOD protocols
-  ([section 4](#4-hardware-support)).
-* Motorised focusers, with the focus meter driving an automatic focus run.
-* Trying the plate solver and the mosaic registration on many real images.
-* Object view: H-alpha images of the Sun; labels on the live preview; matching the orientation from the
-  image itself (planets) when lock-on is not calibrated.
+What is done and what comes next: [roadmap.md](roadmap.md).

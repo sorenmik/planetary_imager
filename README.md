@@ -11,7 +11,7 @@ similar programs, and leaves processing to them. Every device has a simulator, s
 without a telescope.
 
 **[Install](#install)** · **[User guide](docs/user-guide.md)** · **[How it works](docs/design.md)** ·
-**[Supported hardware](#supported-hardware)** · **[Releases](#releases)**
+**[Supported hardware](#supported-hardware)** · **[Releases](#releases)** · **[Roadmap](docs/roadmap.md)**
 
 ---
 
