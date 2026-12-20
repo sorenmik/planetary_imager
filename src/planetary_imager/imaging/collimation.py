@@ -1,4 +1,4 @@
-"""SCT collimation analysis: defocused donut, in-focus star symmetry and planet-limb hint.
+"""Collimation analysis: defocused donut, in-focus star symmetry and planet-limb hint.
 
 All functions take a float32 luminance image (e.g. ``debayer.bin2_luma``) and return
 vectors in that image's pixel frame (x right, y down; angles in degrees, atan2(y, x)).

@@ -1,154 +1,154 @@
 # Planetary Imager
 
-A capture program for lunar and planetary imaging with ZWO colour cameras and an
-OnStep mount. It runs on Windows and Linux. Every hardware device has a simulator,
-so the whole program can be tried with nothing connected.
+**Capture software for imaging the Moon and the planets.** Live preview with helpers for focus, the ADC
+and collimation, a mount that keeps the target centred, the names of the craters in view on the live
+video, and automatic Moon mosaics. For Windows and Linux.
 
-How it works internally: [docs/design.md](docs/design.md).
+![Planetary Imager on the Moon around Copernicus: the live video with the names of the features in view](docs/media/hero.png)
+
+It records SER videos (raw Bayer, WinJUPOS-style file names) for stacking in AutoStakkert!, PIPP and
+similar programs, and leaves processing to them. Every device has a simulator, so you can try all of it
+without a telescope.
+
+**[Install](#install)** · **[User guide](docs/user-guide.md)** · **[How it works](docs/design.md)** ·
+**[Supported hardware](#supported-hardware)**
+
+---
+
+## Features
+
+### Focus
+
+Turn the focuser and watch the sharpness curve rise, peak and fall, then come back until the reading
+is close to 100 % of the best. The seeing makes single frames jump, so the green line shows the 90th
+percentile over 1.5 s.
+
+![Turning the focuser through focus: the sharpness curve rises, peaks and falls](docs/media/focus.webp)
+
+### Atmospheric dispersion (ADC)
+
+The program measures how far the blue image of the planet is shifted from the red one and draws it as
+an arrow (20× longer). Spread the ADC prisms until the arrow and the graph get down to zero.
+
+![Spreading the ADC prisms: the dispersion arrow shrinks and the graph falls toward zero](docs/media/adc.webp)
+
+### Collimation
+
+Use a defocused star (the "donut"), an in-focus star or a planet's limb. Let the tab learn your three
+collimation screws once (1/8 turn each). After that it tells you which screws to turn, which way and
+how far, and the dot on the target walks into the green.
+
+![Following the collimation advice: the error dot moves into the green zone](docs/media/collimation.webp)
+
+### Lock-on: the mount keeps the target centred
+
+Calibrate once with a few guide pulses, then press **Lock**. The mount holds the planet's disk where
+you want it. On the Moon it holds the whole field. This also works on alt-az mounts (field rotation)
+and after a meridian flip.
+
+![The planet is off centre and drifting; after Lock the mount brings it to the centre and holds it](docs/media/lock.webp)
+
+### Names on the Moon
+
+The live video is plate solved against NASA's maps of the Moon as it looks tonight, with tonight's
+libration and lighting. Maria, craters, mountains, rilles and landing sites are labelled on the preview,
+and the labels stay on the surface as the image moves. Right-click any spot to see its latitude and
+longitude, the height of the Sun there and the named features at that point.
+
+![Feature names, crater outlines and a latitude/longitude grid on the Moon; a right-click shows what is at a spot](docs/media/moon_labels.png)
+
+### Click to centre, or go to a feature by name
+
+Click a crater in the live view and the mount brings it to the centre (and keeps it there with Lock on).
+You can also type a name such as *Plato* and press **Go to**.
+
+![Clicking the crater Stadius: the mount brings it to the centre while the labels stay on the surface](docs/media/moon_goto.webp)
+
+### Moon mosaics
+
+Point at any part of the Moon and press **Start mosaic**. The tiles are fitted to the sunlit part of
+tonight's Moon, so none is wasted on the night side. Below, the plan adapts as the focal length changes.
+During the run, the exposure is set once on the brightest tile, each tile is placed by matching lunar
+features, and the map shows the live field of view.
+
+![The mosaic plan following the focal length: fewer, larger tiles at short focal lengths](docs/media/mosaic_plan.webp)
+
+### A simulator for everything
+
+The simulator shows Jupiter, Saturn, Mars, a star and the real Moon (NASA maps, the real phase for any
+date). Seeing, focus, dispersion, collimation error, drift, camera rotation, mount type, meridian flips
+and GoTo speed can all be changed, so every feature can be practised (and tested) at your desk.
+
+![The simulator's scenes: Jupiter with changing seeing, Saturn, Mars, the Moon and a defocused star](docs/media/simulator.webp)
+
+### And also
+
+* **Auto exposure for planets:** the shortest exposure that reaches the target level, then just enough gain.
+* **Stabilising:** a software crop around the planet, a region of interest that follows it on the sensor,
+  and a *Surface* mode that does the same on the Moon or the Sun.
+* **Sequences:** N frames or T seconds, repeated every X minutes for timelapses.
+* **WinJUPOS-ready files:** `2026-12-20-2112_4-Jupiter.ser` (midpoint UTC) with a `.txt` file of the settings.
+* **Your optics:** telescope, Barlow or reducer, and camera give the image scale that everything uses.
+* **Detachable tabs:** keep the Focus graph or the Simulator open in its own window.
+* **Fast:** the analysis keeps up with high frame rates on an ordinary laptop
+  ([benchmarks](docs/design.md#16-performance-how-it-is-made-fast)).
+
+---
+
+## Supported hardware
+
+| | Supported now | Planned |
+|---|---|---|
+| **Cameras** | ZWO ASI (colour cameras; ZWO's SDK is included) | QHYCCD · Player One · ToupTek-based (Altair, ToupTek, Omegon, RisingCam …) · SVBONY · any camera through ASCOM (Windows) or INDI (Linux) |
+| **Mounts** | OnStep / OnStepX (USB or WiFi) | ASCOM (Windows) · INDI (Linux) · Sky-Watcher EQMOD / SynScan · Meade LX200 |
+| **Focusers** | focus by hand, with the focus meter | motorised focusers |
+| **Computer** | Windows 10/11 (x64), Linux (x64; the ZWO libraries also for ARM64 / ARMv7) | |
+
+More detail (protocols, commands, what a new driver needs): [docs/design.md](docs/design.md#4-hardware-support).
+
+---
 
 ## Install
+
+You need Python 3.11 or newer.
 
 ```bash
 uv venv && uv pip install -e ".[gui,dev]"      # or: python -m venv .venv && pip install -e ".[gui,dev]"
 ```
 
-The **ZWO ASI SDK** (v1.42, MIT licence, see
-[LICENSE-ZWO.txt](src/planetary_imager/hardware/zwo/sdk/LICENSE-ZWO.txt)) is bundled for
-Windows x64 and Linux x64 / arm64 / armv7, so the program finds the camera library by itself.
-`python scripts/update_zwo_sdk.py` downloads the latest SDK from ZWO and refreshes the bundled
-copy. To use another copy, set `ZWO_ASI_LIB=/path/to/ASICamera2.dll` (or `libASICamera2.so`).
+**ZWO cameras.** The ZWO ASI SDK (v1.42, MIT licence, see
+[LICENSE-ZWO.txt](src/planetary_imager/hardware/zwo/sdk/LICENSE-ZWO.txt)) is included for Windows x64 and
+Linux x64 / arm64 / armv7. `python scripts/update_zwo_sdk.py` fetches the newest one from ZWO. To use
+another copy, set `ZWO_ASI_LIB=/path/to/ASICamera2.dll` (or `libASICamera2.so`).
 
 * **Windows:** install the ZWO camera driver (zwoastro.com → Software → Camera Driver).
-* **Linux:** to open the camera without root, install the udev rules once:
-  `sudo install src/planetary_imager/hardware/zwo/sdk/asi.rules /etc/udev/rules.d/` and
-  reconnect the camera.
+* **Linux:** to use the camera without root, install the udev rules once, then reconnect the camera:
+  `sudo install src/planetary_imager/hardware/zwo/sdk/asi.rules /etc/udev/rules.d/`
 
-To use OnStep over USB on Linux, your user needs to be in the `dialout` group. The
-port is usually `/dev/ttyACM0` or `/dev/ttyUSB0`; on Windows it is a `COMx` port. The
-port and the WiFi address are set in `config/settings.json`.
-
-Settings are kept in `config/settings.json` next to the program (the repository root when
-running from source): camera controls, ROI, display, the tabs' options, the lock-on axis
-calibration and the learned collimation screws. Captures go to `images/<target>/<date>/`
-next to the program unless another output folder is chosen. Both folders are git-ignored.
-Settings from an older `~/.planetary_imager/settings.json` are taken over on first start.
+**OnStep.** Over USB on Linux your user must be in the `dialout` group (the port is usually
+`/dev/ttyACM0` or `/dev/ttyUSB0`; on Windows a `COMx` port). The port and the WiFi address are set in
+`config/settings.json`.
 
 ## Run
 
 ```bash
-scripts/run.sh                         # asks: simulation or hardware (creates .venv on first run)
-scripts/run.sh sim                     # straight into simulation mode
-scripts/run.sh hardware                # first ZWO camera + OnStep
+scripts/run.sh                   # asks: simulation or hardware (creates .venv on first run)
+scripts/run.sh sim               # straight into the simulator
+scripts/run.sh hardware          # the first ZWO camera, OnStep preselected
 ```
 
 or directly:
 
 ```bash
-planetary-imager --sim           # GUI, simulator connected
-planetary-imager --hardware      # GUI, connects the first ZWO camera
-planetary-imager                 # GUI, connect devices yourself
-planetary-imager --zwo-probe     # check the camera: lists controls and measures fps
-planetary-imager --fake-onstep 9999   # simulated OnStep controller on TCP 9999
+planetary-imager --sim           # simulated camera and mount, connected
+planetary-imager --hardware      # connects the first ZWO camera
+planetary-imager                 # connect devices yourself
+planetary-imager --zwo-probe     # check the camera: lists its controls and measures the frame rate
+planetary-imager --fake-onstep 9999   # a simulated OnStep controller on TCP port 9999
 pytest                           # all tests run against the simulators
 ```
 
-## Quick tour (works with the simulator)
-
-Tip: any tab can be opened in its own window (double-click the tab, right-click → Detach,
-or the ⇱ button at the end of the tab bar), e.g. keep the **Simulator** or the **Focus**
-graph visible while working in another tab. Close the window to put the tab back.
-
-1. Choose **Simulator ASI178MC** (or your ZWO camera), press **Connect camera**, and
-   preview starts. On the **Setup** tab, enter your telescope: aperture, focal length
-   and the Barlow or reducer in use. The tab shows the resulting image scale ("/px),
-   field of view and sampling. Everything that converts pixels to arcseconds uses this:
-   the Moon labels and plate solving, the Moon mosaic, the ADC readout and the rotation
-   limit. **Simulator Custom** is a simulated camera with the sensor you enter there.
-2. **Capture** tab:
-   * Pick an ROI size and press **Centre on object**.
-   * Press **Auto once**: it uses the shortest exposure that reaches the target level,
-     and adds gain only when needed.
-   * Optional: **Software stabilise** crops each frame around the planet, and
-     **Move ROI** keeps the planet on the sensor.
-   * **Object** (next to Target): *Planet* follows the planet's disk; *Surface*
-     (Moon, Sun) locks on to surface features instead, so stabilising and ROI
-     following also work when the frame is full of craters. Typing Moon or Sun
-     as the target selects Surface.
-3. **Focus** tab: turn the focuser (in the simulator, the *Focus knob* on the
-   Simulator tab) and watch the green curve and the "% of best" reading.
-4. **ADC** tab: shorten the blue arrow with the ADC prisms.
-5. **Sequence** tab: set frames and/or a duration, and optionally repeat every N
-   minutes. Press **● Record**. Files are saved as
-   `Target/YYYY-MM-DD/YYYY-MM-DD-HHMM_T-Target.ser` (WinJUPOS-style, midpoint UTC),
-   each with a `.txt` file listing the settings.
-6. **Mount** tab: connect *Simulator* or *OnStep*, choose the mount type
-   (*Equatorial* or *Alt-az*) and your latitude, press **Calibrate**, then **Lock**.
-   The calibration is kept for later sessions. On an alt-az mount the sky slowly
-   turns on the sensor (field rotation); on an equatorial mount it turns 180° at a
-   meridian flip. Both are read from the mount and compensated, so lock-on and the
-   Moon mosaic keep working without a new calibration. Calibrate again only after
-   turning the camera in the focuser. *GoTo speed* (50–200 % of the mount's own
-   GoTo rate) slows the moves between Moon mosaic tiles; slower moves shake the
-   telescope less.
-   What is tracked follows the Object switch: the planet's disk, or (Surface) the
-   whole field. On the Moon, click a crater in the live view to bring it to the
-   centre; with Lock on it is then held there. With the Moon labels on (Moon
-   tab), right-click a spot to see what is there.
-7. **Moon** tab: names of the lunar features in view, on the live preview.
-   Turn on *Show labels*: the video is plate solved against a map of the Moon
-   (the first time with an unknown orientation takes ~10 s; then every ~10 s in
-   the background) and the labels follow the image in between. Choose what to
-   label (maria, craters, mountains, rilles…, landing sites), how many
-   (*Density*, up to 200), crater outlines, *Lit side only* and a latitude /
-   longitude grid (spacing automatic or 1–30°). Right-click the preview to
-   see the lunar position, the Sun's height there and the named features at
-   that spot. *Find a feature* marks a name in view, or points an arrow to it;
-   *Go to* moves the mount there (needs the Mount tab calibration; in Surface
-   mode it then centres it precisely).
-8. **Moon mosaic** tab: the map shows tonight's Moon (phase and size are
-   calculated) with the planned tiles, and the plan line says how many frames,
-   files, gigabytes and minutes the mosaic will take. The tiles are fitted row by
-   row to the Moon's sunlit part: the fewest tiles that keep the **Minimum
-   overlap** (default 20 %; the plan shows the overlap it gave), so no tile is
-   wasted on a sliver of limb or on the night side (with *Skip the night side*
-   the rows span only the sunlit height, the top and bottom rows are pulled in
-   toward the light, and a tile whose sunlit Moon the others already cover is
-   dropped). **Past the limb** (default
-   10 % of a tile) makes the outer tiles reach beyond the limb and the
-   terminator, so GoTo and plate-solving errors do not cut them off. Point at any
-   part of the Moon and press **Start mosaic**: it
-   switches to the full sensor (your ROI comes back afterwards), plate solves the
-   field against a map of the Moon to find where it starts, places the tiles by
-   matching lunar features, and returns to the Moon's centre at the end. While
-   it runs, the live video is plate solved about once a second: the map shows
-   the camera's field of view (magenta) and the path it has taken since the
-   start. A preview PNG and `tiles.json` (with that path) are saved next to the
-   SER files. In the simulator
-   the Moon is the real Moon (NASA maps) at the date and time set on the
-   Simulator tab, seen from your site (the Moon is assumed to be up).
-
-   Exposure and gain are the same for every tile. With **Set the exposure on the
-   brightest tile first** (on by default), the mosaic predicts each tile's
-   brightness from the NASA maps lit by tonight's Sun (☀ on the map), goes to the
-   brightest tile, runs Auto exposure there (Capture tab target and limits) and
-   keeps that setting for all tiles, so no tile is over-exposed. The Capture
-   tab's Auto exposure is paused while a mosaic runs.
-
-   The Moon maps (NASA LRO, public domain) are downloaded once, in the
-   background, the first time the Moon is used (about 115 MB; a 40 MB cache is
-   kept in `data/lunar/` next to the program). Set your site's latitude and
-   longitude on the Mount tab (OnStep's own site is used when it reports one).
-9. **Collimation** tab:
-   * *Donut*: a strongly defocused star.
-   * *In-focus star*: fine tuning near focus.
-   * *Planet limb*: a hint (direction only) from an in-focus planet.
-
-   A bullseye target shows the error now (with its scatter) and a history graph shows it
-   over time. **Learn screws…** (donut mode) asks you to turn each secondary screw 1/8 turn
-   and measures what it does; after that the tab tells you which screws to turn, which way
-   and how much. In the simulator, use the screw buttons on the **Simulator** tab.
-   Keep the exposure fixed while collimating: use the tab's **Auto exposure** button after
-   refocusing rather than continuous Auto.
+New here? The **[user guide](docs/user-guide.md)** walks through every tab, starting with the simulator.
 
 ## Build and release
 
@@ -159,12 +159,16 @@ scripts/make_release.sh 0.2.0 --upload-only   # on the other OS: add its build t
 ```
 
 PyInstaller cannot cross-compile: build the Windows archive on Windows and the Linux one on Linux.
-The ZWO SDK is not bundled (ZWO licence); users install it themselves.
+The executable does not contain the ZWO library yet: put `ASICamera2.dll` (Windows) or
+`libASICamera2.so` (Linux) from `src/planetary_imager/hardware/zwo/sdk/` next to it, or set `ZWO_ASI_LIB`.
+
+The screenshots and animations above are made by the program itself, with the simulator:
+`python tools/docs/make_media.py` ([tools/docs](tools/docs/make_media.py)).
 
 ## Licence
 
-MIT - see [LICENSE](LICENSE). Free to use, change and share; no warranty.
+MIT, see [LICENSE](LICENSE). Free to use, change and share; no warranty.
 
-Moon data: NASA's Scientific Visualization Studio, "CGI Moon Kit" (LROC WAC mosaic,
-NASA/GSFC/Arizona State University; LOLA elevation, NASA/GSFC), and the IAU/USGS
-Gazetteer of Planetary Nomenclature for the feature names. All public domain.
+Moon data: NASA's Scientific Visualization Studio, "CGI Moon Kit" (LROC WAC mosaic, NASA/GSFC/Arizona
+State University; LOLA elevation, NASA/GSFC), and the IAU/USGS Gazetteer of Planetary Nomenclature for
+the feature names. All public domain.

@@ -121,7 +121,7 @@ class _CompactPlot(pg.PlotWidget):
 def telescope_text(s) -> str:
     """The telescope for the recording's metadata: name and effective focal length (and the Barlow). Short and
     plain ASCII after the name: the SER header keeps 40 bytes."""
-    txt = f"{s.telescope} f={s.effective_focal_mm:.0f}mm"
+    txt = f"{s.telescope.strip()} f={s.effective_focal_mm:.0f}mm".strip()
     if abs((s.barlow or 1.0) - 1.0) > 1e-6:
         txt += f" ({s.focal_mm:.0f}mm x{s.barlow:g})"
     return txt
@@ -2023,7 +2023,7 @@ class MosaicPanel(Panel):
                        [(None, self.plan, 2)]])
         lay.addWidget(g)
         howto = QLabel("Point at the Moon (any part of it), then Start. The mosaic uses the full sensor "
-                       "(your ROI comes back afterwards). The mount is calibrated with two small GoTo moves, the "
+                       "(your ROI comes back afterwards). The mount is calibrated with small GoTo moves, the "
                        "field is plate solved against a map of the Moon to find where it starts, then each tile "
                        "is placed by matching lunar features with the tiles already taken. "
                        "Tracking is set to lunar.")
@@ -2083,7 +2083,7 @@ class MosaicPanel(Panel):
                               "the mosaic measures it itself at the start.")
         tip(self.plan, "What the mosaic will produce: tiles, frames, SER files, disk space and roughly how "
                        "long it takes at the current frame rate (estimated for the full sensor).")
-        tip(self.start_b, "Switch to the full sensor, calibrate the mount with two small GoTo moves, then visit "
+        tip(self.start_b, "Switch to the full sensor, calibrate the mount with small GoTo moves, then visit "
                           "every tile, place it precisely by matching lunar features, and record one SER file "
                           "per tile.")
         tip(self.stop_b, "Stop the mosaic. Tiles recorded so far are kept.")
@@ -2292,13 +2292,15 @@ class MosaicPanel(Panel):
         """Lunar plate solve (runs in the mosaic thread, or quietly in the live solver's)."""
         from ..lunar import maps
         from ..lunar.solver import solve
+        from ..lunar.tracker import conformal
 
         m = maps.get()
         if m is None:
             if not quiet:
                 self._log("Moon maps not downloaded yet: cannot plate solve")
             return None
-        sol = solve(img, self.win.lunar_view(), m, px_to_sky)
+        # (the measured orientation is a little skewed: the solver would keep that in its result)
+        sol = solve(img, self.win.lunar_view(), m, conformal(px_to_sky))
         if not quiet:
             self._log(f"plate solve: {sol.message} (score {sol.score:.2f} vs {sol.runner_up:.2f}, "
                       f"{sol.seconds:.1f} s)" + (f", field centre at {fmt_selen(sol.centre_selen)}"
@@ -2411,7 +2413,7 @@ LEARN_SETTLE_S = 1.0  # ignore frames this long after "Next" (frames already in 
 
 class CollimationPanel(Panel):
     title = "Collimation"
-    tab_tip = "Collimation helper for the SCT: defocused star, in-focus star or planet limb."
+    tab_tip = "Collimation helper: defocused star, in-focus star or planet limb."
     pause_while_recording = True
 
     def __init__(self, win) -> None:
@@ -2874,6 +2876,7 @@ class SetupPanel(Panel):
 
         g = QGroupBox("Telescope")
         self.tel_name = QLineEdit(s.telescope)
+        self.tel_name.setPlaceholderText("e.g. C11, Newton 300/1500")
         self.aperture = _spin(10.0, 3000.0, s.aperture_mm, 1.0, 0, " mm")
         self.focal = _spin(50.0, 30000.0, s.focal_mm, 10.0, 0, " mm")
         self.barlow = _spin(0.2, 8.0, s.barlow or 1.0, 0.1, 2, " ×")
@@ -2885,8 +2888,8 @@ class SetupPanel(Panel):
         tip(self.tel_name, "Name of the telescope, written into the recordings (SER header and the log file).")
         tip(self.aperture, "Diameter of the telescope's main mirror or lens. Gives the focal ratio; the simulator "
                            "uses it for the size of the diffraction pattern.")
-        tip(self.focal, "The telescope's own (native) focal length, without Barlow or reducer: e.g. 2500 mm for a "
-                        "10\" f/10 SCT.")
+        tip(self.focal, "The telescope's own (native) focal length, without Barlow or reducer: e.g. 2000 mm for a "
+                        "200 mm f/10 telescope.")
         tip(self.barlow, "Barlow lens (above 1, e.g. 2 or 2.5) or focal reducer (below 1, e.g. 0.63) between "
                          "telescope and camera; 1 = none. The real factor depends on the distance to the sensor: "
                          "if a plate solve on the Moon tab keeps failing, check it.")

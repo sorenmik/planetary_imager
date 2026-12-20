@@ -43,7 +43,7 @@ class Settings:
     focal_mm: float = 2500.0  # the telescope's native focal length
     barlow: float = 1.0  # Barlow (>1) or focal reducer (<1) factor
     aperture_mm: float = 254.0
-    telescope: str = "Meade 10in SCT"
+    telescope: str = ""  # name for the recordings' metadata, e.g. "C11" or "Newton 300/1500"
     pixel_um_override: float = 0.0  # real camera: pixel size to use instead of the driver's; 0 = the driver's
     # the "Simulator Custom" camera: any sensor
     sim_sensor_w: int = 1936

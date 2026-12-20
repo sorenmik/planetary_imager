@@ -31,7 +31,7 @@ class RecordSpec:
     max_seconds: float | None = None
     debayer: bool = False
     observer: str = ""
-    telescope: str = "Meade 10in SCT f2500"
+    telescope: str = ""
     extra: dict = field(default_factory=dict)
 
 

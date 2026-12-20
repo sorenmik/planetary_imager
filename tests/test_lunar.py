@@ -217,7 +217,7 @@ def test_solver_near_the_expected_place():
 
 @needs_maps
 @pytest.mark.parametrize("focal, sensor", [
-    (2500.0, None),  # the ASI178MC at the 10" SCT's own focal length
+    (2500.0, None),  # the ASI178MC at 2500 mm
     (1200.0, (1936, 1096, 2.9)),  # another telescope and a custom sensor (as set on the Setup tab)
     (5000.0, None),  # a 2x Barlow: a field of 5'
 ])
@@ -429,6 +429,69 @@ def test_tracker_on_a_small_field():
     finally:
         tr.stop(wait=True)
         eng.stop()
+        cam.close()
+
+
+def test_conformal_keeps_turn_and_mirroring_only():
+    from planetary_imager.lunar.tracker import conformal
+
+    t = math.radians(23.0)
+    rot = np.array([[math.cos(t), -math.sin(t)], [math.sin(t), math.cos(t)]])
+    for mirror in (np.eye(2), np.diag([-1.0, 1.0])):
+        true = 0.2 * rot @ mirror
+        skewed = true @ np.array([[1.0, 0.1], [0.0, 1.0]])  # a calibration whose axes are 6 deg off square
+        c = conformal(skewed, 0.2)
+        assert np.allclose(c.T @ c, 0.04 * np.eye(2))  # no skew, the given scale
+        assert np.sign(np.linalg.det(c)) == np.sign(np.linalg.det(true))
+        assert abs(math.degrees(math.atan2(c[1, 0], c[0, 0]) - math.atan2(true[1, 0], true[0, 0]))) < 3.5
+
+
+@needs_maps
+def test_tracker_with_a_skewed_mount_calibration():
+    """The orientation from a mount calibration is a little skewed and turned (measured with guide pulses).
+    The solve must not keep that: the names near the corners of a full frame must be where they are, not
+    only the centre (it used to accept a solve at score ~0.3 with labels ~60 px off at the edges)."""
+    from planetary_imager.hardware.sim.camera import SimCamera
+    from planetary_imager.hardware.sim.sky import SimSky
+    from planetary_imager.lunar.tracker import MoonTracker
+
+    sky = SimSky("moon", seed=4)
+    sky.set_time(datetime(2026, 12, 18, 20, tzinfo=timezone.utc))
+    sky.optics.drift_ra = sky.optics.drift_dec = sky.optics.pe_amplitude = 0.0
+    sky.optics.seeing_fwhm = 0.5
+    sky.optics.focus_pos = sky.optics.best_focus
+    sky.manual_offset = np.array([-480.0, 200.0])
+    cam = SimCamera(sky)
+    cam.open()
+    cam.set_control("exposure", 2500)
+    cam.set_control("gain", 70)
+    cam.start()
+    try:
+        m = sky.sensor_to_sky_matrix(cam.info)
+        t = math.radians(3.0)
+        cal = np.array([[math.cos(t), -math.sin(t)], [math.sin(t), math.cos(t)]]) @ m @ np.array([[1, 0.1], [0, 1]])
+        frames = []
+
+        def latest():
+            frames.append(cam.read_frame(5000))
+            return frames[-1]
+
+        tr = MoonTracker(latest, sky.moon_view, maps.get, lambda: cam.pixel_scale(sky.optics.focal_mm),
+                         orientation=lambda: cal)
+        tr.step()
+        assert tr.frame is not None, tr.status
+        f = frames[-1]
+        s = sky._seeing
+        truth = MoonFrame(sky.moon_view(), m, tuple(np.linalg.solve(m, -(sky.pointing(s.last_t) + s.tilt))
+                                                    + np.array([cam.info.max_width / 2, cam.info.max_height / 2])
+                                                    - 0.5))
+        w, h = f.roi.w, f.roi.h
+        for x, y in ((0.1 * w, 0.1 * h), (0.9 * w, 0.1 * h), (0.1 * w, 0.9 * h), (0.9 * w, 0.9 * h)):
+            lat, lon, on = truth.selen_of(x, y)
+            assert on
+            xs, ys, _ = tr.frame.px_of_selen(lat, lon)
+            assert math.hypot(float(xs) - x, float(ys) - y) < 6, (x, y, float(xs), float(ys), tr.status)
+    finally:
         cam.close()
 
 

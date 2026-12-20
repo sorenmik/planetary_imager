@@ -34,6 +34,12 @@ from planetary_imager.lunar.solver import solve
 N_FRAMES = 6
 
 
+def small(data, width):
+    """small_luma() with its scale along x and y (older checkouts return one number for both)."""
+    img, k = small_luma(data, width)
+    return img, ((float(k), float(k)) if np.isscalar(k) else (float(k[0]), float(k[1])))
+
+
 def timeit(fn, frames, reps=3):
     ts = []
     for _ in range(reps):
@@ -119,32 +125,34 @@ def bench_moon(focals, do_blind):
             # plate solve, as MoonTracker._solve does
             f0 = frames[0]
             m = sky.sensor_to_sky_matrix(cam.info)  # sensor px (bin 1) -> sky
-            img, k = small_luma(f0.data, 800)
+            img, k = small(f0.data, 800)  # k: small px per frame px, along x and y
+            m_small = m @ np.diag([1 / k[0], 1 / k[1]])  # as MoonTracker._solve
             t = time.perf_counter()
-            sol = solve(img, view, mp, m / k, known_orientation=True)
+            sol = solve(img, view, mp, m_small, known_orientation=True)
             t_known = time.perf_counter() - t
             t_blind = float("nan")
             if do_blind:
                 t = time.perf_counter()
-                solve(img, view, mp, np.array([[-scale, 0.0], [0.0, -scale]]) / k, known_orientation=False)
+                solve(img, view, mp, np.array([[-scale, 0.0], [0.0, -scale]]) @ np.diag([1 / k[0], 1 / k[1]]),
+                      known_orientation=False)
                 t_blind = time.perf_counter() - t
             # follow + labels per frame (needs a solved frame; else use the truth-free solved one if ok)
-            ref, sc = small_luma(f0.data, 320)
-            follow = timeit(lambda f: phase_shift(ref, small_luma(f.data, 320)[0]), frames)
+            ref, sc = small(f0.data, 320)
+            follow = timeit(lambda f: phase_shift(ref, small(f.data, 320)[0]), frames)
             lab = ("-", 0)
             if sol.ok:
                 fr = sol.frame
-                solved = type(fr)(fr.view, fr.px_to_sky * k, ((fr.centre[0] + .5) / k - .5 + f0.roi.x,
-                                                               (fr.centre[1] + .5) / k - .5 + f0.roi.y))
+                cx, cy = (fr.centre[0] + 0.5) / k[0] - 0.5, (fr.centre[1] + 0.5) / k[1] - 0.5
+                solved = type(fr)(fr.view, fr.px_to_sky @ np.diag(k), (cx + f0.roi.x, cy + f0.roi.y))
                 s_screen = 1200 / cam.roi.w  # preview ~1200 px wide
                 n_max, min_screen = 25, 22  # density 6 (default-ish)
                 kinds = F.kinds_of(F.DEFAULT_GROUPS)
                 nlab = [0]
 
                 def label_frame(f):
-                    sm, scl = small_luma(f.data, 320)
+                    sm, scl = small(f.data, 320)
                     dx, dy, rr = phase_shift(ref, sm)
-                    fr2 = solved.shifted(dx / scl, dy / scl)
+                    fr2 = solved.shifted(dx / scl[0], dy / scl[1])
                     loc = fr2.offset(f.roi.x, f.roi.y)
                     labs = F.labels(loc, f.roi.w, f.roi.h, min_px=min_screen / s_screen, kinds=kinds)[:n_max]
                     nlab[0] = len(labs)
@@ -165,11 +173,11 @@ def profile_solve(focal, r):
     off = np.array([350.0, -250.0]) * min(1.0, 2500.0 / focal)
     sky, cam = make_cam("moon", focal, r, offset=tuple(off))
     f0 = grab(cam, 1)[0]
-    img, k = small_luma(f0.data, 800)
-    m = sky.sensor_to_sky_matrix(cam.info)
+    img, k = small(f0.data, 800)
+    m = sky.sensor_to_sky_matrix(cam.info) @ np.diag([1 / k[0], 1 / k[1]])
     pr = cProfile.Profile()
     pr.enable()
-    sol = solve(img, sky.moon_view(), mp, m / k, known_orientation=True)
+    sol = solve(img, sky.moon_view(), mp, m, known_orientation=True)
     pr.disable()
     print(f"\n## Profile: solve known orientation, focal {focal}, ROI {roi_name(r)}: {sol.seconds:.2f} s ok={sol.ok}")
     pstats.Stats(pr).sort_stats("tottime").print_stats(12)

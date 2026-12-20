@@ -28,6 +28,15 @@ from .maps import LunarMaps
 
 log = logging.getLogger(__name__)
 
+
+def conformal(m: np.ndarray, scale: float | None = None) -> np.ndarray:
+    """Only the turn and the mirroring of the 2x2 matrix m, at `scale` arcsec per px (None: m's mean scale).
+    A mount calibration is measured with guide pulses or GoTos, so its axes are a little skewed and off in
+    length; the solver only turns the matrix it is given and would keep that error in its result (names
+    right at the centre and ever further off toward the edges), and the next solves start from that one."""
+    u, sv, vt = np.linalg.svd(np.asarray(m, float))
+    return (float(np.mean(sv)) if scale is None else scale) * (u @ vt)
+
 SOLVE_WIDTH = 800  # px: the frame is shrunk to this width for the solve (the solver works at ~2 km/px)
 TRACK_WIDTH = 320  # px: small copies for following the shift between solves
 MIN_RESPONSE = 0.06  # phase correlation below this: not the same field (slew, clouds)
@@ -179,7 +188,7 @@ class MoonTracker:
             return solved.px_to_sky, "last solve"
         m = self.orientation()
         if m is not None and self._fails_in_row < 3:
-            return np.asarray(m, float), "mount calibration"
+            return conformal(np.asarray(m, float), self.scale()), "mount calibration"
         return None, "unknown"
 
     def _solve(self, f: Frame) -> None:
