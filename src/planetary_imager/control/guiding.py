@@ -36,7 +36,7 @@ class DiskSource(PositionSource):
         d = find_disk(lum)
         if d is None or d.fill > 0.5:
             return None
-        return f.roi.x + (d.cx + 0.5) / sc - 0.5, f.roi.y + (d.cy + 0.5) / sc - 0.5
+        return f.roi.x + (d.cx + 0.5) / sc[0] - 0.5, f.roi.y + (d.cy + 0.5) / sc[1] - 0.5
 
 
 class SurfaceSource(PositionSource):

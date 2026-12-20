@@ -2607,9 +2607,10 @@ class CollimationPanel(Panel):
                 self.plot.addItem(line)
                 self._exp_marks.append(line)
         self._exp_gain = settings_now
-        lum, sc = luma(f.data, 900)
+        lum, (sx, sy) = luma(f.data, 900)
+        sc = (sx + sy) / 2  # for sizes (the two differ by well under 1 %)
         key = self.cfg["key"]
-        to_sensor = lambda x, y: (f.roi.x + (x + 0.5) / sc - 0.5, f.roi.y + (y + 0.5) / sc - 0.5)  # noqa: E731
+        to_sensor = lambda x, y: (f.roi.x + (x + 0.5) / sx - 0.5, f.roi.y + (y + 0.5) / sy - 0.5)  # noqa: E731
         self.result = None
         now = time.monotonic()
         vec = None

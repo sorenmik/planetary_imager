@@ -67,16 +67,20 @@ def shrink(img: np.ndarray, w: int, h: int) -> np.ndarray:
     return cv2.resize(img, (w, h), interpolation=cv2.INTER_AREA).astype(np.float32, copy=False)
 
 
-def luma(frame_data: np.ndarray, max_side: int = 0) -> tuple[np.ndarray, float]:
+def luma(frame_data: np.ndarray, max_side: int = 0) -> tuple[np.ndarray, tuple[float, float]]:
     """Luminance (float32) for analysis, optionally downsampled so the long side <= max_side.
 
-    Returns (image, scale) where scale = analysis px per frame px.
+    Returns (image, (scale x, scale y)): analysis px per frame px along each axis. They differ a little
+    (up to ~0.5 %) when the image is resized, because it has a whole number of rows and columns. Pixel
+    centres map as frame x = (x + 0.5) / scale[0] - 0.5, and the same down the rows with scale[1].
     """
-    img = bin2_luma(frame_data)
-    scale = 0.5
+    img = bin2_luma(frame_data)  # (2x2 sums: exactly half the size, the odd last row / column left out)
+    sx = sy = 0.5
     if max_side and max(img.shape) > max_side:
-        f = max_side / max(img.shape)
-        img = cv2.resize(img, (max(1, int(img.shape[1] * f)), max(1, int(img.shape[0] * f))), interpolation=cv2.INTER_AREA)
-        scale *= f
-    return img, scale
+        h, w = img.shape
+        f = max_side / max(h, w)
+        ow, oh = max(1, round(w * f)), max(1, round(h * f))
+        img = cv2.resize(img, (ow, oh), interpolation=cv2.INTER_AREA)  # (maps edge onto edge)
+        sx, sy = 0.5 * ow / w, 0.5 * oh / h
+    return img, (sx, sy)
 

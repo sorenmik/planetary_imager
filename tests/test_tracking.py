@@ -108,3 +108,40 @@ def test_shrink_cover_is_what_shrink_shows():
     img[1956:, :] = 255
     assert float(shrink(img, 320, 211).max()) == 0.0
 
+
+
+def test_luma_scale_is_exact_along_both_axes():
+    """luma() (focus, collimation, planet lock-on): its 2x2 sums and resize give each axis its own scale,
+    and a place in the analysis image maps back to the frame px it shows."""
+    from planetary_imager.imaging.debayer import luma
+
+    for w, h, side in ((3096, 2080, 800), (3096, 2080, 900), (1281, 961, 700), (1001, 777, 300), (640, 480, 0)):
+        x, y = 0.83 * w + 0.37, 0.81 * h - 0.29
+        lum, (sx, sy) = luma(_spot(w, h, x, y, max(6.0, 0.012 * w), "uint8"), side)
+        assert lum.shape == (round((h // 2) * sy / 0.5), round((w // 2) * sx / 0.5))
+        cx, cy = _centroid(lum)
+        fx, fy = (cx + 0.5) / sx - 0.5, (cy + 0.5) / sy - 0.5
+        assert abs(fx - x) < 0.05 and abs(fy - y) < 0.05, (w, h, side, fx - x, fy - y)
+
+
+def test_mosaic_downsample_has_exactly_its_scale():
+    """The mosaic places tiles by their centre at k = 0.125 downsampled px per frame px: a frame size that
+    does not divide by 8 is cut to whole blocks, so the scale stays exact (it was stretched before)."""
+    from planetary_imager.control.mosaic import downsample
+    from planetary_imager.hardware.camera import Frame, Roi
+
+    for w, h in ((3096, 2080), (4144, 2822), (1283, 967)):
+        pts = [(0.2 * w + 0.3, 0.25 * h + 0.1), (0.8 * w - 0.2, 0.75 * h + 0.4)]
+        found = []
+        for x, y in pts:
+            ds = downsample(Frame(_spot(w, h, x, y, 12.0, "uint8"), Roi(0, 0, w, h, 1), "RGGB", 0.0, 0), 0.125)
+            assert ds.shape == (h // 8, w // 8)
+            found.append(_centroid(ds))
+        # distances between places: exactly k times the frame's, along each axis
+        (ax, ay), (bx, by) = found
+        assert abs((bx - ax) / 0.125 - (pts[1][0] - pts[0][0])) < 0.3
+        assert abs((by - ay) / 0.125 - (pts[1][1] - pts[0][1])) < 0.3
+        # where: the cut is split between both edges, so the centre moves by at most one frame px
+        x0, y0 = ((w // 2) % 4) // 2, ((h // 2) % 4) // 2  # 2x2 px cut at the left / top
+        assert abs(((ax + 0.5) * 4 - 0.5 + x0 + 0.5) * 2 - 0.5 - pts[0][0]) < 0.3
+        assert abs(((ay + 0.5) * 4 - 0.5 + y0 + 0.5) * 2 - 0.5 - pts[0][1]) < 0.3

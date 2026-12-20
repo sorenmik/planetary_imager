@@ -41,6 +41,9 @@ class SolveSettings:
     max_template: int = 520  # longest side of the image at the working resolution (else coarser)
     angle_range_deg: float = 3.0  # with a known orientation: search +- this
     angle_step_deg: float = 1.0
+    # ... and further out, a step at a time, while the best angle is the outermost tried (the camera was
+    # turned since): up to this; beyond it the solve is refused rather than taken at the wrong angle
+    angle_max_deg: float = 15.0
     blind_step_deg: float = 4.0  # unknown orientation: all angles at this step, both mirrorings
     min_score: float = 0.25  # normalised correlation of the band-passed images
     min_margin: float = 0.06  # how much the best place must beat the best elsewhere
@@ -343,6 +346,24 @@ def solve(img: np.ndarray, view: MoonView, maps: LunarMaps, px_to_sky: np.ndarra
                              for i in range(-n // 2 - 1, n // 2 + 2)})
         results = coarse.matches(trials)
         results.sort(key=lambda r: -r[0])
+        if known_orientation:
+            # the best angle is the outermost tried: the true one may lie beyond (the image would then be
+            # placed at a wrong angle, its centre off by many arcsec): go on outward while it improves
+            lo, hi, top = -n, n, int(round(s.angle_max_deg / step))
+            while True:
+                i = int(round(results[0][1] / step))
+                if i == hi and hi < top:
+                    hi += 1
+                    nxt = hi
+                elif i == lo and lo > -top:
+                    lo -= 1
+                    nxt = lo
+                else:
+                    break
+                results = sorted(results + coarse.matches([(nxt * step, False)]), key=lambda r: -r[0])
+            if abs(i) >= top:
+                return Solution(False, score=results[0][0], angle_deg=results[0][1], seconds=time.monotonic() - t0,
+                                message=f"orientation more than {s.angle_max_deg:.0f}° off the expected")
         runner = _runner_up(results, coarse)
     best, deg, mir, centre, _ = results[0]
     cands = [(round(r[0], 3), r[1], r[2]) for r in results[:5]]

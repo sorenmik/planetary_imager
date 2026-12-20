@@ -144,6 +144,26 @@ def test_solver_finds_the_field(ang, mirror, e, n):
 
 
 @needs_maps
+def test_solver_follows_a_turned_camera_past_the_searched_range():
+    """The camera was turned since the orientation was known, by more than the +-3 deg searched: the best
+    angle is then the outermost tried. The search goes on outward instead of placing the image at that
+    wrong angle (its centre would be off by many arcsec); much further off it refuses."""
+    from planetary_imager.lunar.render import rotation
+    from planetary_imager.lunar.solver import solve
+
+    v = _view()
+    m = 0.396 * rotation(20.0) @ np.diag([-1.0, -1.0])
+    img = _frame_at(v, m, 300.0, -400.0)
+    for off in (5.0, -5.0):
+        sol = solve(img, v, maps.get(), m @ rotation(off))
+        assert sol.ok, sol.message
+        assert abs(sol.angle_deg + off) < 0.3
+        e2, n2 = sol.frame.sky_of(1548 / 2, 1040 / 2)
+        assert math.hypot(float(e2) - 300, float(n2) + 400) < 1.5
+    assert not solve(img, v, maps.get(), m @ rotation(40.0)).ok
+
+
+@needs_maps
 def test_solver_blind_and_refusal():
     from planetary_imager.lunar.render import north_up, rotation
     from planetary_imager.lunar.solver import solve

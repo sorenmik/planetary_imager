@@ -464,9 +464,21 @@ def _parabola(res: np.ndarray, x: int, y: int, axis: int) -> float:
 
 
 def downsample(f: Frame, k: float) -> np.ndarray:
+    """The frame at k (downsampled px per frame px), exactly along both axes: the mosaic's geometry assumes
+    it. For a whole-number factor (k = 0.125: 4x4 blocks of the 2x2 sums) the rows and columns that do not
+    fill a block are cut off, split between both edges (the centre moves by at most half a 2x2 px, the
+    same for every tile of the frame size); a frame size that divides evenly is not cut at all."""
     lum = bin2_luma(f.data)  # 0.5 scale
     f2 = k / 0.5
-    return cv2.resize(lum, (max(8, int(lum.shape[1] * f2)), max(8, int(lum.shape[0] * f2))), interpolation=cv2.INTER_AREA)
+    n = round(1 / f2)
+    if n >= 1 and abs(n * f2 - 1) < 1e-9:
+        h, w = lum.shape
+        ch, cw = h // n * n, w // n * n
+        y0, x0 = (h - ch) // 2, (w - cw) // 2
+        lum = lum[y0:y0 + ch, x0:x0 + cw]
+        return cv2.resize(lum, (max(8, cw // n), max(8, ch // n)), interpolation=cv2.INTER_AREA)
+    return cv2.resize(lum, (max(8, round(lum.shape[1] * f2)), max(8, round(lum.shape[0] * f2))),
+                      interpolation=cv2.INTER_AREA)
 
 
 def average_ds(tap: FrameTap, n: int, k: float, timeout: float = 30.0) -> tuple[np.ndarray, Frame] | None:
