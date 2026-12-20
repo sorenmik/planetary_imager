@@ -103,6 +103,8 @@ class SimSky:
         self.optics = Optics()
         self.clock = clock
         self.rng = np.random.default_rng(seed)
+        self._noise_bank: np.ndarray | None = None  # standard normal values, drawn once (see _noise)
+        self._planes_cache: tuple | None = None  # (scene image, its B, G, R planes): see _scene_planes
         self._lock = threading.RLock()
         self._seeing = _Seeing()
         self.mount: SimMount | None = None
@@ -389,8 +391,12 @@ class SimSky:
             # per channel sensor-frame shift (B +d/2, G 0, R -d/2)
             shifts = {0: 0.5 * disp_px, 1: 0.0, 2: -0.5 * disp_px}
 
+            # (the colours stay three separate 2-D planes throughout, and every constant is applied in
+            # _expose as one number per Bayer site: whole-frame passes over a 3-colour float image were
+            # most of the time of a frame)
             if scene.is_point:
-                rate = self._render_star(info, roi, scb, p, sigma_seeing, defocus, shifts, ang)
+                planes = self._render_star(info, roi, scb, p, sigma_seeing, defocus, shifts, ang)
+                scale = star().flux
             else:
                 ss = scene.arcsec_per_px
                 sh, sw = scene.image.shape[:2]
@@ -399,31 +405,42 @@ class SimSky:
                 a = ps / ss * np.array([[1, 0], [0, -1]]) @ m_sky
                 lin = a * b
                 tr = np.array([wc + p[0] / ss, hc - p[1] / ss]) + a @ np.array([ou, ov])
-                chans = []
-                gray = scene.image.ndim == 2
+                planes = []
+                src = self._scene_planes(scene)
                 for ch in range(3):
                     sh_px = shifts[ch]
                     du, dv = sh_px * math.cos(ang), sh_px * math.sin(ang)
                     trc = tr - lin @ np.array([du, dv])
                     mat = np.hstack([lin, trc[:, None]]).astype(np.float32)
-                    src = scene.image if gray else scene.image[..., ch]
-                    chans.append(cv2.warpAffine(src, mat, (roi.w, roi.h), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
-                                                borderMode=cv2.BORDER_CONSTANT, borderValue=0))
-                img = np.dstack(chans)
+                    planes.append(cv2.warpAffine(src[ch], mat, (roi.w, roi.h),
+                                                 flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                                                 borderMode=cv2.BORDER_CONSTANT, borderValue=0))
                 if scene.points:
-                    self._render_points(img, scene, info, roi, scb, p, shifts, ang)
+                    self._render_points(planes, scene, info, roi, scb, p, shifts, ang)
                 sigma_px = math.hypot(sigma_seeing, defocus) / scb
-                img = fast_blur(img, sigma_px)
+                planes = [fast_blur(c, sigma_px) for c in planes]
                 if o.collimation_error > 0:
                     k = min(0.6, 3.0 * o.collimation_error)
                     ca = math.radians(o.collimation_angle_deg)
                     L = (0.8 + 2 * o.collimation_error) / scb + sigma_px
-                    flare = shift_img(fast_blur(img, sigma_px + 0.6 / scb), L * math.cos(ca), L * math.sin(ca))
-                    img = (1 - k) * img + k * flare
-                rate = img * scene.flux * (b * b)
-            return self._expose(info, rate, roi, exposure_us, gain, offset, wb_r, wb_b, bit_depth)
+                    planes = [cv2.addWeighted(c, 1 - k, shift_img(fast_blur(c, sigma_px + 0.6 / scb), L * math.cos(ca),
+                                                                  L * math.sin(ca)), k, 0) for c in planes]
+                scale = scene.flux * (b * b)
+            return self._expose(info, planes, scale, roi, exposure_us, gain, offset, wb_r, wb_b, bit_depth)
 
-    def _render_points(self, img, scene, info, roi, scb, p, shifts, ang) -> None:
+    def _scene_planes(self, scene: Scene) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """The scene image as three contiguous planes (B, G, R), split once per scene: a strided view of a
+        colour image is copied whole by every warpAffine (the Sun's 3000 px scene: 41 -> 5 ms a frame, for
+        a copy of the scene kept in memory)."""
+        c = self._planes_cache
+        if c is not None and c[0] is scene.image:
+            return c[1]
+        img = scene.image
+        planes = (img, img, img) if img.ndim == 2 else tuple(cv2.split(img))
+        self._planes_cache = (img, planes)
+        return planes
+
+    def _render_points(self, planes, scene, info, roi, scb, p, shifts, ang) -> None:
         """A planet's moons beyond the scene image: small sharp disks (blurred with the rest afterwards)."""
         m = self.sensor_to_sky_matrix(info)
         centre = np.array([info.max_width / 2, info.max_height / 2])
@@ -443,9 +460,10 @@ class SimSky:
                 cover = np.clip(rp - d + 0.5, 0, 1)
                 if rp < 1:  # smaller than a pixel: keep the light, spread over a pixel
                     cover = np.clip(1 - d, 0, 1) * (math.pi * rp * rp)
-                img[y0:y1, x0:x1, ch] += cover * radiance * float(MOON_COLOUR[ch])
+                planes[ch][y0:y1, x0:x1] += cover * radiance * float(MOON_COLOUR[ch])
 
-    def _render_star(self, info, roi, scb, p, sigma_seeing, defocus, shifts, ang) -> np.ndarray:
+    def _render_star(self, info, roi, scb, p, sigma_seeing, defocus, shifts, ang) -> list[np.ndarray]:
+        """The star's B, G and R planes, each summing to 1 (the flux is applied in _expose)."""
         o = self.optics
         m = self.sensor_to_sky_matrix(info)
         star_unb = np.linalg.solve(m, -p) + np.array([info.max_width / 2, info.max_height / 2])
@@ -459,9 +477,9 @@ class SimSky:
         ext = int(R + 6 * core + 6)
         x0, x1 = int(max(0, sx - ext)), int(min(roi.w, sx + ext))
         y0, y1 = int(max(0, sy - ext)), int(min(roi.h, sy + ext))
-        img = np.zeros((roi.h, roi.w, 3), np.float32)
+        planes = [np.zeros((roi.h, roi.w), np.float32) for _ in range(3)]
         if x1 <= x0 or y1 <= y0:
-            return img
+            return planes
         yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
         ca = math.radians(o.collimation_angle_deg)
         for ch in range(3):
@@ -488,37 +506,48 @@ class SimSky:
                     pat += 3 * o.collimation_error * np.exp(-(fx**2 + fy**2) / (2 * (2.2 * core) ** 2))
             s = pat.sum()
             if s > 0:
-                img[y0:y1, x0:x1, ch] = pat / s
-        return img * star().flux
+                planes[ch][y0:y1, x0:x1] = pat / s
+        return planes
 
-    def _expose(self, info, rate_bgr, roi, exposure_us, gain, offset, wb_r, wb_b, bit_depth) -> np.ndarray:
+    def _noise(self, shape: tuple[int, int]) -> np.ndarray:
+        """Standard normal noise of this shape: a stretch of a bank drawn once, starting at a random place.
+        Drawing 6 million values a frame took ~40 ms; this takes none. Every pixel still gets its own value
+        in every frame, but two frames' noise is the same pattern shifted by a random (large) amount: fine for
+        a simulator, which needs noise that looks and averages like noise."""
+        n = shape[0] * shape[1]
+        bank = self._noise_bank
+        if bank is None or bank.size < 4 * n:
+            bank = self._noise_bank = self.rng.standard_normal(max(4 * n, 1 << 22), dtype=np.float32)
+        o = int(self.rng.integers(0, bank.size - n + 1))
+        return bank[o:o + n].reshape(shape)
+
+    def _expose(self, info, planes, scale, roi, exposure_us, gain, offset, wb_r, wb_b, bit_depth) -> np.ndarray:
+        """The raw frame: planes (B, G, R; times `scale` = electrons per second at unit QE) through the Bayer
+        filter, shot and read noise, the camera's gain and white balance, offset and bit depth.
+
+        One Bayer site at a time (every 2nd pixel of every 2nd row: a contiguous quarter-size image of one
+        colour), so all the constants of a site are plain numbers and every pass is over a quarter frame."""
         exp_s = exposure_us * 1e-6
-        e = rate_bgr * (QE_BGR * exp_s)
-        e = np.maximum(e, 0)
-        # bayer pick
-        mosaic = np.empty((roi.h, roi.w), np.float32)
+        epa = 3.2 * 10 ** (-gain / 200.0)  # electrons per ADU
+        rn_e = 2.2 - 0.8 * min(1.0, gain / 300)  # read noise, electrons
         pat = info.bayer or "RGGB"
-        idx = {"B": 0, "G": 1, "R": 2}
-        for dy in (0, 1):
-            for dx in (0, 1):
-                ch = idx[pat[dy * 2 + dx]]
-                mosaic[dy::2, dx::2] = e[dy::2, dx::2, ch]
-        shot = np.sqrt(mosaic) * self.rng.standard_normal(mosaic.shape, dtype=np.float32)
-        mosaic += shot
-        epa = 3.2 * 10 ** (-gain / 200.0)
-        rn_e = 2.2 - 0.8 * min(1.0, gain / 300)
-        adu = mosaic / epa + (rn_e / epa) * self.rng.standard_normal(mosaic.shape, dtype=np.float32)
-        # digital white balance (applied in raw by ZWO), relative to 50
-        for dy in (0, 1):
-            for dx in (0, 1):
-                c = pat[dy * 2 + dx]
-                if c == "R":
-                    adu[dy::2, dx::2] *= wb_r / 50.0
-                elif c == "B":
-                    adu[dy::2, dx::2] *= wb_b / 50.0
-        adu += offset * 4.0
         maxv = 2**info.bit_depth - 1
-        adu = np.clip(adu, 0, maxv)
-        if bit_depth == 8:
-            return (adu / 2 ** (info.bit_depth - 8)).astype(np.uint8)
-        return (adu * 2 ** (16 - info.bit_depth)).astype(np.uint16)
+        out_f = 1 / 2 ** (info.bit_depth - 8) if bit_depth == 8 else 2 ** (16 - info.bit_depth)  # sensor ADU -> output
+        out = np.empty((roi.h, roi.w), np.uint8 if bit_depth == 8 else np.uint16)
+        for i, (dy, dx) in enumerate(((0, 0), (0, 1), (1, 0), (1, 1))):
+            c = pat[i]
+            ch = "BGR".index(c)
+            view = planes[ch][dy::2, dx::2]
+            e = np.multiply(view, np.float32(scale * QE_BGR[ch] * exp_s), out=np.empty(view.shape, np.float32))
+            cv2.max(e, 0.0, dst=e)  # electrons
+            # shot noise (sqrt of the signal) and read noise together: a Gaussian with the summed variance
+            sd = cv2.sqrt(cv2.add(e, rn_e * rn_e))
+            cv2.add(e, cv2.multiply(sd, self._noise(e.shape), dst=sd), dst=e)
+            # to ADU, with the digital white balance (applied in raw by ZWO, relative to 50), offset, clipped
+            # at the sensor's full scale; then to the output's bit depth (truncated, as astype does)
+            wb = wb_r / 50.0 if c == "R" else wb_b / 50.0 if c == "B" else 1.0
+            cv2.multiply(e, wb / epa * out_f, dst=e)
+            cv2.add(e, offset * 4.0 * out_f, dst=e)
+            np.clip(e, 0, maxv * out_f, out=e)
+            np.copyto(out[dy::2, dx::2], e, casting="unsafe")
+        return out

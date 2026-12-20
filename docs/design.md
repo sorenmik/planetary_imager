@@ -408,8 +408,15 @@ flowchart TB
   seen from the simulated site, so the plate solver and the feature names can be tried end to end. The
   scene is redrawn when the libration or the light has moved on (about every half hour). Until the maps
   are downloaded a procedural Moon stands in.
-* **Only the ROI is rendered**: one `cv2.warpAffine` from scene pixels to sensor pixels per frame, so the
-  Moon at full sensor size stays fast.
+* **Only the ROI is rendered**: one `cv2.warpAffine` from scene pixels to sensor pixels per frame and
+  colour, so the Moon at full sensor size stays fast. The colours stay three separate 2-D planes, and the
+  exposure is computed one Bayer site at a time (every 2nd pixel of every 2nd row: a quarter-size image of
+  one colour), so the QE, gain and white balance are plain numbers. A full 3096 × 2080 frame takes about
+  55 ms (was 240 ms), a 640 × 480 one about 5 ms.
+* **Noise**: shot and read noise are drawn as one Gaussian with their summed variance, taken as a stretch
+  of a bank of normal values drawn once, starting at a random place each time (drawing 6 million values
+  per frame took ~40 ms). Every pixel gets its own value in every frame and stacks average down as
+  √N, but two frames' noise is the same pattern shifted by a large random amount: right for a simulator.
 * **Seeing**: the image tilt follows an AR(1) random process (about 1″ RMS), and the blur is a Gaussian
   whose full width at half maximum (FWHM) wanders around the seeing value.
 * **The "focus knob"** (a slider) changes the defocus blur; it stands in for the user's hand on the
