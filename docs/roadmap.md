@@ -37,7 +37,13 @@ cameras as a fallback; the makers' SDKs kept out of git and fetched by version �
 every driver, no white balance or debayering for them, the ADC tab says it needs colour, a Sensor choice on
 the Setup tab for drivers that report the sensor wrongly, and mono cameras and filters (L, R, G, B, IR,
 CH4) in the simulator · a seeing monitor (arcseconds from the planet's image motion, with a graph and a
-reading in the status bar) and a look-back buffer that starts a recording seconds before Record.
+reading in the status bar) and a look-back buffer that starts a recording seconds before Record · a
+clock check against internet time (a warning when the computer's clock is off, and an option to correct
+the recording times) · one recording cut into files at the rotation limit, each ready to stack and for
+WinJUPOS to derotate · exposure advice
+from a one-second burst (the exposure that keeps the most detail in tonight's seeing, with a Use button) ·
+a stack meter (how many seconds to record for a clean stack) and a frame log (`.csv`) beside each SER
+file · a jet-stream forecast in the Object view (off by default; data from Open-Meteo).
 
 ## 2. Next: more equipment
 
