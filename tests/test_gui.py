@@ -651,3 +651,55 @@ def test_mono_camera_sensor_override_and_sim_filter(tmp_path):
         w.cam_btn.setChecked(False)
         w.close()
         pump(0.2)
+
+
+def test_sequence_cuts_captures_at_the_rotation_limit(tmp_path):
+    """Files: cut at the rotation limit gives each file the object's limit (whole seconds); with no frame or
+    time limit the capture runs until stopped. The Moon has no limit: one file."""
+    import math
+
+    from PySide6.QtWidgets import QApplication
+
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow(Settings(out_dir=str(tmp_path)))
+
+    def pump(sec):
+        t = time.time()
+        while time.time() - t < sec:
+            app.processEvents()
+            time.sleep(0.01)
+
+    try:
+        w.cam_combo.setCurrentText("Simulator ASI120MC")
+        w.cam_btn.setChecked(True)
+        pump(1.0)
+        w.capture.set_body("jupiter")
+        seq = w.sequence
+        seq.split.setCurrentIndex(seq.split.findData("rotation"))
+        lim = seq.rotation_limit()
+        assert lim and seq.segment_seconds() == max(10.0, math.floor(lim))
+        assert seq.capture_seconds() <= seq.segment_seconds()
+        seq._hint()
+        assert "Each file" in seq.hint.text()
+        assert not seq.split_s.isEnabled()
+        seq.split.setCurrentIndex(seq.split.findData("fixed"))
+        assert seq.split_s.isEnabled() and seq.segment_seconds() == seq.split_s.value()
+        seq.frames.setValue(0)
+        seq.seconds.setValue(0)
+        seq.start()
+        pump(1.5)
+        assert w.ctx.engine.recording  # until stopped
+        seq.stop()
+        pump(1.0)
+        assert not w.ctx.engine.recording and list(tmp_path.rglob("*.ser"))
+        assert "SegmentLength_s" in next(tmp_path.rglob("*.txt")).read_text(encoding="utf-8")
+        w.capture.set_body("moon")
+        seq.split.setCurrentIndex(seq.split.findData("rotation"))
+        assert seq.segment_seconds() is None
+        w.close()
+        assert w.ctx.settings.split_mode == "rotation"
+    finally:
+        w.close()

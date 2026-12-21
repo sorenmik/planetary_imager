@@ -37,6 +37,10 @@ class RecordSpec:
     # added to every time written (SER timestamps, file name, .txt): the computer clock's measured error with
     # the sign turned (clock.ClockCheck), when the user asked for the times to be corrected
     time_correction_s: float = 0.0
+    # cut the capture into files of at most this many seconds (the rotation limit: each file can be stacked
+    # as it is, and WinJUPOS derotates them together). No frame is lost between two files; the capture's own
+    # limits (max_frames, max_seconds) count the whole capture
+    segment_s: float | None = None
 
 
 @dataclass
@@ -48,6 +52,7 @@ class RecordResult:
     fps: float
     aborted: bool = False
     error: str | None = None
+    segments: list = field(default_factory=list)  # every file of a capture cut into segments, in order
 
 
 class FrameTap:
@@ -92,6 +97,9 @@ class _Recording:
         self.dropped = 0
         self.first_t: float | None = None
         self.last_t: float | None = None
+        self.seg_first_t: float | None = None  # the first frame of the current segment
+        self.split_pending = False  # the next frame queued starts a new file
+        self.saved: list[RecordResult] = []  # the segments finished so far (segment_s)
         self.stopping = False
         self.done = threading.Event()
         self.result: RecordResult | None = None
@@ -200,7 +208,8 @@ class CaptureEngine:
         if r is None:
             return {}
         el = (r.last_t - r.first_t) if r.first_t and r.last_t else 0.0
-        return {"frames": r.enqueued, "dropped": r.dropped, "elapsed": el, "queue": r.q.qsize() / r.q.maxsize}
+        return {"frames": r.enqueued, "dropped": r.dropped, "elapsed": el, "queue": r.q.qsize() / r.q.maxsize,
+                "segments": list(r.saved)}
 
     def start_recording(self, spec: RecordSpec, on_done: Callable[[RecordResult], None] | None = None) -> None:
         with self._rec_lock:
@@ -237,13 +246,17 @@ class CaptureEngine:
             return
         s = rec.spec
         if rec.first_t is None:
-            rec.first_t = f.timestamp
+            rec.first_t = rec.seg_first_t = f.timestamp
+        elif s.segment_s and f.timestamp - rec.seg_first_t >= s.segment_s:
+            rec.seg_first_t = f.timestamp
+            rec.split_pending = True
         rec.last_t = f.timestamp
         try:
-            rec.q.put_nowait(f)
+            rec.q.put_nowait((f, rec.split_pending))
             rec.enqueued += 1
+            rec.split_pending = False
         except queue.Full:
-            rec.dropped += 1
+            rec.dropped += 1  # (a pending split waits for the next frame that gets in)
         if (s.max_frames and rec.enqueued >= s.max_frames) or (
             s.max_seconds and f.timestamp - rec.first_t >= s.max_seconds):
             self._end_recording(rec)
@@ -251,68 +264,60 @@ class CaptureEngine:
     def _writer_loop(self, rec: _Recording) -> None:
         writer: SerWriter | None = None
         tmp: Path | None = None
-        first = last = None
-        n = 0
+        first = last = start = None
+        n = total = 0
         meta: dict = {}
         err = None
+        drop0 = 0  # rec.dropped when the current file was started
+        segmented = bool(rec.spec.segment_s)
         try:
             while True:
-                f = rec.q.get()
-                if f is None:
+                item = rec.q.get()
+                if item is None:
                     break
+                f, split = item
+                if split and writer is not None:
+                    rec.saved.append(self._finish_file(rec, writer, tmp, first, last, n, meta,
+                                                       rec.dropped - drop0, None, len(rec.saved) + 1))
+                    writer, n, drop0 = None, 0, rec.dropped
                 data = f.data
                 if rec.spec.debayer and data.ndim == 2 and f.bayer:  # (mono frames stay as they are)
                     data = debayer(data, f.bayer)
                 ts = f.timestamp + rec.spec.time_correction_s
                 if writer is None:
-                    d = capture_dir(rec.spec.out_dir, rec.spec.target, ts)
+                    d = capture_dir(rec.spec.out_dir, rec.spec.target, start if start is not None else ts)
                     tmp = unique(d / f".recording-{int(ts)}.ser.part")
                     color = "BGR" if data.ndim == 3 else (f.bayer or "MONO")
                     writer = SerWriter(tmp, data.shape[1], data.shape[0], color, 16 if data.dtype == np.uint16 else 8,
                                        observer=rec.spec.observer, instrument=getattr(self.camera.info, "name", ""),
                                        telescope=rec.spec.telescope)
                     first = ts
+                    if start is None:
+                        start = ts
                     meta = {"exposure_ms": f.exposure_us / 1000, "gain": f.gain, "roi": f.roi, "bayer": f.bayer,
                             "debayered": data.ndim == 3}
                 writer.write(data, ts)
                 last = ts
                 n += 1
+                total += 1
         except Exception as e:  # noqa: BLE001
             log.exception("writer")
             err = str(e)
             # drain so the acquirer never blocks
             while not rec.q.empty():
                 rec.q.get_nowait()
-        path = None
         if writer is not None:
-            writer.close()
-            mid = (first + last) / 2
-            path = unique(tmp.parent / (winjupos_stem(rec.spec.target, mid, rec.spec.tag) + ".ser"))
-            tmp.rename(path)
-            dur = max(1e-6, last - first)
-            info = {
-                "Camera": self.camera.info.name, "Target": rec.spec.target, "Frames": n,
-                "Dropped": rec.dropped + self.camera.dropped_frames(), "Duration_s": f"{dur:.2f}",
-                "FPS": f"{(n - 1) / dur:.2f}" if n > 1 else "0", "Start_UTC": _iso(first), "Mid_UTC": _iso(mid),
-                "End_UTC": _iso(last), "Exposure_ms": meta["exposure_ms"], "Gain": meta["gain"],
-                "ROI": f"{meta['roi'].x},{meta['roi'].y},{meta['roi'].w}x{meta['roi'].h} bin{meta['roi'].bin}",
-                "Sensor": "colour" if meta["bayer"] else "mono", "Bayer": meta["bayer"] or "-",
-                "Debayered": meta["debayered"], "BitDepth": writer.bit_depth,
-                "Telescope": rec.spec.telescope, "Software": f"Planetary Imager {__version__}",
-                **{k: v for k, v in rec.spec.extra.items()},
-            }
-            if rec.spec.time_correction_s:
-                info["TimeCorrection_s"] = f"{rec.spec.time_correction_s:+.3f}"
-
-            for k in ("offset", "wb_r", "wb_b", "bandwidth", "high_speed"):
-                try:
-                    info[k] = self.camera.get_control(k)
-                except Exception:  # noqa: BLE001
-                    pass
-            write_sidecar(path.with_suffix(".txt"), info)
-            res = RecordResult(path, n, rec.dropped, dur, (n - 1) / dur if n > 1 else 0.0, error=err)
+            part = self._finish_file(rec, writer, tmp, first, last, n, meta, rec.dropped - drop0, err,
+                                     len(rec.saved) + 1 if segmented else None)
+            if segmented:
+                rec.saved.append(part)
+            files = [r.path for r in rec.saved] if segmented else [part.path]
+            dur = max(1e-6, last - start)
+            res = RecordResult(part.path, total, rec.dropped, dur, (total - 1) / dur if total > 1 else 0.0,
+                               error=err, segments=files)
         else:
-            res = RecordResult(None, 0, rec.dropped, 0.0, 0.0, aborted=True, error=err)
+            res = RecordResult(None, 0, rec.dropped, 0.0, 0.0, aborted=True, error=err,
+                               segments=[r.path for r in rec.saved])
         rec.result = res
         self.last_result = res
         with self._rec_lock:
@@ -324,6 +329,38 @@ class CaptureEngine:
                 cb(res)
             except Exception:  # noqa: BLE001
                 log.exception("record callback")
+
+    def _finish_file(self, rec: _Recording, writer: SerWriter, tmp: Path, first: float, last: float, n: int,
+                     meta: dict, dropped: int, err: str | None, segment: int | None) -> RecordResult:
+        """Close one SER file: its WinJUPOS name (from its own mid time) and its .txt file."""
+        writer.close()
+        mid = (first + last) / 2
+        path = unique(tmp.parent / (winjupos_stem(rec.spec.target, mid, rec.spec.tag) + ".ser"))
+        tmp.rename(path)
+        dur = max(1e-6, last - first)
+        info = {
+            "Camera": self.camera.info.name, "Target": rec.spec.target, "Frames": n,
+            "Dropped": dropped + self.camera.dropped_frames(), "Duration_s": f"{dur:.2f}",
+            "FPS": f"{(n - 1) / dur:.2f}" if n > 1 else "0", "Start_UTC": _iso(first), "Mid_UTC": _iso(mid),
+            "End_UTC": _iso(last), "Exposure_ms": meta["exposure_ms"], "Gain": meta["gain"],
+            "ROI": f"{meta['roi'].x},{meta['roi'].y},{meta['roi'].w}x{meta['roi'].h} bin{meta['roi'].bin}",
+            "Sensor": "colour" if meta["bayer"] else "mono", "Bayer": meta["bayer"] or "-",
+            "Debayered": meta["debayered"], "BitDepth": writer.bit_depth,
+            "Telescope": rec.spec.telescope, "Software": f"Planetary Imager {__version__}",
+            **{k: v for k, v in rec.spec.extra.items()},
+        }
+        if segment is not None:
+            info["Segment"] = segment
+            info["SegmentLength_s"] = f"{rec.spec.segment_s:g}"
+        if rec.spec.time_correction_s:
+            info["TimeCorrection_s"] = f"{rec.spec.time_correction_s:+.3f}"
+        for k in ("offset", "wb_r", "wb_b", "bandwidth", "high_speed"):
+            try:
+                info[k] = self.camera.get_control(k)
+            except Exception:  # noqa: BLE001
+                pass
+        write_sidecar(path.with_suffix(".txt"), info)
+        return RecordResult(path, n, dropped, dur, (n - 1) / dur if n > 1 else 0.0, error=err)
 
     # -- acquisition -----------------------------------------------------------------
     def _acquire_loop(self) -> None:

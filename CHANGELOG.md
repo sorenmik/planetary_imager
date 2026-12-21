@@ -19,6 +19,9 @@ The first release.
   (frame rates, 16-bit data, where ROI moves land) and writes a report for an issue.
 - **Capture**: SER recording (raw Bayer or debayered), WinJUPOS file names, region of
   interest and binning, sequences (N frames or T seconds, repeated every X minutes).
+- **Captures cut at the rotation limit**: one recording without a break, saved as files no longer
+  than the planet's rotation limit (or a length you choose), ready for WinJUPOS derotation; no frame is
+  lost between files.
 - **Computer clock check**: the clock is compared with an internet time server at the start and every
   2 hours; an error from 0.5 s shows in the status bar, goes into every recording's `.txt` file and, if
   asked, is corrected in the recordings' times (WinJUPOS derotates by them).

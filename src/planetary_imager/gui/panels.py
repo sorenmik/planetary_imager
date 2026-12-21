@@ -147,6 +147,12 @@ def _spin(lo, hi, val, step=1, decimals=None, suffix=""):
     return w
 
 
+def fmt_duration_s(s: float) -> str:
+    from ..bodies.info import fmt_duration
+
+    return fmt_duration(s)
+
+
 def controls_family(camera_key: str) -> str:
     """Cameras whose gain, offset, white balance and bandwidth mean the same: the simulator is ZWO-like, the
     ToupTek-made brands share one SDK."""
@@ -820,6 +826,27 @@ class SequencePanel(Panel):
         f.addRow("Frames", self.frames)
         f.addRow("Duration", self.seconds)
         lay.addWidget(g)
+        g = QGroupBox("Files")
+        f = QFormLayout(g)
+        self.split = QComboBox()
+        self.split.addItem("One file per capture", "off")
+        self.split.addItem("Cut at the rotation limit", "rotation")
+        self.split.addItem("Cut every …", "fixed")
+        self.split.setCurrentIndex(max(0, self.split.findData(s.split_mode)))
+        self.split_s = _spin(10, 3600, s.split_seconds, 10, 0, " s")
+        f.addRow("Files", self.split)
+        f.addRow("Each file", self.split_s)
+        lay.addWidget(g)
+        self.split.currentIndexChanged.connect(lambda _: self._split_changed())
+        self.split_s.valueChanged.connect(lambda _: self._hint())
+        tip(self.split, "One file per capture: each capture is one SER file.\n"
+                        "Cut at the rotation limit: a capture is recorded without a break, as long as you like, "
+                        "and saved as several files, each no longer than the object's rotation limit (shown "
+                        "below). Each file can be stacked as it is; WinJUPOS derotates the stacks and adds them "
+                        "up. No frame is lost between two files, and each is named by its own mid time.\n"
+                        "Cut every …: the same with a length of your own.\n"
+                        "With both limits above off, a cut capture runs until you stop it.")
+        tip(self.split_s, "Length of each file when cutting every so many seconds.")
         g = QGroupBox("Repeat (timelapse)")
         f = QFormLayout(g)
         self.repeat = _spin(0, 10000, s.repeat_count)
@@ -865,16 +892,53 @@ class SequencePanel(Panel):
                        "detail the telescope resolves (Dawes' limit, or one pixel if that is coarser); the user "
                        "guide shows how it is worked out. Pick the object on the Capture tab.")
         self._hint_key: tuple | None = None
+        self._segments_logged = 0
+        self._results_seen = 0
+        self.split_s.setEnabled(self.split.currentData() == "fixed")
+
+    def _split_changed(self) -> None:
+        self.split_s.setEnabled(self.split.currentData() == "fixed")
+        self._hint()
+
+    def rotation_limit(self) -> float | None:
+        """The longest capture before the picked object's rotation smears detail (s), or None."""
+        from ..bodies.info import blur_allowed, rotation_limit_s
+
+        key = self.win.capture.body_key()
+        if not key or key == "moon":
+            return None
+        try:
+            bv = self.win.body_view()
+        except Exception:  # noqa: BLE001
+            return None
+        ctx = self.win.info_context(bv)
+        return rotation_limit_s(bv, blur_allowed(ctx.aperture_mm, ctx.scale_arcsec_px))
+
+    def segment_seconds(self) -> float | None:
+        """How long each file of a cut capture is (s), or None (one file per capture)."""
+        mode = self.split.currentData()
+        if mode == "fixed":
+            return float(self.split_s.value())
+        if mode == "rotation":
+            lim = self.rotation_limit()
+            return max(10.0, math.floor(lim)) if lim else None
+        return None
 
     def capture_seconds(self) -> float | None:
-        """How long one capture of the planned sequence lasts (s), or None (no frame rate yet)."""
+        """How long one capture (one file, when cut) of the planned sequence lasts (s), or None (no frame
+        rate yet, or until stopped)."""
+        whole = None
         if self.seconds.value():
-            return float(self.seconds.value())
-        eng = self.ctx.engine
-        fps = eng.fps if eng is not None and eng.running else 0.0
-        if self.frames.value() and fps > 0.5:
-            return self.frames.value() / fps
-        return None
+            whole = float(self.seconds.value())
+        else:
+            eng = self.ctx.engine
+            fps = eng.fps if eng is not None and eng.running else 0.0
+            if self.frames.value() and fps > 0.5:
+                whole = self.frames.value() / fps
+        seg = self.segment_seconds()
+        if seg is not None:
+            return min(seg, whole) if whole is not None else seg
+        return whole
 
     def _hint(self) -> None:
         """The longest capture before the object's rotation smears detail, and a quiet warning if the planned
@@ -898,6 +962,9 @@ class SequencePanel(Panel):
             return
         msg = html.escape(f"Longest capture for {bv.body.name} now: about {fmt_duration(lim)} (until its "
                           f"rotation moves detail by {blur:.2f}″).")
+        seg = self.segment_seconds()
+        if seg is not None:
+            msg += html.escape(f" Each file: {fmt_duration(seg)}.")
         warn = capture_warning(bv, ctx)
         if warn:
             msg += f" <span style='color:{theme.ORANGE}'>{html.escape(warn)}</span>"
@@ -909,11 +976,17 @@ class SequencePanel(Panel):
         if eng is None or not eng.running:
             self.win.log("Start the preview first")
             return
-        if not self.frames.value() and not self.seconds.value():
+        seg = self.segment_seconds()
+        if self.split.currentData() == "rotation" and seg is None:
+            name = self.win.capture.body.currentText()
+            self.win.log(f"No rotation limit for {name}: each capture is one file")
+        if not self.frames.value() and not self.seconds.value() and seg is None:
             self.win.log("Set a frame count or a duration")
             return
-        spec = SequenceSpec(self.win.capture.record_spec(self.frames.value(), self.seconds.value()),
-                            repeat_count=self.repeat.value(), interval_s=self.interval.value() * 60 or None)
+        rec = self.win.capture.record_spec(self.frames.value(), self.seconds.value())
+        rec.segment_s = seg
+        spec = SequenceSpec(rec, repeat_count=self.repeat.value(), interval_s=self.interval.value() * 60 or None)
+        self._segments_logged = self._results_seen = 0
         try:
             self.ctx.sequencer.start(spec)
             self.win.log("Recording started")
@@ -933,9 +1006,25 @@ class SequencePanel(Panel):
             txt += f", capture {seq.index}" + (f"/{self.repeat.value()}" if self.repeat.value() else "")
         if seq.state == "waiting" and seq.next_start:
             txt += f", next in {max(0, seq.next_start - time.monotonic()):.0f} s"
+        eng = self.ctx.engine
+        st = eng.record_status() if eng is not None else {}
+        saved = st.get("segments", [])
+        if saved:
+            txt += f", file {len(saved) + 1}"
+        for r in saved[self._segments_logged:]:  # a cut capture: each file as it is saved
+            self.win.log(f"Saved {r.path.name} ({r.frames} frames, {fmt_duration_s(r.duration_s)})")
+        self._segments_logged = len(saved) if st else 0
+        if len(seq.results) > self._results_seen:
+            self._results_seen = len(seq.results)
+            r = seq.results[-1]
+            if len(r.segments) > 1 and r.path is not None:
+                self.win.log(f"Saved {r.path.name}: the capture was cut into {len(r.segments)} files")
         if seq.results:
             r = seq.results[-1]
-            txt += f"\nlast: {r.path.name if r.path else '–'} — {r.frames} frames, {r.fps:.1f} fps, dropped {r.dropped}"
+            name = r.path.name if r.path else "–"
+            if len(r.segments) > 1:
+                name = f"{len(r.segments)} files, the last {name}"
+            txt += f"\nlast: {name} — {r.frames} frames, {r.fps:.1f} fps, dropped {r.dropped}"
         self.status.setText(txt)
         self._hint()
 

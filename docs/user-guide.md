@@ -228,6 +228,19 @@ With a planet or the Sun picked on the Capture tab, a line below the settings gi
 capture** before the rotation smears detail ([how it is worked out](#how-the-longest-capture-is-worked-out)),
 and adds a short orange warning when the frames or seconds set here take longer.
 
+**Files** decides how a capture is saved:
+
+* *One file per capture* (the default).
+* *Cut at the rotation limit*: record as long as you like without a break, and get several files, each
+  no longer than the longest capture shown below (in whole seconds, at least 10 s). Each file can be
+  stacked on its own; WinJUPOS derotates the stacks and adds them up. No frame is lost between two files,
+  each file is named by its own mid time, and its `.txt` file says which part it is (`Segment=3`). For the
+  Moon, which has no rotation limit, each capture stays one file.
+* *Cut every …*: the same with a length you choose.
+
+Frames and Duration then count the whole capture. With both set to *off*, a cut capture runs until you
+press ■ Stop, so you never have to restart the recording between files.
+
 ## 6. Focus
 
 Turn the focuser (in the simulator: the *Focus knob* on the Simulator tab) slowly one way and watch

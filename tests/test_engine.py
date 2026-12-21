@@ -2,6 +2,7 @@ import time
 from datetime import datetime, timezone
 
 import numpy as np
+import pytest
 
 from planetary_imager.capture.engine import CaptureEngine, RecordSpec
 from planetary_imager.capture.sequencer import SequenceSpec, Sequencer
@@ -143,3 +144,58 @@ def test_surface_stabilizer_lets_go_while_paused():
     st.pause(False)
     assert st.process(frame(40, -20), None).roi.x - 100 == 64  # the field seen now is the new reference
     assert st.process(frame(50, -20), None).roi.x - 100 == 64 + 10
+
+
+def test_capture_cut_into_segments_loses_no_frame(cam, tmp_path):
+    """A capture cut into files of 0.3 s: several files, each named by its own mid time, no frame lost or
+    repeated between them, and the capture's own limit counts the whole capture."""
+    from planetary_imager.imaging.ser import SerReader
+
+    eng = CaptureEngine(cam)
+    eng.start()
+    eng.add_tap().frames(10)  # (the simulator's first frame comes before it has drawn the planet: wait)
+    try:
+        eng.start_recording(RecordSpec(out_dir=str(tmp_path), target="Jupiter", max_frames=None, max_seconds=1.0,
+                                       segment_s=0.3))
+        t0 = time.time()
+        while eng.recording and time.time() - t0 < 20:
+            time.sleep(0.05)
+        res = eng.last_result
+    finally:
+        eng.stop()
+    assert 3 <= len(res.segments) <= 5 and res.path == res.segments[-1]
+    assert len(set(p.name for p in res.segments)) == len(res.segments)
+    times = []
+    for i, p in enumerate(res.segments, 1):
+        with SerReader(p) as r:
+            ts = list(r.timestamps)
+        assert len(ts) >= 2 or i == len(res.segments)  # (the capture may end just after a cut)
+        if i < len(res.segments):
+            assert ts[-1] - ts[0] < 0.3 + 0.1
+        times.extend(ts)
+        txt = p.with_suffix(".txt").read_text(encoding="utf-8")
+        assert f"Segment={i}\n" in txt and "SegmentLength_s=0.3" in txt
+    assert sum(1 for _ in times) == res.frames
+    gaps = np.diff(times)
+    assert (gaps > 0).all()  # in order, none twice
+    assert gaps.max() < 5 * np.median(gaps)  # and none missing between two files
+    assert 0.9 <= times[-1] - times[0] <= 1.2
+
+
+def test_cut_capture_runs_until_stopped(cam, tmp_path):
+    eng = CaptureEngine(cam)
+    eng.start()
+    eng.add_tap().frames(10)
+    seq = Sequencer(eng)
+    try:
+        seq.start(SequenceSpec(RecordSpec(out_dir=str(tmp_path), max_frames=None, max_seconds=None,
+                                          segment_s=0.25)))
+        time.sleep(1.2)
+        assert eng.recording and len(eng.record_status()["segments"]) >= 2
+        seq.stop()
+    finally:
+        eng.stop()
+    r = seq.results[-1]
+    assert len(r.segments) >= 3 and all(p.exists() for p in r.segments)
+    with pytest.raises(ValueError):  # without segments, a capture needs a limit
+        Sequencer(eng).start(SequenceSpec(RecordSpec(out_dir=str(tmp_path), max_frames=None)))

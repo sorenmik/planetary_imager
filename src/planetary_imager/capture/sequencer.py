@@ -37,8 +37,8 @@ class Sequencer:
     def start(self, spec: SequenceSpec) -> None:
         if self.active:
             raise RuntimeError("sequence already running")
-        if not spec.record.max_frames and not spec.record.max_seconds:
-            raise ValueError("set a frame count or a duration")
+        if not spec.record.max_frames and not spec.record.max_seconds and not spec.record.segment_s:
+            raise ValueError("set a frame count or a duration")  # (cut into segments, it can run until stopped)
         self._stop.clear()
         self.results = []
         self.index = 0

@@ -1364,6 +1364,8 @@ class MainWindow(QMainWindow):
             s.max_seconds = self.sequence.seconds.value()
             s.repeat_count = int(self.sequence.repeat.value())
             s.interval_s = self.sequence.interval.value() * 60
+            s.split_mode = self.sequence.split.currentData()
+            s.split_seconds = self.sequence.split_s.value()
             s.focus_metric = self.focus.metric_combo.currentText()
             s.moon_diam_arcmin = self.mosaic.diam.value()
             s.moon_diam_auto = self.mosaic.diam_auto.isChecked()

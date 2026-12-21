@@ -856,6 +856,16 @@ stateDiagram-v2
 both N and T are set, whichever is reached first ends the capture. The interval is measured **start to
 start**, so timelapse frames are evenly spaced.
 
+**Cutting a capture into files** (`RecordSpec.segment_s`, the Sequence tab's *Files*). The acquisition
+thread marks the first frame at or past `segment_s` after the current file's first frame; the marker
+travels with that frame through the write queue (a frame dropped because the queue is full passes it on
+to the next one), and the writer closes the file just before it. So the cut happens in the order the
+frames were taken and none is lost or repeated. Each file gets its own name (its mid time), its own
+`.txt` (`Segment`, `SegmentLength_s`, its own frames and dropped frames) and lands in the folder of the
+capture's start date. `RecordResult.segments` lists the files; N and T count the whole capture, and a
+cut capture may run without either. *Cut at the rotation limit* uses `bodies.info.rotation_limit_s`
+when the capture starts, rounded down to a whole second (at least 10 s).
+
 ---
 
 ## 10. Focus helper
@@ -1764,7 +1774,7 @@ keeps them away from the real `config/settings.json`):
 | `test_ser.py`, `test_bayer.py` | SER round trip and header layout; Bayer pattern for odd ROI positions, debayer channel order, preview conversion against a plain NumPy version |
 | `test_analysis.py`, `test_tracking.py`, `test_moon.py` | focus metric peaks at best focus, auto exposure converges, ADC vector matches the injected dispersion; disk finding, small copies and their exact scales; Moon phase |
 | `test_collimation.py` | donut offset, brightness cross-check, limb hint; learning the screws through the GUI and following the advice |
-| `test_engine.py`, `test_settings_persist.py` | capture engine, recording, sequencer; settings saved and restored |
+| `test_engine.py`, `test_settings_persist.py` | capture engine, recording, sequencer, a capture cut into files (none lost between them, until stopped); settings saved and restored |
 | `test_onstep.py`, `test_lx200.py` | OnStep, ZWO AM and Meade drivers ↔ the fake LX200 server in each dialect (parsing, low precision, GoTo, pulses in pieces or as timed moves, tracking, site, pier side, errors) |
 | `test_nexstar.py`, `test_ioptron.py`, `test_synscan.py` | Celestron, iOptron, Sky-Watcher ↔ their fake devices: identify, coordinates, GoTo, pulses in each sky direction (and the fallbacks for old firmware), tracking, moves; Sky-Watcher's model (round trip, home, south), a fresh controller, alt-az refused |
 | `test_cameras.py`, `camera_contract.py` | the same contract on every camera driver (simulator; ZWO, Player One, QHY, SVBONY and ToupTek against fake SDKs; ASCOM, Alpaca and INDI against fake devices): controls, gain in dB, ROI rules, 8/16 bit, Bayer phase after moves; 16-bit alignment, disconnects, the registry and scan, settings migration, the library search order, the SDK store (hash check, unsafe paths), FITS and ImageBytes |

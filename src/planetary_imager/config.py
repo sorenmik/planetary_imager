@@ -93,6 +93,9 @@ class Settings:
     max_seconds: float = 0.0
     repeat_count: int = 1
     interval_s: float = 0.0
+    # cut each capture into files: "off", "rotation" (at the object's rotation limit) or "fixed" (split_seconds)
+    split_mode: str = "off"
+    split_seconds: float = 120.0
     ae_max_exposure_ms: float = 10.0
     ae_target: float = 0.75
     moon_diam_arcmin: float = 31.5
