@@ -61,6 +61,7 @@ ensure_venv() {
     local check="import planetary_imager"
     case ",$extras," in *,gui,*)   check="$check, PySide6, pyqtgraph" ;; esac
     case ",$extras," in *,build,*) check="$check, PyInstaller" ;; esac
+    check="$check; import sys; sys.platform != 'win32' or __import__('win32com.client')"  # ASCOM (pywin32)
     if ! "$py" -c "$check" >/dev/null 2>&1; then
         info "Installing planetary-imager[$extras] into .venv"
         if command -v uv >/dev/null 2>&1; then

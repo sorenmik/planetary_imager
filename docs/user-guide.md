@@ -30,7 +30,8 @@ the simulated camera (an ASI178MC) and a simulated mount, and shows Jupiter. Not
 
 To connect devices yourself, choose a camera in the toolbar (the *Simulator …* entries work without
 hardware) and press **Connect camera**; the preview starts. Then choose a mount and press
-**Connect mount**.
+**Connect mount**. For a real mount, press ⚙ next to the mount list first: **Find my mount** looks for it
+and fills in its port or address ([more](#13-connecting-your-own-equipment)).
 
 ## 2. The window
 
@@ -245,8 +246,9 @@ rather than continuous Auto.
 
 ## 9. Mount: lock-on and click to centre
 
-1. Connect the mount (*Simulator* or *OnStep*), choose the **mount type** (*Equatorial* or *Alt-az*)
-   and enter your site's latitude and longitude (OnStep's own site is used when it reports one).
+1. Connect the mount, choose the **mount type** (*Equatorial* or *Alt-az*) and enter your site's
+   latitude and longitude (the mount's own site is used when it reports one). If the mount says it is
+   set up differently from the type chosen here, the messages tell you.
 2. With the target in view, press **Calibrate**. A few guide pulses measure how the mount moves the
    image. The calibration is kept for later sessions; calibrate again only after turning the camera in
    the focuser or changing the Barlow.
@@ -266,7 +268,17 @@ On an alt-az mount the sky slowly turns on the sensor (field rotation); on an eq
 keep working without a new calibration.
 
 **GoTo speed** (50–200 % of the mount's own GoTo rate) slows the moves between Moon mosaic tiles;
-slower moves shake the telescope less.
+slower moves shake the telescope less. Only OnStep and the simulated mount take it from here; other mounts
+keep the speed set on the mount.
+
+**Manual**: the N/S/E/W buttons move the mount while held down, at the chosen rate. **Tracking** sets the
+tracking rate (sidereal, lunar, solar), and **Tracking on** starts or stops tracking; it shows the
+mount's own state and is greyed out when the mount cannot tell. Through ASCOM the buttons' east/west (or
+north/south) can be swapped on some drivers, because ASCOM leaves the direction to the driver; lock-on
+and click-to-centre are not affected (the calibration measures the directions).
+
+**Sky-Watcher mounts** report no pier side (it cannot be told reliably from their motor controller).
+After a meridian flip made with the hand controller or another program, calibrate again.
 
 ## 10. Moon: feature names
 
@@ -351,16 +363,57 @@ leaves the simulated telescope as it is, so this goes back to about 0), and the 
 acceleration. **Meridian flip** moves the simulated telescope to the other side of
 the pier (equatorial). The **secondary screws** let you practise collimation and the screw learning.
 
+The simulated mount can also be reached through any of the app's mount drivers: press ⚙ next to the mount
+list, choose *Simulator* and a **Protocol** (OnStep, ZWO AM, Meade / LX200, Celestron, Sky-Watcher,
+iOptron, Alpaca or INDI). A simulated controller of that kind then sits between the app and the simulated
+mount, so each driver can be tried without its mount. *Direct* skips the driver.
+
 ## 13. Connecting your own equipment
 
 * **ZWO camera**: on Windows install ZWO's camera driver; on Linux install the udev rules once (see the
   [README](../README.md#install)). Choose the camera in the toolbar (⟳ rescans) or start with
   `--hardware`. `planetary-imager --zwo-probe` lists the camera's controls and measures its frame rate.
-* **OnStep / OnStepX**: choose *OnStep (USB serial)* or *OnStep (WiFi/TCP)*. The serial port (default
-  `COM3`) and the WiFi address (`192.168.0.1:9999`) are in `config/settings.json`
-  (`onstep_port`, `onstep_host`, `onstep_tcp_port`). On Linux your user must be in the `dialout` group.
+* **Mount**: switch the mount on and plug in its USB cable (or join its WiFi network), press ⚙ next to the
+  mount list and then **Find my mount**. It asks every serial port, the mounts' usual WiFi addresses,
+  Alpaca servers on the network and an INDI server on this computer who they are, and lists what
+  answered; pick yours, press **Use this mount**, **OK**, then **Connect mount**. The ⚙ window also lets
+  you fill the connection in by hand. On Linux your user must be in the `dialout` group for USB.
 
-Which other cameras and mounts are planned: [README](../README.md#supported-hardware) and
+  | Mount | How | What you need |
+  |---|---|---|
+  | OnStep / OnStepX | USB, or WiFi (192.168.0.1, port 9999) | nothing |
+  | ZWO AM3 / AM5 / AM7 | USB, or the mount's WiFi (192.168.4.1, port 4030) | nothing |
+  | Sky-Watcher equatorial (EQ3 to EQ8, HEQ5, AZ-EQ5/6, Star Adventurer GTi) | the mount's USB port or an EQDIR cable, a SynScan hand controller in PC-direct mode, or WiFi (192.168.4.1; the SynScan app on this computer: 127.0.0.1) | nothing |
+  | Celestron | USB or serial at the hand controller (NexStar, NexStar+, StarSense) | nothing |
+  | iOptron CEM26, GEM28, CEM40, GEM45, CEM70, CEM120 | USB, or WiFi (10.10.100.254, port 8899) | nothing |
+  | Meade LX200 / Autostar and LX200-compatible | USB / serial | nothing |
+  | any mount with an ASCOM driver | ASCOM (Windows) | the ASCOM Platform and the mount's driver |
+  | any mount behind ASCOM Alpaca | the network | nothing on this computer |
+  | any mount with an INDI driver | INDI (Linux; or an INDI server on another computer, also from Windows) | INDI |
+
+  * **Sky-Watcher**: connecting a mount that was just switched on sets it up as EQMOD does (the
+    *home* position: counterweight down, pointing at the pole) and starts sidereal tracking. Alt-az
+    Sky-Watcher mounts (AZ-GTi in alt-az mode, Virtuoso) are not driven directly: use ASCOM or INDI.
+  * **Celestron**: align the mount with the hand controller first (GoTo needs it). Celestron's WiFi
+    (SkyPortal, the Evolution's) and CPWI are reached through ASCOM.
+  * **iOptron**: mounts with iOptron's newer command language (the models in the table). Older ones
+    (CEM60, iEQ45 Pro, iEQ30 Pro, CEM25...) through ASCOM or INDI.
+  * **Meade / LX200**: guide pulses are made of short moves at the guide rate, since older handsets
+    have no pulse command.
+  * **ASCOM** (Windows): the ⚙ window says whether the ASCOM Platform is installed. If not, **Install
+    ASCOM Platform…** downloads the latest one from the ASCOM Initiative (GitHub) and
+    starts its installer; Windows asks for permission. Then install your mount's ASCOM driver from its
+    maker (**Find my mount's driver** opens ASCOM's list), and pick it in the list or with **Choose…**
+    (ASCOM's Chooser). **Driver settings…** opens the driver's own window (its COM port, for one).
+  * **Alpaca**: Find my mount finds Alpaca servers on the network; or enter the address, port and device
+    number.
+  * **INDI**: with *localhost* the app starts the INDI server with the chosen driver when you connect and
+    stops it when you disconnect; with another computer's address it uses the INDI server running
+    there. When INDI is not installed, the ⚙ window shows the command that installs it on your system
+    (with **Copy**; on Debian, Ubuntu and Raspberry Pi OS **Install INDI** runs it for you). *Mount's
+    port* is the serial port the driver should use (/dev/ttyUSB0...); empty keeps the driver's own.
+
+Which other cameras are planned: [README](../README.md#supported-hardware) and
 [design.md](design.md#4-hardware-support).
 
 ## 14. Files and settings
@@ -369,6 +422,8 @@ Which other cameras and mounts are planned: [README](../README.md#supported-hard
   running from source): camera controls, ROI, display, the tabs' options, the lock-on calibration and
   the learned collimation screws. They are saved when the program closes, and at once after a
   calibration. Settings from an older `~/.planetary_imager/settings.json` are taken over on first start.
+  Each kind of mount keeps its own connection (port, address, driver) in `mount_params`, so switching
+  between, say, a Sky-Watcher at home and a ZWO AM in the field needs no typing.
 * **Captures** go to `images/<target>/<date>/` next to the program unless you choose another folder.
 * **Moon maps**: `data/lunar/` next to the program.
 * **Today's Sun** (the SDO image and NOAA's sunspot groups): `data/sun/` next to the program.
@@ -388,3 +443,7 @@ Which other cameras and mounts are planned: [README](../README.md#supported-hard
 | The Object view's Sun is a plain disk | Today's image needs the internet once; the messages say if the download failed. |
 | The Great Red Spot is in the wrong place | Setup tab: press **Update now**, or type a recent longitude from JUPOS, the BAA or ALPO. The online values are partly extrapolated, so they can be a few degrees off (each degree is about 1⅔ minutes of transit time). |
 | No ZWO camera found | Windows: the ZWO driver. Linux: the udev rules, then reconnect. `planetary-imager --zwo-probe` lists the cameras the SDK sees. |
+| Find my mount finds no mount | The mount is on and its cable in (or this computer is on the mount's WiFi). Another program (the SynScan app, EQMOD, a planetarium) that holds the serial port keeps it from answering: close it. Linux: the `dialout` group. A Celestron must be past the hand controller's start screens. |
+| "Could not connect mount" | The message says why. A wrong port or address: ⚙ → Find my mount. ASCOM "cannot load the driver": the driver is not installed, or it is 32-bit only (ask its maker, or use it through Alpaca with ASCOM Remote). INDI: the driver's messages are in the program's log (`-v`). |
+| The mount moves the wrong way with the N/S/E/W buttons | ASCOM drivers choose the direction themselves; the iOptron and Celestron directions follow their makers' documents. Lock-on is not affected. |
+| Celestron: "the mount is not aligned" | Do the hand controller's alignment first; GoTo works only after it. |

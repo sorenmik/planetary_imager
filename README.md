@@ -122,7 +122,7 @@ practised (and tested) at your desk.
 | | Supported now | Planned |
 |---|---|---|
 | **Cameras** | ZWO ASI (colour cameras; ZWO's SDK is included) | QHYCCD · Player One · ToupTek-based (Altair, ToupTek, Omegon, RisingCam …) · SVBONY · any camera through ASCOM (Windows) or INDI (Linux) |
-| **Mounts** | OnStep / OnStepX (USB or WiFi) | ASCOM (Windows) · INDI (Linux) · Sky-Watcher EQMOD / SynScan · Meade LX200 |
+| **Mounts** | Built in, nothing to install (USB or WiFi): OnStep / OnStepX · ZWO AM3 / AM5 / AM7 · Sky-Watcher equatorial mounts (EQ3 to EQ8, HEQ5, AZ-EQ5/6, Star Adventurer GTi) · Celestron (NexStar / StarSense hand controller) · iOptron (CEM26 to CEM120, GEM28/45) · Meade LX200 and compatibles. Any other mount: ASCOM (Windows), ASCOM Alpaca (network) or INDI (Linux, or an INDI server elsewhere). **Find my mount** looks for it | Celestron's WiFi (SkyPortal) without ASCOM · Sky-Watcher alt-az mounts without ASCOM / INDI |
 | **Focusers** | focus by hand, with the focus meter | motorised focusers |
 | **Computer** | Windows 10/11 (x64), Linux (x64; the ZWO libraries also for ARM64 / ARMv7) | |
 
@@ -134,7 +134,7 @@ More detail (protocols, commands, what a new driver needs): [docs/design.md](doc
 
 | Version | Date | What is new |
 |---|---|---|
-| 0.1.0 | unreleased | First release: capture, auto exposure, centring and lock-on, focus / ADC / collimation helpers, Moon names and plate solving, Moon mosaics, OnStep, simulator, update check |
+| 0.1.0 | unreleased | First release: capture, auto exposure, centring and lock-on, focus / ADC / collimation helpers, Moon names and plate solving, Moon mosaics, mounts (OnStep, ZWO AM, Sky-Watcher, Celestron, iOptron, Meade built in; ASCOM, Alpaca, INDI; Find my mount), simulator, update check |
 
 Details: [CHANGELOG.md](CHANGELOG.md). Downloads: [GitHub releases](https://github.com/sorenmik/planetary_imager/releases)
 (`planetary-imager-<version>-windows-x64.zip`, `…-linux-x64.tar.gz`).
@@ -158,16 +158,25 @@ another copy, set `ZWO_ASI_LIB=/path/to/ASICamera2.dll` (or `libASICamera2.so`).
 * **Linux:** to use the camera without root, install the udev rules once, then reconnect the camera:
   `sudo install src/planetary_imager/hardware/zwo/sdk/asi.rules /etc/udev/rules.d/`
 
-**OnStep.** Over USB on Linux your user must be in the `dialout` group (the port is usually
-`/dev/ttyACM0` or `/dev/ttyUSB0`; on Windows a `COMx` port). The port and the WiFi address are set in
-`config/settings.json`.
+**Mounts.** OnStep, ZWO AM, Sky-Watcher, Celestron, iOptron and Meade/LX200 mounts need nothing
+installed: plug in the USB cable (or join the mount's WiFi), press ⚙ next to the mount list and then
+**Find my mount**. Over USB on Linux your user must be in the `dialout` group (the port is usually
+`/dev/ttyACM0` or `/dev/ttyUSB0`; on Windows a `COMx` port).
+
+Other mounts go through their maker's driver, which you install:
+
+* **Windows, ASCOM:** the ASCOM Platform (the ⚙ window can download and start its installer) and the
+  mount's ASCOM driver from its maker ([ASCOM's list](https://ascom-standards.org/Downloads/ScopeDrivers.htm)).
+* **Linux, INDI:** INDI (`sudo apt install indi-bin`; the ⚙ window shows the command for your system and
+  can run it). The app starts and stops the INDI server with your mount's driver itself.
+* **Alpaca:** nothing on this computer; the mount (or a program on another computer) serves it.
 
 ## Run
 
 ```bash
 scripts/run.sh                   # asks: simulation or hardware (creates .venv on first run)
 scripts/run.sh sim               # straight into the simulator
-scripts/run.sh hardware          # the first ZWO camera, OnStep preselected
+scripts/run.sh hardware          # the first ZWO camera, the last real mount preselected
 ```
 
 or directly:
@@ -177,7 +186,8 @@ planetary-imager --sim           # simulated camera and mount, connected
 planetary-imager --hardware      # connects the first ZWO camera
 planetary-imager                 # connect devices yourself
 planetary-imager --zwo-probe     # check the camera: lists its controls and measures the frame rate
-planetary-imager --fake-onstep 9999   # a simulated OnStep controller on TCP port 9999
+planetary-imager --fake-mount onstep 9999   # a simulated mount controller for other software (also zwo,
+                                             # meade, celestron, skywatcher, ioptron, alpaca, indi)
 pytest                           # all tests run against the simulators
 ```
 

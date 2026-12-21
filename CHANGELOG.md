@@ -22,7 +22,16 @@ The first release.
   centre it, Go to a feature by name.
 - **Moon mosaics** fitted to the sunlit Moon, with automatic slews and tiles placed by matching lunar
   features.
-- **OnStep / OnStepX mounts** over USB or WiFi.
+- **Mounts without extra software**: OnStep / OnStepX, ZWO AM3/AM5/AM7, Meade LX200 and compatibles,
+  Celestron NexStar hand controllers, Sky-Watcher equatorial mounts (USB, EQDIR cable or WiFi) and
+  iOptron (CEM / GEM), over USB or WiFi, on Windows and Linux.
+- **Every other mount** through **ASCOM** (Windows), **ASCOM Alpaca** (network) or **INDI** (Linux). The
+  app downloads and starts the ASCOM Platform installer when asked, opens ASCOM's driver list and its
+  Chooser, shows the command that installs INDI (and runs it on Debian, Ubuntu and Raspberry Pi OS), and
+  starts and stops the INDI server itself.
+- **Find my mount**: one button asks the serial ports, the mounts' own WiFi, Alpaca and INDI and lists
+  what answers. Mount settings live in their own window (⚙ next to the mount list), kept per kind of
+  mount; a mount connects in the background, and the Mount tab can switch tracking on and off.
 - **Object view**: pick the Sun, the Moon or a planet on the Capture tab and a corner of the live view
   shows it as it looks now (phase, axis, Jupiter's Great Red Spot and moons, Saturn's rings, Mars'
   markings, today's sunspots from NASA SDO with NOAA's numbers), turned and mirrored like the camera's
@@ -36,6 +45,7 @@ The first release.
   Sun's or the whole Moon's disk against its size tonight, or by plate solving a part of the Moon at many
   scales; then one click sets the Barlow factor that gives it. The Moon tab suggests it when the solves
   keep failing, and the simulator can make its Barlow wrong on purpose to practise.
-- **Simulator** for everything: camera, mount (also as a fake OnStep device), seeing, focus, dispersion,
+- **Simulator** for everything: camera, mount (also behind each mount protocol, and as a fake mount
+  device for other software: `--fake-mount`), seeing, focus, dispersion,
   collimation, and the Sun, the Moon and all the planets as they look at any date and time.
 - **Update check**: once a day the program asks GitHub whether a newer version is out (can be turned off).

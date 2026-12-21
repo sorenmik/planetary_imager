@@ -70,13 +70,15 @@ class Settings:
     grs_source: str = ""  # where the values came from, e.g. "IMCCE (JUPOS)" ("": the built-in or typed ones)
     grs_checked_at: float = 0.0  # time.time() of the last answer
     zwo_lib: str = ""
+    # the OnStep connection before the mount connection window (read once, into mount_params["OnStep"])
     onstep_port: str = "COM3"
     onstep_baud: int = 9600
     onstep_host: str = "192.168.0.1"
     onstep_tcp_port: int = 9999
     guide_rate: float = 0.5
     camera_choice: str = "Simulator ASI178MC"
-    mount_choice: str = "Simulator"
+    mount_choice: str = "Simulator"  # a kind of mount (hardware.connections.KINDS)
+    mount_params: dict = field(default_factory=dict)  # per kind: its port, address, driver... (connections)
     sim_scene: str = "jupiter"
     debayer_on_save: bool = False
     max_frames: int = 3000
@@ -181,6 +183,9 @@ class Settings:
             log.exception("could not read settings")
         if s.out_dir == LEGACY_OUT_DIR:  # the old default: switch to the new one next to the program
             s.out_dir = DEFAULT_OUT_DIR
+        from .hardware.connections import migrate
+
+        migrate(s)  # the older mount choices ("OnStep (USB serial)"...) to the kinds of mount
         return s
 
     def save(self, path: Path | None = None) -> None:

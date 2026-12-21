@@ -1,18 +1,25 @@
-"""A fake OnStep controller: LX200 subset over TCP, backed by a SimMount."""
+"""Fake LX200-family controllers over TCP, backed by a SimMount: OnStep (the default), a ZWO AM mount and a
+classic Meade LX200 handset. Each answers the way its real counterpart does (see lx200.py), so the real
+drivers can be tested and tried end to end without hardware."""
 from __future__ import annotations
 
 import logging
 import socket
 import threading
 
-from ..onstep import format_dec, format_ra, parse_dec, parse_ra
+from ..lx200 import format_dec, format_dec_low, format_ra, format_ra_low, parse_dec, parse_ra
 from .mount import SimMount
 
 log = logging.getLogger(__name__)
 
+DIALECTS = ("onstep", "zwo", "meade")
 
-class FakeOnStepServer:
-    def __init__(self, mount: SimMount, host: str = "127.0.0.1", port: int = 0) -> None:
+
+class FakeLx200Server:
+    def __init__(self, mount: SimMount, host: str = "127.0.0.1", port: int = 0, dialect: str = "onstep") -> None:
+        if dialect not in DIALECTS:
+            raise ValueError(dialect)
+        self.dialect = dialect
         self.mount = mount
         mount.connect()
         self._srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -22,11 +29,12 @@ class FakeOnStepServer:
         self.host, self.port = self._srv.getsockname()
         self._target = [0.0, 0.0]
         self._rate = "center"
+        self._high_precision = dialect != "meade"  # a classic LX200 starts in low precision (:U# toggles)
         self._stop = threading.Event()
-        self._thread = threading.Thread(target=self._serve, daemon=True, name="fake-onstep")
+        self._thread = threading.Thread(target=self._serve, daemon=True, name=f"fake-{dialect}")
         self.log: list[str] = []
 
-    def start(self) -> "FakeOnStepServer":
+    def start(self) -> "FakeLx200Server":
         self._thread.start()
         return self
 
@@ -53,25 +61,50 @@ class FakeOnStepServer:
                 if not data:
                     return
                 buf += data
-                while b"#" in buf:
-                    raw, buf = buf.split(b"#", 1)
-                    cmd = raw.decode("ascii", "replace").lstrip("\x06").lstrip(":")
-                    reply = self.handle(cmd)
+                while True:
+                    if buf.startswith(b"\x06"):  # ACK: the alignment mode, no '#'
+                        buf = buf[1:]
+                        reply = self.handle("\x06")
+                    elif b"#" in buf:
+                        raw, buf = buf.split(b"#", 1)
+                        reply = self.handle(raw.decode("ascii", "replace").lstrip(":"))
+                    else:
+                        break
                     if reply is not None:
-                        conn.sendall(reply.encode("ascii"))
+                        try:
+                            conn.sendall(reply.encode("ascii"))
+                        except OSError:
+                            return
+
+    # -- the commands ---------------------------------------------------------------------------
+    def _ra(self, h: float) -> str:
+        return (format_ra(h) if self._high_precision else format_ra_low(h)) + "#"
+
+    def _dec(self, d: float) -> str:
+        return (format_dec(d) if self._high_precision else format_dec_low(d)) + "#"
 
     def handle(self, cmd: str) -> str | None:
         m = self.mount
+        z, meade = self.dialect == "zwo", self.dialect == "meade"
         self.log.append(cmd)
         try:
+            if cmd == "\x06":
+                return ("A" if m.sky.mount_type == "altaz" else "P") if meade else None
             if cmd == "GVP":
-                return "On-Step#"
+                return {"onstep": "On-Step#", "zwo": "AM5#", "meade": "Autostar#"}[self.dialect]
             if cmd == "GVN":
-                return "4.24s#"
+                return "4.24s#" if self.dialect == "onstep" else "43Eg#"
+            if cmd == "GV" and z:
+                return "1.3.0#"
+            if cmd == "Ggr" and z:
+                return f"{m.guide_rate:.2f}#"
+            if cmd == "U" and meade:
+                self._high_precision = not self._high_precision
+                return None
             if cmd == "GR":
-                return format_ra(m.get_radec()[0]) + "#"
+                return self._ra(m.get_radec()[0])
             if cmd == "GD":
-                return format_dec(m.get_radec()[1]) + "#"
+                return self._dec(m.get_radec()[1])
             if cmd == "GS":
                 return format_ra(m.get_sidereal_time()) + "#"
             if cmd == "Gt":  # low precision, as OnStep answers: sDD*MM
@@ -82,7 +115,7 @@ class FakeOnStepServer:
                 lon = -m.get_longitude()
                 a = int(round(abs(lon) * 60))
                 return f"{'-' if lon < 0 else '+'}{a // 60:03d}*{a % 60:02d}#"
-            if cmd == "Gm":
+            if cmd == "Gm" and not meade:
                 return (m.get_pier_side() or "N") + "#"
             if cmd.startswith("Sr"):
                 self._target[0] = parse_ra(cmd[2:])
@@ -91,15 +124,22 @@ class FakeOnStepServer:
                 self._target[1] = parse_dec(cmd[2:])
                 return "1"
             if cmd == "MS":
+                if meade and self._target[1] < -60:
+                    return "1Object Below Horizon#"
                 m.goto(*self._target)
                 return "0"
             if cmd == "D":
                 return ("\x7f#" if m.is_slewing() else "#")
-            if cmd.startswith("Mg") and len(cmd) > 3:
+            if cmd.startswith("Mg") and len(cmd) > 3 and not meade:
+                if z and not m.tracking:  # ZWO: guide commands only while tracking
+                    return None
                 m.pulse_guide(cmd[2].upper(), int(cmd[3:]))
                 return None
             if cmd in ("Mn", "Ms", "Me", "Mw"):
-                m.move(cmd[1].upper(), self._rate)
+                if z:
+                    m.move_x(cmd[1].upper(), self._rate)
+                else:
+                    m.move(cmd[1].upper(), self._rate)
                 return None
             if cmd == "Q":
                 m.abort()
@@ -107,18 +147,38 @@ class FakeOnStepServer:
             if cmd in ("Qn", "Qs", "Qe", "Qw"):
                 m.stop(cmd[1].upper())
                 return None
-            if cmd in ("RG", "RC", "RM", "RS"):
+            if cmd in ("RG", "RC", "RM", "RS") and not z:
                 self._rate = {"RG": "guide", "RC": "center", "RM": "find", "RS": "slew"}[cmd]
+                return None
+            if z and len(cmd) == 2 and cmd[0] == "R" and cmd[1].isdigit():  # :R0# .. :R9#
+                self._rate = (0.25, 0.5, 1, 2, 4, 8, 20, 60, 720, 1440)[int(cmd[1])]
                 return None
             if cmd in ("TQ", "TL", "TS"):
                 m.set_tracking_rate({"TQ": "sidereal", "TL": "lunar", "TS": "solar"}[cmd])
                 return None
-            if cmd.startswith("SX93,"):  # GoTo rate preset 1..5 = 200 .. 50 %
+            if cmd in ("Te", "Td") and not meade:
+                m.set_tracking(cmd == "Te")
+                return "1"
+            if cmd.startswith("SX93,") and self.dialect == "onstep":  # GoTo rate preset 1..5 = 200 .. 50 %
                 pct = {"1": 200, "2": 150, "3": 100, "4": 75, "5": 50}.get(cmd[5:])
                 return "1" if pct is not None and m.set_slew_speed(pct) else "0"
-            if cmd == "GU":
-                return ("" if m.is_slewing() else "N") + "p#"
+            if cmd == "GU" and not meade:
+                st = ("" if m.is_slewing() else "N") + ("" if m.tracking else "n") + "p"
+                if z:
+                    st += "Z" if m.sky.mount_type == "altaz" else "G"
+                else:
+                    st += "A" if m.sky.mount_type == "altaz" else "E"
+                return st + "#"
+            if cmd == "Gps" and z:
+                return "0#"
         except Exception:  # noqa: BLE001
-            log.exception("fake onstep %s", cmd)
+            log.exception("fake %s %s", self.dialect, cmd)
             return "0"
         return None
+
+
+class FakeOnStepServer(FakeLx200Server):
+    """A fake OnStep controller (LX200 subset over TCP)."""
+
+    def __init__(self, mount: SimMount, host: str = "127.0.0.1", port: int = 0) -> None:
+        super().__init__(mount, host, port, dialect="onstep")

@@ -1,0 +1,163 @@
+"""The mount connection window and connecting real (here: fake) mounts from the toolbar."""
+import os
+import time
+
+import pytest
+
+pytest.importorskip("PySide6")
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+@pytest.fixture
+def app():
+    from PySide6.QtWidgets import QApplication
+
+    return QApplication.instance() or QApplication([])
+
+
+def pump(app, sec, until=None):
+    t = time.time()
+    while time.time() - t < sec:
+        app.processEvents()
+        if until is not None and until():
+            return True
+        time.sleep(0.01)
+    return until() if until else True
+
+
+def test_dialog_controls_explain_themselves(app, tmp_path):
+    from PySide6.QtWidgets import QAbstractButton, QAbstractSpinBox, QComboBox, QLineEdit, QListWidget
+
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.mount_dialog import MountDialog
+
+    dlg = MountDialog(None, Settings(out_dir=str(tmp_path)), "OnStep")
+    missing = [f"{type(c).__name__} {getattr(c, 'text', lambda: '')()!r}"
+               for cls in (QAbstractButton, QComboBox, QAbstractSpinBox, QLineEdit, QListWidget)
+               for c in dlg.findChildren(cls)
+               if not isinstance(c.parent(), (QAbstractSpinBox, QComboBox))
+               and (not c.toolTip() or not c.accessibleDescription())]
+    assert not missing, missing
+    dlg.reject()
+
+
+def test_dialog_keeps_each_kinds_settings(app, tmp_path):
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.mount_dialog import MountDialog
+
+    s = Settings(out_dir=str(tmp_path))
+    dlg = MountDialog(None, s, "OnStep")
+    dlg.link.setCurrentIndex(dlg.link.findData("tcp"))
+    dlg.host.setText("10.0.0.7")
+    dlg.net_port.setValue(9998)
+    dlg.kind.setCurrentText("Sky-Watcher")
+    assert dlg.baud.currentText() == "Automatic"
+    dlg.kind.setCurrentText("Alpaca")
+    dlg.alp_host.setText("192.168.1.20")
+    dlg.alp_dev.setValue(1)
+    dlg.kind.setCurrentText("OnStep")  # back: the values typed before are still there
+    assert dlg.host.text() == "10.0.0.7" and dlg.net_port.value() == 9998
+    dlg.kind.setCurrentText("Alpaca")
+    dlg.accept()
+    assert s.mount_choice == "Alpaca"
+    assert s.mount_params["Alpaca"] == {"host": "192.168.1.20", "port": 11111, "device": 1}
+    assert s.mount_params["OnStep"]["link"] == "tcp" and s.mount_params["OnStep"]["tcp_port"] == 9998
+
+
+def test_find_my_mount_fills_the_connection(app, tmp_path, monkeypatch):
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.mount_dialog import MountDialog
+    from planetary_imager.hardware import detect
+
+    def fake_find(say):
+        say("Looking…")
+        return [detect.Found("iOptron", {"link": "serial", "port": "COM11", "baud": 115200},
+                             "iOptron CEM40 on COM11")]
+
+    monkeypatch.setattr(detect, "find_mounts", fake_find)
+    s = Settings(out_dir=str(tmp_path))
+    dlg = MountDialog(None, s, "None")
+    dlg._find()
+    assert pump(app, 3, lambda: dlg.found.count() == 1)
+    dlg._use_found()
+    assert dlg.kind.currentText() == "iOptron" and dlg.serial_port.currentText() == "COM11"
+    assert dlg.baud.currentText() == "115200"
+    dlg.accept()
+    assert s.mount_choice == "iOptron" and s.mount_params["iOptron"]["port"] == "COM11"
+
+
+def test_connect_in_the_background_and_tracking_switch(app, tmp_path):
+    """A real kind (Alpaca, served by the fake) connects without blocking the window; the Mount tab shows the
+    position and the tracking state, and switches tracking."""
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.main_window import MainWindow
+    from planetary_imager.hardware.sim.alpaca_server import FakeAlpacaServer
+    from planetary_imager.hardware.sim.mount import SimMount
+    from planetary_imager.hardware.sim.sky import SimSky
+
+    sim = SimMount(SimSky("jupiter"))
+    srv = FakeAlpacaServer(sim, discovery_port=None).start()
+    s = Settings(out_dir=str(tmp_path))
+    s.mount_params = {"Alpaca": {"host": srv.host, "port": srv.port, "device": 0}}
+    w = MainWindow(s)
+    try:
+        w.mount_combo.setCurrentText("Alpaca")
+        w.mount_btn.setChecked(True)
+        assert w.mount_btn.text() == "Connecting…"
+        assert pump(app, 10, lambda: w.ctx.mount is not None)
+        assert w.mount_btn.text() == "Disconnect mount"
+        mp = w.mount_panel
+        assert mp.track_on.isEnabled() and mp.track_on.isChecked()
+        assert pump(app, 3, lambda: "RA" in mp.pos_label.text() and (mp.on_tick() or True) and
+                    "Simulated Alpaca mount" in mp.pos_label.text())
+        mp.track_on.click()
+        assert sim.tracking is False
+        w.mount_btn.setChecked(False)
+        assert w.ctx.mount is None and not srv.connected
+        assert not mp.track_on.isEnabled()
+    finally:
+        w.close()
+        srv.close()
+
+
+def test_failed_connect_says_why(app, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.main_window import MainWindow
+
+    shown = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a: shown.append(a[2]))
+    s = Settings(out_dir=str(tmp_path))
+    s.mount_params = {"Alpaca": {"host": "127.0.0.1", "port": 9, "device": 0}}
+    w = MainWindow(s)
+    try:
+        w.mount_combo.setCurrentText("OnStep")  # no port chosen yet
+        w.mount_btn.setChecked(True)
+        assert shown and "choose the OnStep mount's port" in shown[-1] and not w.mount_btn.isChecked()
+        w.mount_combo.setCurrentText("Alpaca")
+        w.mount_btn.setChecked(True)
+        assert pump(app, 10, lambda: not w.mount_btn.isChecked())
+        assert "cannot reach" in shown[-1] and w.ctx.mount is None
+    finally:
+        w.close()
+
+
+@pytest.mark.parametrize("protocol", ["Sky-Watcher", "INDI"])
+def test_simulator_protocols_from_the_toolbar(app, tmp_path, protocol):
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.main_window import MainWindow
+
+    s = Settings(out_dir=str(tmp_path))
+    s.mount_params = {"Simulator": {"protocol": protocol}}
+    w = MainWindow(s)
+    try:
+        w.cam_combo.setCurrentText("Simulator ASI120MC")
+        w.cam_btn.setChecked(True)
+        w.mount_combo.setCurrentText("Simulator")
+        w.mount_btn.setChecked(True)
+        assert w.ctx.mount is not None and w.ctx.fake_server is not None
+        w.mount_btn.setChecked(False)
+        assert w.ctx.fake_server is None
+    finally:
+        w.close()

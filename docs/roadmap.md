@@ -29,18 +29,20 @@ click to centre · Moon mosaic fitted to the sunlit Moon · performance work · 
 update check · the Object view (the Sun, the Moon and the planets as they look now) and real planets in
 the simulator · over-exposure highlight (moving stripes on clipped areas, the clipped-pixel count under
 the histogram) · measuring the real image scale (on a planet's disk or by plate solving the Moon) and
-correcting the Barlow factor with it.
+correcting the Barlow factor with it · mounts: built-in drivers for OnStep, ZWO AM, Meade / LX200,
+Celestron, Sky-Watcher and iOptron, every other mount through ASCOM, Alpaca or INDI (with help to install
+them), Find my mount, the connection window and tracking on / off.
 
 ## 2. Next: more equipment
 
-Today the program works with ZWO colour cameras and OnStep mounts. Most of what makes it useful (lock-on,
-Go to, the mosaic) needs a mount it can talk to, so more hardware comes first.
+Today the program works with ZWO colour cameras and nearly every mount (built in for the common brands,
+the rest through ASCOM, Alpaca or INDI). Cameras are now the narrow end, so they come first.
 
 | Item | What | Why |
 |---|---|---|
-| **ASCOM and INDI mounts** | ASCOM Telescope and Alpaca (Windows, Alpaca also from Linux), INDI (Linux, Raspberry Pi). Then the classic LX200 protocol and Sky-Watcher EQMOD / SynScan ([details](design.md#mounts)). | ASCOM and INDI reach nearly every mount for the least code. Lock-on, Go to and the mosaic then work for most users, not only OnStep owners. |
 | **More cameras** | Native drivers for QHYCCD, Player One, the ToupTek family (ToupTek, Altair, Omegon, RisingCam …) and SVBONY; ASCOM and INDI cameras as a fallback ([details](design.md#cameras)). | Other capture programs support a dozen or more brands. Many planetary imagers do not use ZWO. |
 | **Mono cameras** | Test and support mono cameras fully: capture, display, auto exposure, stabilising, the Moon solver. | Serious planetary imaging is mostly done with a mono camera and filters (R, G, B, IR, CH4). Mono should already capture with ZWO, but it is untested. |
+| **Testing with real mounts** | Try the built-in mount drivers on real Sky-Watcher, Celestron, iOptron, ZWO and Meade mounts, and ASCOM with real drivers ([details](design.md#mounts)). | They are written from the makers' documents and tested against simulated controllers so far. |
 | **Motorised focusers** | ASCOM, INDI and OnStep's focuser commands. Then an automatic focus run driven by the [focus meter](design.md#10-focus-helper), and buttons to step in and out from the Focus tab. | Focusing by hand shakes the telescope. The focus meter is ready to drive a focuser. |
 
 ## 3. Filters and settings per target

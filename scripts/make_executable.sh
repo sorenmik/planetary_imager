@@ -67,6 +67,9 @@ if [ -n "$SDK_SUB" ] && [ -d "$SDK_SRC/$SDK_SUB" ]; then
 else
     warn "no bundled ZWO SDK library for $OS/$ARCH - the build will need ZWO_ASI_LIB"
 fi
+if [ "$OS" = windows ]; then  # ASCOM mount drivers are reached through COM (pywin32)
+    ARGS+=(--hidden-import win32com.client --hidden-import pythoncom --hidden-import pywintypes)
+fi
 if [ "$OS" = windows ]; then  # the version in the .exe's Properties → Details (and in crash reports)
     mkdir -p build
     "$PY" - "$VERSION" build/version_info.txt <<'PYEOF'

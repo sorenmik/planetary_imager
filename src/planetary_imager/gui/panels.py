@@ -1113,7 +1113,8 @@ class MountPanel(Panel):
         grid.addWidget(self.field_label, 2, 0, 1, 6)
         tip(self.slew, "GoTo speed as a share of the mount's own GoTo rate (OnStep's slew-rate presets). "
                        "Slower GoTos shake the telescope less, so the image settles sooner after a move "
-                       "between Moon mosaic tiles; the simulated mount follows it too.")
+                       "between Moon mosaic tiles; the simulated mount follows it too. Other mounts keep "
+                       "the GoTo speed set on the mount (hand controller or its app).")
         self.slew.currentIndexChanged.connect(self._slew_changed)
         grid.setColumnStretch(1, 1)
         grid.setColumnStretch(3, 1)
@@ -1167,7 +1168,16 @@ class MountPanel(Panel):
                         "solar for the Sun.")
         grid.addWidget(tip(QLabel("Tracking"), "Tracking rate of the mount."), 1, 3)
         grid.addWidget(self.track, 1, 4)
+        self.track_on = QCheckBox("Tracking on")
+        self.track_on.setEnabled(False)
+        tip(self.track_on, "Is the mount tracking? Untick to stop it (the sky then drifts through the view), "
+                           "tick to start it again. Shows the mount's own state; greyed out when the mount "
+                           "cannot tell or switch it.")
+        self.track_on.clicked.connect(self._tracking_clicked)
+        grid.addWidget(self.track_on, 2, 3, 1, 2)
         lay.addWidget(g)
+        self._poll = None  # the position read in the background: (mount, text, tracking) of the last answer
+        self._polling = False
 
         g = QGroupBox("Lock-on (keep object centred with the mount)")
         self.track_label = QLabel("")
@@ -1284,6 +1294,49 @@ class MountPanel(Panel):
                 m.set_tracking_rate(rate)
             except Exception as e:  # noqa: BLE001
                 self.win.log(f"tracking: {e}")
+
+    def _tracking_clicked(self, on: bool) -> None:
+        m = self._mount()
+        if m is None:
+            self.track_on.setChecked(False)
+            return
+        try:
+            m.set_tracking(on)
+            self.win.log("Tracking on" if on else "Tracking off")
+        except Exception as e:  # noqa: BLE001
+            self.win.log(f"tracking: {e}")
+            self.track_on.setChecked(not on)
+
+    def mount_connected(self, m) -> None:
+        """A mount was connected (m) or disconnected (None)."""
+        self._poll = None
+        if m is None:
+            self.track_on.setEnabled(False)
+            self.track_on.setChecked(False)
+            self.pos_label.setText("not connected")
+            return
+        try:
+            t = m.get_tracking()
+        except Exception:  # noqa: BLE001
+            t = None
+        self.track_on.setChecked(bool(t))
+        self.track_on.setEnabled(t is not None)
+
+    def _read_position(self, m) -> None:
+        """In the background: a slow mount (network, ASCOM) must not hold up the window."""
+        from ..hardware.lx200 import format_dec, format_ra
+
+        try:
+            ra, dec = m.get_radec()
+            text = f"{m.describe()}  RA {format_ra(ra)}  Dec {format_dec(dec)}"
+        except Exception as e:  # noqa: BLE001
+            text = f"mount error: {e}"
+        try:
+            tracking = m.get_tracking()
+        except Exception:  # noqa: BLE001
+            tracking = None
+        self._poll = (m, text, tracking)
+        self._polling = False
 
     def _surface(self) -> bool:
         return self.win.capture.object_type() == "surface"
@@ -1542,13 +1595,15 @@ class MountPanel(Panel):
     def on_tick(self) -> None:
         m = self.ctx.mount
         if m is not None:
-            try:
-                ra, dec = m.get_radec()
-                from ..hardware.onstep import format_dec, format_ra
-
-                self.pos_label.setText(f"{getattr(m, 'name', 'mount')}  RA {format_ra(ra)}  Dec {format_dec(dec)}")
-            except Exception as e:  # noqa: BLE001
-                self.pos_label.setText(f"mount error: {e}")
+            poll = self._poll
+            if poll is not None and poll[0] is m:
+                self.pos_label.setText(poll[1])
+                if poll[2] is not None and not self.track_on.isDown():
+                    self.track_on.setEnabled(True)
+                    self.track_on.setChecked(poll[2])
+            if not self._polling:
+                self._polling = True
+                threading.Thread(target=self._read_position, args=(m,), daemon=True, name="mount-position").start()
         self._update_field()
         c = self._centring
         if c is not None and not c.active:

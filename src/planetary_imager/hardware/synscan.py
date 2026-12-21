@@ -1,0 +1,467 @@
+"""Sky-Watcher equatorial mounts through the motor controller protocol (Sky-Watcher's "Motor Controller Command
+Set"), the protocol EQMOD and the SynScan app use: EQ3/EQ5/HEQ5/EQ6/EQ6-R/EQ8/AZ-EQ5/AZ-EQ6/Star Adventurer GTi...
+
+Links: the mount's USB port or an EQDIR cable (9600 baud; the newer built-in USB ports use 115200: both are
+tried), a SynScan hand controller in PC-direct mode, or WiFi (UDP port 11880; a SynScan WiFi adapter or a WiFi
+mount is at 192.168.4.1, and the SynScan app on the same PC answers on 127.0.0.1).
+
+The motor controller knows only axis positions (encoder steps), not the sky. The sky position comes from EQMOD's
+model: right after power-on the mount is in its home position (counterweight down, pointing at the pole), where
+the RA axis is at 0x800000 and the Dec axis at 0x800000 + a quarter turn. When the controller has not been set up
+yet, connecting sets it up that way (as EQMOD does). A controller set up by other software may count from
+another start: then the RA/Dec shown are off by a constant, but every move is still right, because the app only
+moves relative to where the mount points. The pier side is not reported (it is not known reliably): after a
+meridian flip done with another program, calibrate the lock-on again.
+
+Equatorial mounts only: the alt-az ones (AZ-GTi in alt-az mode, Virtuoso, SynScan alt-az) are refused, with a
+hint to use ASCOM or INDI.
+
+Framing: ':' + command + axis ('1' RA, '2' Dec, '3' both) + data + CR; reply '=' + data + CR, or '!' + error
+code + CR. Numbers are hex, least significant byte first (0x123456 is sent as "563412").
+"""
+from __future__ import annotations
+
+import logging
+import math
+import threading
+import time
+
+from .mount import MOVE_RATE_X, Mount, MountError, PulseTimer, check_direction, local_sidereal_time
+from .transport import SerialTransport, Transport, UdpTransport
+
+log = logging.getLogger(__name__)
+
+STELLAR_DAY = 86164.098903691  # seconds
+LOWSPEED_MAX = 128.0  # x sidereal: faster moves run in the controller's high-speed mode
+HOME = 0x800000
+TRACK_X = {"sidereal": 1.0, "lunar": 14.511415 / 15.041067179, "solar": 15.0 / 15.041067179}
+ERRORS = {0: "unknown command", 1: "command length error", 2: "motor not stopped", 3: "invalid character",
+          4: "not initialised", 5: "driver sleeping", 7: "PEC training running", 8: "no valid PEC data"}
+MODELS = {0x00: "EQ6", 0x01: "HEQ5", 0x02: "EQ5", 0x03: "EQ3", 0x04: "EQ8", 0x05: "AZ-EQ6", 0x06: "AZ-EQ5",
+          0x0A: "Star Adventurer", 0x0C: "Star Adventurer GTi", 0x20: "EQ8-R", 0x22: "AZ-EQ6", 0x23: "EQ6-R"}
+BAUDS = (9600, 115200)
+
+
+def enc24(v: int) -> str:
+    v &= 0xFFFFFF
+    return f"{v & 0xFF:02X}{(v >> 8) & 0xFF:02X}{(v >> 16) & 0xFF:02X}"
+
+
+def dec_le(s: str) -> int:
+    """A little-endian hex number ("563412" -> 0x123456)."""
+    if not s or len(s) % 2 or any(c not in "0123456789ABCDEFabcdef" for c in s):
+        raise MountError(f"bad number {s!r}")
+    return int("".join(s[i:i + 2] for i in range(len(s) - 2, -1, -2)), 16)
+
+
+def model_radec(s_ra: float, s_dec: float, cpr_ra: float, cpr_dec: float, lst: float,
+                south: bool = False) -> tuple[float, float, str]:
+    """EQMOD's encoders -> (RA hours, Dec degrees, pier side 'E'/'W')."""
+    r = ((HOME - s_ra) / cpr_ra * 24.0) % 24.0
+    hours = ((24.0 - r) + 6.0) % 24.0 if south else (r + 6.0) % 24.0
+    d = ((s_dec - HOME) / cpr_dec * 360.0) % 360.0
+    if south:
+        d = (360.0 - d) % 360.0
+    ra = (hours + lst) % 24.0
+    if not south:
+        east = 90.0 < d <= 270.0
+        if east:
+            ra -= 12.0
+    else:
+        east = d <= 90.0 or d > 270.0
+        if east:
+            ra += 12.0
+    if d >= 270.0:
+        dec = d - 360.0
+    elif 90.0 <= d < 270.0:
+        dec = 180.0 - d
+    else:
+        dec = d
+    return ra % 24.0, dec, "E" if east else "W"
+
+
+def model_steps(ra: float, dec: float, pier: str, cpr_ra: float, cpr_dec: float, lst: float,
+                south: bool = False) -> tuple[float, float]:
+    """The inverse of model_radec: the encoder steps that point at (ra, dec) on pier side `pier`."""
+    east = pier == "E"
+    if not south:
+        hours = (ra - lst + (12.0 if east else 0.0)) % 24.0
+        r = (hours - 6.0) % 24.0
+        d = (180.0 - dec) if east else dec % 360.0
+    else:
+        hours = (ra - lst - (12.0 if east else 0.0)) % 24.0
+        r = (24.0 - (hours - 6.0)) % 24.0
+        d_n = (180.0 - dec) % 360.0 if not east else dec % 360.0
+        d = (360.0 - d_n) % 360.0
+    return HOME - r / 24.0 * cpr_ra, HOME + (d % 360.0) / 360.0 * cpr_dec
+
+
+class _Status:
+    def __init__(self, s: str) -> None:
+        if len(s) != 3 or any(c not in "0123456789ABCDEFabcdef" for c in s):
+            raise MountError(f"bad status {s!r}")
+        d1, d2, d3 = (int(c, 16) for c in s)
+        self.tracking_mode = bool(d1 & 1)
+        self.ccw = bool(d1 & 2)
+        self.fast = bool(d1 & 4)
+        self.running = bool(d2 & 1)
+        self.blocked = bool(d2 & 2)
+        self.init_done = bool(d3 & 1)
+
+
+class SkyWatcherMount(Mount):
+    name = "Sky-Watcher"
+
+    def __init__(self, transport_factory, guide_rate: float = 0.5, latitude: float = 56.0,
+                 longitude: float = 10.0, lst=None) -> None:
+        self._factory = transport_factory
+        self._t: Transport | None = None
+        self._lock = threading.RLock()
+        self.guide_rate = guide_rate
+        self._lat = latitude
+        self._lon = longitude
+        self._lst_fn = lst  # a different clock for the sidereal time (the simulator's)
+        self._pulses = PulseTimer()
+        self.product = ""
+        self.cpr = [0, 0]
+        self.tmr = 0
+        self.high_ratio = [1, 1]
+        self._track_x = TRACK_X["sidereal"]
+        self._tracking = True
+        self._goto_thread: threading.Thread | None = None
+        self._abort = threading.Event()
+
+    @property
+    def south(self) -> bool:
+        return self._lat < 0
+
+    @classmethod
+    def serial(cls, port: str, baud: int | None = None, **kw):
+        def open_() -> Transport:
+            last: Exception | None = None
+            for b in ((baud,) if baud else BAUDS):
+                t = SerialTransport(port, b)
+                try:
+                    t.flush_input()
+                    t.write(b":e1\r")
+                    if t.read_until(b"\r", 1.0).startswith(b"="):
+                        return t
+                except MountError as e:
+                    last = e
+                t.close()
+            raise MountError(f"no Sky-Watcher motor controller on {port}" + (f" ({last})" if last else ""))
+
+        return cls(open_, **kw)
+
+    @classmethod
+    def udp(cls, host: str, port: int = 11880, **kw):
+        return cls(lambda: UdpTransport(host, port), **kw)
+
+    # -- low level ---------------------------------------------------------------
+    def command(self, cmd: str, axis: int | str, data: str = "", timeout: float = 1.5) -> str:
+        msg = f":{cmd}{axis}{data}\r".encode("ascii")
+        with self._lock:
+            if self._t is None:
+                raise MountError("not connected")
+            for attempt in range(2):  # UDP can lose a datagram: one retry
+                self._t.flush_input()
+                self._t.write(msg)
+                try:
+                    r = self._t.read_until(b"\r", timeout).decode("ascii", "replace").strip()
+                    break
+                except MountError:
+                    if attempt:
+                        raise MountError(f"no reply to :{cmd}{axis}") from None
+        if r.startswith("="):
+            return r[1:]
+        if r.startswith("!"):
+            try:
+                code = int(r[1:] or "0", 16)
+            except ValueError:
+                code = -1
+            raise MountError(f":{cmd}{axis} refused: {ERRORS.get(code, 'error ' + r[1:])}")
+        raise MountError(f"bad reply to :{cmd}{axis}: {r!r}")
+
+    def _status(self, axis: int) -> _Status:
+        return _Status(self.command("f", axis))
+
+    def _position(self, axis: int) -> int:
+        return dec_le(self.command("j", axis))
+
+    def _period(self, axis: int, rate_x: float) -> int:
+        """The step period for `rate_x` x sidereal (timer ticks per step; per high-speed step when fast)."""
+        p = STELLAR_DAY * self.tmr / self.cpr[axis - 1] / rate_x
+        if rate_x > LOWSPEED_MAX:
+            p *= self.high_ratio[axis - 1]
+        return max(1, min(0xFFFFFF, int(round(p))))
+
+    def _dir(self, positive: bool) -> str:
+        """'0' forward / '1' backward: north and west are 'forward' in the northern hemisphere."""
+        return "0" if positive != self.south else "1"
+
+    def _stop_wait(self, axis: int, timeout: float = 20.0) -> None:
+        self.command("K", axis)
+        t0 = time.monotonic()
+        while self._status(axis).running:
+            if time.monotonic() - t0 > timeout:
+                raise MountError(f"axis {axis} does not stop")
+            time.sleep(0.05)
+
+    def _run(self, axis: int, rate_x: float) -> None:
+        """Run `axis` at a signed rate (x sidereal; + is north / west in the north), or stop it at 0."""
+        with self._lock:
+            if abs(rate_x) < 1e-6:
+                self.command("K", axis)
+                return
+            fast = abs(rate_x) > LOWSPEED_MAX
+            d = self._dir(rate_x > 0)
+            st = self._status(axis)
+            if st.running:
+                same = st.tracking_mode and not st.fast and not fast and st.ccw == (d == "1")
+                if same:  # a slow move in the same direction: change the speed on the fly
+                    self.command("I", axis, enc24(self._period(axis, abs(rate_x))))
+                    return
+                self._stop_wait(axis)
+            self.command("G", axis, ("3" if fast else "1") + d)
+            self.command("I", axis, enc24(self._period(axis, abs(rate_x))))
+            self.command("J", axis)
+
+    def _track(self) -> None:
+        """Back to tracking (or stand still with tracking off)."""
+        self._run(1, self._track_x if self._tracking else 0.0)
+
+    def _lst(self) -> float:
+        return float(self._lst_fn()) if self._lst_fn else local_sidereal_time(self._lon)
+
+    # -- Mount API -----------------------------------------------------------------
+    def connect(self) -> None:
+        with self._lock:
+            self._t = self._factory()
+            try:
+                self._identify()
+            except Exception:
+                self.disconnect()
+                raise
+        log.info("connected to %s", self.product)
+
+    def _identify(self) -> None:
+        v = dec_le(self.command("e", 1))
+        version = ((v & 0xFF) << 16) | (v & 0xFF00) | ((v >> 16) & 0xFF)
+        code = version & 0xFF
+        fw = f"{(version >> 16) & 0xFF}.{(version >> 8) & 0xFF:02d}"
+        if code >= 0x80:
+            raise MountError("this Sky-Watcher mount is an alt-az mount: connect it through ASCOM (the SynScan "
+                             "app's driver) or INDI (skywatcherAltAzMount) instead")
+        self.cpr = [dec_le(self.command("a", 1)), dec_le(self.command("a", 2))]
+        self.tmr = dec_le(self.command("b", 1))
+        if not all(self.cpr) or not self.tmr:
+            raise MountError("the motor controller reports no gear data")
+        for i, axis in enumerate((1, 2)):
+            try:
+                self.high_ratio[i] = max(1, dec_le(self.command("g", axis)))
+            except MountError:
+                self.high_ratio[i] = 1
+        self.product = f"Sky-Watcher {MODELS.get(code, f'mount code 0x{code:02X}')} (motor controller {fw})"
+        s1, s2 = self._status(1), self._status(2)
+        if not (s1.init_done and s2.init_done):
+            # a fresh controller: the mount is at home (counterweight down, at the pole), as EQMOD sets it up
+            for axis in (1, 2):
+                if self._status(axis).running:
+                    self._stop_wait(axis)
+            self.command("E", 1, enc24(HOME))
+            self.command("E", 2, enc24(HOME + self.cpr[1] // 4))
+            self.command("F", 3)
+            log.info("%s: set up at the home position (counterweight down, pointing at the pole)", self.product)
+            s1 = self._status(1)
+        if not s1.running:
+            self._tracking = True
+            self._track()
+            log.info("%s: sidereal tracking started", self.product)
+
+    def disconnect(self) -> None:
+        self._abort.set()
+        self._pulses.cancel()
+        with self._lock:
+            if self._t:
+                self._t.close()
+            self._t = None
+
+    def _model(self) -> tuple[float, float, str]:
+        s_ra, s_dec = self._position(1), self._position(2)
+        return model_radec(s_ra, s_dec, self.cpr[0], self.cpr[1], self._lst(), self.south)
+
+    def get_radec(self) -> tuple[float, float]:
+        ra, dec, _ = self._model()
+        return ra, dec
+
+    def get_sidereal_time(self) -> float | None:
+        return self._lst()
+
+    def get_latitude(self) -> float | None:
+        return self._lat
+
+    def get_longitude(self) -> float | None:
+        return self._lon
+
+    def get_alignment(self) -> str | None:
+        return "eq"
+
+    # -- guiding -----------------------------------------------------------------
+    def pulse_guide(self, direction: str, ms: int) -> None:
+        d = check_direction(direction)
+        ms = int(max(1, ms))
+        g = self.guide_rate
+        if d in "EW":
+            base = self._track_x if self._tracking else 0.0
+            self._run(1, base + g if d == "W" else base - g)
+            self._pulses.start("ra", ms, self._track)
+        else:
+            self._run(2, g if d == "N" else -g)
+            self._pulses.start("dec", ms, lambda: self.command("K", 2))
+
+    def is_pulse_guiding(self) -> bool:
+        return self._pulses.active()
+
+    # -- GoTo -----------------------------------------------------------------------
+    def goto(self, ra_h: float, dec_deg: float) -> None:
+        if self.is_slewing():  # a new target: end the running GoTo (its axes are stopped by the new one)
+            self._abort.set()
+            self._join_goto()
+        self._abort.clear()
+        self._pulses.cancel()
+        dec_deg = max(-89.9, min(89.9, dec_deg))
+        self._start_goto_axes(ra_h, dec_deg)  # the first leg now, so is_slewing() is right at once
+        t = threading.Thread(target=self._goto_run, args=(ra_h, dec_deg), daemon=True, name="skywatcher-goto")
+        self._goto_thread = t
+        t.start()
+
+    def _join_goto(self) -> None:
+        t = self._goto_thread
+        if t is not None and t is not threading.current_thread():
+            t.join(30.0)
+
+    def _goto_axis(self, axis: int, steps: float) -> None:
+        n = int(round(abs(steps)))
+        if n < 1:
+            return
+        margin = 640.0 * self.cpr[axis - 1] / STELLAR_DAY  # INDI's rule: short moves at low speed
+        slow = n < margin
+        with self._lock:
+            if self._status(axis).running:
+                self._stop_wait(axis)
+            self.command("G", axis, ("2" if slow else "0") + ("0" if steps > 0 else "1"))  # '0': counting up
+            self.command("H", axis, enc24(n))
+            self.command("M", axis, enc24(min(n, 200 if slow else 3200)))
+            if slow:
+                self.command("I", axis, enc24(self._period(axis, 64.0)))
+            self.command("J", axis)
+
+    def _offsets(self, ra_h: float, dec_deg: float) -> tuple[float, float, float]:
+        """(RA steps, Dec steps, error arcsec) from the current position to the target, in the same model."""
+        s_ra, s_dec = self._position(1), self._position(2)
+        lst = self._lst()
+        ra, dec, pier = model_radec(s_ra, s_dec, self.cpr[0], self.cpr[1], lst, self.south)
+        d_ra = (ra_h - ra + 12.0) % 24.0 - 12.0
+        d_dec = dec_deg - dec
+        # steps per hour of RA (the same on both sides); steps per degree of Dec from the model around here
+        k_ra = (-1.0 if not self.south else 1.0) * self.cpr[0] / 24.0
+        h = self.cpr[1] / 3600.0
+        dec_up = model_radec(s_ra, s_dec + h, self.cpr[0], self.cpr[1], lst, self.south)[1]
+        dec_dn = model_radec(s_ra, s_dec - h, self.cpr[0], self.cpr[1], lst, self.south)[1]
+        slope = (dec_up - dec_dn) / (2 * h)  # degrees per step (its sign turns over with the pier side)
+        if abs(slope) < 1e-12:
+            slope = 360.0 / self.cpr[1] * (1 if pier == "W" else -1)
+        err = math.hypot(d_ra * 54000.0, d_dec * 3600.0)
+        return d_ra * k_ra, d_dec / slope, err
+
+    def _start_goto_axes(self, ra_h: float, dec_deg: float) -> float:
+        n_ra, n_dec, err = self._offsets(ra_h, dec_deg)
+        self._goto_axis(1, n_ra)
+        self._goto_axis(2, n_dec)
+        return err
+
+    def _goto_run(self, ra_h: float, dec_deg: float) -> None:
+        try:
+            for leg in range(3):  # the sky moves on while the RA axis slews: two short legs fix that
+                if leg:
+                    if self._start_goto_axes(ra_h, dec_deg) < 1.0:
+                        break
+                while not self._abort.is_set():  # until neither axis runs a GoTo (RA may still track)
+                    if not any(st.running and not st.tracking_mode for st in (self._status(1), self._status(2))):
+                        break
+                    time.sleep(0.05)
+                if self._abort.is_set():
+                    return
+            self._track()
+        except MountError:
+            log.exception("Sky-Watcher GoTo")
+            try:
+                self._track()
+            except MountError:
+                pass
+        finally:
+            if self._goto_thread is threading.current_thread():
+                self._goto_thread = None
+
+    def is_slewing(self) -> bool:
+        t = self._goto_thread
+        return t is not None and t.is_alive()
+
+    def abort(self) -> None:
+        self._abort.set()
+        self._pulses.cancel()
+        self.command("K", 1)
+        self.command("K", 2)
+
+        def resume() -> None:
+            try:
+                self._join_goto()
+                self._stop_wait(1)
+                self._track()
+            except MountError:
+                log.exception("Sky-Watcher: tracking after a stop")
+
+        threading.Thread(target=resume, daemon=True, name="skywatcher-resume").start()
+
+    # -- tracking and manual moves ---------------------------------------------------
+    def set_tracking_rate(self, rate: str) -> None:
+        self._track_x = TRACK_X[rate]
+        if self._tracking and not self.is_slewing():
+            self._track()
+
+    def get_tracking(self) -> bool | None:
+        return self._tracking
+
+    def set_tracking(self, on: bool) -> None:
+        self._tracking = bool(on)
+        if not self.is_slewing():
+            self._track()
+
+    def move(self, direction: str, rate: str = "center") -> None:
+        d = check_direction(direction)
+        x = self.guide_rate if rate == "guide" else MOVE_RATE_X[rate]
+        if d in "EW":
+            base = self._track_x if self._tracking else 0.0
+            self._run(1, base + x if d == "W" else base - x)
+        else:
+            self._run(2, x if d == "N" else -x)
+
+    def stop(self, direction: str | None = None) -> None:
+        axes = (1, 2) if direction is None else ((1,) if check_direction(direction) in "EW" else (2,))
+        if 2 in axes:
+            self.command("K", 2)
+        if 1 in axes:
+            st = self._status(1)
+            if st.running and (st.fast or not st.tracking_mode):
+                self.command("K", 1)  # slowing down from a fast move takes a moment: resume tracking after it
+
+                def resume() -> None:
+                    try:
+                        self._stop_wait(1)
+                        self._track()
+                    except MountError:
+                        log.exception("Sky-Watcher: tracking after a move")
+
+                threading.Thread(target=resume, daemon=True, name="skywatcher-resume").start()
+            else:
+                self._track()

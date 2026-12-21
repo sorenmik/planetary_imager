@@ -1,22 +1,45 @@
 """Mount abstraction."""
 from __future__ import annotations
 
+import threading
 import time
 from abc import ABC, abstractmethod
+from datetime import datetime, timezone
 
 DIRECTIONS = ("N", "S", "E", "W")
 SIDEREAL_ARCSEC_PER_S = 15.041
 SLEW_SPEEDS = (50, 75, 100, 150, 200)  # GoTo speed choices, % of the mount's GoTo rate (OnStep's presets)
+TRACK_RATES = ("sidereal", "lunar", "solar")
+MOVE_RATES = ("guide", "center", "find", "slew")  # the manual N/S/E/W buttons, slowest first
+#: the manual move rates as multiples of the sidereal rate, for mounts that take a number ("guide" is the
+#: mount's guide rate)
+MOVE_RATE_X = {"center": 8.0, "find": 24.0, "slew": 240.0}
 
 
 class MountError(RuntimeError):
     pass
 
 
+def local_sidereal_time(longitude_deg: float, when: datetime | None = None) -> float:
+    """Local mean sidereal time (hours) at an east-positive longitude, now or at `when` (UTC)."""
+    from ..lunar.ephemeris import gmst_hours, julian_day
+
+    return (gmst_hours(julian_day(when or datetime.now(timezone.utc))) + longitude_deg / 15.0) % 24.0
+
+
+def check_direction(direction: str) -> str:
+    d = str(direction).upper()
+    if d not in DIRECTIONS:
+        raise ValueError(f"direction {direction!r}: one of N, S, E, W")
+    return d
+
+
 class Mount(ABC):
     name = "mount"
     #: guide rate as multiple of sidereal (used to convert pulse ms <-> arcsec)
     guide_rate: float = 0.5
+    #: what the mount calls itself (model, firmware), filled in by connect()
+    product: str = ""
 
     @abstractmethod
     def connect(self) -> None: ...
@@ -29,7 +52,8 @@ class Mount(ABC):
         """(RA hours, Dec degrees)."""
 
     @abstractmethod
-    def pulse_guide(self, direction: str, ms: int) -> None: ...
+    def pulse_guide(self, direction: str, ms: int) -> None:
+        """A guide pulse in a sky direction (N = Dec up, E = RA up) at the guide rate. Returns at once."""
 
     @abstractmethod
     def is_pulse_guiding(self) -> bool: ...
@@ -71,7 +95,23 @@ class Mount(ABC):
         """'E' or 'W' (German equatorial), None when not known or not a German mount."""
         return None
 
+    def get_tracking(self) -> bool | None:
+        """Is the mount tracking? None when it does not say."""
+        return None
+
+    def set_tracking(self, on: bool) -> None:
+        """Start or stop tracking (at the rate set with set_tracking_rate)."""
+        raise MountError(f"{self.name}: tracking cannot be switched on or off from here")
+
+    def get_alignment(self) -> str | None:
+        """How the mount says it is set up: 'eq' (equatorial) or 'altaz'; None when it does not say."""
+        return None
+
     # -- helpers -------------------------------------------------------------
+    def describe(self) -> str:
+        """A short name for the messages: the product if the mount told it, else the driver's name."""
+        return self.product or self.name
+
     def wait_idle(self, timeout: float = 120.0, poll: float = 0.1) -> None:
         t0 = time.monotonic()
         while self.is_slewing() or self.is_pulse_guiding():
@@ -94,3 +134,66 @@ class Mount(ABC):
         ra_new = (ra + d_ra_arcsec / 15.0 / 3600.0) % 24.0
         dec_new = max(-90.0, min(90.0, dec + d_dec_arcsec / 3600.0))
         self.goto(ra_new, dec_new)
+
+
+class PulseTimer:
+    """Ends timed actions per axis ('ra' / 'dec') in a background thread: for mounts whose guide pulses are made
+    of a start command, a wait and a stop command (or are sent in pieces). One action per axis at a time: a new
+    one replaces the old (its end action is not run, the new start takes over the axis)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._timers: dict[str, threading.Timer] = {}
+        self._ends: dict[str, float] = {}
+
+    def start(self, axis: str, ms: float, end, *, steps: list[tuple[float, object]] | None = None) -> None:
+        """Run `end()` after `ms` milliseconds on `axis` (and the (delay ms, fn) `steps` before it, in order)."""
+        with self._lock:
+            old = self._timers.pop(axis, None)
+            if old is not None:
+                old.cancel()
+            self._ends[axis] = time.monotonic() + ms / 1000.0
+            chain = list(steps or []) + [(ms, end)]
+            self._schedule(axis, chain, 0.0)
+
+    def _schedule(self, axis: str, chain: list, done_ms: float) -> None:
+        delay_ms, fn = chain[0]
+        t = threading.Timer(max(0.0, (delay_ms - done_ms) / 1000.0), self._fire, args=(axis, chain, delay_ms))
+        t.daemon = True
+        self._timers[axis] = t
+        t.start()
+
+    def _fire(self, axis: str, chain: list, at_ms: float) -> None:
+        with self._lock:
+            if self._timers.get(axis) is not threading.current_thread():
+                return  # replaced meanwhile
+        _, fn = chain[0]
+        try:
+            fn()
+        except Exception:  # noqa: BLE001 - a failed stop is logged by the caller's function
+            import logging
+
+            logging.getLogger(__name__).exception("timed mount action")
+        with self._lock:
+            if self._timers.get(axis) is not threading.current_thread():
+                return
+            if len(chain) > 1:
+                self._schedule(axis, chain[1:], at_ms)
+            else:
+                self._timers.pop(axis, None)
+                self._ends.pop(axis, None)
+
+    def active(self, axis: str | None = None) -> bool:
+        with self._lock:
+            now = time.monotonic()
+            keys = [axis] if axis else list(self._ends)
+            return any(self._ends.get(k, 0.0) > now or k in self._timers for k in keys)
+
+    def cancel(self, axis: str | None = None) -> None:
+        """Forget pending actions (without running them)."""
+        with self._lock:
+            for k in ([axis] if axis else list(self._timers)):
+                t = self._timers.pop(k, None)
+                if t is not None:
+                    t.cancel()
+                self._ends.pop(k, None)

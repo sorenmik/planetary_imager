@@ -17,7 +17,10 @@ It runs on Windows and Linux.
    [Package layout](#package-layout) · [Threads](#threads)
 4. [Hardware support](#4-hardware-support)
    [Cameras](#cameras) · [Mounts](#mounts) · [Camera interface](#camera-interface) ·
-   [Mount interface](#mount-interface) · [OnStep driver](#onstep-driver-lx200-dialect) ·
+   [Mount interface](#mount-interface) · [LX200 family](#lx200-family-onstep-zwo-am-meade) ·
+   [Celestron](#celestron-driver) · [Sky-Watcher](#sky-watcher-driver) · [iOptron](#ioptron-driver) ·
+   [ASCOM and Alpaca](#ascom-and-alpaca) · [INDI](#indi) ·
+   [Connections and Find my mount](#connections-and-find-my-mount) · [Transports](#transports) ·
    [Adding a driver](#adding-a-driver)
 5. [Simulators](#5-simulators)
 6. [Capture pipeline](#6-capture-pipeline)
@@ -65,7 +68,8 @@ It runs on Windows and Linux.
 | Lunar plate solving, live feature names, click to centre, GoTo by feature name | |
 | Moon mosaic: planner fitted to the sunlit Moon, automatic slews, registration on lunar features | |
 | Field rotation (alt-az mounts) and meridian flips | |
-| Simulators: camera, mount (in-process and as a fake OnStep device), sky and optics | |
+| Mounts: OnStep, ZWO AM, Meade/LX200, Celestron, Sky-Watcher, iOptron built in; others through ASCOM, Alpaca or INDI | |
+| Simulators: camera, mount (in-process and behind each mount protocol), sky and optics | |
 
 ### Image scale
 
@@ -104,7 +108,8 @@ Simulated camera models, with the scale at 2500 mm as an example:
   `libASICamera2.so` on Linux). ZWO's SDK is MIT-licensed; its libraries are included in
   `hardware/zwo/sdk/` (refreshed by `scripts/update_zwo_sdk.py`). Another copy can be chosen in the
   settings or with the `ZWO_ASI_LIB` environment variable.
-* **pyserial** for OnStep over USB, and plain sockets for OnStep over WiFi (TCP).
+* **pyserial** for mounts over USB/serial, and plain sockets for mounts over WiFi (TCP, UDP) and for
+  INDI (TCP) and Alpaca (HTTP, `urllib`). **pywin32** (Windows only) for ASCOM drivers (COM).
 * The **core has no Qt dependency**. The capture engine, analysis, guiding, sequencer, mosaic and lunar
   code are plain Python with threads. The GUI is a thin layer that reads engine state on timers, so
   every feature can be tested headless against the simulators.
@@ -122,20 +127,23 @@ flowchart LR
     subgraph Drivers
         ZWO[ZwoCamera<br/>ctypes ASICamera2]
         SimCam[SimCamera]
-        OnStep[OnStepMount<br/>LX200 over serial/TCP]
+        Native[Native mount drivers<br/>OnStep, ZWO AM, Meade, Celestron,<br/>Sky-Watcher, iOptron: serial/TCP/UDP]
+        Std[ASCOM · Alpaca · INDI<br/>the maker's driver]
         SimMount[SimMount]
-        FakeOS[Fake OnStep server<br/>TCP, uses SimMount]
+        FakeOS[Fake mount devices<br/>one per protocol, use SimMount]
     end
     Sky[(SimSky<br/>shared scene + pointing)]
 
     ZWO --> CamIF
     SimCam --> CamIF
-    OnStep --> MountIF
+    Native --> MountIF
+    Std --> MountIF
     SimMount --> MountIF
     SimCam <--> Sky
     SimMount <--> Sky
     FakeOS --> SimMount
-    OnStep -. "TCP in tests" .-> FakeOS
+    Native -. "in tests" .-> FakeOS
+    Std -. "Alpaca, INDI in tests" .-> FakeOS
 
     subgraph Core
         Engine[CaptureEngine<br/>acquire thread]
@@ -184,8 +192,19 @@ src/planetary_imager/
   config.py               settings dataclass + JSON persistence (config/settings.json)
   hardware/
     camera.py             Camera ABC, CameraInfo, Frame, Roi, ControlRange
-    mount.py              Mount ABC (goto_offset, wait_idle, slew speeds)
-    onstep.py             OnStepMount + SerialTransport / TcpTransport
+    mount.py              Mount ABC (goto_offset, wait_idle, slew speeds), PulseTimer, local sidereal time
+    transport.py          SerialTransport / TcpTransport / UdpTransport (byte links to a mount)
+    lx200.py              Lx200Mount (the LX200 family) + ZwoAmMount, MeadeMount; RA/Dec text formats
+    onstep.py             OnStepMount(Lx200Mount)
+    nexstar.py            CelestronMount (NexStar hand-controller protocol)
+    synscan.py            SkyWatcherMount (motor-controller protocol, EQMOD's pointing model)
+    ioptron.py            IoptronMount (iOptron command language v3)
+    ascom_common.py       AscomLikeMount: the ITelescope interface, shared by ASCOM and Alpaca
+    ascom.py              AscomMount (COM, its own thread), Chooser, installed drivers, Platform installer
+    alpaca.py             AlpacaMount (HTTP), discovery, device list
+    indi.py               IndiClient (XML over TCP), IndiMount, IndiServer, install hints
+    connections.py        the kinds of mount, their settings, make_mount(), settings migration
+    detect.py             Find my mount: serial ports, WiFi addresses, Alpaca, INDI
     zwo/asi_sdk.py        raw ctypes bindings, library search
     zwo/zwo_camera.py     ZwoCamera(Camera)
     zwo/sdk/              ZWO's libraries (Windows x64, Linux x64/arm64/armv7), udev rules
@@ -193,7 +212,12 @@ src/planetary_imager/
     sim/scenes.py         the planets and the Sun as at a moment (bodies.render), the Moon, a star
     sim/camera.py         SimCamera(Camera) and the simulated camera models
     sim/mount.py          SimMount(Mount)
-    sim/onstep_server.py  fake OnStep device (LX200 over TCP)
+    sim/onstep_server.py  fake LX200 controllers over TCP: OnStep, ZWO AM, Meade
+    sim/nexstar_server.py fake Celestron hand controller
+    sim/synscan_server.py fake Sky-Watcher motor controller (UDP), with its own axes
+    sim/ioptron_server.py fake iOptron mount
+    sim/alpaca_server.py  fake Alpaca telescope (HTTP + discovery)
+    sim/indi_server.py    fake INDI server with one telescope
   imaging/
     ser.py                SER writer/reader
     debayer.py            Bayer helpers: debayer, bin2_luma, shrink, luma
@@ -256,6 +280,10 @@ tools/
 | Sun data | NASA SDO image and NOAA regions, at most hourly, only while the Sun is picked | cache file |
 | Simulator scene | draws the planet again when it has turned (about every minute for Jupiter) | `SimSky` (lock) |
 | Update check | one request to GitHub, at most once a day | GUI (`Bridge.call`) |
+| Mount connect | connecting a real mount (seconds: INDI starts a server, serial speeds are tried) | GUI (`Bridge.call`) |
+| Mount position | the Mount tab's RA/Dec and tracking state, every half second | the panel reads the last answer |
+| Mount drivers | ASCOM: one thread owns the COM object; Sky-Watcher: GoTo legs, timed pulse ends; INDI: the reader | the driver |
+| Find my mount | one probe per serial port and address, at once (only when asked) | the connection window (signal) |
 | Great Red Spot | one request to IMCCE (or Sky & Telescope), at most once a day | GUI (`Bridge.call`) |
 
 ---
@@ -280,13 +308,21 @@ Status: ✅ supported · 🔜 planned · — not planned
 
 ### Mounts
 
+Two ways in. **Native drivers** talk to the most common mounts directly, over USB or WiFi, with nothing to
+install, on Windows and Linux alike. **ASCOM, Alpaca and INDI** reach every other mount through its
+maker's driver, which the user installs (the connection window helps).
+
 | Protocol | Typical mounts | Link | Status | Notes |
 |---|---|---|---|---|
-| **OnStep / OnStepX** (LX200 dialect with extensions) | OnStep and OnStepX controllers, DIY and commercial | USB serial (9600 baud) or WiFi (TCP, port 9999) | ✅ | `hardware/onstep.py`. Position, GoTo, pulse guiding, manual moves, tracking rates, GoTo speed, sidereal time, site, pier side. Commands [below](#onstep-driver-lx200-dialect). Tested against the fake OnStep server. |
-| **Meade LX200** (classic / Autostar) | Meade LX200, LX90, Autostar handsets, many LX200-compatible controllers | serial | 🔜 | Mostly the same commands as OnStep, which speaks the LX200 dialect. Differences to handle: the GoTo speed (`:SX93,n#` is OnStep's) and pulse guiding (`:Mg…`), which older handsets lack (then timed `:Mn#` / `:Qn#` moves). |
-| **ASCOM** Telescope (ITelescopeV3) / Alpaca | nearly every mount on Windows: Sky-Watcher (EQMOD/GSS), Celestron, iOptron, 10Micron, Losmandy … | COM through `pywin32`, or Alpaca over HTTP (also from Linux) | 🔜 | `RightAscension`/`Declination`, `SlewToCoordinatesAsync`, `PulseGuide`, `MoveAxis`, `TrackingRate`, `SideOfPier`, `SiderealTime`, `SiteLatitude`. The most mounts for the least code. |
-| **INDI** telescope | nearly every mount on Linux and Raspberry Pi | INDI XML over TCP (port 7624) | 🔜 | `EQUATORIAL_EOD_COORD`, `ON_COORD_SET`, `TELESCOPE_TIMED_GUIDE_NS/WE`, `TELESCOPE_MOTION_NS/WE`, `TELESCOPE_TRACK_RATE`, `TELESCOPE_PIER_SIDE`. |
-| **Sky-Watcher EQMOD / SynScan** motor protocol | Sky-Watcher and Orion EQ mounts (EQ6-R, HEQ5, AZ-EQ6 …) | EQDirect USB cable, or WiFi (SynScan app protocol, UDP) | 🔜 | Talks to the motor controllers directly, without ASCOM/INDI. More work than the others: the driver keeps its own pointing model (axis positions → RA/Dec) and timing for pulses. |
+| **OnStep / OnStepX** (LX200 dialect with extensions) | OnStep and OnStepX controllers, DIY and commercial | USB (9600) or WiFi (TCP 9999, 192.168.0.1) | ✅ | `onstep.py`. Position, GoTo, pulse guiding (`:Mg`), manual moves, tracking rates and on/off, GoTo speed, sidereal time, site, pier side. |
+| **ZWO AM** (LX200 dialect) | AM3, AM5, AM7 | USB (9600) or WiFi (TCP 4030, 192.168.4.1) | ✅ | `lx200.py ZwoAmMount`. As OnStep, with ZWO's rates (`:R0#`–`:R9#`), status (`:GU#`), park state (`:Gps#`), guide rate (`:Ggr#`) and error codes (`e<n>#`); guide pulses only while tracking. |
+| **Meade LX200** (classic / Autostar) | Meade LX200, LX90, Autostar handsets, LX200-compatible controllers | serial (9600), or a serial-to-network adapter | ✅ | `lx200.py MeadeMount`. Classic commands only: ACK for the alignment mode, `:U#` to high precision, guide pulses as timed `:Mn#`/`:Qn#` moves at the guide rate. No pier side. |
+| **Celestron NexStar** hand-controller protocol | NexStar / NexStar+ / StarSense hand controllers: AVX, CGEM, CGX, CPC, SE, Evolution … | the hand controller's USB or serial port (9600) | ✅ | `nexstar.py`. Binary replies (read by length). Timed guide pulses in the motor controllers (firmware ≥ 6.12), else slow fixed-rate moves. Celestron's WiFi (SkyPortal: an internal protocol) and CPWI go through ASCOM. |
+| **Sky-Watcher motor controller** (EQMOD's protocol) | Sky-Watcher / Orion equatorial mounts: EQ3–EQ8, HEQ5, EQ6-R, AZ-EQ5/6, Star Adventurer GTi | the mount's USB port (115200) or EQDIR cable (9600), PC-direct hand controller, WiFi (UDP 11880) | ✅ | `synscan.py`. The driver keeps EQMOD's pointing model, times pulses itself and runs GoTos in legs. Alt-az models refused (ASCOM / INDI). [Below](#sky-watcher-driver). |
+| **iOptron** command language v3 | CEM26, GEM28, CEM40, GEM45, CEM70, CEM120 (and EC versions) | USB (115200) or WiFi (TCP 8899, 10.10.100.254) | ✅ | `ioptron.py`. Older iOptron mounts (v2 language) are recognised and sent to ASCOM / INDI. |
+| **ASCOM** Telescope (ITelescope) | every mount with an ASCOM driver (Windows) | COM through `pywin32` | ✅ | `ascom.py`. `RightAscension`/`Declination`, `SlewToCoordinatesAsync`, `PulseGuide`, `MoveAxis`, `TrackingRate`, `Tracking`, `SideOfPier`, `SiderealTime`, `Site*`, `AlignmentMode`, `AxisRates`. |
+| **ASCOM Alpaca** | OnStepX and WiFi mounts with Alpaca, ASCOM Remote, OpenAstro AlpacaBridge … | HTTP (any system); UDP 32227 discovery | ✅ | `alpaca.py`. The same interface as ASCOM, over the network. |
+| **INDI** telescope | every mount with an INDI driver (Linux, Raspberry Pi, StellarMate …) | INDI XML over TCP (7624) | ✅ | `indi.py`. The app can start `indiserver` with the driver itself. |
 
 Focusers: focusing is by hand with the [focus meter](#10-focus-helper); motorised focusers (ASCOM, INDI,
 OnStep's focuser commands) are 🔜.
@@ -332,33 +368,167 @@ class Mount(ABC):
     def wait_idle(timeout)                            # until no slew and no pulse
     def set_tracking_rate('sidereal'|'lunar'|'solar')
     def set_slew_speed(percent) -> bool               # GoTo speed, if the mount can
-    def move(direction, rate) / stop(direction)       # manual jog buttons
+    def move(direction, rate) / stop(direction)       # manual jog buttons ('guide'|'center'|'find'|'slew')
     # optional (None when the mount cannot tell): for field rotation / meridian flips and the Moon's site
     def get_sidereal_time() -> hours; def get_latitude() -> deg; def get_longitude() -> deg
     def get_pier_side() -> 'E'|'W'|None
+    def get_tracking() -> bool|None; def set_tracking(on)   # the Mount tab's "Tracking on"
+    def get_alignment() -> 'eq'|'altaz'|None          # checked against the Mount tab's type on connect
+    product: str; def describe() -> str               # what the mount calls itself, for the messages
 ```
 
-### OnStep driver (LX200 dialect)
+Rules every driver keeps:
+
+* **Pulses are in sky directions**: N raises Dec, E raises RA, on either side of the pier. Lock-on
+  calibrates px per ms of pulse and turns the calibration 180° when the pier side changes, so a driver
+  whose pulses do not follow the sky must say nothing about the pier side (Sky-Watcher).
+* **`pulse_guide` returns at once.** Mounts that time pulses themselves get the command; the others get a
+  start and a stop, timed by `PulseTimer` (one timer chain per axis; a new pulse replaces the old one).
+  Pulses longer than the mount takes in one command are sent in pieces.
+* **`goto` returns at once** and `is_slewing()` tells when it is done. The app only moves relative to where
+  the mount points (`goto_offset`), so a mount's epoch (J2000 or JNow) or a constant offset in its RA/Dec
+  does not matter.
+* **All I/O is thread-safe**: one lock per connection (or one thread, for COM).
+
+### LX200 family (OnStep, ZWO AM, Meade)
+
+`Lx200Mount` holds the common commands; the dialects change what differs.
+
+| Purpose | Command | Reply | Dialects |
+|---|---|---|---|
+| Identify | `:GVP#` | `On-Step#` / `OnStepX#`, `AM5#`, `Autostar#` … | Meade first sends ACK (`0x06` → `A` alt-az, `P` polar, `L` land) |
+| Read RA / Dec | `:GR#`, `:GD#` | `HH:MM:SS#`, `sDD*MM:SS#` (low precision `HH:MM.T#`, `sDD*MM#` before `:U#`) | |
+| Set target | `:SrHH:MM:SS#`, `:SdsDD*MM:SS#` | `1` / `0` (ZWO: `e<n>#`) | |
+| GoTo | `:MS#` | `0` = OK; else a code (OnStep), `e<n>#` (ZWO), `1<message>#` (Meade) | |
+| Slewing? | `:D#` (`:GU#` on ZWO: no `N` while slewing; `:Gps#` 2 = parked) | `#` when idle | |
+| Pulse guide | `:Mg[nsew]DDDD#` | (none) | OnStep up to 16 s a command, ZWO 9999 ms; Meade: `:RG#`, `:M[nsew]#`, wait, `:Q[nsew]#` |
+| Move / stop | `:Mn# :Ms# :Me# :Mw#` / `:Qn#`… / `:Q#` | (none) | |
+| Rate | `:RG# :RC# :RM# :RS#` | (none) | ZWO: `:R1#`, `:R4#`, `:R7#`, `:R9#` |
+| GoTo speed | `:SX93,n#` (n = 1..5: 200, 150, 100, 75, 50 %) | `1` / `0` | OnStep only |
+| Tracking rate | `:TQ#` sidereal, `:TL#` lunar, `:TS#` solar | (none) | |
+| Tracking on / off | `:Te#` / `:Td#` | `1` | OnStep, ZWO; state from `:GU#` (`n` = not tracking) |
+| Alignment | `:GU#` (OnStep `A`/`E`/`K`, ZWO `Z`/`G`), Meade's ACK | | |
+| Sidereal time | `:GS#` | `HH:MM:SS#` | |
+| Site | `:Gt#`, `:Gg#` | `sDD*MM#`, `sDDD*MM#` (west-positive; returned east-positive) | |
+| Pier side | `:Gm#` | `E#`, `W#` or `N#` | not Meade |
+
+### Celestron driver
+
+The NexStar hand controller's serial protocol (Celestron's "NexStar Communication Protocol" and INDI's
+driver). Replies are binary and end in `#`; they are read **by length**, because a data byte may be `#`.
+A passthrough the motor controller does not answer comes back one byte longer.
 
 | Purpose | Command | Reply |
 |---|---|---|
-| Identify | `:GVP#` | `On-Step#` / `OnStepX#` |
-| Read RA / Dec | `:GR#`, `:GD#` | `HH:MM:SS#`, `sDD*MM:SS#` (the high-precision `HH:MM:SS.SSSS` form is also parsed) |
-| Set target | `:SrHH:MM:SS#`, `:SdsDD*MM:SS#` | `1` / `0` |
-| GoTo | `:MS#` | `0` = OK, `1..9` = error |
-| Slewing? | `:D#` | `#` when idle, non-empty when slewing |
-| Pulse guide | `:Mg[nsew]DDDD#` | (none) |
-| Move / stop | `:Mn# :Ms# :Me# :Mw#` / `:Qn#`… / `:Q#` | (none) |
-| Rate | `:RG# :RC# :RM# :RS#` | (none) |
-| GoTo speed | `:SX93,n#` (n = 1..5: 200, 150, 100, 75, 50 % of the configured rate) | `1` / `0` |
-| Tracking | `:TQ#` sidereal, `:TL#` lunar, `:TS#` solar | (none) |
-| Sidereal time | `:GS#` | `HH:MM:SS#` |
-| Site | `:Gt#`, `:Gg#` | `sDD*MM#`, `sDDD*MM#` (LX200 longitudes are west-positive) |
-| Pier side | `:Gm#` | `E#`, `W#` or `N#` (none / not a German mount) |
+| Echo, version, model | `Kx`, `V`, `m` | `x#`, 2 bytes + `#`, 1 byte + `#` (5, 6, 13, 14, 20, 23, 24: German mounts) |
+| Aligned? GoTo running? Cancel | `J`, `L`, `M` | `1#`/`0#` (binary), `1#`/`0#` (ASCII), `#` |
+| RA/Dec, GoTo | `e`, `r%08X,%08X` | `XXXXXXXX,YYYYYYYY#` (fractions of a turn × 2³²), `#` |
+| Tracking mode | `t`, `T`+byte | 0 off, 1 alt-az, 2 EQ north, 3 EQ south |
+| Site, pier side | `w`, `p` | 8 bytes (d, m, s, N/S, d, m, s, E/W); `E#`/`W#` (German mounts, firmware ≥ 4.15) |
+| Fixed-rate move | `P` 2 axis 36/37 rate 0 0 0 | `#` (axis 16 = RA, 17 = Dec; rate 1..9, 0 stops) |
+| Tracking rate | `P` 3 16 6/7 hi lo 0 0 | `#` (0xFFFF sidereal, 0xFFFE solar, 0xFFFD lunar) |
+| Motor firmware | `P` 1 axis 254 0 0 0 2 | 2 bytes + `#` |
+| Guide pulse | `P` 3 axis 0x26 rate centiseconds 0 0 | `#` (motor firmware ≥ 6.12; up to 2.55 s a command) |
 
-Transports: `SerialTransport(port, 9600)` and `TcpTransport(host, 9999)`. All I/O goes through one
-lock-protected `command(cmd, reply=...)` call, so the guider, the mosaic code and the GUI can share the
-connection safely.
+West and north are the motors' positive directions; the Dec motor's turns over with the pier side.
+`p`'s letter is the opposite of the side (INDI's mapping), and old hand controllers (to 5.24) have it
+backwards in the south. Without timed pulses a pulse is a rate-1 move, which equatorial tracking keeps
+running under. GoTo needs the hand controller's alignment; the driver says so.
+
+### Sky-Watcher driver
+
+Sky-Watcher's motor controller protocol: `:` + command + axis (`1` RA, `2` Dec, `3` both) + hex data +
+CR; reply `=` + data + CR or `!` + error code. Numbers are hex, **least significant byte first**
+(0x123456 is sent as `563412`); axis positions are offset by 0x800000.
+
+| Purpose | Command | |
+|---|---|---|
+| Firmware, mount code | `e1` | `AABBCC`: version AA.BB, mount code CC (≥ 0x80: alt-az, refused) |
+| Gear | `a` counts per turn, `b1` timer frequency, `g` high-speed ratio | |
+| Position, status | `j`, `f` (3 nibbles: tracking/GoTo, direction, fast; running; set up) | |
+| Set up | `E` position, `F3` done | |
+| Motion | `G` mode+direction, `I` step period, `H` GoTo steps, `M` brake steps, `J` start, `K` stop | |
+
+* **Pointing model**: EQMOD's. At power-on the mount is at home (counterweight down, at the pole); a
+  controller not yet set up is set up that way (RA 0x800000, Dec 0x800000 + a quarter turn) and starts
+  sidereal tracking. RA = hour-angle model + local sidereal time (from the Mount tab's longitude); Dec and
+  the side come from the Dec axis angle. Other software may count from another start: then the absolute
+  RA/Dec are off, but every move is right, since the app only moves relatively. **No pier side** is
+  reported, so pulses (whose Dec direction turns over at a flip, as in EQMOD) and the calibration stay
+  consistent; after a flip made elsewhere, calibrate again.
+* **Speeds**: step period = sidereal day × timer frequency / counts per turn / rate; above 128× sidereal
+  the high-speed mode, × the high-speed ratio.
+* **Pulses**: RA by changing the tracking period on the fly (1 ± guide rate), Dec by a slow move stopped
+  after the pulse; the southern hemisphere turns both round.
+* **GoTo**: in axis steps from the model's slopes, low-speed below 640 s of sidereal motion (INDI's rule),
+  then up to two short legs to make up for the sky that moved on; tracking resumes after it. A
+  background thread runs the legs; `is_slewing()` is true while it runs.
+* **Links**: serial tries 9600 then 115200 (EQDIR cables and hand controllers use the first, built-in USB
+  ports the second); WiFi is UDP, one command per datagram, with one retry.
+
+### iOptron driver
+
+iOptron's "RS-232 Command Language" v3.10: `:MountInfo#` (4 digits, no `#`), `:GLS#` (site and status:
+0 stopped, 1 tracking, 2 slewing, 3 guiding, 4 meridian flip, 5 tracking with PEC, 6 parked, 7 home),
+`:GEP#` (RA/Dec in 0.01″, pier side, pointing state), `:SRA…#` / `:Sd…#` + `:MS1#` (normal) or `:MS2#`
+(counterweight up: the driver keeps the current one, so a small move never flips), `:Q#`, `:ST1#`/`:ST0#`,
+`:RT0..2#`, `:SRn#` + `:mn#` … `:qR#`/`:qD#` for moves (the document's directions: `:ms#` raises Dec),
+`:ZS`/`:ZQ`/`:ZE`/`:ZC` + 5 digits for pulses (firmware from 2021; older firmware: `:Mn…#`), `:AG#` for the
+guide rate. There is no sidereal-time command: it is computed from the site's longitude.
+
+### ASCOM and Alpaca
+
+`AscomLikeMount` maps the Mount API onto ITelescope; `AscomMount` (COM) and `AlpacaMount` (HTTP) only
+supply "get a property", "set a property" and "call a method".
+
+* **COM** objects belong to the thread that made them: one worker thread per driver creates it
+  (`CoInitialize`), runs every call from a queue and pumps Windows messages in between. A 64-bit app can
+  load only drivers built for 64-bit (AnyCPU); the error says so and points to Alpaca (ASCOM Remote).
+* `PulseGuide` and a synchronous-only `SlewToCoordinates` run in the background, since some drivers only
+  return when they are done; the pulse's end is timed locally as well.
+* `MoveAxis` takes deg/s, capped by `AxisRates`; ASCOM leaves its sign to the driver (+ is taken as east
+  and north), so manual buttons may be mirrored on some drivers. Lock-on does not use it.
+* **Alpaca**: `GET/PUT /api/v1/telescope/{n}/{name}` with `ClientID` / `ClientTransactionID`; PUT
+  parameters by their ASCOM names (`Direction`, `Duration`, `Axis`, `Rate`, `RightAscension` …);
+  replies carry `Value`, `ErrorNumber`, `ErrorMessage`. Discovery: `alpacadiscovery1` to UDP 32227,
+  answer `{"AlpacaPort": n}`; `/management/v1/configureddevices` lists the telescopes.
+* **The Platform installer**: on the user's request, the newest `ASCOMPlatform*.exe` of the ASCOM
+  Initiative's latest GitHub release is downloaded (its SHA-256 checked when GitHub gives one) and started
+  with `os.startfile`, so Windows asks for permission. Installed drivers are read from the registry
+  (`HKLM\SOFTWARE\ASCOM\Telescope Drivers`, 32-bit view); ASCOM's Chooser picks one.
+
+### INDI
+
+`IndiClient` speaks INDI's XML over TCP: `getProperties`, then `def…Vector` / `set…Vector` /
+`delProperty` / messages, parsed incrementally (`XMLPullParser`, a made-up root element around the
+stream), kept per device and property; numbers may be sexagesimal. The mount is the first device whose
+`DRIVER_INFO` interface has the telescope bit (or that has coordinates). Properties used:
+`CONNECTION`, `DEVICE_PORT`, `EQUATORIAL_EOD_COORD` (Busy while slewing), `ON_COORD_SET`,
+`TELESCOPE_ABORT_MOTION`, `TELESCOPE_TIMED_GUIDE_NS/WE`, `TELESCOPE_MOTION_NS/WE`,
+`TELESCOPE_SLEW_RATE` (by position: drivers name their rates differently), `TELESCOPE_TRACK_MODE`,
+`TELESCOPE_TRACK_STATE`, `TELESCOPE_PIER_SIDE`, `GEOGRAPHIC_COORD` (longitude 0..360 east), `TIME_LST`,
+`GUIDE_RATE`. For a server on this computer the app starts `indiserver -p 7624 <driver>` and stops it on
+disconnect; the driver list comes from INDI's XML files in `/usr/share/indi`. Install hints per
+distribution come from `/etc/os-release` (`pkexec apt-get install indi-bin` on Debian-like systems).
+
+### Connections and Find my mount
+
+`connections.KINDS` lists the kinds (None, Simulator, the native ones, ASCOM, Alpaca, INDI), their links
+and default settings; `make_mount()` builds the driver from a kind and its settings
+(`Settings.mount_params[kind]`). Older settings (`"OnStep (USB serial)"`, the `onstep_*` fields) are
+migrated on load. The toolbar's ⚙ opens the connection window (`gui/mount_dialog.py`).
+
+**Find my mount** (`detect.py`, only on request) asks, all at once in threads: every serial port except
+Bluetooth ones (at 9600: Celestron `Kx`, Sky-Watcher `:e1`, LX200 `:GVP#` then ACK; at 115200: iOptron
+`:MountInfo#`, Sky-Watcher), the mounts' own WiFi addresses (OnStep 192.168.0.1:9999, ZWO
+192.168.4.1:4030, iOptron 10.10.100.254:8899, Sky-Watcher UDP 192.168.4.1:11880 and the SynScan app on
+127.0.0.1), Alpaca discovery and an INDI server on this computer.
+
+### Transports
+
+Transports (`transport.py`): `SerialTransport(port, baud)`, `TcpTransport(host, port)` and
+`UdpTransport(host, port)` (one command per datagram). Each driver sends everything through one
+lock-protected `command()`, so the guider, the mosaic code and the GUI can share the connection safely.
 
 ### Adding a driver
 
@@ -367,8 +537,13 @@ connection safely.
   (`MainWindow._fill_cameras` / `toggle_camera`). `--zwo-probe` is a model for a command-line check.
 * **Mount**: subclass `Mount`. `get_radec`, `pulse_guide`, `goto` and `is_slewing` are enough for
   lock-on and the mosaic; the optional methods enable field-rotation compensation (sidereal time,
-  latitude, pier side). Add it to `MOUNT_CHOICES` in the main window.
-* Test against the simulators the same way the OnStep driver is tested against the fake server.
+  latitude, pier side), `get_tracking`/`set_tracking` the Mount tab's switch. Keep the
+  [rules](#mount-interface) on pulse directions and pier side.
+* Add a kind to `connections.KINDS` (its links and default settings), build it in `make_mount()`, and
+  teach `detect.py` how to recognise it, if it can be asked safely.
+* Write a fake device on top of a SimMount (`hardware/sim/*_server.py`), add it to
+  `connections.SIM_PROTOCOLS` and `--fake-mount`, and test the real driver against it, as the other
+  drivers are.
 
 ---
 
@@ -438,9 +613,14 @@ flowchart TB
 * **Mount type**: the simulated mount follows the type and latitude on the Mount tab. Equatorial: a
   *Meridian flip* button moves the telescope to the other side of the pier, which turns the image 180°.
   Alt-az: the image turns with the parallactic angle of the target, from the simulated date and time.
-* **Fake OnStep server**: a TCP server that speaks the LX200 subset above on top of a SimMount. The real
-  `OnStepMount` driver is tested against it, and it can be started on its own
-  (`planetary-imager --fake-onstep 9999`) to test other software.
+* **Fake mounts**: one fake device per protocol, each on top of a SimMount: LX200 over TCP in the OnStep,
+  ZWO AM and Meade dialects, a Celestron hand controller, a Sky-Watcher motor controller (UDP, with its
+  own axes and timers), an iOptron mount, an Alpaca telescope (HTTP and discovery) and an INDI server.
+  The real drivers are tested against them. The Simulator's *protocol* setting in the connection window
+  puts one between the app and the simulated sky, so the whole real driver is used while the image still
+  comes from the simulator. Each can also be started on its own
+  (`planetary-imager --fake-mount skywatcher 11880`; `--fake-onstep PORT` is the older form) to test
+  other software.
 
 ---
 
@@ -683,8 +863,9 @@ The calibration stores the angle it was made at. Any matrix whose columns are wh
 north do on the sensor is brought up to date with `X · T(now − then)`, where T is a 2×2 rotation acting
 on the sky side. This works whatever the camera's angle and mirroring, and it covers the lock-on axes
 (J), the Mount tab orientation used by the mosaic plan and the Moon labels, and the saved calibration in
-later sessions. Guide pulses and GoTos are assumed to be in sky directions on both mount types: OnStep
-converts them for alt-az and reverses Dec on the other side of the pier. Changing the mount type clears
+later sessions. Guide pulses and GoTos are assumed to be in sky directions on both mount types: the mount
+converts them for alt-az and reverses Dec on the other side of the pier (Sky-Watcher's motor controller
+does not: its driver reports no pier side, see [its section](#sky-watcher-driver)). Changing the mount type clears
 the calibration.
 
 ---
@@ -822,7 +1003,7 @@ enough to show, with their position, size on the image and whether the Sun is up
 gives a crater's rim (a circle on the sphere, an ellipse near the limb); `at(lat, lon)` the features
 containing a point (the right-click callout). `grid.py` draws the latitude / longitude lines.
 
-**Site**: OnStep's site (`:Gt#`, `:Gg#`), else the latitude / longitude on the Mount tab.
+**Site**: the mount's site (`get_latitude` / `get_longitude`), else the latitude / longitude on the Mount tab.
 
 ---
 
@@ -1401,8 +1582,15 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
 
 ![The main window](media/hero.png)
 
-* **Toolbar**: camera (simulators and ZWO cameras; ⟳ rescans), Connect camera, mount, Connect mount,
-  ▶ Preview, ● Record.
+* **Toolbar**: camera (simulators and ZWO cameras; ⟳ rescans), Connect camera, kind of mount, ⚙ (the
+  connection window), Connect mount, ▶ Preview, ● Record. A real mount connects in the background
+  (Connect mount reads "Connecting…"); what it says about itself and any mismatch with the Mount tab's
+  mount type go to Messages.
+* **Connection window** (`gui/mount_dialog.py`, `MountDialog`): the kind of mount and its settings, one
+  page per way of connecting (serial port or WiFi address and port; the simulator's protocol; ASCOM:
+  driver, Choose…, Driver settings…, Install ASCOM Platform…, the maker's driver page; Alpaca: address,
+  port, device; INDI: host, port, driver, start the server here, install help with Copy / Install INDI). *Find my mount* lists what answers; *Use this
+  mount* fills the page in. Each kind keeps its own settings.
 * **Live view** (left) with overlays: read-out frame, frame centre, detected planet centre, crop box,
   lock-on target and held spot, ADC arrow, collimation circles, Moon labels, crater outlines, grid and
   the right-click callout, and a legend that explains whatever is drawn. Wheel: zoom; double-click: fit;
@@ -1415,7 +1603,7 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
 |---|---|---|
 | Capture | `CapturePanel` | display (stretch, gamma, legend, Object view) and histogram; camera controls; ROI, binning, stabilise, crop margin, move ROI; auto exposure; Object (Generic, Sun, Moon, planets) with Planet/Surface, target, output folder, raw/debayered |
 | Sequence | `SequencePanel` | frames, seconds, repeats, interval; the longest capture before rotation smears detail, with a quiet warning |
-| Mount | `MountPanel` | mount type, site, GoTo speed; manual N/S/E/W and rates; tracking; lock-on: calibrate, hold at, gain, deadband, Lock, error plot |
+| Mount | `MountPanel` | mount type, site, GoTo speed; manual N/S/E/W and rates; tracking rate and Tracking on; RA/Dec read in the background; lock-on: calibrate, hold at, gain, deadband, Lock, error plot |
 | Moon | `MoonPanel` | labels on/off, density, outlines, lit side only, grid; what to label; find a feature, Go to; solve status |
 | Moon mosaic | `MosaicPanel` | diameter, overlap, past the limb, skip night side, frames/seconds per tile, exposure on the brightest tile; plan; Start/Stop; Moon map; log |
 | Focus | `FocusPanel` | metric, % of best, sharpness plot |
@@ -1439,14 +1627,19 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
 * **Settings** are saved to `config/settings.json` next to the executable (repository root when running
   from source): on close, and at once after a lock-on calibration or screw learning. Camera controls and
   the last applied ROI are pushed to the camera on connect; the lock-on calibration is restored when the
-  same camera and mount connect.
+  same camera and the same kind of mount connect. Mount settings are kept per kind
+  (`mount_params`); older settings files are migrated on load.
 
 ---
 
 ## 19. Threading and safety
 
 * Camera control changes (`set_control`) are protected by a lock in each driver; mount I/O goes through
-  one locked `command()`.
+  one locked `command()` per connection, and an ASCOM driver is only ever called from its own COM
+  thread.
+* Nothing that can wait on a mount runs on the GUI thread: connecting, reading the position for the Mount
+  tab, Find my mount, the ASCOM download. A connect the user gave up on (closed the window, pressed
+  again) is closed when it finishes.
 * Background threads never touch widgets: they hand results to the GUI through a Qt signal
   (`Bridge.call`) or through state the GUI reads on its timers.
 * Stopping always happens in this order: controllers, then recording (the file is closed cleanly), then
@@ -1467,7 +1660,10 @@ keeps them away from the real `config/settings.json`):
 | `test_analysis.py`, `test_tracking.py`, `test_moon.py` | focus metric peaks at best focus, auto exposure converges, ADC vector matches the injected dispersion; disk finding, small copies and their exact scales; Moon phase |
 | `test_collimation.py` | donut offset, brightness cross-check, limb hint; learning the screws through the GUI and following the advice |
 | `test_engine.py`, `test_settings_persist.py` | capture engine, recording, sequencer; settings saved and restored |
-| `test_onstep.py` | OnStep driver ↔ fake OnStep server (parsing, GoTo, pulses, site, pier side) |
+| `test_onstep.py`, `test_lx200.py` | OnStep, ZWO AM and Meade drivers ↔ the fake LX200 server in each dialect (parsing, low precision, GoTo, pulses in pieces or as timed moves, tracking, site, pier side, errors) |
+| `test_nexstar.py`, `test_ioptron.py`, `test_synscan.py` | Celestron, iOptron, Sky-Watcher ↔ their fake devices: identify, coordinates, GoTo, pulses in each sky direction (and the fallbacks for old firmware), tracking, moves; Sky-Watcher's model (round trip, home, south), a fresh controller, alt-az refused |
+| `test_alpaca_ascom.py`, `test_indi.py` | Alpaca ↔ fake Alpaca server (discovery, devices, GoTo, pulses, moves); the COM thread with a stand-in driver; the ASCOM Platform download (picked, checked, cleaned up); INDI ↔ fake INDI server (connect, GoTo, pulses, tracking, failures), install hints, driver names |
+| `test_detect.py`, `test_gui_mount.py` | Find my mount on fake serial ports and addresses; every simulator protocol; settings migration and per-kind settings; the connection window (tooltips, Find, Use), background connect, failures, Tracking on |
 | `test_control.py`, `test_field.py` | calibration recovers the camera angle, the loop holds a drifting target; surface lock and click to centre; mosaic planning, night side, past the limb, brightest tile, a full simulated run; field rotation and flips |
 | `test_lunar.py` | ephemeris against Meeus, round trips, feature names and outlines, grid; solver (known, turned, blind, refused, near), on simulated cameras, the tracker; the mosaic finding its start |
 | `test_update.py` | version order, GitHub's answers (release, pre-release, none, errors), the update bar (shown, skipped, hidden while recording, offline), the version in a recording's `.txt` |
@@ -1479,7 +1675,9 @@ Tools:
 
 * `planetary-imager --zwo-probe`: lists the ZWO cameras and their controls and measures the frame rate
   (hardware smoke test).
-* `planetary-imager --fake-onstep PORT`: the simulated OnStep controller, for testing other software.
+* `planetary-imager --fake-mount KIND PORT`: a simulated mount controller for testing other software
+  (`onstep`, `zwo`, `meade`, `celestron`, `skywatcher`, `ioptron`, `alpaca`, `indi`; port 0 picks a free
+  one, and the port used is printed). `--fake-onstep PORT` is the same as `--fake-mount onstep PORT`.
 * `tools/perf/`: result and speed checks (section 17).
 * `tools/docs/make_media.py`: renders the README's screenshots and animations by driving the real app
   off screen with the simulator (animated WebP; settings go to a temporary folder).

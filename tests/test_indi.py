@@ -1,0 +1,118 @@
+"""The INDI client and mount against the fake INDI server; the install hints."""
+import time
+
+import pytest
+
+from planetary_imager.hardware import indi
+from planetary_imager.hardware.indi import IndiMount, install_hint, parse_number
+from planetary_imager.hardware.mount import MountError
+from planetary_imager.hardware.sim.indi_server import FakeIndiServer
+from planetary_imager.hardware.sim.mount import SimMount
+from planetary_imager.hardware.sim.sky import SimSky
+
+
+def test_parse_number():
+    assert parse_number("12.5") == 12.5
+    assert parse_number("12:30:00") == pytest.approx(12.5)
+    assert parse_number("-0:30:00") == pytest.approx(-0.5)
+    assert parse_number("+45 15") == pytest.approx(45.25)
+    assert parse_number("10;06;00") == pytest.approx(10.1)
+    with pytest.raises(MountError):
+        parse_number("abc")
+
+
+@pytest.fixture
+def ind():
+    sim = SimMount(SimSky("jupiter"), goto_error_arcsec=0)
+    srv = FakeIndiServer(sim).start()
+    m = IndiMount(srv.host, srv.port, device_port="/dev/ttyACM0")
+    m.connect()
+    yield m, sim, srv
+    m.disconnect()
+    srv.close()
+
+
+def test_connect_finds_the_telescope(ind):
+    m, sim, srv = ind
+    assert m.device == "Telescope Simulator"
+    assert m.product == "Telescope Simulator (INDI)"
+    assert any("DEVICE_PORT" in x and "/dev/ttyACM0" in x for x in srv.log)
+    assert m.get_latitude() == pytest.approx(sim.sky.latitude)
+    assert m.get_longitude() == pytest.approx(sim.sky.longitude)
+    assert m.get_pier_side() == sim.get_pier_side()
+    time.sleep(0.25)
+    ra, dec = m.get_radec()
+    tra, tdec = sim.true_radec()
+    assert abs(ra - tra) * 54000 < 20 and abs(dec - tdec) * 3600 < 2
+
+
+def test_goto(ind):
+    m, sim, _ = ind
+    time.sleep(0.2)
+    ra, dec = m.get_radec()
+    m.goto(ra + 0.02, dec + 0.3)
+    assert m.is_slewing()
+    m.wait_idle(timeout=10)
+    tra, tdec = sim.true_radec()
+    assert abs(tra - (ra + 0.02)) * 54000 < 20 and abs(tdec - (dec + 0.3)) * 3600 < 2
+
+
+def test_pulse_tracking_moves(ind):
+    m, sim, srv = ind
+    _, d0 = sim.true_radec()
+    m.pulse_guide("S", 300)
+    assert m.is_pulse_guiding()
+    time.sleep(0.5)
+    assert not m.is_pulse_guiding()
+    _, d1 = sim.true_radec()
+    assert (d0 - d1) * 3600 == pytest.approx(0.5 * 15.041 * 0.3, rel=0.25)
+    m.set_tracking(False)
+    assert indi_wait(lambda: m.get_tracking() is False)
+    m.set_tracking(True)
+    m.set_tracking_rate("lunar")
+    m.move("W", "slew")
+    time.sleep(0.05)
+    m.stop()
+    log = "".join(srv.log)
+    assert "TRACK_LUNAR" in log and "MOTION_WEST" in log
+    assert "<oneSwitch name=\"MAX\">On" in log  # the fastest rate, whatever the driver calls it
+
+
+def indi_wait(pred, timeout=2.0):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if pred():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def test_connect_failure_says_why():
+    sim = SimMount(SimSky("jupiter"))
+    srv = FakeIndiServer(sim, fail_connect=True).start()
+    try:
+        with pytest.raises(MountError, match="Failed to connect to port"):
+            IndiMount(srv.host, srv.port).connect()
+    finally:
+        srv.close()
+
+
+def test_no_server():
+    with pytest.raises(MountError, match="no INDI server"):
+        IndiMount("127.0.0.1", 9).connect()
+
+
+def test_install_hints():
+    ubuntu = install_hint({"ID": "ubuntu", "ID_LIKE": "debian"}, "linux")
+    assert "indi-full" in ubuntu.command and "mutlaqja" in ubuntu.command
+    assert install_hint({"ID": "raspbian", "ID_LIKE": "debian"}, "linux").command == "sudo apt install indi-bin"
+    assert install_hint({"ID": "fedora"}, "linux").command == "sudo dnf install libindi"
+    assert install_hint({"ID": "arch"}, "linux").command == "sudo pacman -S libindi"
+    assert install_hint({"ID": "gentoo"}, "linux").command == ""
+    assert "ASCOM" in install_hint({}, "win32").note
+
+
+def test_indiserver_refuses_strange_driver_names(monkeypatch):
+    monkeypatch.setattr(indi, "indiserver_path", lambda: "/usr/bin/indiserver")
+    with pytest.raises(MountError, match="bad INDI driver"):
+        indi.IndiServer("indi_x; rm -rf /")

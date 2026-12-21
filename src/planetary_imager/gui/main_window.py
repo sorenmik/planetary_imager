@@ -31,7 +31,6 @@ from .panels import (
 log = logging.getLogger(__name__)
 
 SIM_MODELS = ["ASI178MC", "ASI120MC", "ASI533MC", "Custom"]  # Custom: the sensor on the Setup tab
-MOUNT_CHOICES = ["None", "Simulator", "Simulator via OnStep protocol (TCP)", "OnStep (USB serial)", "OnStep (WiFi/TCP)"]
 
 
 @dataclass
@@ -122,7 +121,8 @@ class DetachedPanel(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self, settings: Settings, mode: str | None = None) -> None:
         """mode: None (manual), "sim" (simulated camera + mount, auto-connect) or
-        "hardware" (first ZWO camera auto-connected, OnStep preselected)."""
+        "hardware" (first ZWO camera auto-connected; a real mount kind preselected, OnStep if it was the
+        simulator)."""
         super().__init__()
         from .. import __version__
 
@@ -130,8 +130,8 @@ class MainWindow(QMainWindow):
         if mode == "sim":
             settings.camera_choice = "Simulator ASI178MC"
             settings.mount_choice = "Simulator"
-        elif mode == "hardware" and settings.mount_choice.startswith("Simulator"):
-            settings.mount_choice = "OnStep (USB serial)"
+        elif mode == "hardware" and settings.mount_choice == "Simulator":
+            settings.mount_choice = "OnStep"
         self.resize(1500, 950)
         self.ctx = AppContext(settings)
         self.bridge = Bridge()
@@ -147,11 +147,17 @@ class MainWindow(QMainWindow):
         self._fill_cameras()
         self.cam_btn = QPushButton("Connect camera")
         self.cam_btn.setCheckable(True)
+        from ..hardware import connections
+
         self.mount_combo = QComboBox()
-        self.mount_combo.addItems(MOUNT_CHOICES)
-        self.mount_combo.setCurrentText(settings.mount_choice if settings.mount_choice in MOUNT_CHOICES else "None")
+        self.mount_combo.addItems(connections.kind_names())
+        self.mount_combo.setCurrentText(settings.mount_choice if settings.mount_choice in connections.kind_names()
+                                        else "None")
+        self.mount_setup_btn = QPushButton("⚙")
+        self.mount_setup_btn.setAccessibleName("Mount connection")
         self.mount_btn = QPushButton("Connect mount")
         self.mount_btn.setCheckable(True)
+        self._mount_connecting = None  # the connect running in the background (a token), None when none
         self.preview_btn = QPushButton("▶ Preview")
         self.preview_btn.setCheckable(True)
         self.rec_btn = QPushButton("● Record")
@@ -163,22 +169,26 @@ class MainWindow(QMainWindow):
         tip(self.cam_combo, "Camera to use. 'Simulator …' cameras work without any hardware.")
         tip(refresh, "Scan again for connected ZWO cameras (e.g. after plugging one in).")
         tip(self.cam_btn, "Connect or disconnect the selected camera.")
-        tip(self.mount_combo, "How to reach the mount:\nNone: no mount control.\nSimulator: simulated mount.\n"
-                              "Simulator via OnStep protocol: simulated mount driven through the real OnStep "
-                              "driver over TCP (for testing).\nOnStep (USB serial) / (WiFi/TCP): the real mount. "
-                              "Port and address are in the settings file.")
+        tip(self.mount_combo, "The mount: None (no mount control), Simulator, one of the mounts the app drives "
+                              "itself (OnStep, ZWO AM, Meade/LX200, Celestron, Sky-Watcher, iOptron), or any "
+                              "other through ASCOM (Windows), Alpaca or INDI. Its port or address is set with ⚙.")
+        tip(self.mount_setup_btn, "Mount connection: the port, address or driver of the mount, and 'Find my "
+                                  "mount', which looks for it.")
         tip(self.mount_btn, "Connect or disconnect the selected mount.")
         tip(self.preview_btn, "Start or stop the live image from the camera.")
         tip(self.rec_btn, "Start or stop recording a SER file, using the frame/duration/repeat settings on the "
                           "Sequence tab.")
         for w in (QLabel(" Camera "), self.cam_combo, refresh, self.cam_btn, QLabel("   Mount "), self.mount_combo,
-                  self.mount_btn, QLabel("   "), self.preview_btn, self.rec_btn):
+                  self.mount_setup_btn, self.mount_btn, QLabel("   "), self.preview_btn, self.rec_btn):
             tb.addWidget(w)
         ext = tb.findChild(QToolButton, "qt_toolbar_ext_button")
         if ext is not None:  # "»" shown when the window is too narrow for the toolbar
             tip(ext, "Show the toolbar buttons that do not fit in the window.")
         self.cam_btn.toggled.connect(self.toggle_camera)
         self.mount_btn.toggled.connect(self.toggle_mount)
+        self.mount_setup_btn.clicked.connect(self.mount_setup)
+        self.mount_combo.currentTextChanged.connect(self._mount_kind_changed)
+        self._mount_kind_changed(self.mount_combo.currentText())
         self.preview_btn.toggled.connect(self.toggle_preview)
         self.rec_btn.clicked.connect(self.toggle_record)
 
@@ -456,12 +466,32 @@ class MainWindow(QMainWindow):
         self.preview_btn.setChecked(True)
 
     def _disconnect_mount_if_sim(self) -> None:
-        if self.mount_btn.isChecked() and self.mount_combo.currentText().startswith("Simulator"):
+        if self.mount_btn.isChecked() and self.mount_combo.currentText() == "Simulator":
             self.mount_btn.setChecked(False)
+
+    def _mount_kind_changed(self, kind: str) -> None:
+        from ..hardware import connections
+
+        if kind in connections.KINDS:
+            p = connections.params_for(self.ctx.settings, kind)
+            self.mount_combo.setToolTip(f"<qt>{connections.describe(kind, p)}<br><br>"
+                                        f"{connections.KINDS[kind].blurb}</qt>")
+
+    def mount_setup(self) -> None:
+        """The mount connection window (⚙)."""
+        from .mount_dialog import MountDialog
+
+        dlg = MountDialog(self, self.ctx.settings, self.mount_combo.currentText())
+        if dlg.exec():
+            if self.mount_btn.isChecked() and dlg.chosen() != self.mount_combo.currentText():
+                self.mount_btn.setChecked(False)
+            self.mount_combo.setCurrentText(dlg.chosen())
+            self._mount_kind_changed(dlg.chosen())
 
     def toggle_mount(self, on: bool) -> None:
         ctx, s = self.ctx, self.ctx.settings
         if not on:
+            self._mount_connecting = None  # a connect still running is dropped when it finishes
             if ctx.lock:
                 self.mount_panel.lock_b.setChecked(False)
             if ctx.mosaic and ctx.mosaic.active:
@@ -475,48 +505,83 @@ class MainWindow(QMainWindow):
                 ctx.fake_server.close()
             ctx.mount = ctx.fake_server = ctx.calibration = ctx.sky_angle = None
             self.mount_panel.forget_calibration_display()
+            self.mount_panel.mount_connected(None)
             self.mount_btn.setText("Connect mount")
             return
-        choice = self.mount_combo.currentText()
+        from ..hardware import connections
+
+        kind = self.mount_combo.currentText()
+        p = connections.params_for(s, kind)
         try:
-            if choice == "None":
-                raise RuntimeError("choose a mount")
-            if choice.startswith("Simulator"):
-                if ctx.sky is None:
-                    raise RuntimeError("the simulated mount needs the simulated camera (they share one sky)")
-                from ..hardware.sim.mount import SimMount
-
-                sim = SimMount(ctx.sky, guide_rate=s.guide_rate)
-                if "OnStep" in choice:
-                    from ..hardware.onstep import OnStepMount
-                    from ..hardware.sim.onstep_server import FakeOnStepServer
-
-                    ctx.fake_server = FakeOnStepServer(sim).start()
-                    m = OnStepMount.tcp(ctx.fake_server.host, ctx.fake_server.port, guide_rate=s.guide_rate)
-                else:
-                    m = sim
-            elif choice == "OnStep (USB serial)":
-                from ..hardware.onstep import OnStepMount
-
-                m = OnStepMount.serial(s.onstep_port, s.onstep_baud, guide_rate=s.guide_rate)
-            else:
-                from ..hardware.onstep import OnStepMount
-
-                m = OnStepMount.tcp(s.onstep_host, s.onstep_tcp_port, guide_rate=s.guide_rate)
-            m.connect()
+            m, srv = connections.make_mount(kind, p, guide_rate=s.guide_rate, latitude=s.latitude_deg,
+                                            longitude=s.longitude_deg, sky=ctx.sky)
         except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, "Mount", f"Could not connect mount:\n{e}")
-            self.mount_btn.setChecked(False)
+            self._mount_failed(e)
             return
-        from ..control.field import SkyAngle
+        if kind == "Simulator":  # all on this computer: at once
+            try:
+                connections.connect(m, srv)
+            except Exception as e:  # noqa: BLE001
+                self._mount_failed(e)
+                return
+            self._mount_ready(kind, p, m, srv)
+            return
+        # a real mount can take seconds to answer (INDI starts a server, serial ports are tried...)
+        token = object()
+        self._mount_connecting = token
+        self.mount_btn.setText("Connecting…")
+        self.log(f"Connecting to the mount: {connections.describe(kind, p)}")
 
-        ctx.mount = m
+        def run() -> None:
+            try:
+                connections.connect(m, srv)
+                err = None
+            except Exception as e:  # noqa: BLE001
+                err = e
+            self.bridge.call.emit(lambda: self._mount_connect_done(token, kind, p, m, srv, err))
+
+        threading.Thread(target=run, daemon=True, name="mount-connect").start()
+
+    def _mount_connect_done(self, token, kind, p, m, srv, err) -> None:
+        if token is not self._mount_connecting:  # given up meanwhile (Disconnect pressed)
+            if err is None:
+                try:
+                    m.disconnect()
+                except Exception:  # noqa: BLE001
+                    pass
+            return
+        self._mount_connecting = None
+        if err is not None:
+            self._mount_failed(err)
+            return
+        self._mount_ready(kind, p, m, srv)
+
+    def _mount_failed(self, e: Exception) -> None:
+        QMessageBox.warning(self, "Mount", f"Could not connect mount:\n{e}")
+        self.mount_btn.setChecked(False)
+        self.mount_btn.setText("Connect mount")
+
+    def _mount_ready(self, kind: str, p: dict, m: Mount, srv) -> None:
+        from ..control.field import MOUNT_TYPES, SkyAngle
+        from ..hardware import connections
+
+        ctx, s = self.ctx, self.ctx.settings
+        ctx.mount, ctx.fake_server = m, srv
         ctx.sky_angle = SkyAngle(m, s.mount_type, s.latitude_deg)
         self.apply_slew_speed()
-        s.mount_choice = choice
+        s.mount_choice = kind
         self.mount_btn.setText("Disconnect mount")
-        self.log(f"Mount connected: {getattr(m, 'product', '') or m.name}")
+        self.log(f"Mount connected: {m.describe()} ({connections.describe(kind, p)})")
+        try:
+            said = m.get_alignment()
+        except Exception:  # noqa: BLE001
+            said = None
+        if said in MOUNT_TYPES and said != s.mount_type:
+            self.log(f"The mount says it is set up {MOUNT_TYPES[said].lower()}, but the Mount tab says "
+                     f"{MOUNT_TYPES[s.mount_type].lower()}: check the Type on the Mount tab (field rotation and "
+                     "lock-on depend on it)")
         self.mount_panel.restore_calibration()
+        self.mount_panel.mount_connected(m)
 
     # -- the real Moon (lunar package) ---------------------------------------------------------
     def ensure_lunar_maps(self) -> None:
@@ -695,10 +760,13 @@ class MainWindow(QMainWindow):
         try:
             ok = m.set_slew_speed(pct)
         except Exception as e:  # noqa: BLE001
-            ok = False
             log.warning("GoTo speed: %s", e)
+            if pct != 100:
+                self.log(f"The mount did not accept the GoTo speed {pct} %: {e}")
+            return
         if not ok and pct != 100:
-            self.log(f"The mount did not accept the GoTo speed {pct} %")
+            self.log(f"{m.describe()} keeps its own GoTo speed (set on the mount): the GoTo speed {pct} % on the "
+                     "Mount tab is for OnStep and the simulated mount")
 
     def apply_mount_type(self) -> None:
         """Mount type / latitude changed (Mount tab): tell the field-rotation reader and the simulator."""
@@ -925,6 +993,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, e) -> None:  # noqa: N802
         ctx = self.ctx
+        self._mount_connecting = None  # a connect still running lets go of the mount when it finishes
         try:
             if ctx.lock:
                 ctx.lock.stop()

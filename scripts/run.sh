@@ -3,7 +3,7 @@
 #
 #   scripts/run.sh              ask which mode
 #   scripts/run.sh sim          simulated camera + mount (no hardware needed)
-#   scripts/run.sh hardware     first ZWO camera + OnStep
+#   scripts/run.sh hardware     first ZWO camera + your mount
 #   scripts/run.sh sim -v       extra arguments are passed to the program
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
@@ -28,8 +28,8 @@ if [ -z "$MODE" ]; then
     echo
     echo "  Planetary Imager"
     echo "  ----------------"
-    echo "  1) Simulation  - simulated ZWO camera, OnStep mount and sky (no hardware needed)"
-    echo "  2) Hardware    - real ZWO camera, OnStep mount"
+    echo "  1) Simulation  - simulated ZWO camera, mount and sky (no hardware needed)"
+    echo "  2) Hardware    - real ZWO camera and mount"
     echo
     while true; do
         read -r -p "  Select mode [1/2] (default 1): " choice
@@ -55,7 +55,7 @@ if [ "$MODE" = hardware ]; then
         esac
     fi
     if [ "$(detect_os)" = linux ] && ! id -nG 2>/dev/null | grep -qw dialout; then
-        warn "user is not in the 'dialout' group - OnStep over USB serial may be refused (sudo usermod -aG dialout \$USER)."
+        warn "user is not in the 'dialout' group - a mount over USB serial may be refused (sudo usermod -aG dialout \$USER)."
     fi
 fi
 

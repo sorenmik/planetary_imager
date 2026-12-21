@@ -4,10 +4,10 @@ from __future__ import annotations
 import math
 import threading
 
-from ..mount import SIDEREAL_ARCSEC_PER_S, Mount, MountError
+from ..mount import MOVE_RATE_X, SIDEREAL_ARCSEC_PER_S, Mount, MountError
 from .sky import SimSky
 
-RATES = {"guide": None, "center": 8.0, "find": 24.0, "slew": 240.0}  # x sidereal (guide uses guide_rate)
+RATES = {"guide": None, **MOVE_RATE_X}  # x sidereal (guide uses guide_rate)
 # GoTo speed and acceleration: sky.optics.goto_deg_s / goto_accel_deg_s2 (Simulator tab) x the slew speed %
 
 
@@ -30,6 +30,8 @@ class SimMount(Mount):
         self._slew_v = 0.0  # current GoTo speed, arcsec/s
         self.slew_percent = 100
         self._track_rate = "sidereal"
+        self.tracking = True  # off: the telescope stands still and the sky runs west through the view
+        self.product = "Simulated mount"
         self.commands: list[str] = []  # log for tests
         sky.mount = self
 
@@ -55,8 +57,10 @@ class SimMount(Mount):
         # manual moves
         self._apply(0, self._vel[0] * dt)
         self._apply(1, self._vel[1] * dt)
+        if not self.tracking:  # the telescope stands still: its RA grows with the sidereal time
+            self._apply(0, SIDEREAL_ARCSEC_PER_S * dt)
         # tracking rate offset: lunar tracking follows the moon eastward motion
-        if self._track_rate == "lunar":
+        elif self._track_rate == "lunar":
             cosd = math.cos(math.radians(self._dec))
             self._apply(0, SimSky.MOON_RATE / cosd * dt)
         # slew: speed up, cruise, slow down (in small steps, however long dt is)
@@ -176,11 +180,33 @@ class SimMount(Mount):
             self._advance(self.sky.clock())
             self._track_rate = rate
 
+    def get_tracking(self) -> bool | None:
+        return self.tracking
+
+    def set_tracking(self, on: bool) -> None:
+        with self._lock:
+            self._advance(self.sky.clock())
+            self.tracking = bool(on)
+
+    def get_alignment(self) -> str | None:
+        return self.sky.mount_type
+
+    def nudge(self, d_ra_arcsec: float, d_dec_arcsec: float) -> None:
+        """Move the pointing at once by coordinate arcsec (for fake motor controllers that keep their own axes)."""
+        with self._lock:
+            self._advance(self.sky.clock())
+            self._apply(0, d_ra_arcsec)
+            self._apply(1, d_dec_arcsec)
+
     def move(self, direction: str, rate: str = "center") -> None:
+        mult = self.guide_rate if RATES.get(rate) is None else RATES[rate]
+        self.move_x(direction, mult)
+
+    def move_x(self, direction: str, mult: float) -> None:
+        """Start a manual move at `mult` x the sidereal rate."""
         self._check()
         with self._lock:
             self._advance(self.sky.clock())
-            mult = self.guide_rate if RATES.get(rate) is None else RATES[rate]
             v = mult * SIDEREAL_ARCSEC_PER_S
             if direction in "EW":
                 self._vel[0] = v if direction == "E" else -v
