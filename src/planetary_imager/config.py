@@ -85,6 +85,7 @@ class Settings:
     sensor_override: dict = field(default_factory=dict)
     mount_choice: str = "Simulator"  # a kind of mount (hardware.connections.KINDS)
     mount_params: dict = field(default_factory=dict)  # per kind: its port, address, driver... (connections)
+    mount_recent: list = field(default_factory=list)  # the kinds set up or used, most recent first (the list)
     sim_scene: str = "jupiter"
     sim_filter: str = "None"  # the filter in front of the simulated camera (hardware.sim.sky.FILTERS)
     debayer_on_save: bool = False

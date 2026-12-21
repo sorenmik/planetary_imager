@@ -1,7 +1,8 @@
 """The kinds of mount the app can drive, what each needs to be reached (port, address, driver...), and making the
 Mount for a choice. The GUI's mount list, the connection window and "Find my mount" all work from here.
 
-Settings: ``mount_choice`` is the kind's name (KINDS), ``mount_params[kind]`` that kind's own settings.
+Settings: ``mount_choice`` is the kind's name (KINDS), ``mount_params[kind]`` that kind's own settings, and
+``mount_recent`` the kinds set up or used, most recent first (the toolbar's list shows them).
 """
 from __future__ import annotations
 
@@ -134,6 +135,47 @@ def describe(kind: str, p: dict) -> str:
     if kind == "INDI":
         where = f"{p.get('host')}:{p.get('port')}"
         return f"INDI {p.get('device') or p.get('driver') or 'mount'} on {where}"
+    return kind
+
+
+def is_set_up(kind: str, p: dict) -> bool:
+    """Has this kind what it needs to be reached (a port, an address, a driver)?"""
+    if kind in ("None", "Simulator"):
+        return True
+    link = p.get("link")
+    if link == "serial":
+        return bool(p.get("port"))
+    if link in ("tcp", "udp"):
+        return bool(p.get("host"))
+    if kind == "ASCOM":
+        return bool(p.get("prog_id"))
+    return kind in KINDS
+
+
+def short_label(kind: str, p: dict) -> str:
+    """The mount as the toolbar's list shows it: the kind and where it is ("OnStep · COM5")."""
+    if kind == "None":
+        return "None"
+    if kind == "Simulator":
+        proto = p.get("protocol", "Direct")
+        return "Simulator" if proto == "Direct" else f"Simulator ({proto} protocol)"
+    if not is_set_up(kind, p):
+        return f"{kind} · not set up"
+    link = p.get("link")
+    if link == "serial":
+        return f"{kind} · {p['port']}"
+    if link == "tcp":
+        return f"{kind} · {p['host']}:{p.get('tcp_port')}"
+    if link == "udp":
+        return f"{kind} · {p['host']}"
+    if kind == "ASCOM":
+        return f"ASCOM · {p['prog_id']}"
+    if kind == "Alpaca":
+        dev = int(p.get("device") or 0)
+        return f"Alpaca · {p.get('host')}:{p.get('port')}" + (f" #{dev}" if dev else "")
+    if kind == "INDI":
+        what = p.get("device") or p.get("driver") or "mount"
+        return f"INDI · {what} on {p.get('host')}"
     return kind
 
 

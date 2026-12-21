@@ -142,7 +142,7 @@ planetary-imager --camera-probe <kind> --probe-report probe-<model>.txt
 
 | Check | What to look for |
 |---|---|
-| Find my mount | ⚙ next to the mount list → **Find my mount** lists the mount with the right name. Close other programs that hold the port first. |
+| Find my mount | ⟳ next to the mount list (or ⚙ → **Find my mount**) finds the mount, with the right name. Close other programs that hold the port first. |
 | Connect | It connects, and the Mount tab shows a position that matches the hand controller or the mount's app, and the site (latitude, longitude). |
 | Manual moves | N, S, E and W move the mount while held down, at each rate, in the directions the buttons say; ■ stops. Through ASCOM the directions may be swapped on some drivers: note which. |
 | Tracking | **Tracking on** shows the mount's own state and switches it. Sidereal, lunar and solar rates are taken. |

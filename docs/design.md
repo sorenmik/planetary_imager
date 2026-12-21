@@ -297,7 +297,7 @@ tools/
 | Mount connect | connecting a real mount (seconds: INDI starts a server, serial speeds are tried) | GUI (`Bridge.call`) |
 | Mount position | the Mount tab's RA/Dec and tracking state, every half second | the panel reads the last answer |
 | Mount drivers | ASCOM: one thread owns the COM object; Sky-Watcher: GoTo legs, timed pulse ends; INDI: the reader | the driver |
-| Find my mount | one probe per serial port and address, at once (only when asked) | the connection window (signal) |
+| Find my mount | one probe per serial port and address, at once (only when asked) | Mount setup, or the toolbar's ⟳ (signal) |
 | Great Red Spot | one request to IMCCE (or Sky & Telescope), at most once a day | GUI (`Bridge.call`) |
 
 ---
@@ -588,7 +588,9 @@ distribution come from `/etc/os-release` (`pkexec apt-get install indi-bin` on D
 `connections.KINDS` lists the kinds (None, Simulator, the native ones, ASCOM, Alpaca, INDI), their links
 and default settings; `make_mount()` builds the driver from a kind and its settings
 (`Settings.mount_params[kind]`). Older settings (`"OnStep (USB serial)"`, the `onstep_*` fields) are
-migrated on load. The toolbar's ⚙ opens the connection window (`gui/mount_dialog.py`).
+migrated on load. `Settings.mount_recent` holds the kinds set up or used, most recent first: the toolbar's
+mount list shows None, Simulator, those (`short_label`: "OnStep · COM5") and what its ⟳ found, as the camera
+list shows the cameras found. The toolbar's ⚙ opens Mount setup (`gui/mount_dialog.py`).
 
 **Find my mount** (`detect.py`, only on request) asks, all at once in threads: every serial port except
 Bluetooth ones (at 9600: Celestron `Kx`, Sky-Watcher `:e1`, LX200 `:GVP#` then ACK; at 115200: iOptron
@@ -1665,15 +1667,24 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
 
 ![The main window](media/hero.png)
 
-* **Toolbar**: camera (simulators and ZWO cameras; ⟳ rescans), Connect camera, kind of mount, ⚙ (the
-  connection window), Connect mount, ▶ Preview, ● Record. A real mount connects in the background
-  (Connect mount reads "Connecting…"); what it says about itself and any mismatch with the Mount tab's
-  mount type go to Messages.
-* **Connection window** (`gui/mount_dialog.py`, `MountDialog`): the kind of mount and its settings, one
-  page per way of connecting (serial port or WiFi address and port; the simulator's protocol; ASCOM:
-  driver, Choose…, Driver settings…, Install ASCOM Platform…, the maker's driver page; Alpaca: address,
-  port, device; INDI: host, port, driver, start the server here, install help with Copy / Install INDI). *Find my mount* lists what answers; *Use this
-  mount* fills the page in. Each kind keeps its own settings.
+* **Toolbar**: the camera and the mount are chosen the same way: `Camera [list] ⟳ ⚙ [Connect camera]
+  Mount [list] ⟳ ⚙ [Connect mount]`, then ▶ Preview, ● Record. Each list holds the devices that can be
+  connected now (cameras: found and simulated; mounts: None, Simulator, the ones set up, the ones found),
+  and ends with *Other camera…* / *Other mount…*, which opens the setup window and leaves the list as it
+  was. ⟳ looks for devices: the camera scan (also at the start), or Find my mount in the background (only
+  when pressed, and not while a mount is connected: it asks every port). A mount found and connected is
+  kept as a mount set up. A real mount connects in the background (Connect mount reads "Connecting…");
+  what it says about itself and any mismatch with the Mount tab's mount type go to Messages.
+* **Setup windows** (`gui/device_dialog.py`, `DeviceDialog`, with `CameraDialog` and `MountDialog`): one
+  layout for both. *Kind* (with a line on what it is), *Find my camera / mount* and its list, *Use this
+  camera / mount*, the kind's page, OK / Cancel. Camera kinds: Simulator, each maker (the ToupTek-made
+  brands on one page), ASCOM, Alpaca, INDI; a maker's page shows its library (comes with the app, found,
+  chosen, not found; Choose… / Default), ASCOM's lists the camera drivers (Driver settings…), Alpaca's and
+  INDI's their servers; Find scans with the window's values before OK, and Use picks the camera in the
+  toolbar. Mount pages: serial port or WiFi address and port; the simulator's protocol; ASCOM: driver,
+  Choose…, Driver settings…, Install ASCOM Platform…, the maker's driver page; Alpaca: address, port,
+  device; INDI: host, port, driver, start the server here, install help with Copy / Install INDI; Use
+  fills the page in. Each kind keeps its own settings.
 * **Live view** (left) with overlays: read-out frame, frame centre, detected planet centre, crop box,
   lock-on target and held spot, ADC arrow, collimation circles, Moon labels, crater outlines, grid and
   the right-click callout, and a legend that explains whatever is drawn. Wheel: zoom; double-click: fit;
@@ -1750,7 +1761,8 @@ keeps them away from the real `config/settings.json`):
 | `test_native_sdks.py` (`-m all_cameras`) | each binding against the maker's real library, where it is installed |
 | `test_probe.py`, `test_update_sdks.py` | `--camera-probe` passes a good driver and finds an ROI start in unbinned pixels and right-aligned 16-bit data on a still fake scene; the report file. The SDK packing script: permission files (fields, quote, vendors, versions), packing refused without a licence that allows redistribution or a permission, the permission in every zip and the manifest |
 | `test_alpaca_ascom.py`, `test_indi.py` | Alpaca ↔ fake Alpaca server (discovery, devices, GoTo, pulses, moves); the COM thread with a stand-in driver; the ASCOM Platform download (picked, checked, cleaned up); INDI ↔ fake INDI server (connect, GoTo, pulses, tracking, failures), install hints, driver names |
-| `test_detect.py`, `test_gui_mount.py` | Find my mount on fake serial ports and addresses; every simulator protocol; settings migration and per-kind settings; the connection window (tooltips, Find, Use), background connect, failures, Tracking on |
+| `test_detect.py`, `test_gui_mount.py`, `test_gui_devices.py` | Find my mount on fake serial ports and addresses; every simulator protocol; settings migration and per-kind settings; Mount setup (tooltips, Find, Use), background connect, failures, Tracking on; the camera and mount chosen the same way (one setup layout with Simulator in both, *Other …* entries, Camera setup's libraries, servers and Find, the mount ⟳ finding and connecting a mount, mount labels) |
+| `test_gui_layout.py` | every form on the main window's tabs and on each page of the setup windows: the labelled fields start at one x and each label is level with its field |
 | `test_control.py`, `test_field.py` | calibration recovers the camera angle, the loop holds a drifting target; surface lock and click to centre; mosaic planning, night side, past the limb, brightest tile, a full simulated run; field rotation and flips |
 | `test_lunar.py` | ephemeris against Meeus, round trips, feature names and outlines, grid; solver (known, turned, blind, refused, near), on simulated cameras, the tracker; the mosaic finding its start |
 | `test_update.py` | version order, GitHub's answers (release, pre-release, none, errors), the update bar (shown, skipped, hidden while recording, offline), the version in a recording's `.txt` |

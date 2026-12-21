@@ -101,7 +101,7 @@ def test_connect_in_the_background_and_tracking_switch(app, tmp_path):
     s.mount_params = {"Alpaca": {"host": srv.host, "port": srv.port, "device": 0}}
     w = MainWindow(s)
     try:
-        w.mount_combo.setCurrentText("Alpaca")
+        w.choose_mount("Alpaca")
         w.mount_btn.setChecked(True)
         assert w.mount_btn.text() == "Connecting…"
         assert pump(app, 10, lambda: w.ctx.mount is not None)
@@ -132,10 +132,10 @@ def test_failed_connect_says_why(app, tmp_path, monkeypatch):
     s.mount_params = {"Alpaca": {"host": "127.0.0.1", "port": 9, "device": 0}}
     w = MainWindow(s)
     try:
-        w.mount_combo.setCurrentText("OnStep")  # no port chosen yet
+        w.choose_mount("OnStep")  # no port chosen yet
         w.mount_btn.setChecked(True)
         assert shown and "choose the OnStep mount's port" in shown[-1] and not w.mount_btn.isChecked()
-        w.mount_combo.setCurrentText("Alpaca")
+        w.choose_mount("Alpaca")
         w.mount_btn.setChecked(True)
         assert pump(app, 10, lambda: not w.mount_btn.isChecked())
         assert "cannot reach" in shown[-1] and w.ctx.mount is None
@@ -154,7 +154,7 @@ def test_simulator_protocols_from_the_toolbar(app, tmp_path, protocol):
     try:
         w.cam_combo.setCurrentText("Simulator ASI120MC")
         w.cam_btn.setChecked(True)
-        w.mount_combo.setCurrentText("Simulator")
+        w.choose_mount("Simulator")
         w.mount_btn.setChecked(True)
         assert w.ctx.mount is not None and w.ctx.fake_server is not None
         w.mount_btn.setChecked(False)

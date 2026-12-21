@@ -163,15 +163,15 @@ and in the release archive's `THIRD-PARTY-NOTICES.txt`.
   software installs its own).
 
 **Mounts.** OnStep, ZWO AM, Sky-Watcher, Celestron, iOptron and Meade/LX200 mounts need nothing
-installed: plug in the USB cable (or join the mount's WiFi), press ⚙ next to the mount list and then
-**Find my mount**. Over USB on Linux your user must be in the `dialout` group (the port is usually
+installed: plug in the USB cable (or join the mount's WiFi) and press ⟳ next to the mount list (Find my
+mount); the mount joins the list. Over USB on Linux your user must be in the `dialout` group (the port is usually
 `/dev/ttyACM0` or `/dev/ttyUSB0`; on Windows a `COMx` port).
 
 Other mounts go through their maker's driver, which you install:
 
-* **Windows, ASCOM:** the ASCOM Platform (the ⚙ window can download and start its installer) and the
+* **Windows, ASCOM:** the ASCOM Platform (Mount setup, ⚙, can download and start its installer) and the
   mount's ASCOM driver from its maker ([ASCOM's list](https://ascom-standards.org/Downloads/ScopeDrivers.htm)).
-* **Linux, INDI:** INDI (`sudo apt install indi-bin`; the ⚙ window shows the command for your system and
+* **Linux, INDI:** INDI (`sudo apt install indi-bin`; Mount setup shows the command for your system and
   can run it). The app starts and stops the INDI server with your mount's driver itself.
 * **Alpaca:** nothing on this computer; the mount (or a program on another computer) serves it.
 

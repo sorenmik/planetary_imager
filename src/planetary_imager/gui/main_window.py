@@ -30,6 +30,9 @@ from .panels import (
 
 log = logging.getLogger(__name__)
 
+#: the last entry of the camera and mount lists: not a device, it opens the setup window
+OTHER = "__other__"
+
 
 @dataclass
 class AppContext:
@@ -148,14 +151,17 @@ class MainWindow(QMainWindow):
         self._fill_cameras(announce=False)
         self.cam_btn = QPushButton("Connect camera")
         self.cam_btn.setCheckable(True)
-        from ..hardware import connections
-
         self.mount_combo = QComboBox()
-        self.mount_combo.addItems(connections.kind_names())
-        self.mount_combo.setCurrentText(settings.mount_choice if settings.mount_choice in connections.kind_names()
-                                        else "None")
+        self.mount_combo.setMinimumWidth(190)
+        self._found_mounts: list = []  # what the toolbar's ⟳ found (detect.Found)
+        self._finding_mounts = False
+        self._mount_index = 0  # the list's entry before "Other mount…" was picked
+        self._fill_mounts()
+        self.mount_find_btn = QPushButton("⟳")
+        self.mount_find_btn.setAccessibleName("Find mounts")
+        self.mount_find_btn.clicked.connect(self.find_mounts)
         self.mount_setup_btn = QPushButton("⚙")
-        self.mount_setup_btn.setAccessibleName("Mount connection")
+        self.mount_setup_btn.setAccessibleName("Mount setup")
         self.mount_btn = QPushButton("Connect mount")
         self.mount_btn.setCheckable(True)
         self._mount_connecting = None  # the connect running in the background (a token), None when none
@@ -170,22 +176,25 @@ class MainWindow(QMainWindow):
         self.cam_setup_btn = QPushButton("⚙")
         self.cam_setup_btn.setAccessibleName("Camera setup")
         self.cam_setup_btn.clicked.connect(self.camera_setup)
-        tip(self.cam_setup_btn, "Camera setup: the makers' camera libraries (for makers whose library cannot come "
-                                "with the app) and the INDI and Alpaca servers to look on.")
-        tip(self.cam_combo, "Camera to use. 'Simulator …' cameras work without any hardware.")
-        tip(refresh, "Scan again for connected cameras (e.g. after plugging one in).")
+        tip(self.cam_setup_btn, "Camera setup: what each kind of camera needs (the maker's library, the INDI and "
+                                "Alpaca servers, the ASCOM drivers), and 'Find my camera'.")
+        tip(self.cam_combo, "The camera to use: the cameras found and the simulated ones ('Simulator …', no "
+                            "hardware needed). 'Other camera…' opens Camera setup for a camera not in the list.")
+        tip(refresh, "Look for cameras again (e.g. after plugging one in).")
         tip(self.cam_btn, "Connect or disconnect the selected camera.")
-        tip(self.mount_combo, "The mount: None (no mount control), Simulator, one of the mounts the app drives "
-                              "itself (OnStep, ZWO AM, Meade/LX200, Celestron, Sky-Watcher, iOptron), or any "
-                              "other through ASCOM (Windows), Alpaca or INDI. Its port or address is set with ⚙.")
-        tip(self.mount_setup_btn, "Mount connection: the port, address or driver of the mount, and 'Find my "
-                                  "mount', which looks for it.")
+        tip(self.mount_combo, "The mount to use: None (no mount control), the simulated one, the mounts set up and "
+                              "the ones ⟳ found. 'Other mount…' opens Mount setup for a mount not in the list.")
+        tip(self.mount_find_btn, "Look for mounts: on the USB/serial ports, the mounts' own WiFi, Alpaca and INDI "
+                                 "(it asks each device who it is; a few seconds). The mounts found join the list.")
+        tip(self.mount_setup_btn, "Mount setup: the kind of mount and its port, address or driver, and 'Find my "
+                                  "mount'.")
         tip(self.mount_btn, "Connect or disconnect the selected mount.")
         tip(self.preview_btn, "Start or stop the live image from the camera.")
         tip(self.rec_btn, "Start or stop recording a SER file, using the frame/duration/repeat settings on the "
                           "Sequence tab.")
-        for w in (QLabel(" Camera "), self.cam_combo, refresh, self.cam_setup_btn, self.cam_btn, QLabel("   Mount "), self.mount_combo,
-                  self.mount_setup_btn, self.mount_btn, QLabel("   "), self.preview_btn, self.rec_btn):
+        for w in (QLabel(" Camera "), self.cam_combo, refresh, self.cam_setup_btn, self.cam_btn, QLabel("   Mount "),
+                  self.mount_combo, self.mount_find_btn, self.mount_setup_btn, self.mount_btn, QLabel("   "),
+                  self.preview_btn, self.rec_btn):
             tb.addWidget(w)
         ext = tb.findChild(QToolButton, "qt_toolbar_ext_button")
         if ext is not None:  # "»" shown when the window is too narrow for the toolbar
@@ -193,8 +202,9 @@ class MainWindow(QMainWindow):
         self.cam_btn.toggled.connect(self.toggle_camera)
         self.mount_btn.toggled.connect(self.toggle_mount)
         self.mount_setup_btn.clicked.connect(self.mount_setup)
-        self.mount_combo.currentTextChanged.connect(self._mount_kind_changed)
-        self._mount_kind_changed(self.mount_combo.currentText())
+        self.mount_combo.currentIndexChanged.connect(self._mount_selected)
+        self.cam_combo.currentIndexChanged.connect(self._camera_selected)
+        self._mount_tooltip()
         self.preview_btn.toggled.connect(self.toggle_preview)
         self.rec_btn.clicked.connect(self.toggle_record)
 
@@ -323,7 +333,7 @@ class MainWindow(QMainWindow):
             self.cam_combo.setCurrentIndex(real[0])
             self.cam_btn.setChecked(True)
             self.log(f"Hardware mode: mount preselected as '{self.mount_combo.currentText()}' — "
-                     "check the port in settings, then press Connect mount.")
+                     "check it (⟳ looks for mounts, ⚙ sets one up), then press Connect mount.")
         else:
             self.cam_btn.setChecked(True)
             if self.ctx.camera is not None:
@@ -479,22 +489,52 @@ class MainWindow(QMainWindow):
             key = r.key if r.key not in self._cam_refs else f"{r.key}#{seen[label(r)]}"
             self._cam_refs[key] = r
             self.cam_combo.addItem(text, key)
+        self.cam_combo.addItem("Other camera…", OTHER)
         idx = self.cam_combo.findData(cur)
         if idx < 0:  # by model: older settings, or the camera's serial is not known before it is opened
             idx = next((i for i in range(self.cam_combo.count())
-                        if self._cam_refs[self.cam_combo.itemData(i)].matches(cur)), -1)
+                        if (r := self._cam_refs.get(self.cam_combo.itemData(i))) is not None and r.matches(cur)), -1)
         if idx >= 0:
             self.cam_combo.setCurrentIndex(idx)
+        self._cam_index = self.cam_combo.currentIndex()
         self.cam_combo.blockSignals(False)
 
-    def camera_setup(self) -> None:
-        from .camera_dialog import CameraDialog
+    def _camera_selected(self, index: int) -> None:
+        if self.cam_combo.itemData(index) == OTHER:  # not a camera: Camera setup, and the list stays as it was
+            self.cam_combo.blockSignals(True)
+            self.cam_combo.setCurrentIndex(self._cam_index)
+            self.cam_combo.blockSignals(False)
+            QTimer.singleShot(0, self.camera_setup)
+            return
+        self._cam_index = index
 
-        d = CameraDialog(self, self.ctx.settings)
+    def camera_setup(self) -> None:
+        """Camera setup (⚙, or 'Other camera…'): the same layout as Mount setup."""
+        from .camera_dialog import CameraDialog, kind_of
+
+        s = self.ctx.settings
+        ref = self._cam_refs.get(self.cam_combo.currentData())
+        busy = ref.backend if ref is not None and self.ctx.camera is not None else None
+        d = CameraDialog(self, s, kind_of(ref.backend) if ref is not None else "Simulator", busy,
+                         [r for r in self._last_scan if r.backend == busy])
         if d.exec():
             d.apply()
-            self.ctx.settings.save()
+            s.save()
+            chosen = d.chosen()
+            if chosen:
+                s.camera_choice = chosen
+                self._after_scan.append(lambda: self.select_camera(chosen))
             self._fill_cameras(announce=True)
+
+    def select_camera(self, key: str) -> bool:
+        """Pick a camera in the list by its key (False: not in the list)."""
+        idx = self.cam_combo.findData(key)
+        if idx < 0:
+            idx = next((i for i in range(self.cam_combo.count())
+                        if (r := self._cam_refs.get(self.cam_combo.itemData(i))) is not None and r.matches(key)), -1)
+        if idx >= 0:
+            self.cam_combo.setCurrentIndex(idx)
+        return idx >= 0
 
     def toggle_camera(self, on: bool) -> None:
         ctx = self.ctx
@@ -558,27 +598,132 @@ class MainWindow(QMainWindow):
         self.preview_btn.setChecked(True)
 
     def _disconnect_mount_if_sim(self) -> None:
-        if self.mount_btn.isChecked() and self.mount_combo.currentText() == "Simulator":
+        if self.mount_btn.isChecked() and self._mount_selection()[0] == "Simulator":
             self.mount_btn.setChecked(False)
 
-    def _mount_kind_changed(self, kind: str) -> None:
+    # the mount list: like the camera list, the mounts that can be connected now -------------------
+    def _fill_mounts(self, select: str | None = None) -> None:
+        """None, Simulator, the mounts set up (the current one, then the recent ones), the ones ⟳ found, and
+        'Other mount…' (Mount setup). An entry's data: its kind, or 'found:<n>' for a found one."""
         from ..hardware import connections
 
+        s, combo = self.ctx.settings, self.mount_combo
+        kinds = connections.kind_names()
+        cur = combo.currentData()
+        if select is None:
+            select = cur if isinstance(cur, str) and cur != OTHER and not cur.startswith("found:") \
+                else s.mount_choice
+        combo.blockSignals(True)
+        combo.clear()
+        listed: list[str] = []
+        for kind in ["None", "Simulator", s.mount_choice, *(s.mount_recent or [])]:
+            if kind in kinds and kind not in listed:
+                listed.append(kind)
+                combo.addItem(connections.short_label(kind, connections.params_for(s, kind)), kind)
+        for i, f in enumerate(self._found_mounts):
+            if f.kind not in kinds:
+                continue
+            saved = connections.params_for(s, f.kind)
+            if f.kind in listed and {**saved, **f.params} == saved:  # the same as a mount already listed
+                continue
+            combo.addItem(f.label, f"found:{i}")
+        combo.addItem("Other mount…", OTHER)
+        idx = combo.findData(select)
+        if idx < 0 and select.startswith("found:"):  # found, and the same as a mount already listed
+            idx = combo.findData(self._found_mounts[int(select[6:])].kind)
+        combo.setCurrentIndex(idx if idx >= 0 else 0)
+        combo.blockSignals(False)
+        self._mount_index = combo.currentIndex()
+        if hasattr(self, "mount_btn"):
+            self._mount_tooltip()
+
+    def _mount_selection(self) -> tuple[str, dict]:
+        """The kind and settings of the mount picked in the list."""
+        from ..hardware import connections
+
+        s = self.ctx.settings
+        key = self.mount_combo.currentData()
+        if isinstance(key, str) and key.startswith("found:"):
+            f = self._found_mounts[int(key[6:])]
+            return f.kind, {**connections.params_for(s, f.kind), **f.params}
+        if key not in connections.KINDS:
+            return "None", {}
+        return key, connections.params_for(s, key)
+
+    def _mount_selected(self, index: int) -> None:
+        if self.mount_combo.itemData(index) == OTHER:  # not a mount: Mount setup, and the list stays as it was
+            self.mount_combo.blockSignals(True)
+            self.mount_combo.setCurrentIndex(self._mount_index)
+            self.mount_combo.blockSignals(False)
+            QTimer.singleShot(0, self.mount_setup)
+            return
+        self._mount_index = index
+        self._mount_tooltip()
+
+    def _mount_tooltip(self) -> None:
+        from ..hardware import connections
+
+        kind, p = self._mount_selection()
         if kind in connections.KINDS:
-            p = connections.params_for(self.ctx.settings, kind)
             self.mount_combo.setToolTip(f"<qt>{connections.describe(kind, p)}<br><br>"
                                         f"{connections.KINDS[kind].blurb}</qt>")
 
+    def choose_mount(self, kind: str) -> None:
+        """Make `kind` (with its saved settings) one of the mounts in the list, and pick it."""
+        s = self.ctx.settings
+        if kind not in ("None", "Simulator"):
+            s.mount_recent = [kind] + [k for k in (s.mount_recent or []) if k != kind][:5]
+        self._fill_mounts(select=kind)
+
     def mount_setup(self) -> None:
-        """The mount connection window (⚙)."""
+        """Mount setup (⚙, or 'Other mount…'): the same layout as Camera setup."""
         from .mount_dialog import MountDialog
 
-        dlg = MountDialog(self, self.ctx.settings, self.mount_combo.currentText())
+        kind, p = self._mount_selection()
+        dlg = MountDialog(self, self.ctx.settings, kind, p)
         if dlg.exec():
-            if self.mount_btn.isChecked() and dlg.chosen() != self.mount_combo.currentText():
+            if self.mount_btn.isChecked() and dlg.chosen() != kind:
                 self.mount_btn.setChecked(False)
-            self.mount_combo.setCurrentText(dlg.chosen())
-            self._mount_kind_changed(dlg.chosen())
+            self.choose_mount(dlg.chosen())
+
+    def find_mounts(self) -> None:
+        """The toolbar's ⟳: Find my mount in the background; what it finds joins the list."""
+        if self._finding_mounts:
+            return
+        if self.ctx.mount is not None or self._mount_connecting is not None:
+            self.log("Disconnect the mount before looking for mounts: the search asks every port, the mount's too.")
+            return
+        from ..hardware import detect
+
+        self._finding_mounts = True
+        self.mount_find_btn.setEnabled(False)
+        self.log("Looking for mounts: the USB/serial ports, the mounts' own WiFi, Alpaca and INDI…")
+
+        def run() -> None:
+            try:
+                res = detect.find_mounts(lambda text: log.info("find my mount: %s", text))
+            except Exception:  # noqa: BLE001
+                log.exception("find my mount")
+                res = []
+            self.bridge.call.emit(lambda: self._mounts_found(res))
+
+        threading.Thread(target=run, daemon=True, name="find-mounts").start()
+
+    def _mounts_found(self, res: list) -> None:
+        from ..hardware import connections
+
+        self._finding_mounts = False
+        self.mount_find_btn.setEnabled(True)
+        self._found_mounts = list(res)
+        if res:
+            self.log("Mounts found: " + ", ".join(f.label for f in res))
+        else:
+            self.log("No mount found: is it switched on and plugged in (or this computer on its WiFi)? ⚙ (Mount "
+                     "setup) sets its connection by hand.")
+        kind, p = self._mount_selection()
+        # nothing usable picked yet: the first mount found
+        self._fill_mounts(select="found:0" if res and (kind == "None" or not connections.is_set_up(kind, p))
+                          else None)
 
     def toggle_mount(self, on: bool) -> None:
         ctx, s = self.ctx, self.ctx.settings
@@ -602,8 +747,7 @@ class MainWindow(QMainWindow):
             return
         from ..hardware import connections
 
-        kind = self.mount_combo.currentText()
-        p = connections.params_for(s, kind)
+        kind, p = self._mount_selection()
         try:
             m, srv = connections.make_mount(kind, p, guide_rate=s.guide_rate, latitude=s.latitude_deg,
                                             longitude=s.longitude_deg, sky=ctx.sky)
@@ -662,6 +806,8 @@ class MainWindow(QMainWindow):
         ctx.sky_angle = SkyAngle(m, s.mount_type, s.latitude_deg)
         self.apply_slew_speed()
         s.mount_choice = kind
+        s.mount_params = {**(s.mount_params or {}), kind: dict(p)}  # a found mount's connection is kept
+        self.choose_mount(kind)
         self.mount_btn.setText("Disconnect mount")
         self.log(f"Mount connected: {m.describe()} ({connections.describe(kind, p)})")
         try:

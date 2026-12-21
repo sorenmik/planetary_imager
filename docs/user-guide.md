@@ -30,8 +30,14 @@ the simulated camera (an ASI178MC) and a simulated mount, and shows Jupiter. Not
 
 To connect devices yourself, choose a camera in the toolbar (the *Simulator …* entries work without
 hardware) and press **Connect camera**; the preview starts. Then choose a mount and press
-**Connect mount**. For a real mount, press ⚙ next to the mount list first: **Find my mount** looks for it
-and fills in its port or address ([more](#13-connecting-your-own-equipment)).
+**Connect mount**.
+
+The camera and the mount are chosen the same way. Each list holds what can be connected now: the cameras
+found and the simulated ones; for mounts *None*, *Simulator*, the mounts you have set up and the ones
+found. **⟳** looks for devices (cameras: plug one in and press it; mounts: it asks the serial ports, the
+mounts' WiFi, Alpaca and INDI, so it runs only when you press it). **⚙**, or the list's last entry
+*Other camera…* / *Other mount…*, opens the setup window for a device that is not in the list
+([more](#13-connecting-your-own-equipment)).
 
 ## 2. The window
 
@@ -380,29 +386,43 @@ acceleration. **Meridian flip** moves the simulated telescope to the other side 
 the pier (equatorial). The **secondary screws** let you practise collimation and the screw learning.
 
 The simulated mount can also be reached through any of the app's mount drivers: press ⚙ next to the mount
-list, choose *Simulator* and a **Protocol** (OnStep, ZWO AM, Meade / LX200, Celestron, Sky-Watcher,
+list (Mount setup), choose the kind *Simulator* and a **Protocol** (OnStep, ZWO AM, Meade / LX200, Celestron, Sky-Watcher,
 iOptron, Alpaca or INDI). A simulated controller of that kind then sits between the app and the simulated
 mount, so each driver can be tried without its mount. *Direct* skips the driver.
 
 ## 13. Connecting your own equipment
 
+Cameras and mounts have one setup window each, with the same layout: **⚙** next to the list (or the
+list's *Other camera…* / *Other mount…*) opens it.
+
+| Part of the window | Camera setup | Mount setup |
+|---|---|---|
+| **Kind** | Simulator, ZWO, Player One, QHY, SVBONY, the ToupTek family, ASCOM, Alpaca, INDI | None, Simulator, OnStep, ZWO AM, Meade / LX200, Celestron, Sky-Watcher, iOptron, ASCOM, Alpaca, INDI |
+| A line under it | what that kind is | what that kind is |
+| **Find my …** | looks for cameras, with the settings in the window | looks for mounts on the ports, WiFi, Alpaca and INDI |
+| **Use this …** | picks the camera found in the toolbar's list | fills the mount's connection in |
+| The kind's page | the maker's library (found, included or chosen: **Choose…** / **Default**); the servers for INDI and Alpaca; the ASCOM camera drivers | the port or address; the simulator's protocol; the ASCOM, Alpaca or INDI settings |
+| **OK** | keeps it and looks for cameras again | keeps it and puts the mount in the list |
+
 * **Camera**: on Windows install the maker's camera driver; on Linux the maker's udev rules once (see
   the [README](../README.md#install)). ZWO cameras then work at once. For Player One, QHY, SVBONY and
   the ToupTek-made brands (Altair, Omegon, MallinCam, RisingCam …) install the maker's own capture
-  software too: the app uses its library. **⚙ next to the camera list** (Camera setup) shows, for each
+  software too: the app uses its library. **Camera setup** (⚙ next to the camera list) shows, per
   maker, which library was found, and lets you choose the file yourself (for example from the folder of
   the maker's capture program). It also holds the INDI server's address and Alpaca servers the discovery
-  does not reach. Choose the camera in the toolbar (⟳ rescans) or start with `--hardware`.
+  does not reach. Choose the camera in the toolbar (⟳ looks again) or start with `--hardware`.
   `planetary-imager --camera-probe <kind>` (zwo, playerone, qhy, svbony, altaircam …) tests a camera:
   frame rates, 16-bit data and ROI moves, as described in [hardware-testing.md](hardware-testing.md).
 * **Any other camera** with an ASCOM driver (Windows), on an Alpaca server or on an INDI server appears in
   the list too (as "ASCOM …", "Alpaca …", "INDI …"). These take single exposures one after the other: fine
   for focusing and the Moon, too slow for lucky imaging of planets.
-* **Mount**: switch the mount on and plug in its USB cable (or join its WiFi network), press ⚙ next to the
-  mount list and then **Find my mount**. It asks every serial port, the mounts' usual WiFi addresses,
-  Alpaca servers on the network and an INDI server on this computer who they are, and lists what
-  answered; pick yours, press **Use this mount**, **OK**, then **Connect mount**. The ⚙ window also lets
-  you fill the connection in by hand. On Linux your user must be in the `dialout` group for USB.
+* **Mount**: switch the mount on and plug in its USB cable (or join its WiFi network), then press **⟳**
+  next to the mount list. It asks every serial port, the mounts' usual WiFi addresses, Alpaca servers on
+  the network and an INDI server on this computer who they are; the mounts that answer join the list
+  (the first is picked if none was). Pick yours and press **Connect mount**: it then stays in the list
+  as a mount set up. **Mount setup** (⚙) does the same with **Find my mount** and **Use this mount**, and
+  lets you fill the connection in by hand. ⟳ does not run while a mount is connected. On Linux your
+  user must be in the `dialout` group for USB.
 
   | Mount | How | What you need |
   |---|---|---|
@@ -425,7 +445,7 @@ mount, so each driver can be tried without its mount. *Direct* skips the driver.
     (CEM60, iEQ45 Pro, iEQ30 Pro, CEM25...) through ASCOM or INDI.
   * **Meade / LX200**: guide pulses are made of short moves at the guide rate, since older handsets
     have no pulse command.
-  * **ASCOM** (Windows): the ⚙ window says whether the ASCOM Platform is installed. If not, **Install
+  * **ASCOM** (Windows): Mount setup says whether the ASCOM Platform is installed. If not, **Install
     ASCOM Platform…** downloads the latest one from the ASCOM Initiative (GitHub) and
     starts its installer; Windows asks for permission. Then install your mount's ASCOM driver from its
     maker (**Find my mount's driver** opens ASCOM's list), and pick it in the list or with **Choose…**
@@ -434,7 +454,7 @@ mount, so each driver can be tried without its mount. *Direct* skips the driver.
     number.
   * **INDI**: with *localhost* the app starts the INDI server with the chosen driver when you connect and
     stops it when you disconnect; with another computer's address it uses the INDI server running
-    there. When INDI is not installed, the ⚙ window shows the command that installs it on your system
+    there. When INDI is not installed, Mount setup shows the command that installs it on your system
     (with **Copy**; on Debian, Ubuntu and Raspberry Pi OS **Install INDI** runs it for you). *Mount's
     port* is the serial port the driver should use (/dev/ttyUSB0...); empty keeps the driver's own.
 
@@ -469,7 +489,7 @@ Which other cameras are planned: [README](../README.md#supported-hardware) and
 | The Great Red Spot is in the wrong place | Setup tab: press **Update now**, or type a recent longitude from JUPOS, the BAA or ALPO. The online values are partly extrapolated, so they can be a few degrees off (each degree is about 1⅔ minutes of transit time). |
 | A colour camera's preview is grey with a fine grid; red and blue are swapped; a green or magenta tint | The driver reports the sensor wrongly: Setup → Camera → **Sensor** (mono, or the right Bayer pattern). |
 | Camera not in the list | Windows: the maker's camera driver. Linux: its udev rules, then reconnect. ⟳ rescans and the messages say which makers' libraries are missing; QHY, SVBONY and the ToupTek-made brands need the maker's software installed, or the library chosen in Camera setup (⚙). `planetary-imager --camera-probe <kind>` lists the cameras an SDK sees. |
-| Find my mount finds no mount | The mount is on and its cable in (or this computer is on the mount's WiFi). Another program (the SynScan app, EQMOD, a planetarium) that holds the serial port keeps it from answering: close it. Linux: the `dialout` group. A Celestron must be past the hand controller's start screens. |
-| "Could not connect mount" | The message says why. A wrong port or address: ⚙ → Find my mount. ASCOM "cannot load the driver": the driver is not installed, or it is 32-bit only (ask its maker, or use it through Alpaca with ASCOM Remote). INDI: the driver's messages are in the program's log (`-v`). |
+| ⟳ / Find my mount finds no mount | The mount is on and its cable in (or this computer is on the mount's WiFi). Another program (the SynScan app, EQMOD, a planetarium) that holds the serial port keeps it from answering: close it. Linux: the `dialout` group. A Celestron must be past the hand controller's start screens. |
+| "Could not connect mount" | The message says why. A wrong port or address: ⟳ next to the mount list, or ⚙ → Find my mount. ASCOM "cannot load the driver": the driver is not installed, or it is 32-bit only (ask its maker, or use it through Alpaca with ASCOM Remote). INDI: the driver's messages are in the program's log (`-v`). |
 | The mount moves the wrong way with the N/S/E/W buttons | ASCOM drivers choose the direction themselves; the iOptron and Celestron directions follow their makers' documents. Lock-on is not affected. |
 | Celestron: "the mount is not aligned" | Do the hand controller's alignment first; GoTo works only after it. |

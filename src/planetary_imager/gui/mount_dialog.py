@@ -1,30 +1,28 @@
-"""The mount connection window: which kind of mount, and how it is reached (port, address, driver...).
-"Find my mount" fills it in; ASCOM and INDI get help to install what they need."""
+"""Mount setup (⚙ next to the mount list): which kind of mount, and how it is reached (port, address, driver...).
+"Find my mount" fills it in; ASCOM and INDI get help to install what they need. The window's layout is the one
+the camera setup has too (device_dialog.DeviceDialog)."""
 from __future__ import annotations
 
 import logging
 import subprocess
 import threading
 
-from PySide6.QtCore import QObject, Qt, QUrl, Signal
+from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMessageBox, QProgressDialog, QPushButton, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
+    QComboBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QProgressDialog, QPushButton, QSpinBox,
+    QVBoxLayout, QWidget,
 )
 
 from ..hardware import connections
 from ..hardware.connections import KINDS, SIM_PROTOCOLS
+from .device_dialog import DeviceDialog
 from .panels import tip
 
 log = logging.getLogger(__name__)
 
 LINK_NAMES = {"serial": "USB / serial", "tcp": "WiFi / network", "udp": "WiFi (UDP)"}
 BAUDS = ["9600", "19200", "38400", "57600", "115200"]
-
-
-class _Signals(QObject):
-    call = Signal(object)
 
 
 def _spin(lo: int, hi: int, v: int) -> QSpinBox:
@@ -34,76 +32,33 @@ def _spin(lo: int, hi: int, v: int) -> QSpinBox:
     return s
 
 
-class MountDialog(QDialog):
-    def __init__(self, parent, settings, kind: str) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Mount connection")
+class MountDialog(DeviceDialog):
+    noun = "mount"
+    find_tip = ("Look for mounts on the USB/serial ports, on the mounts' own WiFi networks, on Alpaca and on INDI. "
+                "Plug the mount in (or join its WiFi) and switch it on first. Takes a few seconds; it only asks "
+                "each device who it is.")
+    ok_tip = "Keep these settings (connect with the toolbar's 'Connect mount')."
+
+    def __init__(self, parent, settings, kind: str, params: dict | None = None) -> None:
+        """params: `kind`'s settings to show instead of the saved ones (a mount the toolbar's ⟳ found)."""
+        super().__init__(parent, "Mount setup")
         self.settings = settings
         self.params = {k: connections.params_for(settings, k) for k in KINDS}
-        self._sig = _Signals()
-        self._sig.call.connect(lambda fn: fn())
-        self._finding = False
-        self._kind = ""
-        lay = QVBoxLayout(self)
-
-        top = QHBoxLayout()
-        self.kind = QComboBox()
-        self.kind.addItems(connections.kind_names())
-        self.find_b = QPushButton("Find my mount")
-        top.addWidget(QLabel("Mount"))
-        top.addWidget(self.kind, 1)
-        top.addWidget(self.find_b)
-        lay.addLayout(top)
-        tip(self.kind, "The kind of mount, or how to reach it (ASCOM, Alpaca, INDI for any other mount).")
-        tip(self.find_b, "Look for mounts on the USB/serial ports, on the mounts' own WiFi networks, on Alpaca and "
-                         "on INDI. Plug the mount in (or join its WiFi) and switch it on first. Takes a few "
-                         "seconds; it only asks each device who it is.")
-        self.blurb = QLabel("")
-        self.blurb.setWordWrap(True)
-        lay.addWidget(self.blurb)
-
-        self.found = QListWidget()
-        self.found.setVisible(False)
-        self.found.setMaximumHeight(130)
-        self.use_b = QPushButton("Use this mount")
-        self.use_b.setVisible(False)
-        self.find_status = QLabel("")
-        self.find_status.setWordWrap(True)
-        lay.addWidget(self.find_status)
-        lay.addWidget(self.found)
-        lay.addWidget(self.use_b)
-        tip(self.found, "The mounts found. Pick one and press 'Use this mount' (or double-click it).")
-        tip(self.use_b, "Fill in the connection of the selected mount.")
-        self.find_b.clicked.connect(self._find)
-        self.use_b.clicked.connect(self._use_found)
-        self.found.itemDoubleClicked.connect(lambda _: self._use_found())
-
-        self.pages = QStackedWidget()
-        lay.addWidget(self.pages, 1)
-        self._page = {}
+        if params and kind in self.params:
+            self.params[kind] = {**self.params[kind], **params}
         self._build_none()
         self._build_sim()
         self._build_link()
         self._build_ascom()
         self._build_alpaca()
         self._build_indi()
-
-        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        tip(bb.button(QDialogButtonBox.StandardButton.Ok), "Keep these settings (connect with the toolbar's "
-                                                           "'Connect mount').")
-        tip(bb.button(QDialogButtonBox.StandardButton.Cancel), "Close without changing anything.")
-        bb.accepted.connect(self.accept)
-        bb.rejected.connect(self.reject)
-        lay.addWidget(bb)
-        self.kind.currentTextChanged.connect(self._kind_changed)
-        self.kind.setCurrentText(kind if kind in connections.kind_names() else "None")
-        self._kind_changed(self.kind.currentText())
-        self.resize(560, 460)
+        self.finish(connections.kind_names(), kind if kind in connections.kind_names() else "None")
+        self.resize(640, 500)
 
     # -- pages ----------------------------------------------------------------------------
     def _build_none(self) -> None:
         w = QWidget()
-        self._page["None"] = self.pages.addWidget(w)
+        self.add_page("None", w)
 
     def _build_sim(self) -> None:
         w = QWidget()
@@ -114,7 +69,7 @@ class MountDialog(QDialog):
         tip(self.protocol, "Direct: the simulated mount itself.\nThe others put the simulated mount behind a "
                            "simulated controller of that kind, driven by the app's real driver for it: a way to "
                            "try a driver without the mount.")
-        self._page["Simulator"] = self.pages.addWidget(w)
+        self.add_page("Simulator", w)
 
     def _build_link(self) -> None:
         w = QWidget()
@@ -125,6 +80,7 @@ class MountDialog(QDialog):
         self.refresh_b = QPushButton("⟳")
         self.refresh_b.setAccessibleName("Scan the serial ports again")
         row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)  # (in a form row: lined up with the other fields)
         row.addWidget(self.serial_port, 1)
         row.addWidget(self.refresh_b)
         self.baud = QComboBox()
@@ -150,7 +106,7 @@ class MountDialog(QDialog):
         tip(self.net_port, "The mount's network port.")
         self.link.currentIndexChanged.connect(self._link_changed)
         self.refresh_b.clicked.connect(self._fill_ports)
-        self._page["link"] = self.pages.addWidget(w)
+        self.add_page("link", w)
         self._fill_ports()
 
     def _build_ascom(self) -> None:
@@ -187,7 +143,7 @@ class MountDialog(QDialog):
         self.setup_b.clicked.connect(self._ascom_setup)
         self.install_b.clicked.connect(self._ascom_install)
         self.drivers_b.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(ascom.DRIVERS_PAGE)))
-        self._page["ASCOM"] = self.pages.addWidget(w)
+        self.add_page("ASCOM", w)
 
     def _build_alpaca(self) -> None:
         w = QWidget()
@@ -201,7 +157,7 @@ class MountDialog(QDialog):
         tip(self.alp_host, "The Alpaca server's address ('Find my mount' finds Alpaca servers on this network).")
         tip(self.alp_port, "The Alpaca server's HTTP port.")
         tip(self.alp_dev, "The mount's device number on the server (usually 0).")
-        self._page["Alpaca"] = self.pages.addWidget(w)
+        self.add_page("Alpaca", w)
 
     def _build_indi(self) -> None:
         w = QWidget()
@@ -210,6 +166,7 @@ class MountDialog(QDialog):
         self.indi_status.setWordWrap(True)
         v.addWidget(self.indi_status)
         inst = QHBoxLayout()
+        inst.setContentsMargins(0, 0, 0, 0)
         self.indi_cmd = QLineEdit()
         self.indi_cmd.setReadOnly(True)
         self.indi_copy = QPushButton("Copy")
@@ -247,15 +204,14 @@ class MountDialog(QDialog):
                                "own setting.")
         self.indi_copy.clicked.connect(lambda: QGuiApplication.clipboard().setText(self.indi_cmd.text()))
         self.indi_install.clicked.connect(self._indi_install)
-        self._page["INDI"] = self.pages.addWidget(w)
+        self.add_page("INDI", w)
 
     # -- switching kinds ---------------------------------------------------------------------
-    def _kind_changed(self, kind: str) -> None:
-        if self._kind:
-            self._store(self._kind)
-        self._kind = kind
+    def kind_blurb(self, kind: str) -> str:
+        return KINDS[kind].blurb
+
+    def load(self, kind: str) -> None:
         k = KINDS[kind]
-        self.blurb.setText(k.blurb)
         p = self.params[kind]
         if kind == "Simulator":
             self.protocol.setCurrentText(p["protocol"])
@@ -288,7 +244,7 @@ class MountDialog(QDialog):
             self.indi_driver.setCurrentText(p["driver"])
             self.indi_device.setText(p["device"])
             self.indi_devport.setText(p["device_port"])
-        self.pages.setCurrentIndex(self._page["link" if k.links else kind])
+        self.show_page("link" if k.links else kind)
 
     def _link_changed(self) -> None:
         kind = self._kind
@@ -307,7 +263,7 @@ class MountDialog(QDialog):
             self.host.setText(str(p.get("host", "")))
             self.net_port.setValue(int(p.get(key) or KINDS[kind].defaults.get(key) or 1))
 
-    def _store(self, kind: str) -> None:
+    def store(self, kind: str) -> None:
         """The widgets' values into the working copy of `kind`'s settings."""
         k, p = KINDS[kind], self.params[kind]
         if kind == "Simulator":
@@ -332,7 +288,7 @@ class MountDialog(QDialog):
                      device_port=self.indi_devport.text().strip())
 
     def accept(self) -> None:
-        self._store(self._kind)
+        self.store(self._kind)
         s = self.settings
         s.mount_params = {**(s.mount_params or {}), **{k: dict(v) for k, v in self.params.items()}}
         s.mount_choice = self._kind
@@ -354,65 +310,25 @@ class MountDialog(QDialog):
             self.serial_port.setCurrentText(cur)
 
     # -- Find my mount ------------------------------------------------------------------------
-    def _find(self) -> None:
-        if self._finding:
-            return
-        from ..hardware.detect import find_mounts
+    def search(self, say) -> list:
+        from ..hardware import detect
 
-        self._finding = True
-        self.find_b.setEnabled(False)
-        self.found.clear()
-        self.found.setVisible(False)
-        self.use_b.setVisible(False)
+        return [(f.label, f) for f in detect.find_mounts(say)]
 
-        def say(text: str) -> None:
-            self._sig.call.emit(lambda: self.find_status.setText(text))
+    def nothing_found(self) -> str:
+        return ("No mount found. Check that it is switched on and plugged in (or that this computer is on its "
+                "WiFi), then try again; or fill the connection in below.")
 
-        def run() -> None:
-            try:
-                res = find_mounts(say)
-            except Exception as e:  # noqa: BLE001
-                log.exception("find my mount")
-                res = []
-                say(f"Searching failed: {e}")
-            self._sig.call.emit(lambda: self._found(res))
-
-        threading.Thread(target=run, daemon=True, name="find-my-mount").start()
-
-    def _found(self, res) -> None:
-        self._finding = False
-        self.find_b.setEnabled(True)
-        for f in res:
-            it = QListWidgetItem(f.label)
-            it.setData(Qt.ItemDataRole.UserRole, f)
-            self.found.addItem(it)
-        if res:
-            self.found.setVisible(True)
-            self.use_b.setVisible(True)
-            self.found.setCurrentRow(0)
-        else:
-            self.find_status.setText("No mount found. Check that it is switched on and plugged in (or that this "
-                                     "computer is on its WiFi), then try again; or fill the connection in "
-                                     "below.")
-
-    def _use_found(self) -> None:
-        it = self.found.currentItem()
-        if it is None:
-            return
-        f = it.data(Qt.ItemDataRole.UserRole)
+    def use_found(self, f) -> str:
         if f.kind not in connections.kind_names():
-            return
-        self._store(self._kind)
+            return ""
+        self.store(self._kind)
         self.params[f.kind] = {**self.params[f.kind], **f.params}
-        self._kind = ""  # do not store the old page over the found values
-        self.kind.blockSignals(True)
-        self.kind.setCurrentText(f.kind)
-        self.kind.blockSignals(False)
         if "port" in f.params and f.params.get("link") == "serial":
             if self.serial_port.findText(f.params["port"]) < 0:
                 self.serial_port.addItem(f.params["port"])
-        self._kind_changed(f.kind)
-        self.find_status.setText(f"Using {f.label}. Press OK, then 'Connect mount'.")
+        self.set_kind(f.kind, store=False)  # the old page's widgets must not be stored over the found values
+        return f"Using {f.label}. Press OK, then 'Connect mount'."
 
     # -- ASCOM --------------------------------------------------------------------------------
     def _ascom_prog_id(self) -> str:
