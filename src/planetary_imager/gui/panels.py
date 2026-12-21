@@ -115,6 +115,10 @@ def box_plot(plot: "pg.PlotWidget") -> None:
     plot.getPlotItem().getViewBox().setBorder(pg.mkPen(theme.MUTED, width=1))  # BORDER is too dark on black
 
 
+# the exposure advice graph's ticks (ms, on its log axis)
+EXPOSURE_TICKS_MS = tuple(m * 10.0 ** e for e in range(-2, 4) for m in (1, 2, 5))
+
+
 class _CompactPlot(pg.PlotWidget):
     """A plot that asks for less height than pyqtgraph's 483 px. The tab's scroll area sizes the page from the
     preferred heights (its wrapped labels make it height-for-width), so a tall plot forces a scrollbar; this
@@ -310,6 +314,8 @@ class CapturePanel(Panel):
         self.adv_plot.setMouseEnabled(False, False)
         self.adv_plot.setLogMode(x=True, y=False)
         self.adv_plot.setLabel("bottom", "exposure", "ms")
+        # plain 1-2-5 ticks: the log axis's own labels ("4·10¹5·10¹…") run together on a narrow graph
+        self.adv_plot.getAxis("bottom").setTicks([[(math.log10(v), f"{v:g}") for v in EXPOSURE_TICKS_MS], []])
         self.adv_plot.setLabel("left", "S/N")
         box_plot(self.adv_plot)
         self.adv_curve = self.adv_plot.plot(pen=pg.mkPen(theme.ORANGE, width=2), symbol="o", symbolSize=5,
