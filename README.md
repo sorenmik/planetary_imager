@@ -15,6 +15,29 @@ without a telescope.
 
 ---
 
+## Contents
+
+* [Features](#features)
+  * [Focus](#focus)
+  * [Exposure advice from a short burst](#exposure-advice-from-a-short-burst)
+  * [Atmospheric dispersion (ADC)](#atmospheric-dispersion-adc)
+  * [Collimation](#collimation)
+  * [Lock-on: the mount keeps the target centred](#lock-on-the-mount-keeps-the-target-centred)
+  * [Names on the Moon](#names-on-the-moon)
+  * [Click to centre, or go to a feature by name](#click-to-centre-or-go-to-a-feature-by-name)
+  * [What you are looking at, turned like your camera sees it](#what-you-are-looking-at-turned-like-your-camera-sees-it)
+  * [Moon mosaics](#moon-mosaics)
+  * [A simulator for everything](#a-simulator-for-everything)
+  * [And also](#and-also)
+* [Supported hardware](#supported-hardware)
+* [Releases](#releases)
+* [Install](#install)
+* [Run](#run)
+* [Build and release](#build-and-release)
+* [Licence](#licence)
+
+---
+
 ## Features
 
 ### Focus
