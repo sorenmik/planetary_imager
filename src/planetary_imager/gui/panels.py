@@ -4192,7 +4192,10 @@ class SimulatorPanel(Panel):
                            "The focus knob replaces your hand on the focuser.")
         self.note.setWordWrap(True)
         lay.addWidget(self.note)
-        f = QFormLayout()
+        self.sliders = {}
+        # grouped by what they simulate: the sky, the air, the telescope, its collimation and the mount
+        g = QGroupBox("Sky")
+        f = QFormLayout(g)
         self.scene = QComboBox()
         self.scene.addItems(list(SCENE_NAMES))
         self.scene.setCurrentText(win.ctx.settings.sim_scene)
@@ -4226,50 +4229,33 @@ class SimulatorPanel(Panel):
         row.addWidget(self.sim_time, 1)
         row.addWidget(self.now_b)
         f.addRow("Date / time", row)
-        self.mount_info = QLabel("")
-        self.mount_info.setWordWrap(True)
-        self.flip_b = QPushButton("Meridian flip")
-        self.flip_b.clicked.connect(self._flip)
-        row = QHBoxLayout()
-        row.setContentsMargins(0, 0, 0, 0)
-        row.addWidget(self.mount_info, 1)
-        row.addWidget(self.flip_b)
-        f.addRow("Mount", row)
-        tip(self.mount_info, "The simulated mount is of the type chosen on the Mount tab, at its latitude. "
-                             "Alt-az: the field turns with the parallactic angle, set by the date and time "
-                             "(move the time an hour on to see it).")
-        tip(self.flip_b, "Equatorial: move the telescope to the other side of the pier. The image turns 180°; "
-                         "lock-on and the mosaic should keep working without a new calibration.")
-        self.sliders = {}
-        for key, label, lo, hi, scale in (
-            ("focus_pos", "Focus knob", -600, 800, 1), ("seeing_fwhm", "Seeing FWHM (\")", 3, 50, 10),
-            ("seeing_tau_s", "Seeing time scale (ms)", 2, 100, 1000),
-            ("adc_dispersion", "Dispersion B−R (\")", 0, 50, 10), ("adc_angle_deg", "Dispersion angle (°)", 0, 359, 1),
-            ("collimation_error", "Collimation error (%)", 0, 30, 100),
-            ("collimation_angle_deg", "Collimation angle (°)", 0, 359, 1),
-            ("drift_ra", "Drift RA (\"/s)", -100, 100, 100), ("drift_dec", "Drift Dec (\"/s)", -100, 100, 100),
-            ("camera_angle_deg", "Camera rotation (°)", 0, 359, 1),
-            ("barlow_error_pct", "Real Barlow off by (%)", -30, 30, 1),
-            ("goto_deg_s", "GoTo top speed (°/s)", 1, 60, 10),
-            ("goto_accel_deg_s2", "GoTo acceleration (°/s²)", 1, 50, 10),
-        ):
-            s = QSlider(Qt.Orientation.Horizontal)
-            s.setRange(lo, hi)
-            val = QLabel("")
-            val.setMinimumWidth(48)
-            row = QHBoxLayout()
-            row.addWidget(s)
-            row.addWidget(val)
-            f.addRow(label, row)
-            s.valueChanged.connect(lambda v, k=key, sc=scale, lb=val: self._set(k, v / sc, lb))
-            self.sliders[key] = (s, scale, val)
-            tip(s, self.SLIDER_TIPS[key])
-            s.setAccessibleName(label)
-        lay.addLayout(f)
-        # simulated secondary screws: practise collimation and the screw learning without a telescope
-        g = QGroupBox("Secondary screws (seen from the front)")
-        grid = QGridLayout(g)
-        grid.setContentsMargins(8, 0, 8, 4)  # the group's own padding is enough above the headers
+        lay.addWidget(g)
+
+        g = QGroupBox("Atmosphere")
+        f = QFormLayout(g)
+        self._slider(f, "seeing_fwhm", "Seeing FWHM (\")", 3, 50, 10)
+        self._slider(f, "seeing_tau_s", "Seeing time scale (ms)", 2, 100, 1000)
+        self._slider(f, "adc_dispersion", "Dispersion B−R (\")", 0, 50, 10)
+        self._slider(f, "adc_angle_deg", "Dispersion angle (°)", 0, 359, 1)
+        lay.addWidget(g)
+
+        g = QGroupBox("Telescope and camera")
+        f = QFormLayout(g)
+        self._slider(f, "focus_pos", "Focus knob", -600, 800, 1)
+        self._slider(f, "barlow_error_pct", "Real Barlow off by (%)", -30, 30, 1)
+        self._slider(f, "camera_angle_deg", "Camera rotation (°)", 0, 359, 1)
+        lay.addWidget(g)
+
+        # collimation: the error itself, and the secondary screws to practise taking it out (and the screw
+        # learning) without a telescope
+        g = QGroupBox("Collimation")
+        v = QVBoxLayout(g)
+        f = QFormLayout()
+        self._slider(f, "collimation_error", "Collimation error (%)", 0, 30, 100)
+        self._slider(f, "collimation_angle_deg", "Collimation angle (°)", 0, 359, 1)
+        v.addLayout(f)
+        v.addWidget(QLabel("Secondary screws (seen from the front)"))
+        grid = QGridLayout()
         grid.setVerticalSpacing(6)
         # column headers: the turn direction (big symbol, then the words) over its two buttons
         for col, name, words in ((1, "turn_ccw", "counter-clockwise"), (3, "turn_cw", "clockwise")):
@@ -4294,6 +4280,29 @@ class SimulatorPanel(Panel):
                        f"(as seen from the front of the telescope).")
                 b.clicked.connect(lambda _=False, i=i, t=turns: self._turn(i, t))
                 grid.addWidget(b, i + 2, j + 1)
+        v.addLayout(grid)
+        lay.addWidget(g)
+
+        g = QGroupBox("Mount")
+        f = QFormLayout(g)
+        self.mount_info = QLabel("")
+        self.mount_info.setWordWrap(True)
+        self.flip_b = QPushButton("Meridian flip")
+        self.flip_b.clicked.connect(self._flip)
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(self.mount_info, 1)
+        row.addWidget(self.flip_b)
+        f.addRow("Type", row)
+        tip(self.mount_info, "The simulated mount is of the type chosen on the Mount tab, at its latitude. "
+                             "Alt-az: the field turns with the parallactic angle, set by the date and time "
+                             "(move the time an hour on to see it).")
+        tip(self.flip_b, "Equatorial: move the telescope to the other side of the pier. The image turns 180°; "
+                         "lock-on and the mosaic should keep working without a new calibration.")
+        self._slider(f, "drift_ra", "Drift RA (\"/s)", -100, 100, 100)
+        self._slider(f, "drift_dec", "Drift Dec (\"/s)", -100, 100, 100)
+        self._slider(f, "goto_deg_s", "GoTo top speed (°/s)", 1, 60, 10)
+        self._slider(f, "goto_accel_deg_s2", "GoTo acceleration (°/s²)", 1, 50, 10)
         lay.addWidget(g)
         lay.addStretch(1)
         tip(self.scene, "Object shown by the simulated camera: the planets and the Sun as they look at the "
@@ -4302,6 +4311,21 @@ class SimulatorPanel(Panel):
                         "Capture tab.")
         self.scene.currentTextChanged.connect(self._scene)
         self.on_connected()
+
+    def _slider(self, f: QFormLayout, key: str, label: str, lo: int, hi: int, scale: float) -> None:
+        """A row of `f`: a slider for the simulated optics' `key` (its value × scale) and the value shown."""
+        s = QSlider(Qt.Orientation.Horizontal)
+        s.setRange(lo, hi)
+        val = QLabel("")
+        val.setMinimumWidth(48)
+        row = QHBoxLayout()
+        row.addWidget(s)
+        row.addWidget(val)
+        f.addRow(label, row)
+        s.valueChanged.connect(lambda v, k=key, sc=scale, lb=val: self._set(k, v / sc, lb))
+        self.sliders[key] = (s, scale, val)
+        tip(s, self.SLIDER_TIPS[key])
+        s.setAccessibleName(label)
 
     def on_connected(self) -> None:
         sky = self.ctx.sky
