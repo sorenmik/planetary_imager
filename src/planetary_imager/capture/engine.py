@@ -17,6 +17,7 @@ from .. import __version__
 from ..hardware.camera import Camera, Frame, Roi
 from ..imaging.debayer import debayer
 from ..imaging.ser import SerWriter
+from .frame_log import FrameLog, frame_values
 from .naming import capture_dir, unique, winjupos_stem, write_sidecar
 from .stabilizer import Stabilizer
 
@@ -41,6 +42,7 @@ class RecordSpec:
     # as it is, and WinJUPOS derotates them together). No frame is lost between two files; the capture's own
     # limits (max_frames, max_seconds) count the whole capture
     segment_s: float | None = None
+    frame_log: bool = True  # a .csv beside each SER file: every frame's time, sharpness, position, brightness
 
 
 @dataclass
@@ -263,6 +265,7 @@ class CaptureEngine:
 
     def _writer_loop(self, rec: _Recording) -> None:
         writer: SerWriter | None = None
+        flog: FrameLog | None = None
         tmp: Path | None = None
         first = last = start = None
         n = total = 0
@@ -278,8 +281,8 @@ class CaptureEngine:
                 f, split = item
                 if split and writer is not None:
                     rec.saved.append(self._finish_file(rec, writer, tmp, first, last, n, meta,
-                                                       rec.dropped - drop0, None, len(rec.saved) + 1))
-                    writer, n, drop0 = None, 0, rec.dropped
+                                                       rec.dropped - drop0, None, len(rec.saved) + 1, flog))
+                    writer, flog, n, drop0 = None, None, 0, rec.dropped
                 data = f.data
                 if rec.spec.debayer and data.ndim == 2 and f.bayer:  # (mono frames stay as they are)
                     data = debayer(data, f.bayer)
@@ -291,12 +294,22 @@ class CaptureEngine:
                     writer = SerWriter(tmp, data.shape[1], data.shape[0], color, 16 if data.dtype == np.uint16 else 8,
                                        observer=rec.spec.observer, instrument=getattr(self.camera.info, "name", ""),
                                        telescope=rec.spec.telescope)
+                    if rec.spec.frame_log:
+                        flog = FrameLog(tmp.with_name(tmp.name.replace(".ser.part", ".csv.part")))
                     first = ts
                     if start is None:
                         start = ts
                     meta = {"exposure_ms": f.exposure_us / 1000, "gain": f.gain, "roi": f.roi, "bayer": f.bayer,
                             "debayered": data.ndim == 3}
                 writer.write(data, ts)
+                if flog is not None:  # (measurements only while the writer keeps up)
+                    values = None
+                    if rec.q.qsize() <= rec.q.maxsize // 2:
+                        try:
+                            values = frame_values(f.data, f.meta, f.roi)
+                        except Exception:  # noqa: BLE001 (a log row is never worth losing the recording)
+                            log.debug("frame values", exc_info=True)
+                    flog.add(ts, values)
                 last = ts
                 n += 1
                 total += 1
@@ -308,7 +321,7 @@ class CaptureEngine:
                 rec.q.get_nowait()
         if writer is not None:
             part = self._finish_file(rec, writer, tmp, first, last, n, meta, rec.dropped - drop0, err,
-                                     len(rec.saved) + 1 if segmented else None)
+                                     len(rec.saved) + 1 if segmented else None, flog)
             if segmented:
                 rec.saved.append(part)
             files = [r.path for r in rec.saved] if segmented else [part.path]
@@ -331,12 +344,19 @@ class CaptureEngine:
                 log.exception("record callback")
 
     def _finish_file(self, rec: _Recording, writer: SerWriter, tmp: Path, first: float, last: float, n: int,
-                     meta: dict, dropped: int, err: str | None, segment: int | None) -> RecordResult:
-        """Close one SER file: its WinJUPOS name (from its own mid time) and its .txt file."""
+                     meta: dict, dropped: int, err: str | None, segment: int | None,
+                     flog: FrameLog | None = None) -> RecordResult:
+        """Close one SER file: its WinJUPOS name (from its own mid time), its .txt file and its frame log."""
         writer.close()
         mid = (first + last) / 2
         path = unique(tmp.parent / (winjupos_stem(rec.spec.target, mid, rec.spec.tag) + ".ser"))
         tmp.rename(path)
+        if flog is not None:
+            try:
+                flog.close(path.with_suffix(".csv"))
+            except OSError:
+                log.exception("frame log")
+                flog = None
         dur = max(1e-6, last - first)
         info = {
             "Camera": self.camera.info.name, "Target": rec.spec.target, "Frames": n,
@@ -354,6 +374,8 @@ class CaptureEngine:
             info["SegmentLength_s"] = f"{rec.spec.segment_s:g}"
         if rec.spec.time_correction_s:
             info["TimeCorrection_s"] = f"{rec.spec.time_correction_s:+.3f}"
+        if flog is not None:
+            info["FrameLog"] = path.with_suffix(".csv").name
         for k in ("offset", "wb_r", "wb_b", "bandwidth", "high_speed"):
             try:
                 info[k] = self.camera.get_control(k)

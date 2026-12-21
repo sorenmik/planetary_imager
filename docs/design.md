@@ -241,6 +241,7 @@ src/planetary_imager/
     autoexpose.py         planetary auto exposure
     detail.py             fine detail and noise of a raw frame, free of noise bias (the 2 × 2 cell's pixel pairs)
     exposure_advice.py    the burst, its blur curve and the best exposure
+    stack_meter.py        the stack's S/N in fine detail, from the preview: frames needed, reached so far
     adc.py                dispersion vector, AdcAssistant
     collimation.py        donut, in-focus star, planet limb, screw model
     moon.py               Moon phase, sky orientation, lit mask
@@ -847,8 +848,8 @@ half-resolution grids are windowed and transformed. In a band of fine detail, 0.
 cutoff D / (λ f) (λ = 0.55 µm; at most 0.42 cycles per half-resolution pixel), the cross-spectrum
 A · conj(B), with the half-pixel offset between the grids turned back (exp(2πi f·Δ)), is the picture's
 power free of noise on average; each grid's own power minus it is the noise. The other pair (red and blue,
-the other diagonal) gives the same measure with noise of its own: frames are chosen on that one and measured
-on the first, so the noise that made a frame look good is not counted as its detail.
+the other diagonal) gives its power in the band with noise of its own: frames are chosen on that one and
+measured on the first, so the noise that made a frame look good is not counted as its detail.
 
 **The burst.** One second at the set exposure Tc (noise and clipping: more than 0.1 % of the box at full
 scale is refused), then two seconds or 800 frames at T0 = min(Tc / 4, 2 ms), never shorter than the camera
@@ -905,6 +906,29 @@ frames were taken and none is lost or repeated. Each file gets its own name (its
 capture's start date. `RecordResult.segments` lists the files; N and T count the whole capture, and a
 cut capture may run without either. *Cut at the rotation limit* uses `bodies.info.rotation_limit_s`
 when the capture starts, rounded down to a whole second (at least 10 s).
+
+**Frame log** (`capture/frame_log.py`, `RecordSpec.frame_log`). The writer thread writes a `.csv.part` beside
+each `.ser.part` and renames it with the SER file: per frame its number, time (as written to the SER file),
+seconds from the first frame, sharpness (variance of the Laplacian over the mean squared, on a half-size copy
+of the planet's box, or of the whole frame without a disk), the disk's centre and the box's mean level. When
+the write queue is more than half full the row keeps its time and leaves the measurements empty, so the log
+never slows the recording. The `.txt` names it (`FrameLog`).
+
+**Stack meter** (`imaging/stack_meter.py`). The main window measures the preview frame (at most 10 a
+second, raw Bayer or mono) with `detail.measure` on `detail.disk_box`, a square inside the disk (0.68 r
+half side) so the limb's edge, which has a great deal of fine-scale power that is not surface detail,
+stays out; the Moon and the Sun use the middle of the frame. A box with more than 0.1 % of its pixels
+clipped is not measured and the meter says so. The best quarter of the samples (by `rank`) give the detail
+power s and noise power n per frame; a stack of N recorded frames has S/N = √(N / 4 × s / n) in the fine
+detail. Before recording the last 20 s of samples are used, while recording every sample since the start;
+a new exposure, gain, image size or recording starts afresh. The aim (Settings `stack_target`, 10) is a
+rule of thumb.
+
+`detail.measure`'s `rank` is the other pair's own power in the band, not their cross-spectrum: red and blue
+detail can be opposite (a red spot is bright in red and dark in blue), and on the simulated Jupiter the
+red-blue cross-spectrum is negative and falls as frames get sharper, which picked the worst frames. The own
+power carries the same noise in every frame, which does not change the order, and that noise is independent
+of the measured pair's.
 
 ---
 
@@ -1827,6 +1851,7 @@ keeps them away from the real `config/settings.json`):
 | `test_control.py`, `test_field.py` | calibration recovers the camera angle, the loop holds a drifting target; surface lock and click to centre; mosaic planning, night side, past the limb, brightest tile, a full simulated run; field rotation and flips |
 | `test_lunar.py` | ephemeris against Meeus, round trips, feature names and outlines, grid; solver (known, turned, blind, refused, near), on simulated cameras, the tracker; the mosaic finding its start |
 | `test_exposure_advice.py` | the detail measure free of noise bias (mono and Bayer), the pixel pairs and band, the planet's box; blur curves of synthetic bursts in slow and fast seeing; shorter advice for a bright target, longer for a faint one; a camera too slow, no detail; the noise model |
+| `test_stack_meter.py` | the frame log's values (sharpness, position) and rows, a recording writing it; the meter's estimate, its window before recording and all samples while recording; its text (frames needed, the rotation limit, reached, no detail) |
 | `test_clock.py` | SNTP against a local fake server: a clock slow, fast and right; refused answers (not synchronised, wrong mode, another request's reply, short); the corrected times in a recording; the main window's warning and correction |
 | `test_update.py` | version order, GitHub's answers (release, pre-release, none, errors), the update bar (shown, skipped, hidden while recording, offline), the version in a recording's `.txt` |
 | `test_bodies.py` | planets and the Sun against JPL Horizons (position, size, central meridian, tilt, axis angle), Galilean and Saturn's moons against Horizons, moon events, the rotation limit against Tanga's rule, the Great Red Spot's transit and its online sources (saved answers), the Object view's orientation and rotation arrow, the simulator's planet and Sun scenes |

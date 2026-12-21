@@ -275,6 +275,32 @@ and adds a short orange warning when the frames or seconds set here take longer.
 Frames and Duration then count the whole capture. With both set to *off*, a cut capture runs until you
 press ■ Stop, so you never have to restart the recording between files.
 
+**Frame log (.csv) beside each file** (on by default): one row per frame, in the order of the SER file,
+with its time (`utc`, and `t_s` from the first frame), its `sharpness` (high when the seeing was steady;
+compare it within one file only), the planet's position `x`, `y` in the frame and the brightness
+`level`. Open it in a spreadsheet to see how the seeing went through the capture, or to find its best
+stretch, without opening the video. If the computer falls behind while recording, a row keeps its time and
+leaves the measurements empty rather than slow the recording down.
+
+### Stack meter
+
+The **Stack meter** says how much of the fine detail a stack will show above its noise, as a
+signal-to-noise ratio (S/N). It measures the preview frames about ten times a second the same way the
+[exposure advice](#exposure-advice) does, without counting noise as detail, and assumes the stacking
+program keeps the best quarter of the frames.
+
+* **Before recording** it says how many frames, and how long at the camera's frame rate, a stack needs to
+  reach the **Aim**. If that is longer than the rotation limit, it suggests cutting the capture into files
+  (above) so WinJUPOS can derotate and add up their stacks.
+* **While recording** it shows the S/N this capture (this file, when cut) has reached so far and how much
+  longer it needs; the status bar shows the same number. Green: enough.
+* **Over-exposed** or **no fine detail** (out of focus, very poor seeing, too faint) is said instead.
+
+The Aim of 10 is a rule of thumb: raise it if your stacks still look noisy after sharpening, lower it if
+they are smooth with fewer frames. The number is most useful for comparing: two exposures, two nights, a
+capture against the last one. It measures detail at the scale the pixel pairs can see, which with a
+colour camera at the usual focal ratios is a little coarser than the very finest detail.
+
 ## 6. Focus
 
 Turn the focuser (in the simulator: the *Focus knob* on the Simulator tab) slowly one way and watch
@@ -534,7 +560,8 @@ Which other cameras are planned: [README](../README.md#supported-hardware) and
   between, say, a Sky-Watcher at home and a ZWO AM in the field needs no typing.
 * **Captures** go to `images/<target>/<date>/` next to the program unless you choose another folder.
   Each SER file has a `.txt` file beside it with the settings it was recorded with, including the
-  computer clock's error at the last check (`ClockError_s`).
+  computer clock's error at the last check (`ClockError_s`), and a [frame log](#5-sequence-recording)
+  (`.csv`) with every frame's time, sharpness, position and brightness.
 * **Moon maps**: `data/lunar/` next to the program.
 * **Today's Sun** (the SDO image and NOAA's sunspot groups): `data/sun/` next to the program.
 

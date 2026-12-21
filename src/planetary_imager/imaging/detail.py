@@ -8,9 +8,12 @@ detail:
 
 * ``signal``: the power of the detail (cross-spectrum), unbiased however noisy the frame;
 * ``noise``: the noise power in the same band, from the same frame;
-* ``rank``: the same detail measured on the other two pixels of each cell (red and blue, or the other
+* ``rank``: the power in the same band of the other two pixels of each cell (red and blue, or the other
   diagonal), with noise of its own. Choosing frames by ``rank`` and measuring them by ``signal`` keeps the
-  measurement free of selection bias (a frame picked because its noise happened to look like detail).
+  measurement free of selection bias (a frame picked because its noise happened to look like detail). It
+  is their own power, not their cross-spectrum: red and blue detail can be opposite (a red spot is bright
+  in red and dark in blue), which makes the cross-spectrum negative and smaller the sharper the frame. The
+  noise in the own power is about the same in every frame, so it does not change the order.
 
 Used by the exposure advice (a fast burst: how fast the seeing blurs the detail) and the stack meter (how
 much detail and noise each frame brings). The planet's box is cut out first, so its size is the planet's,
@@ -34,7 +37,7 @@ DEFAULT_BAND = (0.08, 0.3)  # cycles per half-resolution pixel, when the optics 
 class Detail:
     signal: float  # power of the fine detail (noise-free on average; can come out slightly negative)
     noise: float  # noise power in the same band, per pixel of one half-resolution grid
-    rank: float  # the detail measured on the other pixel pair (independent noise), for choosing frames
+    rank: float  # the band's power on the other pixel pair (independent noise), for choosing frames
     level: float  # mean pixel value in the box (ADU)
 
 
@@ -90,6 +93,20 @@ def planet_box(data: np.ndarray, centre: tuple[float, float] | None, radius: flo
     return x0, y0, min(2 * half, fw - x0) & ~1, min(2 * half, fh - y0) & ~1
 
 
+def disk_box(data: np.ndarray, centre: tuple[float, float] | None, radius: float | None,
+             max_side: int = 512) -> tuple[int, int, int, int]:
+    """Like planet_box, but a square inside the disk: the limb (a sharp edge with a great deal of fine-scale
+    power that is not surface detail) stays out of the measurement. The window tapers the square's corners."""
+    if centre is None or not radius or radius < 20:
+        return planet_box(data, centre, radius, max_side)
+    fh, fw = data.shape[:2]
+    half = int(min(max_side / 2, 0.68 * radius))
+    cx, cy = centre
+    x0 = int(max(0, min(fw - 2 * half, cx - half))) & ~1
+    y0 = int(max(0, min(fh - 2 * half, cy - half))) & ~1
+    return x0, y0, min(2 * half, fw - x0) & ~1, min(2 * half, fh - y0) & ~1
+
+
 def _cross(a: np.ndarray, b: np.ndarray, win, m, phase) -> tuple[float, float]:
     """(cross power, mean own power) of two grids in the band."""
     fa = np.fft.rfft2((a - a.mean()) * win)[m]
@@ -118,5 +135,5 @@ def measure(data: np.ndarray, bayer: str | None, band: tuple[float, float] = DEF
         b = d[r2:2 * h2:2, c2:2 * w2:2]
         win, m, phase, n = _grids(h2, w2, float(band[0]), float(band[1]), (r2 - r1) / 2, (c2 - c1) / 2)
         out.append(_cross(a, b, win, m, phase))
-    (sig, own), (rank, _) = out
+    (sig, own), (_, rank) = out
     return Detail(sig, max(0.0, own - sig), rank, float(cv2.mean(d)[0]))

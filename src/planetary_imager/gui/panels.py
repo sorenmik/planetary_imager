@@ -938,7 +938,9 @@ class CapturePanel(Panel):
                           max_frames=max_frames or None, max_seconds=max_seconds or None,
                           debayer=self.debayer_on(), observer=s.observer,
                           telescope=telescope_text(s), extra=self.win.clock_record_info(),
-                          time_correction_s=self.win.time_correction())
+                          time_correction_s=self.win.time_correction(),
+                          frame_log=self.win.sequence.frame_log.isChecked() if hasattr(self.win, "sequence")
+                          else s.frame_log)
 
     def debayer_on(self) -> bool:
         """Record debayered RGB: chosen, and the camera is a colour one (a mono camera has nothing to debayer)."""
@@ -986,7 +988,33 @@ class SequencePanel(Panel):
         self.split_s = _spin(10, 3600, s.split_seconds, 10, 0, " s")
         f.addRow("Files", self.split)
         f.addRow("Each file", self.split_s)
+        self.frame_log = QCheckBox("Frame log (.csv) beside each file")
+        self.frame_log.setChecked(s.frame_log)
+        f.addRow(self.frame_log)
         lay.addWidget(g)
+        tip(self.frame_log, "A .csv file beside each SER file, one row per frame: its time, sharpness, the "
+                            "planet's position and the brightness. Shows how the seeing went through the "
+                            "capture, and lets you pick its best part, without opening the video.")
+        g = QGroupBox("Stack meter")
+        v = QVBoxLayout(g)
+        self.meter = QLabel("Start the preview.")
+        self.meter.setWordWrap(True)
+        v.addWidget(self.meter)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Aim (S/N)"))
+        self.meter_aim = _spin(2, 200, s.stack_target, 1, 0)
+        row.addWidget(self.meter_aim)
+        row.addStretch(1)
+        v.addLayout(row)
+        lay.addWidget(g)
+        tip(self.meter_aim, "The stack meter's aim: signal-to-noise of the fine detail in the stack. 10 is a rule "
+                            "of thumb; raise it if your stacks still look noisy after sharpening, lower it if "
+                            "they are smooth with fewer frames."),
+        tip(self.meter, "How much of the finest detail a stack will show above its noise (signal-to-noise), "
+                        "measured on the preview without the noise bias, assuming the stacking program keeps "
+                        "the best quarter of the frames. Before recording: how many frames, and how long, "
+                        "it takes to reach the aim (10, a rule of thumb). While recording: where this capture "
+                        "is now. Compare captures and nights by the number rather than trusting the aim."),
         self.split.currentIndexChanged.connect(lambda _: self._split_changed())
         self.split_s.valueChanged.connect(lambda _: self._hint())
         tip(self.split, "One file per capture: each capture is one SER file.\n"
@@ -1044,6 +1072,7 @@ class SequencePanel(Panel):
         self._hint_key: tuple | None = None
         self._segments_logged = 0
         self._results_seen = 0
+        self._meter_state = ""
         self.split_s.setEnabled(self.split.currentData() == "fixed")
 
     def _split_changed(self) -> None:
@@ -1177,6 +1206,34 @@ class SequencePanel(Panel):
             txt += f"\nlast: {name} — {r.frames} frames, {r.fps:.1f} fps, dropped {r.dropped}"
         self.status.setText(txt)
         self._hint()
+        self._show_meter(st, saved)
+
+    def _show_meter(self, st: dict, saved: list) -> None:
+        from ..imaging.stack_meter import meter_text
+
+        eng = self.ctx.engine
+        if eng is None or not eng.running:
+            txt, state = "Start the preview.", "none"
+        else:
+            recorded = st["frames"] - sum(r.frames for r in saved) if st else None  # (this file, when cut)
+            limit = None
+            if recorded is None:
+                limit = self.segment_seconds() or self.rotation_limit()
+            txt, state = meter_text(self.win.stack_meter.estimate(), eng.fps, recorded, limit,
+                                    target=self.meter_aim.value(), clipped=self.win.meter_clipped)
+        if self.meter.text() != txt:
+            self.meter.setText(txt)
+        if state != self._meter_state:
+            self._meter_state = state
+            col = {"enough": "#5ad278", "nodetail": theme.ORANGE, "clipped": theme.ORANGE}.get(state, theme.TEXT)
+            style(self.meter, "stackMeter", f"color: {col};")
+        bar = ""
+        if st and state in ("short", "enough"):
+            est = self.win.stack_meter.estimate()
+            bar = (f"  stack S/N {est.snr(st['frames'] - sum(r.frames for r in saved)):.1f}"
+                   f"/{self.meter_aim.value():g}")
+        if self.win.st_stack.text() != bar:
+            self.win.st_stack.setText(bar)
 
 
 # =========================================================================== focus

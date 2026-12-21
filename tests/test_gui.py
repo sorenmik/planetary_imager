@@ -761,3 +761,59 @@ def test_exposure_advice_on_the_simulator(tmp_path):
         assert cam.get_control("gain") > 5  # raised to keep the brightness
     finally:
         w.close()
+
+
+def test_stack_meter_and_frame_log(tmp_path):
+    """The Sequence tab's stack meter: from the preview, how many frames S/N 10 takes; while recording, the
+    S/N so far (also in the status bar). Each SER file gets its frame log, unless it is turned off."""
+    import csv
+
+    from PySide6.QtWidgets import QApplication
+
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow(Settings(out_dir=str(tmp_path)))
+
+    def pump(sec, until=None):
+        t = time.time()
+        while time.time() - t < sec:
+            app.processEvents()
+            if until is not None and until():
+                return
+            time.sleep(0.01)
+
+    try:
+        w.cam_combo.setCurrentText("Simulator ASI120MC")
+        w.cam_btn.setChecked(True)
+        pump(1.0)
+        w.capture.set_body("jupiter")
+        w.ctx.sky.optics.focus_pos = w.ctx.sky.optics.best_focus
+        seq = w.sequence
+        w.capture.gain.setValue(450)
+        w.capture.exp.setValue(20.0)
+        pump(5, until=lambda: "Over-exposed" in seq.meter.text())
+        assert "Over-exposed" in seq.meter.text(), seq.meter.text()
+        w.capture.gain.setValue(0)
+        w.capture.exp.setValue(5.0)
+        pump(15, until=lambda: "frames" in seq.meter.text())
+        assert "For S/N 10" in seq.meter.text(), seq.meter.text()
+        assert w.st_stack.text() == ""  # (only while recording)
+        seq.frames.setValue(0)
+        seq.seconds.setValue(4)
+        seq.start()
+        pump(4, until=lambda: "so far" in seq.meter.text())
+        assert "so far" in seq.meter.text() and "stack S/N" in w.st_stack.text(), seq.meter.text()
+        pump(15, until=lambda: not w.ctx.engine.recording and w.ctx.sequencer.state == "idle")
+        ser = sorted(tmp_path.rglob("*.ser"))
+        assert len(ser) == 1
+        rows = list(csv.DictReader(ser[0].with_suffix(".csv").open(encoding="utf-8")))
+        assert len(rows) > 10 and rows[-1]["frame"] == str(len(rows))
+        seq.frame_log.setChecked(False)
+        seq.seconds.setValue(1)
+        seq.start()
+        pump(10, until=lambda: len(list(tmp_path.rglob("*.ser"))) == 2 and not w.ctx.engine.recording)
+        assert len(list(tmp_path.rglob("*.csv"))) == 1
+    finally:
+        w.close()

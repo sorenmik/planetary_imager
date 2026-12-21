@@ -18,6 +18,7 @@ from ..capture.sequencer import Sequencer
 from ..config import Settings
 from ..hardware.camera import Camera, CameraError, sensor_text
 from ..hardware.mount import Mount
+from ..imaging.stack_meter import StackMeter
 from .. import clock, update
 from . import theme
 from .live_view import LiveView, Overlays
@@ -297,13 +298,21 @@ class MainWindow(QMainWindow):
         tip(self.st_rec, "Recording progress: frames, seconds and how full the write buffer is "
                          "(if it stays high, the disk is too slow).")
         tip(self.st_lock, "Lock-on state.")
-        for w in (self.st_clock, self.st_fps, self.st_rec, self.st_lock):
+        self.st_stack = QLabel("")
+        tip(self.st_stack, "Stack meter: the signal-to-noise of the finest detail in a stack of this capture so "
+                           "far, against the aim (Sequence tab).")
+        for w in (self.st_clock, self.st_fps, self.st_rec, self.st_stack, self.st_lock):
             self.statusBar().addPermanentWidget(w)
 
         self._last_seq = -1
         self._applied_scale: float | None = None  # image scale of the last apply_optics (bin 1)
         self._last_analysis = 0.0
         self._last_preview = 0.0
+        # stack meter (imaging.stack_meter): fed from the preview, reset for each recording and setting change
+        self.stack_meter = StackMeter()
+        self._meter_key: tuple | None = None
+        self._meter_t = 0.0
+        self.meter_clipped = False  # the last measured box is over-exposed: the meter says so
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._frame_tick)
         self.timer.start(30)
@@ -1234,6 +1243,10 @@ class MainWindow(QMainWindow):
             return  # recording: ~10 preview frames/s are enough, the CPU goes to the camera and the writer
         self._last_seq = f.seq
         self._last_preview = now
+        try:
+            self._feed_stack_meter(f, recording, now)
+        except Exception:  # noqa: BLE001
+            log.exception("stack meter")
         self.capture.run_auto_exposure(f)
         visible = self.visible_panels()
         if recording:  # analysis tabs pause (and say so) while recording
@@ -1268,6 +1281,37 @@ class MainWindow(QMainWindow):
             log.exception("Moon labels")
         self.view.overlays = ov
         self.view.set_frame(shown)
+
+    def _feed_stack_meter(self, f, recording: bool, now: float) -> None:
+        """Measure the fine detail of a preview frame for the stack meter (about 10 a second). A new
+        recording, or a new exposure, gain or image size, starts the meter afresh."""
+        from ..imaging import detail
+
+        key = (recording, f.exposure_us, f.gain, f.roi.w, f.roi.h, f.roi.bin, f.bayer)
+        if key != self._meter_key:
+            self._meter_key = key
+            self.stack_meter.reset(recording)
+        if now - self._meter_t < 0.1 or f.data.ndim != 2:
+            return
+        self._meter_t = now
+        cam, s = self.ctx.camera, self.ctx.settings
+        if cam is None:
+            return
+        band = detail.band_for(s.aperture_mm, s.effective_focal_mm, cam.info.pixel_um, f.roi.bin)
+        centre = radius = None
+        if "object" in f.meta and f.meta.get("disk_r"):
+            ox, oy = f.meta["object"]
+            centre, radius = (ox - f.roi.x, oy - f.roi.y), f.meta["disk_r"]
+        from ..imaging.autoexpose import count_clipped
+        from ..imaging.exposure_advice import MAX_CLIPPED
+
+        x, y, bw, bh = box = detail.disk_box(f.data, centre, radius)
+        part = f.data[y:y + bh, x:x + bw]
+        self.meter_clipped = part.size > 0 and count_clipped(part, cam.bit_depth) / part.size > MAX_CLIPPED
+        if self.meter_clipped:
+            self.stack_meter.reset(recording)  # (flat white has no detail: no sample)
+            return
+        self.stack_meter.add(now, detail.measure(f.data, f.bayer, band, box))
 
     @staticmethod
     def _surface_legend(ov, r: float) -> None:
@@ -1366,6 +1410,8 @@ class MainWindow(QMainWindow):
             s.interval_s = self.sequence.interval.value() * 60
             s.split_mode = self.sequence.split.currentData()
             s.split_seconds = self.sequence.split_s.value()
+            s.frame_log = self.sequence.frame_log.isChecked()
+            s.stack_target = self.sequence.meter_aim.value()
             s.focus_metric = self.focus.metric_combo.currentText()
             s.moon_diam_arcmin = self.mosaic.diam.value()
             s.moon_diam_auto = self.mosaic.diam_auto.isChecked()

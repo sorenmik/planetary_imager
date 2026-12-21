@@ -33,6 +33,10 @@ The first release.
   the detail; with the noise measured at two exposures, the app gives the exposure with the most
   signal-to-noise in the stack's fine detail, and sets it (gain adjusted) on request. The simulator's
   exposures now smear with the seeing, with a *seeing time scale* slider.
+- **Stack meter and frame log**: the Sequence tab says how many frames a stack needs for its fine
+  detail to stand above the noise, and while recording how far this capture has got (also in the status
+  bar); it warns when that is longer than the rotation limit. Each SER file gets a `.csv` frame log with
+  every frame's time, sharpness, position and brightness.
 - **Keeping the object centred**: software crop, moving the region of interest on the sensor, and mount
   lock-on (planet disk or the Moon's surface), with field rotation and meridian flips handled.
 - **Focus, ADC and collimation helpers**: live sharpness meter with memory, blue–red dispersion arrow,
