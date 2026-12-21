@@ -50,6 +50,7 @@ class AppContext:
     fake_server: object | None = None
     driver_pixel_um: float = 0.0  # the connected camera's pixel size as its driver reports it
     clock: object | None = None  # clock.ClockCheck: the computer clock's error, last measured
+    jet: object | None = None  # weather.JetForecast: tonight's wind high above the site
 
     def image_scale(self) -> float | None:
         """Arcsec per (binned) pixel of the connected camera at the effective focal length, or None."""
@@ -330,6 +331,8 @@ class MainWindow(QMainWindow):
         self._grs_last_try = time.time() - RETRY_S + 6.0  # the first try a few seconds after the start
         self._clock_thread: threading.Thread | None = None
         self._clock_last_try = time.time() - clock.RETRY_S + 3.0  # the first check a few seconds after the start
+        self._jet_thread: threading.Thread | None = None
+        self._jet_last_try = 0.0
         age = time.time() - settings.update_checked_at
         if settings.check_updates and not 0 <= age < update.CHECK_EVERY_S:
             QTimer.singleShot(5000, self.check_for_update)  # (after the start: the camera comes first)
@@ -992,6 +995,57 @@ class MainWindow(QMainWindow):
         s = self.ctx.settings
         return grs_longitude(when, s.grs_l2, s.grs_date, s.grs_drift)
 
+    def _maybe_fetch_jet(self) -> None:
+        """The jet stream forecast, when turned on: every 3 hours, again when the site moves by 0.1°, half an
+        hour after a failure."""
+        from .. import weather
+
+        if not self.ctx.settings.jet_forecast:
+            return
+        now = time.time()
+        fc = self.ctx.jet
+        site = self.lunar_site()
+        moved = fc is not None and (round(site.latitude, 1), round(site.longitude, 1)) != (fc.lat, fc.lon)
+        if fc is not None and not moved and now - fc.fetched_at < weather.CHECK_EVERY_S:
+            return
+        if self._jet_last_try and now - self._jet_last_try < weather.RETRY_S and not moved:
+            return  # (asked lately: a failure waits half an hour)
+        self.fetch_jet()
+
+    def fetch_jet(self, manual: bool = False) -> None:
+        """Ask Open-Meteo for the wind high above the site, in a thread."""
+        from .. import weather
+
+        if self._jet_thread is not None and self._jet_thread.is_alive():
+            return
+        self._jet_last_try = time.time()
+        site = self.lunar_site()
+        lat, lon = site.latitude, site.longitude
+
+        def run() -> None:
+            try:
+                fc, err = weather.fetch(lat, lon), None
+            except Exception as e:  # noqa: BLE001
+                fc, err = None, e
+            self.bridge.call.emit(lambda: self._jet_answer(fc, err, manual))
+
+        self.setup.show_jet_state("asking …")
+        self._jet_thread = threading.Thread(target=run, name="jet-forecast", daemon=True)
+        self._jet_thread.start()
+
+    def _jet_answer(self, fc, err, manual: bool) -> None:
+        if not self.ctx.settings.jet_forecast:  # turned off while asking
+            self.setup.show_jet_state()
+            return
+        if err is not None:
+            log.info("jet stream forecast failed: %s", err)
+            if manual:
+                self.log(f"Could not get the jet stream forecast ({err}).")
+            self.setup.show_jet_state("could not get the forecast: trying again later")
+            return
+        self.ctx.jet = fc
+        self.setup.show_jet_state()
+
     def _maybe_update_grs(self) -> None:
         """Once a day (an hour after a failure) ask the internet for the Great Red Spot's longitude."""
         from ..bodies import grs_online
@@ -1075,7 +1129,8 @@ class MainWindow(QMainWindow):
         cam = ctx.camera
         ic = InfoContext(self.lunar_site(), s.aperture_mm, ctx.image_scale(), cam.info.pixel_um if cam else None,
                          s.effective_focal_mm, self.sequence.capture_seconds(),
-                         self.grs_longitude(bv.when) if bv.body.key == "jupiter" else None, events)
+                         self.grs_longitude(bv.when) if bv.body.key == "jupiter" else None, events,
+                         jet=ctx.jet if s.jet_forecast else None)
         if bv.body.key == "sun":
             d = sun_data.source().get()
             if d is not None:
@@ -1337,6 +1392,7 @@ class MainWindow(QMainWindow):
         self._show_update_bar()
         self._maybe_update_grs()
         self._maybe_check_clock()
+        self._maybe_fetch_jet()
         try:
             self.object_view.refresh()
         except Exception:  # noqa: BLE001

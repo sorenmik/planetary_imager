@@ -174,6 +174,9 @@ class Settings:
     # clock_correct: add the measured error (sign turned) to every recording's times
     clock_check: bool = True
     clock_correct: bool = False
+    # the jet stream forecast from Open-Meteo (weather.py): off until the user turns it on, because the request
+    # carries the site's position (rounded to 0.1°)
+    jet_forecast: bool = False
 
     # learned per screw: change of the donut error vector (fraction of radius) per clockwise turn
     collimation_screw_response: list = field(default_factory=list)

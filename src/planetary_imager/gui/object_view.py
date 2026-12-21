@@ -36,7 +36,7 @@ REFRESH_S = 2.0  # how often the picture is drawn again
 EVENTS_EVERY_S = 600.0  # Jupiter's moon events: searched again this often
 # the rows shown without the details (the ⓘ button shows all)
 KEY_ROWS = ("Size", "Phase", "Altitude", "Central meridian", "Great Red Spot", "Libration",
-            "Sunspot groups", "Longest capture")
+            "Sunspot groups", "Longest capture", "Jet stream")
 
 
 def manual_px_to_sky(north_angle_deg: float, mirrored: bool) -> np.ndarray:

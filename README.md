@@ -112,6 +112,8 @@ practised (and tested) at your desk.
 * **Detachable tabs:** keep the Focus graph or the Simulator open in its own window.
 * **New versions:** once a day it asks GitHub whether a newer version is out and says so in a small bar
   (never during a recording; turn it off on the Setup tab). Nothing about you or your computer is sent.
+* **Jet stream forecast** (if you turn it on): the wind high above your site from Open-Meteo, now and
+  its calmest hour tonight. The request carries your position rounded to about 10 km.
 * **Fast:** the analysis keeps up with high frame rates on an ordinary laptop
   ([benchmarks](docs/design.md#17-performance-how-it-is-made-fast)).
 

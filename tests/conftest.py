@@ -40,6 +40,17 @@ def _no_sun_download(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_weather(monkeypatch):
+    """Tests never ask Open-Meteo for the jet stream; they use saved answers."""
+    import planetary_imager.weather as weather
+
+    def offline(*a, **k):
+        raise OSError("no network in tests")
+
+    monkeypatch.setattr(weather, "fetch", offline)
+
+
+@pytest.fixture(autouse=True)
 def _no_clock_check(monkeypatch):
     """Tests never ask an internet time server (the main window checks the clock a few seconds after it
     starts); tests of the check itself use a local server."""

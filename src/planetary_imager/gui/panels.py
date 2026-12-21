@@ -3692,6 +3692,29 @@ class SetupPanel(Panel):
         self.clock_now_b.clicked.connect(lambda: self.win.check_clock(manual=True))
         lay.addWidget(g)
 
+        g = QGroupBox("Jet stream forecast")
+        self.jet_forecast = QCheckBox("Get the forecast (Open-Meteo)")
+        self.jet_forecast.setChecked(s.jet_forecast)
+        self.jet_now_b = QPushButton("Get now")
+        self.jet_state = QLabel("")
+        self.jet_state.setWordWrap(True)
+        _pair_grid(g, [[(None, self.jet_forecast), (None, self.jet_now_b)],
+                       [(None, self.jet_state, 2)]])
+        tip(self.jet_forecast, "Fast wind high up (9–12 km, where airliners fly) makes the image boil: on many "
+                               "nights it decides the seeing. With this on, the program asks Open-Meteo "
+                               "(open-meteo.com, free) every 3 hours for the wind there, and the Object view shows "
+                               "it now and its calmest hour tonight. Under about 20 m/s it rarely spoils the "
+                               "seeing; over about 35 m/s it usually does.\n"
+                               "The request carries your site's latitude and longitude, rounded to 0.1° (about "
+                               "10 km), and nothing else. Off until you turn it on.\n"
+                               "Weather data by Open-Meteo.com, CC BY 4.0.")
+        tip(self.jet_now_b, "Ask Open-Meteo now.")
+        tip(self.jet_state, "The last forecast: when it was fetched and the wind now.")
+        self.jet_forecast.toggled.connect(self._jet_forecast_changed)
+        self.jet_now_b.clicked.connect(lambda: self.win.fetch_jet(manual=True))
+        self.show_jet_state()
+        lay.addWidget(g)
+
         from .. import __version__
 
         g = QGroupBox("Program")
@@ -3752,6 +3775,36 @@ class SetupPanel(Panel):
         if on:
             self.win.check_clock()
         self.win.show_clock_warning()
+
+    def _jet_forecast_changed(self, on: bool) -> None:
+        self.ctx.settings.jet_forecast = on
+        self.jet_now_b.setEnabled(on)
+        if on:
+            self.win.fetch_jet(manual=True)
+        else:
+            self.ctx.jet = None
+            self.show_jet_state()
+
+    def show_jet_state(self, text: str | None = None) -> None:
+        """The last forecast (or `text`, e.g. while asking)."""
+        from .. import weather
+
+        self.jet_now_b.setEnabled(self.ctx.settings.jet_forecast)
+        if text is None:
+            fc = self.ctx.jet
+            if not self.ctx.settings.jet_forecast:
+                text = "off: nothing is sent"
+            elif fc is None:
+                text = "no forecast yet"
+            else:
+                from datetime import timezone
+
+                from ..bodies.info import local_hm
+
+                now = datetime.now(timezone.utc)
+                when = datetime.fromtimestamp(fc.fetched_at).strftime("%H:%M")
+                text = f"{weather.summary(fc, now, local_hm)} (fetched {when}). {weather.CREDIT}"
+        self.jet_state.setText(text)
 
     def _clock_correct_changed(self, on: bool) -> None:
         self.ctx.settings.clock_correct = on

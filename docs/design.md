@@ -191,6 +191,7 @@ flowchart LR
 src/planetary_imager/
   config.py               settings dataclass + JSON persistence (config/settings.json)
   clock.py                the computer clock's error against an internet time server (SNTP)
+  weather.py              the jet stream forecast (Open-Meteo, opt-in: the request carries the site's position)
   sdk/manifest.json       the camera SDKs the app includes (version, zips, SHA-256); the libraries themselves
                           are fetched into sdk/<vendor>/<platform>/ (not in git)
   hardware/
@@ -1361,6 +1362,15 @@ facts. The same renderer draws the simulator's planets.
   settings (`grs_l2`, `grs_date`, `grs_drift`, `grs_source`); typing a value turns the updates off.
   Planetarium programs (Stellarium, SkySafari, Starry Night, Guide) keep a built-in value instead and
   leave the correcting to the user.
+* **The jet stream** (`weather.py`, Qt-free): only while Settings `jet_forecast` is on (off by default,
+  because the request carries the site's position). `GET api.open-meteo.com/v1/forecast` with the
+  latitude and longitude rounded to 0.1°, `hourly=wind_speed_200hPa,…250hPa,…300hPa,
+  wind_direction_250hPa`, `wind_speed_unit=ms`, two days, UTC; no key. Each hour's speed is the fastest of
+  the three levels. Asked for in a thread a few seconds after it is turned on, every 3 hours, again when the
+  site moves by 0.1°, half an hour after a failure. The Object view's *Jet stream* row gives the speed now
+  (the hour nearest, within 90 minutes) with the rule of thumb (< 20 m/s light, ≥ 35 m/s strong) and the
+  calmest hour in the next 12 when it is 3 m/s calmer; the data's licence (CC BY 4.0) is credited on the
+  row and on the Setup tab. Tests use saved answers (a conftest fixture blocks the network).
 
 ### The rotation limit
 
@@ -1880,6 +1890,7 @@ keeps them away from the real `config/settings.json`):
 | `test_exposure_advice.py` | the detail measure free of noise bias (mono and Bayer), the pixel pairs and band, the planet's box; blur curves of synthetic bursts in slow and fast seeing; shorter advice for a bright target, longer for a faint one; a camera too slow, no detail; the noise model |
 | `test_stack_meter.py` | the frame log's values (sharpness, position) and rows, a recording writing it; the meter's estimate, its window before recording and all samples while recording; its text (frames needed, the rotation limit, reached, no detail) |
 | `test_seeing.py` | motion and seeing as inverses (r0 for 1.5″ on 254 mm), a reading through mount drift with its time scale, none without data, scale or after a jump; long exposures corrected or flagged; the simulator's seeing read back through the engine; the look-back buffer starting a file before Record without a gap or a repeated frame, and its memory cap |
+| `test_weather.py` | Open-Meteo's answer (the fastest level, missing values, refused answers), the hour now and the calmest, the rule of thumb, the position rounded in the request, the Object view's row; the main window asking only when turned on, once, and dropping the forecast when turned off |
 | `test_clock.py` | SNTP against a local fake server: a clock slow, fast and right; refused answers (not synchronised, wrong mode, another request's reply, short); the corrected times in a recording; the main window's warning and correction |
 | `test_update.py` | version order, GitHub's answers (release, pre-release, none, errors), the update bar (shown, skipped, hidden while recording, offline), the version in a recording's `.txt` |
 | `test_bodies.py` | planets and the Sun against JPL Horizons (position, size, central meridian, tilt, axis angle), Galilean and Saturn's moons against Horizons, moon events, the rotation limit against Tanga's rule, the Great Red Spot's transit and its online sources (saved answers), the Object view's orientation and rotation arrow, the simulator's planet and Sun scenes |

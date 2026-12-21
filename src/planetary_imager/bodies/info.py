@@ -119,6 +119,7 @@ class InfoContext:
     sun_regions: tuple = ()
     sun_image_time: datetime | None = None
     sun_regions_date: str = ""
+    jet: object | None = None  # weather.JetForecast, when the user turned the forecast on
 
 
 def info_lines(bv: BodyView, ctx: InfoContext) -> list[tuple[str, str]]:
@@ -200,6 +201,10 @@ def info_lines(bv: BodyView, ctx: InfoContext) -> list[tuple[str, str]]:
     lim = rotation_limit_s(bv, blur)
     if lim is not None:
         rows.append(("Longest capture", f"{fmt_duration(lim)} before rotation blurs {blur:.2f}″"))
+    if ctx.jet is not None:
+        from ..weather import summary
+
+        rows.append(("Jet stream", summary(ctx.jet, bv.when, local_hm) + " (Open-Meteo)"))
     if ctx.pixel_um and ctx.focal_mm and key not in ("sun", "moon"):
         f_now = ctx.focal_mm / max(ctx.aperture_mm, 1.0)
         lo, hi = 3.5 * ctx.pixel_um, 5.0 * ctx.pixel_um

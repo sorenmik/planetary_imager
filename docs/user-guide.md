@@ -123,6 +123,15 @@ administrator rights), turn on *Correct the recording times*: the measured error
 time the program writes (file name, SER timestamps, `.txt` file), and `TimeCorrection_s` in the `.txt`
 file says by how much. *Check now* asks at once.
 
+**Jet stream forecast** (off until you turn it on): fast wind high up, 9–12 km where airliners fly, makes
+the image boil, and on many nights it decides the seeing. With *Get the forecast* on, the program asks
+Open-Meteo (open-meteo.com, free) every 3 hours for the wind at those heights above your site; the Object
+view then shows it now and its calmest hour in the next 12 (*Jet stream: 38 m/s now (strong: the seeing
+is usually poor); 14 m/s at 23:00*). Under about 20 m/s it rarely spoils the seeing, over about 35 m/s it
+usually does: a rule of thumb, not a seeing forecast (low wind, the ground and the telescope's own heat
+count too). The request carries your site's latitude and longitude, **rounded to 0.1° (about 10 km)**,
+and nothing else; that is why it is off until you turn it on. Weather data by Open-Meteo.com, CC BY 4.0.
+
 **Program** shows the version you are running (also in the window title). With *Look for new versions*
 on, the program asks GitHub once a day whether a newer version has been released; if so, a thin bar
 above the live view says so, with a link to what is new and the downloads (never during a recording).
@@ -218,7 +227,8 @@ until it matches the image, and use **⇋** if it is mirrored. Calibrating lock-
 
 The facts below the picture: size, phase, altitude now and the best time tonight (when it crosses the
 meridian), central meridian longitudes (Jupiter: Systems I, II and III), when the Great Red Spot crosses
-the centre, the Moon's libration, the sunspot groups, and the **longest capture** (below). **ⓘ** shows
+the centre, the Moon's libration, the sunspot groups, the **longest capture** (below) and, if you turned
+the forecast on (Setup tab), the **jet stream**. **ⓘ** shows
 everything: distance, brightness, distance from the Sun in the sky, axis angle and tilt, Saturn's ring
 opening, Mars' season, the next events of Jupiter's moons (transits, shadow transits, eclipses,
 occultations), and the focal ratio that suits your pixels. Click the title (or **–**) to fold the view up to its title line, and again to open it; it opens at every start.
