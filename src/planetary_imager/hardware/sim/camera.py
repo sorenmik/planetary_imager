@@ -1,4 +1,4 @@
-"""Simulated ZWO-like colour camera rendering from a SimSky."""
+"""Simulated ZWO-like cameras, colour and mono, rendering from a SimSky."""
 from __future__ import annotations
 
 import time
@@ -11,16 +11,19 @@ MODELS = {
     "ASI120MC": CameraInfo("ZWO ASI120MC-S (sim)", 1280, 960, 3.75, True, "GRBG", 12, (1, 2), usb3=False,
                            area_align=1024),
     "ASI533MC": CameraInfo("ZWO ASI533MC (sim)", 3008, 3008, 3.76, True, "RGGB", 14, (1, 2, 3, 4)),
+    "ASI462MM": CameraInfo("ZWO ASI462MM (sim)", 1936, 1096, 2.9, False, None, 12, (1, 2, 3, 4)),
+    "ASI174MM": CameraInfo("ZWO ASI174MM (sim)", 1936, 1216, 5.86, False, None, 12, (1, 2, 3, 4)),
 }
 CUSTOM = "Custom"  # any sensor: custom_model() from the settings (Setup tab)
 
 
-def custom_model(width: int, height: int, pixel_um: float) -> CameraInfo:
-    """A simulated colour camera with the given sensor (width a multiple of 8, height of 2, as the ZWO SDK
-    wants)."""
+def custom_model(width: int, height: int, pixel_um: float, mono: bool = False) -> CameraInfo:
+    """A simulated camera with the given sensor (width a multiple of 8, height of 2, as the ZWO SDK wants),
+    colour (RGGB) or mono."""
     w, h = max(64, int(width) // 8 * 8), max(64, int(height) // 2 * 2)
-    return CameraInfo(f"Custom {w}×{h} {pixel_um:g} µm (sim)", w, h, float(pixel_um), True, "RGGB", 14,
-                      (1, 2, 3, 4))
+    return CameraInfo(f"Custom {w}×{h} {pixel_um:g} µm{' mono' if mono else ''} (sim)", w, h, float(pixel_um),
+                      not mono, None if mono else "RGGB", 14, (1, 2, 3, 4))
+
 
 _CONTROLS = {
     "gain": ControlRange("gain", 0, 510, 200, description="Gain (0.1 dB)", unit=GAIN_DB10),
@@ -42,8 +45,13 @@ class SimCamera(Camera):
         super().__init__()
         self.sky = sky
         self.info = info if info is not None else MODELS[model]
+        # the sensor as it is (what is rendered): self.info may be changed later (override_sensor) to read
+        # the frames differently, as with a real camera whose driver reports the wrong sensor
+        self.sensor = self.info
         self.realtime = realtime
-        self._values = {k: c.default for k, c in _CONTROLS.items()}
+        # a mono camera has no white balance (ZWO's mono cameras do not list it)
+        self._controls = {k: c for k, c in _CONTROLS.items() if self.info.is_color or k not in ("wb_r", "wb_b")}
+        self._values = {k: c.default for k, c in self._controls.items()}
         self._seq = 0
         self._next_t = 0.0
         self._open = False
@@ -57,15 +65,17 @@ class SimCamera(Camera):
         self._open = False
 
     def controls(self) -> dict[str, ControlRange]:
-        return dict(_CONTROLS)
+        return dict(self._controls)
 
     def get_control(self, name: str) -> int:
         if name == "temperature":
             return 215 + int(self.sky.rng.integers(-3, 4))
+        if name not in self._values:
+            raise CameraError(f"control {name} not available")
         return self._values[name]
 
     def set_control(self, name: str, value: int) -> None:
-        c = _CONTROLS.get(name)
+        c = self._controls.get(name)
         if c is None or not c.writable:
             raise CameraError(f"control {name} not writable")
         with self._lock:
@@ -119,7 +129,8 @@ class SimCamera(Camera):
                 time.sleep(wait)
             self._next_t = max(self._next_t + period, time.monotonic() - period)
         t_start = time.time()  # the scene is sampled at render start = exposure start
-        data = self.sky.render(self.info, roi, v["exposure"], v["gain"], v["offset"], v["wb_r"], v["wb_b"], bd)
+        data = self.sky.render(self.sensor, roi, v["exposure"], v["gain"], v["offset"], v.get("wb_r", 50),
+                               v.get("wb_b", 50), bd)
         self._seq += 1
         return Frame(data, roi, shift_bayer(self.info.bayer, roi.x * roi.bin, roi.y * roi.bin),
                      t_start + v["exposure"] * 1e-6, self._seq, v["exposure"], v["gain"], bd)

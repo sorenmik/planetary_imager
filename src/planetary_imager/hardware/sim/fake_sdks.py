@@ -98,6 +98,8 @@ class FakeAsiSdk:
                 ("Offset", a.OFFSET, 0, 80, 10), ("WB_R", a.WB_R, 1, 99, 52), ("WB_B", a.WB_B, 1, 99, 95),
                 ("BandWidth", a.BANDWIDTHOVERLOAD, 40, 100, 50), ("Temperature", a.TEMPERATURE, -500, 1000, 20),
                 ("HighSpeedMode", a.HIGH_SPEED_MODE, 0, 1, 0)]
+        if not self.sensors[cam_id].info.is_color:  # ZWO's mono cameras have no white balance
+            caps = [c for c in caps if c[1] not in (a.WB_R, a.WB_B)]
         return [SimpleNamespace(Name=n.encode(), Description=n.encode(), MaxValue=hi, MinValue=lo, DefaultValue=d,
                                 IsAutoSupported=0, IsWritable=int(t != a.TEMPERATURE), ControlType=t)
                 for n, t, lo, hi, d in caps]

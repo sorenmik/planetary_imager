@@ -19,7 +19,7 @@ def open_camera(backend, ref, settings, sky=None) -> Camera:
         raise CameraError("the simulated camera needs a simulated sky")
     if ref.id == CUSTOM:
         return SimCamera(sky, CUSTOM, info=custom_model(settings.sim_sensor_w, settings.sim_sensor_h,
-                                                        settings.sim_pixel_um))
+                                                        settings.sim_pixel_um, settings.sim_sensor_mono))
     if ref.id not in MODELS:
         raise CameraError(f"no simulated camera {ref.id!r}")
     return SimCamera(sky, ref.id)

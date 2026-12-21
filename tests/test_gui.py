@@ -590,3 +590,64 @@ def test_setup_tab_measures_the_image_scale(tmp_path):
         w.moon.tracker = None
         w.cam_btn.setChecked(False)
         w.close()
+
+
+def test_mono_camera_sensor_override_and_sim_filter(tmp_path):
+    """A mono camera: no white balance row, no debayer choice, the ADC tab says why it cannot measure. The
+    Setup tab's sensor choice reads a camera differently and is kept for it; the Simulator tab's filter goes
+    in front of the simulated camera."""
+    from PySide6.QtWidgets import QApplication
+
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow(Settings(out_dir=str(tmp_path), debayer_on_save=True))
+    w.show()
+
+    def pump(sec, until=None):
+        t = time.time()
+        while time.time() - t < sec and not (until and until()):
+            app.processEvents()
+            time.sleep(0.01)
+
+    try:
+        w.cam_combo.setCurrentText("Simulator ASI462MM")
+        w.cam_btn.setChecked(True)
+        pump(5, lambda: w.ctx.engine.frames > 0)
+        cp, st = w.capture, w.setup
+        assert w.ctx.camera.info.bayer is None
+        assert not cp.debayer.isEnabled() and cp.debayer.isChecked() and not cp.debayer_on()
+        assert cp.wb_r.isHidden() and cp._wb_row[0].isHidden()
+        assert cp.record_spec(10, None).debayer is False
+        assert "mono" in st.cam_label.text() and "(mono)" in st.sensor.itemText(0)
+        w.tabs.setCurrentWidget(w._scroll[w.adc])
+        pump(1.5, lambda: "colour camera" in w.adc.big.text())
+        assert "colour camera" in w.adc.big.text()
+        assert not [a for a in w.view.overlays.arrows if a[5] == "B−R ×20"]
+
+        # read it as a colour camera (as for an INDI driver that leaves out CCD_CFA)
+        st.sensor.setCurrentIndex(st.sensor.findData("RGGB"))
+        assert w.ctx.camera.info.bayer == "RGGB" and cp.debayer.isEnabled() and cp.debayer_on()
+        assert w.ctx.settings.sensor_override == {w.ctx.settings.camera_choice: "RGGB"}
+        pump(1.0)
+        assert w.ctx.engine.latest().bayer is not None
+        st.sensor.setCurrentIndex(0)
+        assert w.ctx.camera.info.bayer is None and w.ctx.settings.sensor_override == {}
+
+        # the filter in front of the simulated camera, kept for the next connection
+        sim = w.simulator
+        sim.filter.setCurrentIndex(sim.filter.findData("CH4"))
+        assert w.ctx.sky.optics.filter == "CH4" and w.ctx.settings.sim_filter == "CH4"
+
+        # a colour camera: everything back
+        w.cam_btn.setChecked(False)
+        w.cam_combo.setCurrentText("Simulator ASI178MC")
+        w.cam_btn.setChecked(True)
+        pump(5, lambda: w.ctx.engine.frames > 0)
+        assert w.ctx.sky.optics.filter == "CH4"
+        assert cp.debayer.isEnabled() and not cp.wb_r.isHidden() and "(colour (RGGB))" in st.sensor.itemText(0)
+    finally:
+        w.cam_btn.setChecked(False)
+        w.close()
+        pump(0.2)

@@ -381,7 +381,8 @@ def test_scan_reports_missing_libraries_and_finds_simulators(tmp_path):
     s = Settings()
     s.sdk_paths = {"zwo": str(tmp_path / "nothing.dll")}
     res = registry.scan(s, ["sim", "zwo"])
-    assert [c.model for c in res.cameras if c.backend == "sim"] == ["ASI178MC", "ASI120MC", "ASI533MC", "Custom"]
+    assert [c.model for c in res.cameras if c.backend == "sim"] == ["ASI178MC", "ASI120MC", "ASI533MC", "ASI462MM", "ASI174MM",
+                                                                          "Custom"]
     # (the bundled ZWO library may load: then no problem, and no cameras unless one is plugged in)
     assert "zwo" not in res.problems or "zwo" in res.problems["zwo"]
 

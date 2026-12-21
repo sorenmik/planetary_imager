@@ -26,10 +26,12 @@ _stripes: np.ndarray | None = None  # 255 on a stripe: ((x + y) % ZEBRA_PERIOD) 
 
 
 def _clipped_mask(img: np.ndarray) -> np.ndarray | None:
-    """255 where any channel of the 8-bit BGR image is clipped, else 0; None when nothing is."""
+    """255 where any channel of the 8-bit BGR (or grey) image is clipped, else 0; None when nothing is."""
     if cv2.minMaxLoc(img.reshape(img.shape[0], -1))[1] < CLIP_8:
         return None
     # (one pass: inRange marks the pixels whose every channel is below the clip level)
+    if img.ndim == 2:
+        return cv2.bitwise_not(cv2.inRange(img, 0, CLIP_8 - 1))
     return cv2.bitwise_not(cv2.inRange(img, (0, 0, 0), (CLIP_8 - 1,) * 3))
 
 
@@ -94,8 +96,8 @@ def preview_bgr(frame: Frame, max_side: int, stretch: bool = False, gamma: float
         from ..imaging.debayer import debayer
 
         img, scale = debayer(d, frame.bayer), 1.0
-    else:
-        img, scale = cv2.cvtColor(d, cv2.COLOR_GRAY2BGR), 1.0
+    else:  # mono: grey until it is small (turned into BGR at the end: a third of the work before that)
+        img, scale = d, 1.0
     clipped = _clipped_mask(img) if mark_clipped else None
     if max(img.shape[:2]) > max_side:
         f = max_side / max(img.shape[:2])
@@ -115,6 +117,8 @@ def preview_bgr(frame: Frame, max_side: int, stretch: bool = False, gamma: float
         lut = g if lut is None else g[lut]
     if lut is not None:
         img = cv2.LUT(img, lut)
+    if img.ndim == 2:
+        img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
     img = np.ascontiguousarray(img)
     if clipped is not None:
         if not img.flags.writeable or img is frame.data:

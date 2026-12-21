@@ -80,8 +80,12 @@ changes with where its mirror is focused). Measure again after changing the Barl
 close it comes, on the simulator: a full disk within about 0.5 %, a phase within 1.5 %, a Moon solve
 within 0.3 %. The **Stop** button ends a measurement.
 
-*Own pixel size* overrides the size the camera's driver reports (rarely needed). *Simulated camera
-'Custom'* lets you simulate your own sensor: choose *Simulator Custom* as the camera.
+*Own pixel size* overrides the size the camera's driver reports (rarely needed). The camera line also says
+whether the camera is **mono** or **colour** (with its Bayer pattern). **Sensor** corrects a driver that
+reports it wrongly: a colour camera whose preview is grey with a fine grid pattern was taken for mono (some
+INDI drivers); a picture with red and blue swapped, or a green or magenta tint, has the wrong Bayer pattern
+(some ASCOM drivers). It is kept for that camera; *As the driver reports* goes back. *Simulated camera
+'Custom'* lets you simulate your own sensor, colour or **mono**: choose *Simulator Custom* as the camera.
 
 **Camera orientation (Object view)**: where north is on the camera's image (degrees clockwise from the
 top) and whether the image is **mirrored**. A star diagonal or a flip mirror in front of the camera
@@ -109,6 +113,7 @@ the old one and copy `config/settings.json` across.
 ## 4. Capture: exposure, region of interest, stabilising
 
 * **Camera**: exposure, gain, offset, white balance, USB bandwidth, bit depth (8 or 16), high-speed mode.
+  A mono camera has no white balance, so that row is hidden.
 * **Region of interest (ROI)**: pick a size and binning, then **Apply** (centre of the sensor) or
   **Centre on object**. Smaller regions give higher frame rates.
 * **Auto once** sets the shortest exposure that reaches the target level and adds gain only when
@@ -125,7 +130,8 @@ the old one and copy `config/settings.json` across.
   Sun) locks on to the surface features instead, so stabilising and following also work when the frame
   is full of craters. Picking the Moon or the Sun selects Surface; you can override it.
 * **Output**: target name, output folder (with a button to open it), and raw or debayered recording.
-  Raw Bayer (the default) is the best input for stacking programs.
+  Raw Bayer (the default) is the best input for stacking programs. A mono camera's frames are always saved
+  as they are (there is nothing to debayer), so the choice is greyed out.
 * **Display**: stretch, gamma, the legend, **Object view** on or off, and **Clipping**: clipped
   (over-exposed) areas get moving red stripes in the live view, so you see at once where detail is lost.
   They are found on the camera's own values, before the stretch and gamma, so only real over-exposure is
@@ -222,6 +228,10 @@ from red.
    minimum.
 
 *Always show arrow in preview* keeps measuring while other tabs are open.
+
+The ADC helper compares the blue and the red image, so it needs a colour camera; with a mono camera the tab
+says so. Through a single filter (R, G, B, IR) the dispersion is small, and set once with a colour camera,
+the ADC can stay as it is.
 
 ## 8. Collimation
 
@@ -355,6 +365,12 @@ The planets and the Sun are drawn as they really look at the **date and time** s
 that date; the Sun shows today's sunspots once its image has been downloaded. The Moon is the real Moon
 (NASA maps), seen from your site. The object is assumed to be up.
 
+**Filter**: the filter in front of the simulated camera: none, L, R, G, B, IR or CH4 (methane). With a mono
+camera (*Simulator ASI462MM*, *ASI174MM*, or *Custom* with *Mono* on the Setup tab) this is how a planet is
+imaged in colour: one recording each through R, G and B. Infrared and methane pass little light (methane
+very little: raise the exposure and the gain), and the seeing is a little better at longer wavelengths. A
+filter also works on a colour camera: through R only its red pixels get light.
+
 Sliders: focus knob (replaces your hand on the focuser), seeing, dispersion and its angle,
 collimation error and angle, drift in RA and Dec (lock-on should cancel it), camera rotation, **real
 Barlow off by** (the simulated image's scale differs from the Setup tab's by this many percent: practise
@@ -451,6 +467,7 @@ Which other cameras are planned: [README](../README.md#supported-hardware) and
 | The Object view is turned or mirrored wrong | Calibrate lock-on (Mount tab); without it, drag the picture to match and use ⇋ (or set it on the Setup tab). |
 | The Object view's Sun is a plain disk | Today's image needs the internet once; the messages say if the download failed. |
 | The Great Red Spot is in the wrong place | Setup tab: press **Update now**, or type a recent longitude from JUPOS, the BAA or ALPO. The online values are partly extrapolated, so they can be a few degrees off (each degree is about 1⅔ minutes of transit time). |
+| A colour camera's preview is grey with a fine grid; red and blue are swapped; a green or magenta tint | The driver reports the sensor wrongly: Setup → Camera → **Sensor** (mono, or the right Bayer pattern). |
 | Camera not in the list | Windows: the maker's camera driver. Linux: its udev rules, then reconnect. ⟳ rescans and the messages say which makers' libraries are missing; QHY, SVBONY and the ToupTek-made brands need the maker's software installed, or the library chosen in Camera setup (⚙). `planetary-imager --camera-probe <kind>` lists the cameras an SDK sees. |
 | Find my mount finds no mount | The mount is on and its cable in (or this computer is on the mount's WiFi). Another program (the SynScan app, EQMOD, a planetarium) that holds the serial port keeps it from answering: close it. Linux: the `dialout` group. A Celestron must be past the hand controller's start screens. |
 | "Could not connect mount" | The message says why. A wrong port or address: ⚙ → Find my mount. ASCOM "cannot load the driver": the driver is not installed, or it is 32-bit only (ask its maker, or use it through Alpaca with ASCOM Remote). INDI: the driver's messages are in the program's log (`-v`). |

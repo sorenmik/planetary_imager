@@ -6,7 +6,7 @@ video, and automatic Moon mosaics. For Windows and Linux.
 
 ![Planetary Imager on the Moon around Copernicus: the live video with the names of the features in view](docs/media/hero.png)
 
-It records SER videos (raw Bayer, WinJUPOS-style file names) for stacking in AutoStakkert!, PIPP and
+It records SER videos (raw Bayer or mono, WinJUPOS-style file names) for stacking in AutoStakkert!, PIPP and
 similar programs, and leaves processing to them. Every device has a simulator, so you can try all of it
 without a telescope.
 

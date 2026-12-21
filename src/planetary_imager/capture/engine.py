@@ -206,7 +206,8 @@ class CaptureEngine:
             roi = self.camera.roi
             w, h = self.stabilizer.output_size(roi)
             bpp = 2 if self.camera.bit_depth > 8 else 1
-            rec = _Recording(spec, on_done, w * h * bpp * (3 if spec.debayer else 1))
+            rgb = spec.debayer and self.camera.info.bayer is not None  # a mono camera has nothing to debayer
+            rec = _Recording(spec, on_done, w * h * bpp * (3 if rgb else 1))
             th = threading.Thread(target=self._writer_loop, args=(rec,), name="ser-writer", daemon=True)
             self._rec = rec
             th.start()
@@ -257,7 +258,7 @@ class CaptureEngine:
                 if f is None:
                     break
                 data = f.data
-                if rec.spec.debayer and data.ndim == 2:
+                if rec.spec.debayer and data.ndim == 2 and f.bayer:  # (mono frames stay as they are)
                     data = debayer(data, f.bayer)
                 if writer is None:
                     d = capture_dir(rec.spec.out_dir, rec.spec.target, f.timestamp)
@@ -267,7 +268,8 @@ class CaptureEngine:
                                        observer=rec.spec.observer, instrument=getattr(self.camera.info, "name", ""),
                                        telescope=rec.spec.telescope)
                     first = f.timestamp
-                    meta = {"exposure_ms": f.exposure_us / 1000, "gain": f.gain, "roi": f.roi, "bayer": f.bayer}
+                    meta = {"exposure_ms": f.exposure_us / 1000, "gain": f.gain, "roi": f.roi, "bayer": f.bayer,
+                            "debayered": data.ndim == 3}
                 writer.write(data, f.timestamp)
                 last = f.timestamp
                 n += 1
@@ -290,7 +292,8 @@ class CaptureEngine:
                 "FPS": f"{(n - 1) / dur:.2f}" if n > 1 else "0", "Start_UTC": _iso(first), "Mid_UTC": _iso(mid),
                 "End_UTC": _iso(last), "Exposure_ms": meta["exposure_ms"], "Gain": meta["gain"],
                 "ROI": f"{meta['roi'].x},{meta['roi'].y},{meta['roi'].w}x{meta['roi'].h} bin{meta['roi'].bin}",
-                "Bayer": meta["bayer"], "Debayered": rec.spec.debayer, "BitDepth": writer.bit_depth,
+                "Sensor": "colour" if meta["bayer"] else "mono", "Bayer": meta["bayer"] or "-",
+                "Debayered": meta["debayered"], "BitDepth": writer.bit_depth,
                 "Telescope": rec.spec.telescope, "Software": f"Planetary Imager {__version__}",
                 **{k: v for k, v in rec.spec.extra.items()},
             }

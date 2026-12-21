@@ -33,6 +33,30 @@ if TYPE_CHECKING:
     from .mount import SimMount
 
 QE_BGR = np.array([0.52, 1.0, 0.92], np.float32)  # ~neutral at ZWO default WB (R52/B95)
+#: a mono sensor (no colour filter): every pixel collects the blue, green and red light, so it gets about three
+#: times the signal of a colour sensor's green pixel
+QE_MONO = np.array([0.80, 1.05, 0.95], np.float32)
+
+
+@dataclass(frozen=True)
+class SimFilter:
+    """A filter in front of the simulated camera. The scenes have blue, green and red light only, so the infrared
+    filters pass a dimmer copy of the red (the sensor is less sensitive there). Seeing is better at longer
+    wavelengths (FWHM about wavelength^-0.2)."""
+    bgr: tuple[float, float, float]  # how much of the scene's blue, green and red light gets through
+    seeing: float = 1.0  # times the seeing FWHM
+    text: str = ""
+
+
+FILTERS: dict[str, SimFilter] = {
+    "None": SimFilter((1.0, 1.0, 1.0), text="no filter"),
+    "L": SimFilter((0.97, 0.97, 0.97), text="luminance (UV/IR cut)"),
+    "R": SimFilter((0.0, 0.04, 0.95), 0.97, "red"),
+    "G": SimFilter((0.05, 0.92, 0.05), text="green"),
+    "B": SimFilter((0.92, 0.05, 0.0), 1.05, "blue"),
+    "IR": SimFilter((0.0, 0.0, 0.45), 0.92, "infrared pass (685 nm and longer)"),
+    "CH4": SimFilter((0.0, 0.0, 0.03), 0.90, "methane band (889 nm, narrow: very dim)"),
+}
 
 
 @dataclass
@@ -67,6 +91,11 @@ class Optics:
     # (a real mount takes a second or two even for a small move)
     goto_deg_s: float = 2.0
     goto_accel_deg_s2: float = 0.5
+    filter: str = "None"  # the filter in front of the camera (a key of FILTERS)
+
+    @property
+    def filt(self) -> SimFilter:
+        return FILTERS.get(self.filter, FILTERS["None"])
 
 
 def fast_blur(img: np.ndarray, sigma: float) -> np.ndarray:
@@ -369,7 +398,7 @@ class SimSky:
     # -- rendering -------------------------------------------------------------
     def render(self, info: CameraInfo, roi: Roi, exposure_us: int, gain: int, offset: int,
                wb_r: int, wb_b: int, bit_depth: int) -> np.ndarray:
-        """Render a raw frame (bayer mosaic, uint8 or uint16)."""
+        """Render a raw frame (a Bayer mosaic, or mono when info.bayer is None; uint8 or uint16)."""
         with self._lock:
             t = self.clock()
             self._step_seeing(t)
@@ -379,7 +408,7 @@ class SimSky:
             scb = ps * b  # arcsec per binned pixel
             tilt = self._seeing.tilt.copy()
             p = self.pointing(t) + tilt
-            sigma_seeing = self._seeing.fwhm / 2.355
+            sigma_seeing = self._seeing.fwhm * self.optics.filt.seeing / 2.355
             defocus = o.defocus_arcsec_per_step * abs(o.focus_pos - o.best_focus)
             scene = self.scene
 
@@ -522,32 +551,47 @@ class SimSky:
         return bank[o:o + n].reshape(shape)
 
     def _expose(self, info, planes, scale, roi, exposure_us, gain, offset, wb_r, wb_b, bit_depth) -> np.ndarray:
-        """The raw frame: planes (B, G, R; times `scale` = electrons per second at unit QE) through the Bayer
-        filter, shot and read noise, the camera's gain and white balance, offset and bit depth.
+        """The raw frame: planes (B, G, R; times `scale` = electrons per second at unit QE) through the filter
+        (Optics.filter) and the sensor's Bayer filter (none: mono), shot and read noise, the camera's gain and
+        white balance, offset and bit depth.
 
-        One Bayer site at a time (every 2nd pixel of every 2nd row: a contiguous quarter-size image of one
-        colour), so all the constants of a site are plain numbers and every pass is over a quarter frame."""
+        A colour sensor one Bayer site at a time (every 2nd pixel of every 2nd row: a contiguous quarter-size
+        image of one colour), so all the constants of a site are plain numbers and every pass is over a quarter
+        frame. A mono sensor sums the three colours at every pixel."""
         exp_s = exposure_us * 1e-6
         epa = 3.2 * 10 ** (-gain / 200.0)  # electrons per ADU
         rn_e = 2.2 - 0.8 * min(1.0, gain / 300)  # read noise, electrons
-        pat = info.bayer or "RGGB"
         maxv = 2**info.bit_depth - 1
         out_f = 1 / 2 ** (info.bit_depth - 8) if bit_depth == 8 else 2 ** (16 - info.bit_depth)  # sensor ADU -> output
         out = np.empty((roi.h, roi.w), np.uint8 if bit_depth == 8 else np.uint16)
-        for i, (dy, dx) in enumerate(((0, 0), (0, 1), (1, 0), (1, 1))):
-            c = pat[i]
-            ch = "BGR".index(c)
-            view = planes[ch][dy::2, dx::2]
-            e = np.multiply(view, np.float32(scale * QE_BGR[ch] * exp_s), out=np.empty(view.shape, np.float32))
+        trans = self.optics.filt.bgr
+
+        def to_adu(e: np.ndarray, wb: float, dst: np.ndarray) -> None:
             cv2.max(e, 0.0, dst=e)  # electrons
             # shot noise (sqrt of the signal) and read noise together: a Gaussian with the summed variance
             sd = cv2.sqrt(cv2.add(e, rn_e * rn_e))
             cv2.add(e, cv2.multiply(sd, self._noise(e.shape), dst=sd), dst=e)
             # to ADU, with the digital white balance (applied in raw by ZWO, relative to 50), offset, clipped
             # at the sensor's full scale; then to the output's bit depth (truncated, as astype does)
-            wb = wb_r / 50.0 if c == "R" else wb_b / 50.0 if c == "B" else 1.0
             cv2.multiply(e, wb / epa * out_f, dst=e)
             cv2.add(e, offset * 4.0 * out_f, dst=e)
             np.clip(e, 0, maxv * out_f, out=e)
-            np.copyto(out[dy::2, dx::2], e, casting="unsafe")
+            np.copyto(dst, e, casting="unsafe")
+
+        if not info.bayer:
+            e = np.zeros((roi.h, roi.w), np.float32)
+            for ch in range(3):
+                k = float(scale * QE_MONO[ch] * trans[ch] * exp_s)
+                if k > 0:
+                    cv2.scaleAdd(planes[ch], k, e, dst=e)
+            to_adu(e, 1.0, out)
+            return out
+        pat = info.bayer
+        for i, (dy, dx) in enumerate(((0, 0), (0, 1), (1, 0), (1, 1))):
+            c = pat[i]
+            ch = "BGR".index(c)
+            view = planes[ch][dy::2, dx::2]
+            e = np.multiply(view, np.float32(scale * QE_BGR[ch] * trans[ch] * exp_s),
+                            out=np.empty(view.shape, np.float32))
+            to_adu(e, wb_r / 50.0 if c == "R" else wb_b / 50.0 if c == "B" else 1.0, out[dy::2, dx::2])
         return out

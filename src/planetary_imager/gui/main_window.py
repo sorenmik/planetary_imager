@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 from ..capture.engine import CaptureEngine
 from ..capture.sequencer import Sequencer
 from ..config import Settings
-from ..hardware.camera import Camera
+from ..hardware.camera import Camera, CameraError, sensor_text
 from ..hardware.mount import Mount
 from .. import update
 from . import theme
@@ -524,6 +524,7 @@ class MainWindow(QMainWindow):
                 s = self.ctx.settings
                 ctx.sky = SimSky(s.sim_scene)
                 ctx.sky.grs = (s.grs_l2, s.grs_date, s.grs_drift)
+                ctx.sky.optics.filter = s.sim_filter
             cam = registry.open_camera(ref, self.ctx.settings, ctx.sky)
             cam.open()
         except Exception as e:  # noqa: BLE001
@@ -542,9 +543,12 @@ class MainWindow(QMainWindow):
         if ref.matches(ctx.settings.guide_cal_camera):  # the lock-on calibration was made with this camera
             ctx.settings.guide_cal_camera = ref.key
         ctx.settings.camera_choice = ref.key
+        self.apply_sensor(announce=False)
         self.cam_btn.setText("Disconnect camera")
+        overridden = cam.info.bayer != cam.reported_bayer
         self.log(f"Connected {cam.info.name}: {cam.info.max_width}×{cam.info.max_height}, "
-                 f"{cam.info.pixel_um:g} µm, {ctx.image_scale():.3f}\"/px at "
+                 f"{cam.info.pixel_um:g} µm, {sensor_text(cam.info.bayer)}"
+                 f"{' (set on the Setup tab)' if overridden else ''}, {ctx.image_scale():.3f}\"/px at "
                  f"{ctx.settings.effective_focal_mm:.0f} mm")
         if ctx.sky is not None and ctx.settings.sim_scene != "star":
             # the simulated sky shows this object: the Capture tab's object is it
@@ -864,6 +868,27 @@ class MainWindow(QMainWindow):
             ctx.sky_angle.invalidate()
         if ctx.sky is not None:
             ctx.sky.mount_type, ctx.sky.latitude, ctx.sky.longitude = s.mount_type, s.latitude_deg, s.longitude_deg
+
+    def apply_sensor(self, announce: bool = True) -> None:
+        """The sensor chosen on the Setup tab for the connected camera (settings.sensor_override: mono or a
+        Bayer pattern instead of what its driver reports), and what depends on it."""
+        cam = self.ctx.camera
+        if cam is None:
+            return
+        kind = self.ctx.settings.sensor_override.get(self.ctx.settings.camera_choice, "")
+        before = cam.info.bayer
+        try:
+            cam.override_sensor(kind)
+        except CameraError as e:
+            self.log(f"Sensor: {e}")
+            return
+        if not announce:
+            return
+        self.capture.show_sensor()
+        self.setup.on_connected()
+        if cam.info.bayer != before:
+            self.log(f"Camera sensor now read as {sensor_text(cam.info.bayer)}"
+                     + ("" if kind else " (as its driver reports)"))
 
     def apply_optics(self, quiet: bool = False) -> None:
         """Telescope or camera settings changed (Setup tab), or a camera connected: give the camera its pixel

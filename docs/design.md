@@ -392,10 +392,11 @@ class Camera(ABC):
     def start(); def stop()
     def read_frame(timeout_ms) -> Frame | None
     def dropped_frames() -> int
+    def override_sensor(kind)                        # "mono" / a Bayer pattern instead of the driver's; "" = its own
 ```
 
-`Frame` holds: `data` (a 2-D uint8/uint16 array of raw Bayer data), `roi`, `bayer` ("RGGB" and so on,
-adjusted for the ROI's start position), `timestamp` (UTC, as a float), `seq` (frame number),
+`Frame` holds: `data` (a 2-D uint8/uint16 array of raw Bayer or mono data), `roi`, `bayer` ("RGGB" and so
+on, adjusted for the ROI's start position; `None` for mono), `timestamp` (UTC, as a float), `seq` (frame number),
 `exposure_us`, `gain`, `bit_depth` and `meta` (a dict the pipeline uses to pass results along, e.g. the
 planet's position and the shared small copy, section 17).
 
@@ -403,6 +404,18 @@ ROI rules come from `CameraInfo` (`width_align`, `height_align`, `x_align`, `y_a
 are enforced in the base class: ZWO and SVBONY want widths in multiples of 8, Player One and QHY of 4, the
 others of 2; heights are even, and the start x and y are **even**, so the Bayer phase never changes. The
 ASI120 also needs `w*h % 1024 == 0`.
+
+**Mono and colour** are one field: each driver turns its SDK's answer (ZWO `IsColorCam`, Player One
+`isColorCamera`, QHY `CAM_COLOR`, SVBONY `IsColorCam`, ToupTek `FLAG_MONO`, ASCOM / Alpaca `SensorType`,
+INDI `CCD_CFA`) into `CameraInfo.bayer`, `None` meaning mono, and the base classes give every frame
+`shift_bayer(info.bayer, x, y)`. Everything after the driver looks only at `frame.bayer`: the preview
+(superpixel or grey), the analysis (2×2 means, which are luminance for both), the recording (SER ColorID 0
+for mono; *debayered* is ignored for a mono frame), the ADC helper (needs colour), and the Capture tab (no
+white balance row, no debayer choice for mono). So a new driver needs nothing for mono but that field.
+`override_sensor` (the Setup tab's **Sensor**, kept per camera in `settings.sensor_override`) replaces
+`info.is_color` / `info.bayer` after `open()` for drivers that report them wrongly; since the frames take
+their pattern from `self.info`, it applies from the next frame. `reported_bayer` keeps the driver's own
+answer.
 
 `move_roi` moves the ROI while the stream runs where the SDK allows it (ZWO's `ASISetStartPos`, Player
 One, ToupTek's `put_Roi`); otherwise (QHY, SVBONY, or a ZWO camera that refuses) it stops the stream,
@@ -623,7 +636,7 @@ flowchart TB
     R --> B[blur: seeing + defocus]
     B --> C["coma flare (collimation)<br/>R/B shift (dispersion)"]
     C --> N["photons × exposure × gain<br/>+ shot + read noise"]
-    N --> M[Bayer mosaic → uint8/16]
+    N --> M["filter (none, L, R, G, B, IR, CH4)<br/>Bayer mosaic or mono → uint8/16"]
 ```
 
 * **The planets and the Sun** are drawn by the Object view's renderer
@@ -643,7 +656,13 @@ flowchart TB
   colour, so the Moon at full sensor size stays fast. The colours stay three separate 2-D planes, and the
   exposure is computed one Bayer site at a time (every 2nd pixel of every 2nd row: a quarter-size image of
   one colour), so the QE, gain and white balance are plain numbers. A full 3096 × 2080 frame takes about
-  55 ms (was 240 ms), a 640 × 480 one about 5 ms.
+  55 ms (was 240 ms), a 640 × 480 one about 5 ms. A **mono** sensor (`ASI462MM`, `ASI174MM`, or *Custom*
+  with *Mono*) adds the three planes at every pixel with its own QE (about three times a colour sensor's
+  green pixels) and has no white balance.
+* **Filters** (`Optics.filter`, the Simulator tab): a transmission for each of the scene's blue, green and
+  red light, and a seeing factor (FWHM about λ^-0.2). The scenes have no infrared, so IR (685 nm long-pass)
+  and CH4 (889 nm) pass a dimmer copy of the red. The camera's own sensor is unchanged: through R, a colour
+  camera's green and blue pixels stay dark. A simulated filter wheel will set it.
 * **Noise**: shot and read noise are drawn as one Gaussian with their summed variance, taken as a stretch
   of a bank of normal values drawn once, starting at a random place each time (drawing 6 million values
   per frame took ~40 ms). Every pixel gets its own value in every frame and stacks average down as
@@ -716,7 +735,8 @@ flowchart LR
 
 ### SER format
 
-* A 178-byte header: `LUCAM-RECORDER`, ColorID (`8..11` for Bayer RGGB/GRBG/GBRG/BGGR, `101` for BGR),
+* A 178-byte header: `LUCAM-RECORDER`, ColorID (`0` for mono, `8..11` for Bayer RGGB/GRBG/GBRG/BGGR,
+  `101` for BGR),
   little-endian pixel data, width, height, bit depth, frame count, observer, instrument and telescope
   strings, and the local and UTC start times.
 * After the frames comes a trailer with one int64 UTC timestamp per frame, in .NET ticks (100 ns since
@@ -1719,6 +1739,7 @@ keeps them away from the real `config/settings.json`):
 | `test_onstep.py`, `test_lx200.py` | OnStep, ZWO AM and Meade drivers ↔ the fake LX200 server in each dialect (parsing, low precision, GoTo, pulses in pieces or as timed moves, tracking, site, pier side, errors) |
 | `test_nexstar.py`, `test_ioptron.py`, `test_synscan.py` | Celestron, iOptron, Sky-Watcher ↔ their fake devices: identify, coordinates, GoTo, pulses in each sky direction (and the fallbacks for old firmware), tracking, moves; Sky-Watcher's model (round trip, home, south), a fresh controller, alt-az refused |
 | `test_cameras.py`, `camera_contract.py` | the same contract on every camera driver (simulator; ZWO, Player One, QHY, SVBONY and ToupTek against fake SDKs; ASCOM, Alpaca and INDI against fake devices): controls, gain in dB, ROI rules, 8/16 bit, Bayer phase after moves; 16-bit alignment, disconnects, the registry and scan, settings migration, the library search order, the SDK store (hash check, unsafe paths), FITS and ImageBytes |
+| `test_mono.py` | mono cameras: the simulated mono sensor and filters, the contract on every driver with a mono sensor, the sensor override, mono recording (ColorID 0, *debayered* ignored), the mono preview, and finding, following, exposing, focusing, the image scale and the Moon solver (through IR) on mono frames |
 | `test_native_sdks.py` (`-m all_cameras`) | each binding against the maker's real library, where it is installed |
 | `test_alpaca_ascom.py`, `test_indi.py` | Alpaca ↔ fake Alpaca server (discovery, devices, GoTo, pulses, moves); the COM thread with a stand-in driver; the ASCOM Platform download (picked, checked, cleaned up); INDI ↔ fake INDI server (connect, GoTo, pulses, tracking, failures), install hints, driver names |
 | `test_detect.py`, `test_gui_mount.py` | Find my mount on fake serial ports and addresses; every simulator protocol; settings migration and per-kind settings; the connection window (tooltips, Find, Use), background connect, failures, Tracking on |

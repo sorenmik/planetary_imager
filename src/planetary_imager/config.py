@@ -49,6 +49,7 @@ class Settings:
     sim_sensor_w: int = 1936
     sim_sensor_h: int = 1096
     sim_pixel_um: float = 2.9
+    sim_sensor_mono: bool = False
     observer: str = ""
     out_dir: str = DEFAULT_OUT_DIR
     target: str = "Jupiter"
@@ -80,9 +81,12 @@ class Settings:
     sdk_paths: dict = field(default_factory=dict)  # per maker (SDK key): another copy of its library to use
     camera_params: dict = field(default_factory=dict)  # per kind of camera: its own settings (INDI server ...)
     camera_scan_skip: list = field(default_factory=list)  # kinds of camera not looked for (registry keys)
+    # per camera (CameraRef.key): its sensor when the driver reports a wrong one: "mono" or a Bayer pattern
+    sensor_override: dict = field(default_factory=dict)
     mount_choice: str = "Simulator"  # a kind of mount (hardware.connections.KINDS)
     mount_params: dict = field(default_factory=dict)  # per kind: its port, address, driver... (connections)
     sim_scene: str = "jupiter"
+    sim_filter: str = "None"  # the filter in front of the simulated camera (hardware.sim.sky.FILTERS)
     debayer_on_save: bool = False
     max_frames: int = 3000
     max_seconds: float = 0.0

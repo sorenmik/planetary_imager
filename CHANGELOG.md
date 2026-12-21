@@ -18,6 +18,9 @@ The first release.
   which library each maker's cameras use and lets you choose one.
 - **Capture**: SER recording (raw Bayer or debayered), WinJUPOS file names, region of
   interest and binning, sequences (N frames or T seconds, repeated every X minutes).
+- **Mono cameras** from every maker: saved as mono SER files, no white balance or debayer choice for
+  them, and a **Sensor** choice on the Setup tab for drivers that report mono or the Bayer pattern
+  wrongly. The simulator has mono cameras and a filter in front of the camera (L, R, G, B, IR, CH4).
 - **Auto exposure** made for planets: short exposures, then just enough gain.
 - **Keeping the object centred**: software crop, moving the region of interest on the sensor, and mount
   lock-on (planet disk or the Moon's surface), with field rotation and meridian flips handled.

@@ -22,7 +22,7 @@ from ..capture.engine import RecordSpec
 from ..capture.sequencer import SequenceSpec
 from ..bodies.catalog import BODIES, ORDER, by_name
 from ..config import resolve_out_dir
-from ..hardware.camera import Frame
+from ..hardware.camera import BAYER_PATTERNS, Frame, sensor_text
 from ..hardware.sim.scenes import SCENE_NAMES
 from ..imaging.adc import AdcAssistant
 from ..imaging.autoexpose import AutoExposure, AutoExposureSettings, count_clipped, measure_level
@@ -216,10 +216,12 @@ class CapturePanel(Panel):
         hs_temp.addWidget(temp_lab)
         hs_temp.addSpacing(6)
         hs_temp.addWidget(self.temp)
-        _pair_grid(g, [[("Exposure", self.exp), ("Gain", self.gain)],
-                       [("Offset", self.offset), ("USB bandwidth", self.bw)],
-                       [("WB red", self.wb_r), ("WB blue", self.wb_b)],
-                       [("Bit depth", self.bits), (None, hs_temp)]])
+        grid = _pair_grid(g, [[("Exposure", self.exp), ("Gain", self.gain)],
+                              [("Offset", self.offset), ("USB bandwidth", self.bw)],
+                              [("WB red", self.wb_r), ("WB blue", self.wb_b)],
+                              [("Bit depth", self.bits), (None, hs_temp)]])
+        # the white balance row, hidden for a camera without white balance (mono)
+        self._wb_row = [grid.itemAtPosition(2, c).widget() for c in range(4)]
         lay.addWidget(g)
         self.exp.valueChanged.connect(lambda v: self._set("exposure", int(v * 1000)))
         self.gain.valueChanged.connect(lambda v: self._set("gain", v))
@@ -444,8 +446,9 @@ class CapturePanel(Panel):
             key = b.key if b is not None else ""
         self.set_body(key, announce=False)
         self.body.activated.connect(lambda _: self._body_picked())
-        tip(self.debayer, "Off (recommended): save the raw Bayer data. Stacking programs (AutoStakkert!, PIPP) "
-                          "convert it to colour better.\nOn: save colour RGB frames (3× larger files).")
+        self._debayer_tip = ("Off (recommended): save the raw Bayer data. Stacking programs (AutoStakkert!, PIPP) "
+                             "convert it to colour better.\nOn: save colour RGB frames (3× larger files).")
+        tip(self.debayer, self._debayer_tip)
         tip(self.stretch, "Brighten the preview to show faint detail. Display only: the saved data is not changed.")
         tip(self.legend, "Show a key in the corner of the live view explaining the markers drawn on the image.")
         tip(self.gamma, "Contrast curve of the preview: left = darker mid-tones, right = brighter.\n"
@@ -473,6 +476,7 @@ class CapturePanel(Panel):
 
     def on_connected(self) -> None:
         cam = self.ctx.camera
+        self.show_sensor()
         if cam is None:
             return
         s = self.ctx.settings
@@ -776,8 +780,24 @@ class CapturePanel(Panel):
         s = self.ctx.settings
         return RecordSpec(out_dir=str(resolve_out_dir(self.out_dir.text())), target=self.target.text() or "Target", tag=tag,
                           max_frames=max_frames or None, max_seconds=max_seconds or None,
-                          debayer=self.debayer.isChecked(), observer=s.observer,
+                          debayer=self.debayer_on(), observer=s.observer,
                           telescope=telescope_text(s))
+
+    def debayer_on(self) -> bool:
+        """Record debayered RGB: chosen, and the camera is a colour one (a mono camera has nothing to debayer)."""
+        cam = self.ctx.camera
+        return self.debayer.isChecked() and (cam is None or cam.info.bayer is not None)
+
+    def show_sensor(self) -> None:
+        """What depends on the camera being colour or mono: the debayer choice and the white balance row."""
+        cam = self.ctx.camera
+        mono = cam is not None and cam.info.bayer is None
+        self.debayer.setEnabled(not mono)
+        tip(self.debayer, "This camera is mono: its frames are saved as they are (no colours to debayer)." if mono
+            else self._debayer_tip)
+        has_wb = cam is None or "wb_r" in cam.controls() or "wb_b" in cam.controls()
+        for w in self._wb_row:
+            w.setVisible(has_wb)
 
 
 # =========================================================================== sequence
@@ -1062,6 +1082,13 @@ class AdcPanel(Panel):
         self.plot.setYRange(-0.04 * top, top, padding=0)  # a little below 0 so the zero line is not on the axis
 
     def on_frame(self, f: Frame) -> None:
+        if not f.bayer and f.data.ndim == 2:  # mono: no colours to compare
+            self.result = None
+            self.big.setText("needs a colour camera")
+            self.info.setText("The ADC helper compares the blue and the red image of the planet, so it needs a "
+                              "colour camera. With a mono camera, set the ADC with a colour camera first, or "
+                              "leave it out: through one filter (R, G, B, IR) there is little dispersion.")
+            return
         r = self.adc.update(f.data, f.bayer)
         self.result = (r, f)
         if r is None:
@@ -2360,7 +2387,7 @@ class MosaicPanel(Panel):
                               limb_margin=self.limb_margin.value() / 100,
                               frames_per_tile=self.frames.value() or None,
                               seconds_per_tile=self.seconds.value() or None,
-                              out_dir=str(resolve_out_dir(cp.out_dir.text())), debayer=cp.debayer.isChecked(),
+                              out_dir=str(resolve_out_dir(cp.out_dir.text())), debayer=cp.debayer_on(),
                               phase=phase, skip_night=self.skip_night.isChecked(), orientation=orient,
                               expose_on_brightest=self.expose_brightest.isChecked(),
                               auto_exposure=cp._ae_settings())
@@ -3134,7 +3161,19 @@ class SetupPanel(Panel):
         self.px_override = QCheckBox("Own pixel size")
         self.px_size = _spin(0.5, 30.0, s.pixel_um_override or 2.9, 0.01, 2, " µm")
         self.px_override.setChecked(s.pixel_um_override > 0)
-        _pair_grid(g, [[(None, self.cam_label, 2)], [(None, self.px_override), ("Pixel size", self.px_size)]])
+        self.sensor = QComboBox()
+        self.sensor.addItem("As the driver reports", "")
+        self.sensor.addItem("Mono", "mono")
+        for pat in BAYER_PATTERNS:
+            self.sensor.addItem(f"Colour, {pat}", pat)
+        _pair_grid(g, [[(None, self.cam_label, 2)], [(None, self.px_override), ("Pixel size", self.px_size)],
+                       [("Sensor", self.sensor, 2)]])
+        tip(self.sensor, "Mono or colour, and the colour camera's Bayer pattern (the colours of the sensor's "
+                         "top left 2×2 pixels). Only needed if the driver reports it wrongly: a colour camera "
+                         "whose preview is grey with a fine grid pattern is taken for mono (some INDI drivers), "
+                         "and a wrong pattern swaps red and blue or gives a green or magenta tint (some ASCOM "
+                         "drivers). Kept for this camera.")
+        self.sensor.currentIndexChanged.connect(self._sensor_changed)
         tip(self.cam_label, "The connected camera, as its driver reports it.")
         tip(self.px_override, "Use this pixel size instead of the one the camera's driver reports. Only needed "
                               "if the driver reports a wrong one; not used with the simulated cameras.")
@@ -3147,16 +3186,21 @@ class SetupPanel(Panel):
         self.sim_w = _spin(320, 12000, s.sim_sensor_w, 8, suffix=" px")
         self.sim_h = _spin(240, 12000, s.sim_sensor_h, 2, suffix=" px")
         self.sim_px = _spin(0.5, 30.0, s.sim_pixel_um, 0.01, 2, " µm")
+        self.sim_mono = QCheckBox("Mono")
+        self.sim_mono.setChecked(s.sim_sensor_mono)
         note = QLabel("Choose 'Simulator Custom' as the camera; changes apply when it connects.")
         note.setWordWrap(True)
         _pair_grid(g, [[("Width", self.sim_w), ("Height", self.sim_h)],
-                       [("Pixel size", self.sim_px), (None, QLabel(""))],
+                       [("Pixel size", self.sim_px), (None, self.sim_mono)],
                        [(None, note, 2)]])
         tip(self.sim_w, "Sensor width of the simulated 'Custom' camera, in pixels (a multiple of 8).")
         tip(self.sim_h, "Sensor height of the simulated 'Custom' camera, in pixels.")
         tip(self.sim_px, "Pixel size of the simulated 'Custom' camera. Try your own camera's sensor here.")
+        tip(self.sim_mono, "A mono sensor (no colour filter) instead of a colour one. Pick the filter in front "
+                           "of it on the Simulator tab.")
         for w in (self.sim_w, self.sim_h, self.sim_px):
             w.valueChanged.connect(self._sim_changed)
+        self.sim_mono.toggled.connect(self._sim_changed)
         lay.addWidget(g)
 
         g = QGroupBox("Image scale")
@@ -3515,10 +3559,37 @@ class SetupPanel(Panel):
         self.win.apply_optics()
         self._show()
 
+    def _sensor_changed(self, _=None) -> None:
+        if self._showing_sensor or self.ctx.camera is None:
+            return
+        key, kind = self.ctx.settings.camera_choice, self.sensor.currentData()
+        if kind:
+            self.ctx.settings.sensor_override[key] = kind
+        else:
+            self.ctx.settings.sensor_override.pop(key, None)
+        self.win.apply_sensor()
+
+    _showing_sensor = False
+
+    def _show_sensor(self) -> None:
+        """The sensor choice as it is for the connected camera."""
+        cam = self.ctx.camera
+        self._showing_sensor = True
+        try:
+            reported = "As the driver reports"
+            if cam is not None:
+                reported += f" ({sensor_text(cam.reported_bayer)})"
+            self.sensor.setItemText(0, reported)
+            kind = self.ctx.settings.sensor_override.get(self.ctx.settings.camera_choice, "") if cam else ""
+            self.sensor.setCurrentIndex(max(0, self.sensor.findData(kind)))
+        finally:
+            self._showing_sensor = False
+
     def _sim_changed(self, *_) -> None:
         s = self.ctx.settings
         s.sim_sensor_w, s.sim_sensor_h, s.sim_pixel_um = int(self.sim_w.value()), int(self.sim_h.value()), \
             self.sim_px.value()
+        s.sim_sensor_mono = self.sim_mono.isChecked()
 
     # ------------------------------------------------------------------ display
     def _is_sim(self) -> bool:
@@ -3531,6 +3602,7 @@ class SetupPanel(Panel):
             self.px_size.blockSignals(True)
             self.px_size.setValue(self.ctx.driver_pixel_um)  # a starting point if the override is turned on
             self.px_size.blockSignals(False)
+        self._show_sensor()
         self.on_tick()  # enables the controls
         self._show()
 
@@ -3542,6 +3614,9 @@ class SetupPanel(Panel):
         self._measure_tick()
         self.px_override.setEnabled(not busy and not self._is_sim())
         self.px_size.setEnabled(self.px_override.isEnabled() and self.px_override.isChecked())
+        eng = self.ctx.engine
+        # (not while recording: the file's colour format is set by its first frame)
+        self.sensor.setEnabled(self.ctx.camera is not None and not busy and not (eng is not None and eng.recording))
         if self.isVisible():
             self._show()  # the binning and the ROI can change
             _, source, manual = self.win.sky_orientation()
@@ -3564,7 +3639,7 @@ class SetupPanel(Panel):
         self.cam_label.setText(
             f"{i.name}: {i.max_width} × {i.max_height} px of {drv:g} µm "
             f"({i.max_width * drv / 1000:.1f} × {i.max_height * drv / 1000:.1f} mm)"
-            + ("" if abs(i.pixel_um - drv) < 1e-9 else f"; using {i.pixel_um:g} µm"))
+            + ("" if abs(i.pixel_um - drv) < 1e-9 else f"; using {i.pixel_um:g} µm") + f", {sensor_text(i.bayer)}")
         sc1 = cam.pixel_scale(eff) / (cam.roi.bin if cam.roi else 1)  # bin 1
         b = cam.roi.bin if cam.roi else 1
         lines = [f"{sc1:.3f}\"/px" + (f" ({sc1 * b:.3f}\"/px at bin {b})" if b > 1 else ""),
@@ -3621,6 +3696,19 @@ class SimulatorPanel(Panel):
         self.scene.addItems(list(SCENE_NAMES))
         self.scene.setCurrentText(win.ctx.settings.sim_scene)
         f.addRow("Scene", self.scene)
+        from ..hardware.sim.sky import FILTERS
+
+        self.filter = QComboBox()
+        for key, flt in FILTERS.items():
+            self.filter.addItem(key if key == "None" else f"{key}: {flt.text}", key)
+        i = self.filter.findData(win.ctx.settings.sim_filter)
+        self.filter.setCurrentIndex(max(0, i))
+        tip(self.filter, "The filter in front of the simulated camera. With a mono camera (e.g. 'Simulator "
+                         "ASI462MM') this is how a planet is imaged in colour: one recording each through R, G "
+                         "and B. Infrared and methane pass only a little light (raise the exposure or gain); "
+                         "seeing is a little better at longer wavelengths.")
+        self.filter.currentIndexChanged.connect(self._filter)
+        f.addRow("Filter", self.filter)
         self._sim_when = None  # local datetime picked for the simulator; None = the real time
         self.sim_time = QDateTimeEdit(QDateTime.currentDateTime())
         self.sim_time.setCalendarPopup(True)
@@ -3792,6 +3880,13 @@ class SimulatorPanel(Panel):
             self.ctx.sky_angle.invalidate()
         self.win.mosaic.update_plan()
         self.win.object_view_changed()
+
+    def _filter(self, _=None) -> None:
+        key = self.filter.currentData()
+        self.ctx.settings.sim_filter = key
+        if self.ctx.sky is not None:
+            self.ctx.sky.optics.filter = key
+            self.win.log(f"Simulator filter: {key}")
 
     def show_scene(self, name: str) -> None:
         """Show `name` as the scene without acting on it (the Capture tab's object changed)."""

@@ -11,6 +11,13 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 
 BAYER_PATTERNS = ("RGGB", "BGGR", "GRBG", "GBRG")
+#: what a sensor can be set to when its driver reports it wrongly (Camera.override_sensor); "" = as reported
+SENSOR_KINDS = ("", "mono", *BAYER_PATTERNS)
+
+
+def sensor_text(bayer: str | None) -> str:
+    """"mono" or "colour (RGGB)"."""
+    return f"colour ({bayer})" if bayer else "mono"
 
 
 def shift_bayer(pattern: str | None, dx: int, dy: int) -> str | None:
@@ -142,6 +149,7 @@ class Camera(ABC):
         self._roi: Roi | None = None
         self._bit_depth = 8
         self._running = False
+        self._reported_sensor: tuple[bool, str | None] | None = None  # (is_color, bayer) as the driver said
 
     # -- lifecycle -------------------------------------------------------
     @abstractmethod
@@ -149,6 +157,26 @@ class Camera(ABC):
 
     @abstractmethod
     def close(self) -> None: ...
+
+    # -- the sensor ------------------------------------------------------------
+    def override_sensor(self, kind: str) -> None:
+        """Read the frames as coming from a `kind` sensor ("mono" or a Bayer pattern at the sensor's (0, 0))
+        instead of what the driver reports; "" goes back to the driver's. For drivers that report the sensor
+        wrongly (an INDI camera without CCD_CFA, an ASCOM driver with wrong Bayer offsets). Call it after open():
+        some drivers learn the sensor only then. Every driver takes the frames' Bayer phase from self.info, so
+        this applies from the next frame on."""
+        if kind and kind != "mono" and kind not in BAYER_PATTERNS:
+            raise CameraError(f"unknown sensor kind {kind!r}")
+        if self._reported_sensor is None:
+            self._reported_sensor = (self.info.is_color, self.info.bayer)
+        color, bayer = self._reported_sensor if not kind else (False, None) if kind == "mono" else (True, kind)
+        if (color, bayer) != (self.info.is_color, self.info.bayer):
+            self.info = replace(self.info, is_color=color, bayer=bayer)
+
+    @property
+    def reported_bayer(self) -> str | None:
+        """The sensor's Bayer pattern as the driver reports it (None: mono), whatever override_sensor set."""
+        return self.info.bayer if self._reported_sensor is None else self._reported_sensor[1]
 
     # -- controls ----------------------------------------------------------
     @abstractmethod
