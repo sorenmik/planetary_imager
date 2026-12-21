@@ -242,6 +242,7 @@ src/planetary_imager/
     detail.py             fine detail and noise of a raw frame, free of noise bias (the 2 × 2 cell's pixel pairs)
     exposure_advice.py    the burst, its blur curve and the best exposure
     stack_meter.py        the stack's S/N in fine detail, from the preview: frames needed, reached so far
+    seeing.py             seeing in arcsec from the planet's image motion (G-tilt), its time scale
     adc.py                dispersion vector, AdcAssistant
     collimation.py        donut, in-focus star, planet limb, screw model
     moon.py               Moon phase, sky orientation, lit mask
@@ -680,7 +681,8 @@ flowchart TB
   of a bank of normal values drawn once, starting at a random place each time (drawing 6 million values
   per frame took ~40 ms). Every pixel gets its own value in every frame and stacks average down as
   √N, but two frames' noise is the same pattern shifted by a large random amount: right for a simulator.
-* **Seeing**: the image tilt follows an AR(1) random process (about 1″ RMS), and the blur is a Gaussian
+* **Seeing**: the image tilt follows an AR(1) random process, per axis Kolmogorov's for the aperture (σ² =
+  0.17 (λ/D)² (D/r0)^(5/3), about 0.5″ RMS for 1.5″ seeing on 254 mm; `imaging.seeing.motion_from_seeing`), and the blur is a Gaussian
   whose full width at half maximum (FWHM) wanders around the seeing value.
 * **The "focus knob"** (a slider) changes the defocus blur; it stands in for the user's hand on the
   focuser.
@@ -907,6 +909,16 @@ capture's start date. `RecordResult.segments` lists the files; N and T count the
 cut capture may run without either. *Cut at the rotation limit* uses `bodies.info.rotation_limit_s`
 when the capture starts, rounded down to a whole second (at least 10 s).
 
+**Look-back buffer** (`CaptureEngine.lookback_s`, `RecordSpec.lookback_s`). While not recording, the
+acquisition thread keeps the processed frames of the last `lookback_s` seconds in a deque, at most
+`LOOKBACK_MAX_BYTES` (512 MB, counting the whole sensor frame a software crop keeps alive). Frames are fresh
+arrays from the drivers (the write queue holds them the same way), so nothing is copied. `start_recording`
+sets up the recording and then, through `call()` (in the acquisition thread, between two frames), moves the
+buffered frames of the last `RecordSpec.lookback_s` seconds with the newest frame's size into the write queue
+and opens the recording: the next frame read follows the last buffered one, so none is lost or written twice.
+Until then `_enqueue` takes nothing. The capture's limits count the buffered frames. A new ROI empties the
+buffer; the mosaic records without it (its tiles start after a slew).
+
 **Frame log** (`capture/frame_log.py`, `RecordSpec.frame_log`). The writer thread writes a `.csv.part` beside
 each `.ser.part` and renames it with the SER file: per frame its number, time (as written to the SER file),
 seconds from the first frame, sharpness (variance of the Laplacian over the mean squared, on a half-size copy
@@ -923,6 +935,21 @@ power s and noise power n per frame; a stack of N recorded frames has S/N = √(
 detail. Before recording the last 20 s of samples are used, while recording every sample since the start;
 a new exposure, gain, image size or recording starts afresh. The aim (Settings `stack_target`, 10) is a
 rule of thumb.
+
+**Seeing monitor** (`imaging/seeing.py`, `CaptureEngine.seeing`). The acquisition thread passes every
+frame's disk centre (binned sensor pixels, so ROI moves on the sensor do not show) to a `SeeingMonitor`
+(locked: the GUI reads it). Each reading takes the last 5 s (at least 40 centres over 2 s), removes a
+straight line per axis (the mount's drift and periodic error) and refuses a window with a jump (more than 8
+standard deviations plus 3 px: a ROI change, a slew, a lost disk). The variance per axis σ² gives, for
+Kolmogorov turbulence and the centroid (G-)tilt, r0 = D (σ² / (0.17 (λ/D)²))^(−3/5) and the seeing FWHM
+0.98 λ / r0 at λ = 500 nm (the motion itself does not depend on λ). The time scale is the lag at which the
+residuals' autocorrelation falls to 1/e (only with frames under 20 ms apart). An exposure T keeps the share
+2/x (1 − (1 − e^(−x)) / x), x = T / time scale, of the variance (exponentially forgetting motion); the
+variance is divided by it, at most by 3, beyond which the reading is flagged as too good. The Sequence tab
+reads it every half second and keeps a point every 2 s for a 15-minute graph. Not corrected: the outer
+scale (a large aperture reads a little too good), wind shake (reads as seeing), the disk finder's own
+noise (small next to the motion). On the simulator the reading comes back within about 10 % of the seeing
+set.
 
 `detail.measure`'s `rank` is the other pair's own power in the band, not their cross-spectrum: red and blue
 detail can be opposite (a red spot is bright in red and dark in blue), and on the simulated Jupiter the
@@ -1852,6 +1879,7 @@ keeps them away from the real `config/settings.json`):
 | `test_lunar.py` | ephemeris against Meeus, round trips, feature names and outlines, grid; solver (known, turned, blind, refused, near), on simulated cameras, the tracker; the mosaic finding its start |
 | `test_exposure_advice.py` | the detail measure free of noise bias (mono and Bayer), the pixel pairs and band, the planet's box; blur curves of synthetic bursts in slow and fast seeing; shorter advice for a bright target, longer for a faint one; a camera too slow, no detail; the noise model |
 | `test_stack_meter.py` | the frame log's values (sharpness, position) and rows, a recording writing it; the meter's estimate, its window before recording and all samples while recording; its text (frames needed, the rotation limit, reached, no detail) |
+| `test_seeing.py` | motion and seeing as inverses (r0 for 1.5″ on 254 mm), a reading through mount drift with its time scale, none without data, scale or after a jump; long exposures corrected or flagged; the simulator's seeing read back through the engine; the look-back buffer starting a file before Record without a gap or a repeated frame, and its memory cap |
 | `test_clock.py` | SNTP against a local fake server: a clock slow, fast and right; refused answers (not synchronised, wrong mode, another request's reply, short); the corrected times in a recording; the main window's warning and correction |
 | `test_update.py` | version order, GitHub's answers (release, pre-release, none, errors), the update bar (shown, skipped, hidden while recording, offline), the version in a recording's `.txt` |
 | `test_bodies.py` | planets and the Sun against JPL Horizons (position, size, central meridian, tilt, axis angle), Galilean and Saturn's moons against Horizons, moon events, the rotation limit against Tanga's rule, the Great Red Spot's transit and its online sources (saved answers), the Object view's orientation and rotation arrow, the simulator's planet and Sun scenes |

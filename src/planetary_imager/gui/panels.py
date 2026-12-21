@@ -6,6 +6,7 @@ import logging
 import math
 import threading
 import time
+from dataclasses import replace
 from datetime import datetime
 from typing import TYPE_CHECKING
 
@@ -940,7 +941,9 @@ class CapturePanel(Panel):
                           telescope=telescope_text(s), extra=self.win.clock_record_info(),
                           time_correction_s=self.win.time_correction(),
                           frame_log=self.win.sequence.frame_log.isChecked() if hasattr(self.win, "sequence")
-                          else s.frame_log)
+                          else s.frame_log,
+                          lookback_s=self.win.sequence.lookback.value() if hasattr(self.win, "sequence")
+                          else s.lookback_s)
 
     def debayer_on(self) -> bool:
         """Record debayered RGB: chosen, and the camera is a colour one (a mono camera has nothing to debayer)."""
@@ -975,9 +978,17 @@ class SequencePanel(Panel):
         self.frames.setSpecialValueText("off")
         self.seconds = _spin(0, 3600, s.max_seconds, 10, 1, " s")
         self.seconds.setSpecialValueText("off")
+        self.lookback = _spin(0, 30, s.lookback_s, 1, 0, " s")
+        self.lookback.setSpecialValueText("off")
         f.addRow("Frames", self.frames)
         f.addRow("Duration", self.seconds)
+        f.addRow("Look back", self.lookback)
         lay.addWidget(g)
+        self.lookback.valueChanged.connect(self._lookback_changed)
+        tip(self.lookback, "Start each recording this many seconds before you press Record: the moment of steady "
+                           "air that made you press it is in the file. The frames are kept in memory while "
+                           "not recording (at most 512 MB: fewer seconds with large frames at a high frame "
+                           "rate). Frames and Duration count these seconds too. 'off' keeps nothing.")
         g = QGroupBox("Files")
         f = QFormLayout(g)
         self.split = QComboBox()
@@ -995,6 +1006,29 @@ class SequencePanel(Panel):
         tip(self.frame_log, "A .csv file beside each SER file, one row per frame: its time, sharpness, the "
                             "planet's position and the brightness. Shows how the seeing went through the "
                             "capture, and lets you pick its best part, without opening the video.")
+        g = QGroupBox("Seeing")
+        v = QVBoxLayout(g)
+        self.seeing = QLabel("Start the preview.")
+        self.seeing.setWordWrap(True)
+        v.addWidget(self.seeing)
+        self.seeing_plot = pg.PlotWidget()
+        self.seeing_plot.setFixedHeight(110)
+        self.seeing_plot.setMouseEnabled(False, False)
+        self.seeing_plot.setLabel("bottom", "minutes ago")
+        self.seeing_plot.setLabel("left", "seeing", "″")
+        box_plot(self.seeing_plot)
+        self.seeing_plot.invertX(True)
+        self.seeing_curve = self.seeing_plot.plot(pen=pg.mkPen(theme.ORANGE, width=2))
+        v.addWidget(self.seeing_plot)
+        lay.addWidget(g)
+        tip(self.seeing, "Seeing from how the planet's image moves (the air tilts the light as a whole): the "
+                         "same physics as a seeing monitor, here with your telescope. Given as the blur a long "
+                         "exposure would have at 500 nm, with Fried's r0 (the size of the steady cells of "
+                         "air) and how fast the motion changes (the exposure should be well below that). "
+                         "Needs a planet's disk and the image scale (Setup). Wind shaking the telescope reads "
+                         "as poor seeing; very large telescopes read a little too good.")
+        tip(self.seeing_plot, "The seeing over the last 15 minutes: lower is better. Record when it dips.")
+        self._seeing_hist: list[tuple[float, float]] = []
         g = QGroupBox("Stack meter")
         v = QVBoxLayout(g)
         self.meter = QLabel("Start the preview.")
@@ -1207,7 +1241,45 @@ class SequencePanel(Panel):
         self.status.setText(txt)
         self._hint()
         self._show_meter(st, saved)
+        self._show_seeing()
 
+    def _lookback_changed(self) -> None:
+        eng = self.ctx.engine
+        if eng is not None:
+            eng.lookback_s = self.lookback.value()
+
+    def _show_seeing(self) -> None:
+        eng = self.ctx.engine
+        now = time.time()
+        r = None
+        if eng is None or not eng.running:
+            txt = "Start the preview."
+        else:
+            f = eng.latest()
+            exp = f.exposure_us * 1e-6 if f is not None else 0.0
+            scale = self.ctx.image_scale()
+            r = eng.seeing.reading(scale, self.ctx.settings.aperture_mm, exp)
+            if r is None:
+                txt = ("Set the telescope's focal length and the camera on the Setup tab." if not scale else
+                       "Needs a planet's disk in the image (not the Moon or the Sun), held still for a few seconds.")
+            else:
+                txt = f"Seeing {r.fwhm_arcsec:.1f}″ (r0 {r.r0_m * 100:.0f} cm)"
+                if r.tau_ms is not None:
+                    txt += f", the air changes in about {r.tau_ms:.0f} ms"
+                txt += "."
+                if r.averaged:
+                    txt += " The exposure is long for this air: the reading is too good."
+                if not self._seeing_hist or now - self._seeing_hist[-1][0] >= 2.0:
+                    self._seeing_hist.append((now, r.fwhm_arcsec))
+        self._seeing_hist = [p for p in self._seeing_hist if p[0] > now - 900]
+        if self.seeing.text() != txt:
+            self.seeing.setText(txt)
+        bar = f"  seeing {r.fwhm_arcsec:.1f}″" if r is not None else ""
+        if self.win.st_seeing.text() != bar:
+            self.win.st_seeing.setText(bar)
+        if self._seeing_hist:
+            self.seeing_curve.setData([(now - t) / 60 for t, _ in self._seeing_hist],
+                                      [v for _, v in self._seeing_hist])
     def _show_meter(self, st: dict, saved: list) -> None:
         from ..imaging.stack_meter import meter_text
 
@@ -2687,7 +2759,7 @@ class MosaicPanel(Panel):
                               out_dir=str(resolve_out_dir(cp.out_dir.text())), debayer=cp.debayer_on(),
                               phase=phase, skip_night=self.skip_night.isChecked(), orientation=orient,
                               expose_on_brightest=self.expose_brightest.isChecked(),
-                              auto_exposure=cp._ae_settings(), record_template=cp.record_spec(None, None))
+                              auto_exposure=cp._ae_settings(), record_template=replace(cp.record_spec(None, None), lookback_s=0.0))
 
     def _render_moon(self):
         """The Moon's predicted brightness now (lunar.render.render), or None without the Moon maps."""

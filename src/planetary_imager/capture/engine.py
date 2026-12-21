@@ -16,12 +16,15 @@ import numpy as np
 from .. import __version__
 from ..hardware.camera import Camera, Frame, Roi
 from ..imaging.debayer import debayer
+from ..imaging.seeing import SeeingMonitor
 from ..imaging.ser import SerWriter
 from .frame_log import FrameLog, frame_values
 from .naming import capture_dir, unique, winjupos_stem, write_sidecar
 from .stabilizer import Stabilizer
 
 log = logging.getLogger(__name__)
+
+LOOKBACK_MAX_BYTES = 512 * 1024 * 1024  # the look-back buffer never holds more than this
 
 
 @dataclass
@@ -43,6 +46,9 @@ class RecordSpec:
     # limits (max_frames, max_seconds) count the whole capture
     segment_s: float | None = None
     frame_log: bool = True  # a .csv beside each SER file: every frame's time, sharpness, position, brightness
+    # start the file with the frames of this many seconds before Record (CaptureEngine.lookback_s keeps them):
+    # the good moment that made you press it is in the file. The capture's limits count these frames too
+    lookback_s: float = 0.0
 
 
 @dataclass
@@ -103,6 +109,8 @@ class _Recording:
         self.split_pending = False  # the next frame queued starts a new file
         self.saved: list[RecordResult] = []  # the segments finished so far (segment_s)
         self.stopping = False
+        # set in the acquisition thread once the look-back frames are queued: frames before it are not recorded
+        self.open = False
         self.done = threading.Event()
         self.result: RecordResult | None = None
 
@@ -126,6 +134,14 @@ class CaptureEngine:
         self.on_record_done: list[Callable[[RecordResult], None]] = []
         self.last_result: RecordResult | None = None
         self.error: str | None = None
+        # the planet's centre in every frame, for the seeing reading (imaging.seeing)
+        self.seeing = SeeingMonitor()
+        # the look-back buffer: the last lookback_s seconds of frames while not recording (0: off), at most
+        # LOOKBACK_MAX_BYTES; touched only by the acquisition thread
+        self.lookback_s = 0.0
+        self._lookback: collections.deque[Frame] = collections.deque()
+        self._lookback_bytes = 0
+        self._lookback_span = 0.0
 
     # -- thread control --------------------------------------------------------
     @property
@@ -177,6 +193,8 @@ class CaptureEngine:
         if was:
             self.camera.start()
         self.stabilizer.reset()
+        self.seeing.clear()
+        self._clear_lookback()
         return r
 
     # -- taps / preview ------------------------------------------------------------
@@ -225,6 +243,52 @@ class CaptureEngine:
             th = threading.Thread(target=self._writer_loop, args=(rec,), name="ser-writer", daemon=True)
             self._rec = rec
             th.start()
+        # in the acquisition thread, between two frames: the look-back frames go first, in order, and the next
+        # frame read follows them, so none is lost or written twice
+        try:
+            self.call(self._begin, rec)
+        except Exception:
+            self._end_recording(rec)
+            raise
+
+    def _begin(self, rec: _Recording) -> None:
+        lb = self._lookback
+        self._clear_lookback()
+        rec.open = True
+        if rec.spec.lookback_s > 0 and lb:
+            since = lb[-1].timestamp - rec.spec.lookback_s
+            shape = lb[-1].data.shape
+            for f in lb:  # (frames from before a change of the image size are left out)
+                if f.timestamp >= since and f.data.shape == shape:
+                    self._enqueue(f)
+
+    @staticmethod
+    def _frame_bytes(f: Frame) -> int:
+        """Memory a frame keeps (a software crop keeps the whole frame read from the sensor)."""
+        base = f.data.base if isinstance(f.data.base, np.ndarray) else f.data
+        return int(base.nbytes)
+
+    def _clear_lookback(self) -> None:
+        self._lookback = collections.deque()
+        self._lookback_bytes = 0
+        self._lookback_span = 0.0
+
+    def _keep_for_lookback(self, f: Frame) -> None:
+        rec = self._rec
+        if self.lookback_s <= 0 or (rec is not None and rec.open):
+            if self._lookback:
+                self._clear_lookback()
+            return
+        lb = self._lookback
+        lb.append(f)
+        self._lookback_bytes += self._frame_bytes(f)
+        while lb and (lb[0].timestamp < f.timestamp - self.lookback_s or self._lookback_bytes > LOOKBACK_MAX_BYTES):
+            self._lookback_bytes -= self._frame_bytes(lb.popleft())
+        self._lookback_span = lb[-1].timestamp - lb[0].timestamp if lb else 0.0
+
+    def lookback_status(self) -> tuple[float, int]:
+        """(seconds, bytes) the look-back buffer holds now (numbers kept by the acquisition thread)."""
+        return self._lookback_span, self._lookback_bytes
 
     def stop_recording(self, wait: bool = True) -> RecordResult | None:
         rec = self._rec
@@ -244,7 +308,7 @@ class CaptureEngine:
 
     def _enqueue(self, f: Frame) -> None:
         rec = self._rec
-        if rec is None or rec.stopping:
+        if rec is None or rec.stopping or not rec.open:
             return
         s = rec.spec
         if rec.first_t is None:
@@ -414,7 +478,10 @@ class CaptureEngine:
                 f = self.stabilizer.process(f, self.camera)
             except Exception:  # noqa: BLE001
                 log.exception("stabilizer")
+            if "object" in f.meta:
+                self.seeing.add(f.timestamp, *f.meta["object"])
             self._enqueue(f)
+            self._keep_for_lookback(f)
             with self._latest_lock:
                 self._latest = f
                 self._latest_raw = raw

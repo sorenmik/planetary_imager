@@ -36,7 +36,8 @@ and the ToupTek-made brands (Altair, Omegon, MallinCam, RisingCam …) besides Z
 cameras as a fallback; the makers' SDKs kept out of git and fetched by version · mono cameras: tested on
 every driver, no white balance or debayering for them, the ADC tab says it needs colour, a Sensor choice on
 the Setup tab for drivers that report the sensor wrongly, and mono cameras and filters (L, R, G, B, IR,
-CH4) in the simulator.
+CH4) in the simulator · a seeing monitor (arcseconds from the planet's image motion, with a graph and a
+reading in the status bar) and a look-back buffer that starts a recording seconds before Record.
 
 ## 2. Next: more equipment
 
@@ -74,7 +75,6 @@ against simulated SDKs and devices only, so trying them on real equipment comes 
 
 | Item | What | Why |
 |---|---|---|
-| **Seeing monitor** | A seeing reading from how the sharpness and image motion change over time, with a graph and a reading in the status bar. | Shows when it is worth recording. The focus meter already measures most of what is needed. |
 | **Recording triggered by seeing** | Optionally start a capture (or the next one in a sequence) only when the seeing is better than a threshold. | Uses the good moments of the night without someone watching the screen. |
 | **Quality gate** | Optionally leave out frames below a sharpness threshold while recording. Off by default. | Saves disk space at high frame rates. Stacking programs pick the best frames anyway, so this is about disk space, not quality. |
 | **Testing on real images** | Try the Moon plate solver and the mosaic tile placement on many real captures: different telescopes, seeing and phases. | Both are tested mostly with the simulator so far. |

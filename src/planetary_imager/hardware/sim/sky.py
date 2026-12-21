@@ -404,8 +404,11 @@ class SimSky:
 
     # -- seeing --------------------------------------------------------------
     def tilt_sigma(self) -> float:
-        """Image motion per axis (arcsec rms) of the simulated seeing."""
-        return 0.42 * self.optics.seeing_fwhm
+        """Image motion per axis (arcsec rms) of the simulated seeing: Kolmogorov's for this aperture (the
+        seeing monitor, imaging.seeing, reads the seeing back from it)."""
+        from ...imaging.seeing import motion_from_seeing
+
+        return motion_from_seeing(max(0.05, self.optics.seeing_fwhm), self.optics.aperture_mm / 1000)
 
     def _step_seeing(self, t: float, exposure_s: float = 0.0) -> float:
         """Move the seeing on to time t; the extra blur (sigma, arcsec) that the motion during an exposure of

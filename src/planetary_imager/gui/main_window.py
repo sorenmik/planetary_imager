@@ -298,10 +298,12 @@ class MainWindow(QMainWindow):
         tip(self.st_rec, "Recording progress: frames, seconds and how full the write buffer is "
                          "(if it stays high, the disk is too slow).")
         tip(self.st_lock, "Lock-on state.")
+        self.st_seeing = QLabel("")
+        tip(self.st_seeing, "Seeing (at 500 nm) from how the planet's image moves: Sequence tab.")
         self.st_stack = QLabel("")
         tip(self.st_stack, "Stack meter: the signal-to-noise of the finest detail in a stack of this capture so "
                            "far, against the aim (Sequence tab).")
-        for w in (self.st_clock, self.st_fps, self.st_rec, self.st_stack, self.st_lock):
+        for w in (self.st_clock, self.st_fps, self.st_rec, self.st_seeing, self.st_stack, self.st_lock):
             self.statusBar().addPermanentWidget(w)
 
         self._last_seq = -1
@@ -665,6 +667,7 @@ class MainWindow(QMainWindow):
         ctx.driver_pixel_um = cam.info.pixel_um
         self.apply_optics(quiet=True)
         ctx.engine = CaptureEngine(cam)
+        ctx.engine.lookback_s = self.sequence.lookback.value()
         ctx.sequencer = Sequencer(ctx.engine)
         self.capture._stab(reapply=self.capture.crop.isChecked())
         if ref.backend != "sim" and cam.info.serial:  # remember it by its serial number from now on
@@ -1412,6 +1415,7 @@ class MainWindow(QMainWindow):
             s.split_seconds = self.sequence.split_s.value()
             s.frame_log = self.sequence.frame_log.isChecked()
             s.stack_target = self.sequence.meter_aim.value()
+            s.lookback_s = self.sequence.lookback.value()
             s.focus_metric = self.focus.metric_combo.currentText()
             s.moon_diam_arcmin = self.mosaic.diam.value()
             s.moon_diam_auto = self.mosaic.diam_auto.isChecked()

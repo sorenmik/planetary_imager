@@ -91,6 +91,7 @@ class Settings:
     debayer_on_save: bool = False
     max_frames: int = 3000
     max_seconds: float = 0.0
+    lookback_s: float = 10.0  # start each recording this many seconds back (engine's buffer, at most 512 MB)
     repeat_count: int = 1
     interval_s: float = 0.0
     # cut each capture into files: "off", "rotation" (at the object's rotation limit) or "fixed" (split_seconds)

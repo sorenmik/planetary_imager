@@ -275,12 +275,38 @@ and adds a short orange warning when the frames or seconds set here take longer.
 Frames and Duration then count the whole capture. With both set to *off*, a cut capture runs until you
 press ■ Stop, so you never have to restart the recording between files.
 
+**Look back** (10 s by default) starts each recording that many seconds *before* you press Record: when
+the air steadies and you reach for the button, the steady moment is already in the file. The frames are
+kept in memory while you are not recording, at most 512 MB (with large frames at a high frame rate that is
+fewer seconds). Frames and Duration count these seconds too, so a capture still keeps within the rotation
+limit. Set it to *off* to keep nothing.
+
 **Frame log (.csv) beside each file** (on by default): one row per frame, in the order of the SER file,
 with its time (`utc`, and `t_s` from the first frame), its `sharpness` (high when the seeing was steady;
 compare it within one file only), the planet's position `x`, `y` in the frame and the brightness
 `level`. Open it in a spreadsheet to see how the seeing went through the capture, or to find its best
 stretch, without opening the video. If the computer falls behind while recording, a row keeps its time and
 leaves the measurements empty rather than slow the recording down.
+
+### Seeing
+
+The **Seeing** group gives the seeing in arcseconds, from how the planet's image moves. The air tilts the
+light reaching the telescope as a whole, a little this way and that; how far depends on the size of the
+steady cells of air (Fried's r0) and the telescope's aperture, so the motion gives the seeing. It is the
+same physics as a seeing monitor (a DIMM), with your own telescope, and needs nothing extra: the program
+finds the planet's centre in every frame anyway.
+
+* The reading is the blur a long exposure would have at 500 nm, the number seeing forecasts and other
+  observers use. With it: r0, and how fast the air changes (in milliseconds: keep the exposure well below
+  it). The status bar shows the reading too.
+* The graph shows the last 15 minutes. Record when it dips; with *Look back* on, a dip you notice a
+  moment late is still in the file.
+* It needs a planet's disk in the image and the image scale (Setup), and a few seconds of frames without
+  the mount moving the image. The Moon and the Sun give no reading.
+* Wind shaking the telescope reads as poor seeing: a sharp image with a poor reading means shake. Very
+  large telescopes read a little too good (the largest eddies move the image less than the theory
+  says). With exposures long for tonight's air the reading would be too good: it is corrected from the
+  measured time scale, and says so when the exposure is too long to correct.
 
 ### Stack meter
 

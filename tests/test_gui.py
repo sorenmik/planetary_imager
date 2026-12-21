@@ -774,7 +774,7 @@ def test_stack_meter_and_frame_log(tmp_path):
     from planetary_imager.gui.main_window import MainWindow
 
     app = QApplication.instance() or QApplication([])
-    w = MainWindow(Settings(out_dir=str(tmp_path)))
+    w = MainWindow(Settings(out_dir=str(tmp_path), lookback_s=0.0))  # (look back would fill the 4 s at once)
 
     def pump(sec, until=None):
         t = time.time()
@@ -815,5 +815,54 @@ def test_stack_meter_and_frame_log(tmp_path):
         seq.start()
         pump(10, until=lambda: len(list(tmp_path.rglob("*.ser"))) == 2 and not w.ctx.engine.recording)
         assert len(list(tmp_path.rglob("*.csv"))) == 1
+    finally:
+        w.close()
+
+
+def test_seeing_reading_and_lookback(tmp_path):
+    """The Sequence tab's seeing reading (and the status bar's) on the simulated Jupiter, its graph, and a
+    recording that starts with the look-back seconds before Record."""
+    from PySide6.QtWidgets import QApplication
+
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.main_window import MainWindow
+    from planetary_imager.imaging.ser import SerReader
+
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow(Settings(out_dir=str(tmp_path), lookback_s=2.0))
+
+    def pump(sec, until=None):
+        t = time.time()
+        while time.time() - t < sec:
+            app.processEvents()
+            if until is not None and until():
+                return
+            time.sleep(0.01)
+
+    try:
+        w.cam_combo.setCurrentText("Simulator ASI120MC")
+        w.cam_btn.setChecked(True)
+        pump(1.0)
+        w.capture.set_body("jupiter")
+        w.ctx.sky.optics.seeing_fwhm = 2.5
+        seq = w.sequence
+        assert w.ctx.engine.lookback_s == 2.0
+        pump(12, until=lambda: "Seeing" in seq.seeing.text())
+        assert "Seeing" in seq.seeing.text() and "seeing" in w.st_seeing.text(), seq.seeing.text()
+        val = float(seq.seeing.text().split("″")[0].split()[-1])
+        assert 1.5 < val < 3.5
+        assert seq._seeing_hist
+        w.capture.set_body("moon")  # (the stabiliser looks for a surface, not a disk: no reading)
+        seq.frames.setValue(0)
+        seq.seconds.setValue(3)
+        t_press = time.time()
+        seq.start()
+        pump(15, until=lambda: not w.ctx.engine.recording and w.ctx.sequencer.state == "idle")
+        ser = sorted(tmp_path.rglob("*.ser"))
+        with SerReader(ser[0]) as r:
+            first = r.timestamps[0]
+        assert 1.0 < t_press - first < 2.3
+        seq.lookback.setValue(0)
+        assert w.ctx.engine.lookback_s == 0
     finally:
         w.close()

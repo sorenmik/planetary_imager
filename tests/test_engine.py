@@ -57,6 +57,7 @@ def test_stabilizer_crop_keeps_planet_centered(cam, tmp_path):
 def test_sequencer_repeats(cam, tmp_path):
     eng = CaptureEngine(cam)
     eng.start()
+    eng.add_tap().frames(3)  # (the simulator's first frames are slow: a recording starts with the next frame)
     seq = Sequencer(eng)
     seq.start(SequenceSpec(RecordSpec(out_dir=str(tmp_path), max_frames=5), repeat_count=2, interval_s=1.0))
     t0 = time.time()
