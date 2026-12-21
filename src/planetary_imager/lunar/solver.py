@@ -48,6 +48,15 @@ class SolveSettings:
     min_score: float = 0.25  # normalised correlation of the band-passed images
     min_margin: float = 0.06  # how much the best place must beat the best elsewhere
     min_texture: float = 0.15  # fraction of the image that must show lit surface
+    # the scale check after a solve (solve's check_scale): the match is tried at scales this far apart around
+    # the place found, outward while it improves up to scale_max off the given one. A solve 3 % off the scale
+    # is still accepted by the search, but placed ~15" wrong (near the limb, 10 % off: ~50"); the match
+    # itself peaks sharply (about 1 % wide) at the true scale, so the place is solved again at that scale
+    scale_step: float = 0.01
+    scale_max: float = 0.15
+    scale_tolerance: float = 0.004  # closer to the given scale than this: kept as it is
+    # ... and the disk inside the limb has to match too, not only the limb's curved edge (_inside_score)
+    min_inside: float = 0.3
 
 
 @dataclass
@@ -62,6 +71,9 @@ class Solution:
     message: str = ""
     candidates: list = field(default_factory=list)  # (score, angle, mirror) of the coarse search, best first
     near: bool = False  # found by searching only around the expected place (solve's `near`)
+    # the image's real scale over the one given (the scale check): 1.0 if it agreed. frame has the real one
+    scale_factor: float = 1.0
+    inside_score: float | None = None  # the match inside the limb (the checks; None: not checked or no room)
 
     @property
     def centre_selen(self) -> tuple[float, float] | None:
@@ -293,18 +305,130 @@ def _runner_up(results: list[tuple], search: _Search) -> float:
     return runner
 
 
+def _scale_peak(img: np.ndarray, view: MoonView, maps: LunarMaps, m: np.ndarray, k: float, deg: float,
+                mirror: bool, sky_c: np.ndarray, s: SolveSettings, max_steps: int | None = None
+                ) -> tuple[float | None, float]:
+    """The scale (a factor on m) at which the image matches best around the place found (the image centre
+    at sky offset sky_c, turned by deg), and that score; None for the factor if the best is still at the
+    end of the range (up to max_steps steps, else s.scale_max). The image is shrunk by k times the factor,
+    so every trial sees the reference at the same resolution (the cached rendering serves them all)."""
+    step = 1 + s.scale_step
+    top = max_steps if max_steps is not None else max(2, int(round(math.log(1 + s.scale_max) / math.log(step))))
+    margin = 48 / k  # room for the place to move with the scale (it moved ~40 coarse px at 10 % off)
+    scores: dict[int, float] = {}
+
+    def at(j: int) -> float:
+        if j not in scores:
+            f = step ** j
+            scores[j] = _Search(img, view, maps, m * f, k * f).match(deg, mirror, (sky_c, margin))[0]
+        return scores[j]
+
+    lo, hi = -min(2, top), min(2, top)
+    for j in range(lo, hi + 1):
+        at(j)
+    while True:  # outward while the best is the outermost tried
+        j = max(scores, key=scores.get)
+        if j == hi and hi < top:
+            hi += 1
+            at(hi)
+        elif j == lo and lo > -top:
+            lo -= 1
+            at(lo)
+        else:
+            break
+    if j in (lo, hi):
+        return None, scores[j]
+    return step ** (j + _parabola(scores[j - 1], scores[j], scores[j + 1])), scores[j]
+
+
+def _inside_score(img: np.ndarray, view: MoonView, maps: LunarMaps, frame: MoonFrame, k: float,
+                  limb_px: float = 12.0) -> float | None:
+    """How well the image matches the reference where it solved, on the disk only, away from the limb
+    (normalised correlation of the band-passed images). The limb is a strong curved edge that matches in
+    many places at many scales; what is inside has to match too. None: too little disk in view to say."""
+    srch = _Search(img, view, maps, frame.px_to_sky, k)
+    cx, cy = frame.centre
+    c = np.array([(cx + 0.5) * srch.kx - 0.5, (cy + 0.5) * srch.ky - 0.5])  # the Moon's centre, working px
+    ref = _reference(view, maps, srch.r_px).cut(view, srch.m, c, (srch.tw, srch.th))
+    ys, xs = np.mgrid[0:srch.th, 0:srch.tw]
+    d = np.stack([xs - c[0], ys - c[1]], axis=-1) @ srch.m.T  # arcsec from the Moon's centre
+    inside = np.hypot(d[..., 0], d[..., 1]) < view.radius_arcsec * (1 - limb_px / srch.r_px)
+    if inside.mean() < 0.05:
+        return None
+    t, r = srch.templ[inside], ref[inside]
+    t, r = t - t.mean(), r - r.mean()
+    den = float(np.sqrt((t * t).sum() * (r * r).sum()))
+    return float((t * r).sum()) / den if den > 0 else 0.0
+
+
 def solve(img: np.ndarray, view: MoonView, maps: LunarMaps, px_to_sky: np.ndarray,
           known_orientation: bool = True, settings: SolveSettings | None = None,
-          near: tuple[tuple[float, float], float] | None = None) -> Solution:
+          near: tuple[tuple[float, float], float] | None = None, check_scale: bool = True) -> Solution:
     """Find the Moon in `img` (2-D, any brightness scale). px_to_sky: image px -> sky arcsec (east, north)
-    with the best-known orientation and mirroring; its scale must be right (the px need not be square: a
-    shrunk image's are not quite). known_orientation=False searches all angles and both mirrorings.
+    with the best-known orientation and mirroring, at the scale the optics give (the px need not be square:
+    a shrunk image's are not quite). known_orientation=False searches all angles and both mirrorings.
 
     near: (where the Moon's centre is expected in image px, the runner-up score of the last whole-disk
     solve of this field): from following the image since a solve with this px_to_sky. Then only the
     surroundings of that place are searched (much faster). The whole disk is searched after all unless the
-    match there is as clear as a whole-disk one has to be."""
+    match there is as clear as a whole-disk one has to be.
+
+    check_scale: after a solve, check that the image matches best at the scale given. If it is a little off
+    (a Barlow factor not quite the one set), the image is solved again at the scale it matches best
+    (Solution.scale_factor says by how much); if the best scale cannot be found, the solve is refused
+    rather than placed wrongly. Off for measuring the scale (measure_scale), which wants every scale's own
+    solve."""
     s = settings or SolveSettings()
+    sol = _solve(img, view, maps, px_to_sky, known_orientation, s, near)
+    if not (check_scale and sol.ok):
+        return sol
+    t0 = time.monotonic() - sol.seconds
+    m = np.asarray(px_to_sky, float)
+    h, w = img.shape[:2]
+    mid = np.array([(w - 1) / 2, (h - 1) / 2])
+    scale = math.sqrt(abs(np.linalg.det(m)))
+    k = min(1.0, scale * view.km_per_arcsec / s.km_per_px, s.max_template / max(w, h))
+    def refused(message: str) -> Solution:
+        return Solution(False, score=sol.score, runner_up=sol.runner_up, angle_deg=sol.angle_deg,
+                        mirrored=sol.mirrored, seconds=time.monotonic() - t0, candidates=sol.candidates,
+                        message=message)
+
+    def checked(final: Solution) -> Solution:
+        """The final solve, if what is inside the limb matches there too."""
+        inside = _inside_score(img, view, maps, final.frame, k)
+        final.inside_score = inside
+        final.seconds = time.monotonic() - t0
+        if inside is not None and inside < s.min_inside:
+            return refused(f"no clear match inside the limb (score {inside:.2f})")
+        return final
+
+    sky_c = np.array([float(v) for v in sol.frame.sky_of(*mid)])
+    f, _ = _scale_peak(img, view, maps, m, k, sol.angle_deg, sol.mirrored, sky_c, s)
+    if f is None:
+        return refused(f"the image scale looks more than {s.scale_max:.0%} off the one set")
+    if abs(math.log(f)) < math.log(1 + s.scale_tolerance):
+        return checked(sol)
+    # solved again at the scale the image matches, over the whole disk: the place found at the wrong scale
+    # may be off by more than a near search allows (at the limb, where the curved edge matches at any scale)
+    turned = _turned(m, sol.angle_deg, sol.mirrored)
+    again = _solve(img, view, maps, turned * f, True, s, None)
+    f2 = None
+    if again.ok:  # ... and that scale confirmed there (a step to either side)
+        sky_a = np.array([float(v) for v in again.frame.sky_of(*mid)])
+        f2, _ = _scale_peak(img, view, maps, turned * f, k, again.angle_deg, again.mirrored, sky_a, s, 1)
+    if f2 is None or abs(math.log(f2)) > math.log(1 + s.scale_step):
+        return refused(f"the image scale looks {f - 1:+.1%} off the one set, but no clear match there")
+    again.scale_factor = f
+    again.angle_deg += sol.angle_deg
+    again.mirrored = sol.mirrored
+    again.near = sol.near
+    again.message = f"solved (the image scale is {f - 1:+.1%} off the one set)"
+    return checked(again)
+
+
+def _solve(img: np.ndarray, view: MoonView, maps: LunarMaps, px_to_sky: np.ndarray, known_orientation: bool,
+           s: SolveSettings, near: tuple[tuple[float, float], float] | None) -> Solution:
+    """solve() without the scale check."""
     t0 = time.monotonic()
     m = np.asarray(px_to_sky, float)
     scale = math.sqrt(abs(np.linalg.det(m)))  # arcsec per image px
@@ -443,7 +567,7 @@ def refine_scale(img: np.ndarray, view: MoonView, maps: LunarMaps, px_to_sky: np
         if stop():
             return ScaleSolve(False, curve=curve, seconds=time.monotonic() - t0, message="stopped")
         f = SCALE_FINE_STEP ** j
-        sol = solve(img, view, maps, m * f)
+        sol = solve(img, view, maps, m * f, check_scale=False)
         curve.append((f, sol.score if sol.ok else 0.0, sol.ok))
         sols[f] = sol
     f = _peak(curve)
@@ -451,7 +575,7 @@ def refine_scale(img: np.ndarray, view: MoonView, maps: LunarMaps, px_to_sky: np
         best = max(curve, key=lambda c: c[1])
         return ScaleSolve(False, best[0], sols[best[0]], curve, time.monotonic() - t0,
                           "the best match is at the end of the scales tried" if best[2] else "no clear match")
-    sol = solve(img, view, maps, m * f)
+    sol = solve(img, view, maps, m * f, check_scale=False)
     if not sol.ok:
         return ScaleSolve(False, f, sol, curve, time.monotonic() - t0, sol.message)
     return ScaleSolve(True, f, sol, curve, time.monotonic() - t0, "measured")
@@ -480,7 +604,8 @@ def measure_scale(img: np.ndarray, view: MoonView, maps: LunarMaps, px_to_sky: n
             return ScaleSolve(False, curve=curve, seconds=time.monotonic() - t0, message="stopped")
         f = SCALE_COARSE_STEP ** i
         progress(f"coarse search: scale {f:.2f}× ({done + 1} of {len(order)})")
-        sol = solve(img, view, maps, m * f, known_orientation=known_orientation, settings=SCALE_COARSE)
+        sol = solve(img, view, maps, m * f, known_orientation=known_orientation, settings=SCALE_COARSE,
+                    check_scale=False)
         if done == 0 and not sol.ok and sol.message.startswith("too little"):
             return ScaleSolve(False, curve=curve, seconds=time.monotonic() - t0, message=sol.message)
         curve.append((f, sol.score if sol.ok else 0.0, sol.ok))

@@ -39,11 +39,23 @@ def conformal(m: np.ndarray, scale: float | None = None) -> np.ndarray:
 
 SOLVE_WIDTH = 800  # px: the frame is shrunk to this width for the solve (the solver works at ~2 km/px)
 TRACK_WIDTH = 320  # px: small copies for following the shift between solves
-MIN_RESPONSE = 0.06  # phase correlation below this: not the same field (slew, clouds)
-LOST_S = 2.0  # no match for this long: solve again at once
+# Following by phase correlation, which is circular: after a move of 80 % of the frame (a mosaic step) it
+# can report -20 % with a response of ~0.07, and the labels would sit a whole frame off. Right matches gave
+# >= 0.16 up to moves of half the frame, and ~0.9 for the usual small drift. So: below MIN_RESPONSE never;
+# below STRONG_RESPONSE only a shift close to the last one followed (a jump that big is a slew: solve again)
+MIN_RESPONSE = 0.1
+STRONG_RESPONSE = 0.3
+JUMP = 0.15  # of the frame's shorter side, from the last shift followed
+# ... and never a shift of more than this much of the frame along either axis: the correlation is circular,
+# so a move of 54 % of the frame was once followed as -46 % with a strong response (0.38). Moves of a
+# quarter of the frame are solved again anyway (WHOLE_MOVE)
+MAX_SHIFT = 0.4
+# no match for this long: solve again at once. Short: after a slew (a mosaic tile, a Go to) the new field has
+# to be solved before the recording starts (~2 s after the slew), as solves pause while recording
+LOST_S = 0.5
 REUSE_ORIENTATION_S = 300.0  # a solve this recent gives the orientation for the next one
 WHOLE_EVERY_S = 60.0  # while following: search the whole disk again this often, else only around the place
-WHOLE_MOVE = 0.25  # ... and when the field has moved by this much of the frame since
+WHOLE_MOVE = 0.25  # ... and when the field has moved by this much of the frame since (then also at once)
 
 
 class MoonTracker:
@@ -63,6 +75,9 @@ class MoonTracker:
         self._ref: np.ndarray | None = None  # small copy of the solved frame
         self._ref_roi = None
         self._shift = np.zeros(2)  # content shift since the solve, sensor px
+        # the image's real scale over the one `scale` gives, as the last solve measured it (lunar.solver's
+        # scale check): the next solves start from it
+        self.scale_factor = 1.0
         self._followed: Frame | None = None  # the frame the last _follow() matched (None: it did not)
         # the last whole-disk solve: (time.time(), its runner-up score, the Moon's centre in frame px)
         self._whole: tuple | None = None
@@ -87,29 +102,48 @@ class MoonTracker:
                 return None
             return self._solved.shifted(*self._shift)
 
-    def frame_for(self, f: Frame | None) -> MoonFrame | None:
+    def frame_for(self, f: Frame | None, fallback: bool = True) -> MoonFrame | None:
         """The Moon in sensor px for exactly this frame: its own shift against the solved frame (a few ms),
         so labels drawn on it sit still on the image even when the stabiliser holds the image still and the
-        thread's own following lags behind. Falls back to `frame` when the frame cannot be matched."""
+        thread's own following lags behind. When the frame cannot be matched: `frame` (fallback), or None.
+        Labels need fallback=False: right after a slew the thread still counts as tracking for a moment
+        (LOST_S), and the last field's labels would be drawn on the new one."""
         with self._lock:
             solved, ref, roi0 = self._solved, self._ref, self._ref_roi
         if solved is None:
             return None
         if f is None or ref is None:
-            return self.frame
+            return self.frame if fallback else None
         key = (id(ref), f.seq, f.roi)
         c = self._cache
         if c is not None and c[0] == key:
             return c[1]
         small, sc = frame_small_luma(f, TRACK_WIDTH)
         if small.shape != ref.shape or f.roi.bin != roi0.bin:
-            return self.frame
-        dx, dy, r = phase_shift(ref, small)
-        if not (np.isfinite(r) and r >= MIN_RESPONSE and np.isfinite(dx) and np.isfinite(dy)):
-            return self.frame
-        fr = solved.shifted(dx / sc[0] + f.roi.x - roi0.x, dy / sc[1] + f.roi.y - roi0.y)
+            return self.frame if fallback else None
+        shift = self._match(ref, small, sc, f, roi0)
+        if shift is None:
+            return self.frame if fallback else None
+        fr = solved.shifted(*shift)
         self._cache = (key, fr)
         return fr
+
+    def _match(self, ref: np.ndarray, small: np.ndarray, sc: tuple[float, float], f: Frame, roi0
+               ) -> np.ndarray | None:
+        """The content's shift (sensor px) of frame f against the solved frame, or None if the match is not
+        to be trusted (see MIN_RESPONSE)."""
+        dx, dy, r = phase_shift(ref, small)
+        if not (np.isfinite(r) and r >= MIN_RESPONSE and np.isfinite(dx) and np.isfinite(dy)):
+            return None
+        if abs(dx) > MAX_SHIFT * small.shape[1] or abs(dy) > MAX_SHIFT * small.shape[0]:
+            return None  # a shift s cannot be told from s - the frame's size: not trusted near half of it
+        # content moved (dx, dy) in the frame; an ROI move shifts the frame itself on the sensor
+        shift = np.array([dx / sc[0] + f.roi.x - roi0.x, dy / sc[1] + f.roi.y - roi0.y])
+        with self._lock:
+            last = self._shift.copy()
+        if r < STRONG_RESPONSE and math.dist(shift, last) > JUMP * min(f.data.shape[:2]):
+            return None
+        return shift
 
     @property
     def fails_in_row(self) -> int:
@@ -160,8 +194,12 @@ class MoonTracker:
             return
         followed = self._follow(f)
         now = time.time()
+        # moved far since the solve (a slew, a click to centre): solve the new field at once rather than
+        # wait, the following only gets weaker from here
+        with self._lock:
+            moved = followed and math.hypot(*self._shift) > WHOLE_MOVE * max(f.data.shape[:2])
         due = self._solved is None or not followed and now - self.t_tracked > LOST_S \
-            or now - self.t_solved > self.solve_every_s
+            or now - self.t_solved > self.solve_every_s or moved
         if due and not self.paused() and now >= self._next_try:
             self._solve(f)
 
@@ -174,11 +212,9 @@ class MoonTracker:
         small, sc = frame_small_luma(f, TRACK_WIDTH)
         if small.shape != ref.shape or f.roi.bin != roi0.bin:
             return False  # other ROI size or binning: needs a new solve
-        dx, dy, r = phase_shift(ref, small)
-        if not (np.isfinite(r) and r >= MIN_RESPONSE and np.isfinite(dx) and np.isfinite(dy)):
+        shift = self._match(ref, small, sc, f, roi0)
+        if shift is None:
             return False
-        # content moved (dx, dy) in the frame; an ROI move shifts the frame itself on the sensor
-        shift = np.array([dx / sc[0] + f.roi.x - roi0.x, dy / sc[1] + f.roi.y - roi0.y])
         with self._lock:
             self._shift = shift
         self.t_tracked = time.time()
@@ -193,7 +229,7 @@ class MoonTracker:
             return solved.px_to_sky, "last solve"
         m = self.orientation()
         if m is not None and self._fails_in_row < 3:
-            return conformal(np.asarray(m, float), self.scale()), "mount calibration"
+            return conformal(np.asarray(m, float), self.scale() * self.scale_factor), "mount calibration"
         return None, "unknown"
 
     def _solve(self, f: Frame) -> None:
@@ -203,7 +239,7 @@ class MoonTracker:
         if maps is None:
             self.status = "waiting for the Moon maps"
             return
-        scale = self.scale()
+        scale = self.scale() * self.scale_factor
         m, source = self._px_to_sky()
         blind = m is None
         if blind:  # any start: the scale is what matters; all angles and mirrorings are tried
@@ -228,7 +264,7 @@ class MoonTracker:
         if not sol.ok:
             self.failures += 1
             self._fails_in_row += 1
-            self._next_try = time.time() + min(30.0, 2.0 * self._fails_in_row)
+            self._next_try = time.time() + min(30.0, 2.0 ** (self._fails_in_row - 1))  # 1, 2, 4 … s
             self.status = f"not solved: {sol.message}"
             return
         fr = sol.frame
@@ -245,4 +281,16 @@ class MoonTracker:
         self.t_solved = self.t_tracked = time.time()
         self.solves += 1
         self._fails_in_row = 0
+        # the real scale against the one the optics give (each solve's own check measures it afresh)
+        self.scale_factor = math.sqrt(abs(np.linalg.det(solved.px_to_sky))) / self.scale()
         self.status = f"solved (score {sol.score:.2f}, {sol.seconds:.1f} s, orientation from {source})"
+
+    @property
+    def scale_off(self) -> float | None:
+        """How far the image's real scale is from the one the optics give (e.g. 0.03 = 3 % coarser), if the
+        solves found it off by more than the solver's tolerance; else None."""
+        from .solver import SolveSettings
+
+        f = self.scale_factor
+        return f - 1 if self._solved is not None and abs(math.log(f)) > math.log(1 + SolveSettings.scale_tolerance) \
+            else None

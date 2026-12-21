@@ -390,7 +390,15 @@ def test_moon_labels_only_on_a_followed_moon(tmp_path):
             return type("T", (), {"stop": lambda self: stopped.append(1), "status": "solving", **kw})()
 
         # lost the field: no labels at the last solve's place, and it says so
-        w.moon.tracker = fake(frame_for=lambda self, fr: SimpleNamespace(), tracking=False)
+        w.moon.tracker = fake(frame_for=lambda self, fr, fallback=True: SimpleNamespace(), frame=SimpleNamespace(),
+                              tracking=False)
+        ov = Overlays()
+        w.moon.overlay(ov, f)
+        assert not ov.labels and any("lost the field" in t for t in ov.texts)
+        # still "tracking" (a moment after a slew) but this very frame does not match the solved field: the
+        # last field's labels must not be drawn on it (they used to be, a whole frame off)
+        w.moon.tracker = fake(frame_for=lambda self, fr, fallback=True: SimpleNamespace() if fallback else None,
+                              frame=SimpleNamespace(), tracking=True)
         ov = Overlays()
         w.moon.overlay(ov, f)
         assert not ov.labels and any("lost the field" in t for t in ov.texts)
@@ -560,6 +568,12 @@ def test_setup_tab_measures_the_image_scale(tmp_path):
         assert not st.use_b.isHidden()
         st.use_b.click()
         assert s.barlow == pytest.approx(1.10, abs=0.008) and s.effective_focal_mm == pytest.approx(2750, rel=0.008)
+        # the simulated telescope stays as it was (2500 mm with a Barlow 10 % stronger): only the Setup tab
+        # changed, so its "Real Barlow off by" shrinks to what is left. (It used to stay at 10 % on top of the
+        # new Barlow factor: the scale was then 10 % off again and the Moon solves failed)
+        o = w.ctx.sky.optics
+        assert o.focal_mm * (1 + o.barlow_error_pct / 100) == pytest.approx(2750.0, rel=1e-3)
+        assert abs(o.barlow_error_pct) < 1 and sim.sliders["barlow_error_pct"][0].value() == round(o.barlow_error_pct)
         assert "agrees with the Barlow factor set" in st.measure_label.text() and st.use_b.isHidden()
         assert "from the measured image scale" in w.logbox.toPlainText()
 

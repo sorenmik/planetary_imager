@@ -728,7 +728,15 @@ flowchart TB
     WD --> ACC{"score ≥ 0.25 and<br/>best − best elsewhere ≥ 0.06?"}
     ACC -- no --> REFUSE([refuse: no guess])
     ACC -- yes --> REF["refine the angle: parabola through the neighbours,<br/>then at 2× resolution a quarter step around it"]
-    REF --> OUT(["MoonFrame: image px ↔ sky ↔ lat/lon"])
+    REF --> SC{"scale check: the match around the place found<br/>at scales 1 % apart (outward while improving, ±15 %)<br/>best at the scale given (± 0.4 %)?"}
+    SC -- yes --> INS
+    SC -- "no: a peak elsewhere" --> AGAIN["solve the whole disk again at that scale,<br/>confirm it there (best within ±1 %)"]
+    AGAIN -- confirmed --> INS
+    AGAIN -- no --> REFUSE
+    SC -- "no peak within ±15 %" --> REFUSE
+    INS{"inside the limb (≥ 12 px in)<br/>the match holds too: ≥ 0.3?"}
+    INS -- yes --> OUT(["MoonFrame: image px ↔ sky ↔ lat/lon<br/>(at the measured scale)"])
+    INS -- no --> REFUSE
     subgraph Cache["reference cache (last 4 renderings)"]
         RC["the Moon rendered pole-up, band-passed,<br/>in px per Moon radius; reused while the libration<br/>moves < 0.01° and the Sun < 0.1°"]
     end
@@ -742,8 +750,21 @@ flowchart TB
   0.29 px), the angle within 0.004°. With the orientation 4–7° off, solves are refused rather than
   placed wrongly.
 * Speed: see [benchmarks](#benchmarks). Not yet tried on many real images.
-* **Scale search** (`measure_scale`, `refine_scale`): the solve accepts only about ±3 % of scale error at
-  its usual resolution, but ±5 % at 4 km/px. So to measure the image scale it first solves at 4 km/px at
+* **Scale check** (`solve(check_scale=True)`, the default). The search itself takes a scale that is a
+  little off: a full frame at 2700 mm (9′ × 6′), 3 % off, was accepted almost everywhere but placed
+  65–90 px (≈ 15″) wrong; at the limb even 10 % off was accepted, 250–300 px wrong, because the limb's
+  curved edge matches at any scale. The match itself peaks sharply at the true scale (about 1 % wide;
+  0.92–0.96 there against 0.1–0.5 at a scale 1.5–3 % off). So after a solve, the image is matched around
+  the place found at scales 1 % apart (`_scale_peak`: the image is shrunk by the factor, so the cached
+  rendering serves every trial). If the best is not the given scale, the whole disk is solved again at the
+  best one and that scale confirmed there; `Solution.scale_factor` says by how much the scale was off. Then
+  the disk inside the limb (12 working px in) has to match as well (`_inside_score`): 0.95–0.99 for right
+  solves, 0.03–0.04 for the limb-only false matches. Measured on the simulated camera at 29 places: scale
+  right, 29 of 29 solved, worst 10 px; 1.5 % or 3 % off, all solved within 13 px; 5–10 % off, the fields
+  in the disk are refused (the search cannot take them), the ones at the limb solved right or refused,
+  none wrong. A check costs ~0.1 s, a solve again ~0.5 s.
+* **Scale search** (`measure_scale`, `refine_scale`, without the check): the search accepts only about
+  ±3 % of scale error at its usual resolution, but ±5 % at 4 km/px. So to measure the image scale it first solves at 4 km/px at
   factors 1.05^j from 1.0 outward (0.6–1.6), keeps the best accepted score, then solves at the usual
   resolution at 1 % steps (±4) around it and takes the peak of a parabola in log(factor). On rendered
   frames the factor comes out within 0.1 %.
@@ -757,7 +778,7 @@ sequenceDiagram
     participant T as Tracker thread (8 Hz)
     participant S as Solver
     participant G as GUI (every shown frame)
-    T->>S: whole-disk solve of the newest frame (start, lost, moved ¼ frame, once a minute)
+    T->>S: whole-disk solve of the newest frame (start, lost 0.5 s, moved ¼ frame, once a minute)
     S-->>T: MoonFrame + small copy of the solved frame (reference)
     loop 8 times a second
         T->>T: phase-correlate the newest frame's small copy against the reference → shift
@@ -771,10 +792,24 @@ sequenceDiagram
   measured with guide pulses and a little skewed, and the solver would keep that skew, so the names would
   be right at the centre and drift off toward the edges), else a blind search (all angles,
   both mirrorings, ~2–3 s, once).
-* Solves pause while recording (following goes on). After failed solves the tracker waits longer and
-  longer (a featureless or dark field).
-* The labels run only in Surface mode; while the frames no longer match the solved field (slew, clouds)
-  no labels are drawn, only "lost the field, solving again".
+* **Following** is phase correlation, which is circular: a shift s cannot be told from s minus the frame's
+  size. After a move of 80 % of the frame (a mosaic step) it reported −20 % with a response of ~0.07; after
+  54 % it reported −46 % with 0.38. Such a match once put the labels a whole frame off until the next
+  solve. So a match counts only with a response ≥ 0.1, a shift of at most 40 % of the frame along each
+  axis, and, below a response of 0.3, a shift within 15 % of the frame of the last one followed. A field
+  followed more than ¼ of the frame from where it was solved is solved again at once. Right matches gave
+  ≥ 0.16 up to moves of half the frame, ~0.9 for the usual drift.
+* No match for 0.5 s: the field is lost, solved again at once (a slew loses it at once; after a mosaic
+  move the new field has to be solved before the tile's recording starts). After failed solves the
+  tracker waits 1, 2, 4 … s (up to 30 s: a featureless or dark field). Solves pause while recording
+  (following goes on).
+* The scale the solves measured (`scale_factor`) is kept for the next ones; when it is off the Setup
+  tab's, the Moon tab says so and points to the measurement there.
+* The labels run only in Surface mode. They are drawn only on a frame that itself matched the solved
+  field (`frame_for(f, fallback=False)`): right after a slew the thread still counts as tracking for a
+  moment, and the last field's labels would be drawn on the new one. Otherwise "lost the field, solving
+  again". In a simulated 26-tile mosaic at 2700 mm (labels on, sampled 5× a second): no wrong labels in
+  3 runs, worst 7 px; hidden only during the moves and until the new field was solved.
 * **Go to** (Moon tab): the feature's position in the solved frame and the mount calibration give a
   GoTo offset; after the GoTo, once the new field is solved, the click-to-centre loop puts the feature
   exactly in the centre.
@@ -829,7 +864,7 @@ flowchart TB
     S(["user points anywhere on the Moon, Start"]) --> TR["tracking rate: lunar; full sensor"]
     TR --> CAL["GoTo calibration: ± a quarter of the field per axis<br/>(two-sided: halves the GoTo error), phase correlation"]
     CAL --> RP["replan with the measured orientation"]
-    RP --> PS["plate solve the field → where it starts on the Moon<br/>(fails: assume the Moon's centre)"]
+    RP --> PS["plate solve the field → where it starts on the Moon, and the real image scale<br/>(scale off: plan again with it; 3 failures: stop)"]
     PS --> LIVE["live solver: the preview solved ~1×/s (not while recording)<br/>→ field of view and path on the map"]
     LIVE --> EXP["go to the brightest tile, auto exposure, keep it"]
     EXP --> T{next tile?}
@@ -847,6 +882,13 @@ flowchart TB
     PASTE --> T
 ```
 
+* **The start** is the one place the plate solver decides the mosaic's pointing: the tiles are matched to
+  each other, not to the Moon, so a wrong start would shift the whole mosaic and nothing would notice.
+  It is solved up to 3 times (fresh frames each); then the mosaic stops ("could not find where on the
+  Moon the telescope points") rather than assume the Moon's centre. Only without the Moon maps (no
+  solver at all) does it assume the centre, and says so. The solve's scale check also measures the
+  image scale: when it is more than 0.4 % off the Setup tab's, the plan is made again with it (a scale
+  10 % too coarse plans a Moon 10 % too small: the outer tiles would stop short of the limb).
 * Moving to the next tile is **relative to the last measured tile**, so drift of the Moon against the
   stars doesn't build up across the mosaic.
 * **GoTo calibration** moves a quarter of the field (not a fixed distance), so the features stay in view

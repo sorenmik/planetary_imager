@@ -254,8 +254,66 @@ def test_solver_on_the_simulated_camera(focal, sensor):
     assert math.hypot(sol.frame.centre[0] - truth[0], sol.frame.centre[1] - truth[1]) < 8
 
 
+def _label_error(sol, sky, cam, k) -> float:
+    """Worst distance (full-res sensor px) between where a solve puts the image centre and corners on the
+    sky and where they really are: how far off its labels are."""
+    from planetary_imager.imaging.tracking import small_to_frame
+
+    mt = sky.sensor_to_sky_matrix(cam.info)
+    scale = math.sqrt(abs(np.linalg.det(mt)))
+    worst = 0.0
+    for u, v in ((0.5, 0.5), (0, 0), (1, 0), (0, 1), (1, 1)):
+        xs, ys = u * (cam.info.max_width * k[0] - 1), v * (cam.info.max_height * k[1] - 1)
+        fx, fy = small_to_frame(xs, ys, k)
+        true = sky.pointing() + mt @ np.array([fx - cam.info.max_width / 2, fy - cam.info.max_height / 2])
+        got = np.array([float(a) for a in sol.frame.sky_of(xs, ys)])
+        worst = max(worst, float(np.hypot(*(got - true))) / scale)
+    return worst
+
+
 @needs_maps
-def test_mosaic_finds_where_it_starts(tmp_path):
+@pytest.mark.parametrize("err_pct, offset", [
+    (2.5, (0.0, 0.0)), (-2.5, (-450.0, 450.0)),  # a Barlow a little off: the scale is measured and used
+    (10.0, (0.0, 902.0)), (10.0, (-902.0, 0.0)),  # far off, at the limb: once placed ~60" or ~170" wrong
+])
+def test_solver_checks_the_image_scale(err_pct, offset):
+    """The scale given is off (the real Barlow factor is not the one set). The solver's search accepts a
+    field up to ~3 % off the scale, but placed wrongly; near the limb even at 10 % off, as the limb's curved
+    edge matches at any scale. The scale check after the solve finds the real scale and solves again there,
+    and what is inside the limb has to match too: the result is right, or refused, never wrong."""
+    from planetary_imager.hardware.sim.camera import SimCamera
+    from planetary_imager.hardware.sim.sky import SimSky
+    from planetary_imager.imaging.tracking import small_luma
+    from planetary_imager.lunar.solver import solve
+
+    sky = SimSky("moon", seed=1)
+    sky.set_time(datetime(2026, 12, 21, 20, tzinfo=timezone.utc))
+    sky.optics.focal_mm = 2742.5
+    sky.optics.drift_ra = sky.optics.drift_dec = 0.0
+    sky.optics.focus_pos = sky.optics.best_focus
+    sky.manual_offset = np.array(offset)
+    cam = SimCamera(sky, realtime=False)
+    cam.open()
+    cam.set_control("exposure", 2500)
+    cam.set_control("gain", 70)
+    cam.set_roi(cam.full_roi(1))
+    cam.start()
+    f = cam.read_frame(10000)
+    img, k = small_luma(f.data.astype(np.float32), 800)
+    believed = sky.sensor_to_sky_matrix(cam.info) * (1 + err_pct / 100)  # the scale the app works with
+    sol = solve(img, sky.moon_view(), maps.get(), believed @ np.diag([1 / k[0], 1 / k[1]]))
+    if abs(err_pct) < 3:
+        assert sol.ok, sol.message
+        assert sol.scale_factor == pytest.approx(1 / (1 + err_pct / 100), abs=0.004)
+        assert "image scale" in sol.message
+    if sol.ok:
+        assert _label_error(sol, sky, cam, k) < 20  # px (3.6")
+        assert sol.inside_score is None or sol.inside_score > 0.5
+
+
+@needs_maps
+@pytest.mark.parametrize("err_pct", [0.0, 3.0])
+def test_mosaic_finds_where_it_starts(tmp_path, err_pct):
     import time
 
     from planetary_imager.capture.engine import CaptureEngine
@@ -270,6 +328,7 @@ def test_mosaic_finds_where_it_starts(tmp_path):
     sky.set_time(datetime(2026, 12, 21, 20, tzinfo=timezone.utc))
     sky.optics.drift_ra = sky.optics.drift_dec = 0.0
     sky.optics.focus_pos = sky.optics.best_focus
+    sky.optics.barlow_error_pct = err_pct  # the real Barlow a little stronger than the one set
     mount = SimMount(sky, guide_rate=0.5, goto_error_arcsec=2.0)
     mount.connect()
     mount.set_tracking_rate("lunar")
@@ -290,9 +349,14 @@ def test_mosaic_finds_where_it_starts(tmp_path):
         run = MosaicRunner(eng, mount, scale, MosaicSettings(frames_per_tile=None, out_dir=str(tmp_path)),
                            solve=lambda img, m, quiet: solve(img, sky.moon_view(), maps.get(), m).frame)
         run._calibrate(tap)
+        tiles = len(run.plan.tiles)
         off = run._find_start(tap)
         truth = (np.array([cam.info.max_width, cam.info.max_height]) / 2 - sky.object_sensor_pos(cam.info)) / 2
         assert run.start_offset is not None
+        # the solve measured the real scale, and the plan is made with it (the Moon is bigger on the sensor)
+        assert run.scale == pytest.approx(scale / (1 + err_pct / 100), rel=0.004)
+        if err_pct:
+            assert len(run.plan.tiles) >= tiles
         # the Moon's centre is ~1200 px outside the image: a few tenths of a degree in the solved angle move it
         # by ~10 px. Plenty for the mosaic, which needs the start to well within a tile's overlap (~390 px)
         assert math.hypot(*(off - truth)) < 20  # binned px (8")
@@ -310,6 +374,12 @@ def test_mosaic_finds_where_it_starts(tmp_path):
         truth2 = (np.array([cam.info.max_width, cam.info.max_height]) / 2 - sky.object_sensor_pos(cam.info)) / 2
         assert math.hypot(*(np.array(run.track[-1][1:]) - truth2)) < 20
         assert math.hypot(*(truth2 - truth)) > 100  # it really moved
+        # where it starts cannot be solved: it stops, rather than assume the Moon's centre (every tile is
+        # placed relative to the start, so a wrong start shifts the whole mosaic)
+        run.solve = lambda img, m, quiet: None
+        run.s.start_attempts = 2
+        with pytest.raises(RuntimeError, match="could not find where on the Moon"):
+            run._find_start(tap)
     finally:
         eng.stop()
 
@@ -429,6 +499,69 @@ def test_tracker_on_a_small_field():
     finally:
         tr.stop(wait=True)
         eng.stop()
+        cam.close()
+
+
+@needs_maps
+def test_tracker_after_big_moves():
+    """Mosaic steps and Go to move the field by most of the frame. Phase correlation is circular: after a
+    move of 80 % of the frame it can report -20 % with a weak response, which once put the labels a whole
+    frame off until the next solve (none while recording). Now the field is either followed right or lost
+    (labels hidden, solved again); and a move of more than a quarter of the frame is solved at once."""
+    import time
+
+    from planetary_imager.hardware.sim.camera import SimCamera
+    from planetary_imager.hardware.sim.sky import SimSky
+    from planetary_imager.lunar.tracker import MoonTracker
+
+    sky = SimSky("moon", seed=1)
+    sky.set_time(datetime(2026, 12, 21, 20, tzinfo=timezone.utc))
+    sky.optics.focal_mm = 2742.5
+    sky.optics.drift_ra = sky.optics.drift_dec = sky.optics.pe_amplitude = 0.0
+    sky.optics.focus_pos = sky.optics.best_focus
+    cam = SimCamera(sky, realtime=False)
+    cam.open()
+    cam.set_control("exposure", 2500)
+    cam.set_control("gain", 70)
+    cam.set_roi(cam.full_roi(2))
+    cam.start()
+    scale = cam.pixel_scale(2742.5)  # arcsec per binned px
+    w_sky, h_sky = cam.roi.w * scale, cam.roi.h * scale
+    m = sky.sensor_to_sky_matrix(cam.info) * 2
+    try:
+        tr = MoonTracker(lambda: cam.read_frame(10000), sky.moon_view, maps.get, lambda: scale,
+                         orientation=lambda: m, solve_every_s=600)
+
+        def err() -> float:  # the tracker's Moon centre against the true one, binned px
+            truth = sky.object_sensor_pos(cam.info) / 2
+            return math.hypot(tr.frame.centre[0] - truth[0], tr.frame.centre[1] - truth[1])
+
+        for start in ((501.0, 301.0), (-401.0, -501.0), (0.0, 0.0)):
+            sky.manual_offset = np.array(start)
+            tr.reset()
+            tr.step()
+            assert tr.frame is not None and err() < 10, tr.status
+            for de, dn in ((0.8 * w_sky, 0.0), (0.0, 0.8 * h_sky), (-0.55 * w_sky, 0.0)):
+                sky.manual_offset = np.array(start) + (de, dn)
+                solves = tr.solves
+                tr.t_tracked = time.time()  # (as if the last frame matched: a lost field is not solved yet)
+                tr.step()
+                if tr.solves == solves:  # not solved again: then it must not follow a wrong shift
+                    assert not tr._followed or err() < 15, (start, de, dn, err())
+                else:
+                    assert err() < 10, tr.status
+                sky.manual_offset = np.array(start)
+                tr.reset()
+                tr.step()
+        # a move of a third of the frame: followed (a strong match) and the new field solved at once
+        sky.manual_offset = np.array((0.0, 0.0))
+        tr.reset()
+        tr.step()
+        solves = tr.solves
+        sky.manual_offset = np.array((0.33 * w_sky, 0.0))
+        tr.step()
+        assert tr.solves == solves + 1 and err() < 10, tr.status
+    finally:
         cam.close()
 
 

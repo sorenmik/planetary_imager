@@ -275,7 +275,13 @@ slower moves shake the telescope less.
 Turn on **Show labels on the preview** (Capture → Object must be *Surface*). The video is plate solved
 against a map of the Moon as it looks now. The first time without a known orientation takes a few
 seconds; with a calibrated mount it is quicker. After that it solves again in the background every
-~10 s, and the labels follow the image in between.
+~10 s, and the labels follow the image in between. After a slew (Go to, a mosaic tile) the labels go
+away until the new field is solved, about a second later; while recording nothing new is solved.
+
+The solve also checks the **image scale**. If the Barlow factor on the Setup tab is a few percent off,
+the solve finds the real scale and uses it, and the Moon tab says how far off it is: measure it on the
+Setup tab (Image scale → Measure) so that everything else uses it too. Much further off (more than about
+5 %), most solves fail: measure the scale first.
 
 * Choose **what to label** (maria, craters, mountains, valleys and rilles, landing sites, the thousands of
   lettered craters), how many (**Density**), **crater outlines**, **Lit side only**, and a
@@ -313,6 +319,13 @@ find where it starts, places each tile by matching lunar features with the tiles
 returns to the Moon's centre at the end. While it runs, the live video is plate solved about once a
 second: the map shows the camera's field of view (magenta) and the path it has taken.
 
+Every tile is placed relative to where the mosaic starts, so that start has to be right. If the field
+cannot be plate solved (three tries), the mosaic **stops** and says so instead of guessing: focus, check
+the image scale, or start from a part of the Moon with more detail. The same solve measures the image
+scale; if it is off the Setup tab's, the mosaic is planned again with the measured scale and the messages
+say so (measure it on the Setup tab to fix it for good). Without the Moon maps it cannot solve at all;
+then start it pointed at the Moon's centre.
+
 **Exposure** and gain are the same for every tile. With **Set the exposure on the brightest tile
 first** (on by default), the mosaic predicts each tile's brightness from the Moon maps lit by
 tonight's Sun (☀ on the map), goes to the brightest tile, runs auto exposure there (Capture tab target
@@ -333,7 +346,9 @@ that date; the Sun shows today's sunspots once its image has been downloaded. Th
 Sliders: focus knob (replaces your hand on the focuser), seeing, dispersion and its angle,
 collimation error and angle, drift in RA and Dec (lock-on should cancel it), camera rotation, **real
 Barlow off by** (the simulated image's scale differs from the Setup tab's by this many percent: practise
-Image scale → Measure, and see the Moon solves fail), and the GoTo top speed and acceleration. **Meridian flip** moves the simulated telescope to the other side of
+Image scale → Measure, and see the Moon solves measure it or fail; using the measured Barlow factor
+leaves the simulated telescope as it is, so this goes back to about 0), and the GoTo top speed and
+acceleration. **Meridian flip** moves the simulated telescope to the other side of
 the pier (equatorial). The **secondary screws** let you practise collimation and the screw learning.
 
 ## 13. Connecting your own equipment
@@ -362,7 +377,9 @@ Which other cameras and mounts are planned: [README](../README.md#supported-hard
 
 | Symptom | What to check |
 |---|---|
-| The Moon plate solve fails ("no clear match") | The image scale: focal length and especially the Barlow factor on the Setup tab (measure it: Setup → Image scale → Measure). Focus, and enough lit surface in view. |
+| The Moon plate solve fails ("no clear match", "the image scale looks … off") | The image scale: focal length and especially the Barlow factor on the Setup tab (measure it: Setup → Image scale → Measure). Focus, and enough lit surface in view. |
+| The Moon tab says the image scale is a few % off | The labels already use the measured scale. Measure it on the Setup tab and use it, so the mosaic and the rest do too. |
+| The mosaic stops: "could not find where on the Moon the telescope points" | As for a failing plate solve (above). Or start it from a part of the Moon with more detail than a smooth mare. |
 | No Moon labels | Capture → Object must be *Surface*; the preview must run; the Moon maps must have finished downloading (see the messages). |
 | "Calibrate first" / click does nothing | Calibrate on the Mount tab; a click centres only in Surface mode and not while recording. |
 | Frames dropped while recording | The disk is too slow: watch the queue % in the status bar; use a smaller ROI or 8 bit. |

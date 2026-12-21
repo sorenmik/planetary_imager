@@ -517,6 +517,7 @@ class MosaicSettings:
     slew_s: float = 2.0  # typical GoTo time between neighbouring tiles (for the time estimate)
     live_solve: bool = True  # plate solve the live preview during the run (field of view and path on the map)
     live_interval_s: float = 1.0  # at most one live solve per this many seconds (none while recording)
+    start_attempts: int = 3  # plate solves of the start field (fresh frames each) before the mosaic gives up
     # exposure and gain never change during the mosaic. With expose_on_brightest they are set first, by auto
     # exposure on the tile predicted to be the brightest (needs the Moon maps), so no tile is over-exposed
     expose_on_brightest: bool = True
@@ -788,22 +789,41 @@ class MosaicRunner:
         return pts[0]
 
     def _find_start(self, tap: FrameTap) -> np.ndarray:
-        """Where the field is on the Moon (moon px of the sensor centre), by plate solving it."""
-        if self.solve is None:
+        """Where the field is on the Moon (moon px of the sensor centre), by plate solving it. Every tile is
+        placed relative to this (the tiles are matched to each other, not to the Moon), so a wrong start would
+        shift the whole mosaic: when it cannot be solved the mosaic stops rather than guess. The solve also
+        measures the image scale; if that is off the one the optics give, the plan is made again with it."""
+        if self.solve is None:  # (no Moon maps: the user was told to start at the Moon's centre)
+            self._say("no plate solver: assuming the mosaic starts at the Moon's centre")
             return np.zeros(2)
-        got = average_ds(tap, self.s.preview_frames, self.s.k)
-        if got is None:
-            return np.zeros(2)
-        img = got[0]
-        try:
-            frame = self._solve_ds(img, False)
-        except Exception as e:  # noqa: BLE001
-            log.exception("lunar plate solve")
-            frame = None
-            self._say(f"plate solve failed: {e}")
+        frame = img = None
+        for attempt in range(self.s.start_attempts):
+            self._check_stop()
+            got = average_ds(tap, self.s.preview_frames, self.s.k)
+            if got is None:
+                raise RuntimeError("no frames")
+            img = got[0]
+            try:
+                frame = self._solve_ds(img, False)
+            except Exception as e:  # noqa: BLE001
+                log.exception("lunar plate solve")
+                frame = None
+                self._say(f"plate solve failed: {e}")
+            if frame is not None:
+                break
         if frame is None:
-            self._say("start position not solved: assuming the Moon is centred")
-            return np.zeros(2)
+            raise RuntimeError("could not find where on the Moon the telescope points (the plate solve failed "
+                               f"{self.s.start_attempts} times). Check the focus and the image scale (Setup tab: "
+                               "Image scale → Measure), or start from a part of the Moon with more detail")
+        given = self.scale / self.s.k  # arcsec per downsampled px, as the solve was given it
+        factor = math.sqrt(abs(np.linalg.det(frame.px_to_sky))) / given
+        if abs(factor - 1) > 0.004:
+            self.scale *= factor
+            before = len(self.plan.tiles)
+            self._make_plan()
+            self._say(f"the image scale is {factor - 1:+.1%} off the one the Setup tab gives: planned again with "
+                      f"the measured scale, {len(self.plan.tiles)} tiles (was {before}). Measure it on the "
+                      "Setup tab to correct it for good")
         off = self._add_field(frame, img.shape, time.time())
         self.start_offset = off
         self._say(f"start position solved: {np.hypot(*off) * self.scale / 60:.1f}′ from the Moon's centre")

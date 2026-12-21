@@ -1859,7 +1859,13 @@ class MoonPanel(Panel):
                 txt += (f"\nField centre {where}, {fr.km_per_px:.2f} km/px. "
                         f"Solved {time.time() - tr.t_solved:.0f} s ago"
                         + ("; following the image." if tr.tracking else "; lost the field, solving again."))
-            if tr.fails_in_row >= 3 and tr.last_message.startswith("no clear match"):
+            off = getattr(tr, "scale_off", None)
+            if fr is not None and off is not None:
+                txt += (f"\nThe image scale is {abs(off):.1%} {'coarser' if off > 0 else 'finer'} than the Setup tab "
+                        "gives (the Barlow factor is off?). The labels use the measured scale; measure it on the "
+                        "Setup tab (Image scale → Measure) so the mosaic and everything else use it too.")
+            if tr.fails_in_row >= 3 and (tr.last_message.startswith("no clear match")
+                                         or "image scale" in tr.last_message):
                 txt += ("\nThe solves keep failing. If the Barlow factor is off, so is the image scale the "
                         "solve needs: measure it on the Setup tab (Image scale → Measure).")
             self.status.setText(txt)
@@ -1900,11 +1906,11 @@ class MoonPanel(Panel):
         tr = self.tracker
         if tr is None or f is None:
             return
-        fr = tr.frame_for(f)  # matched to this very frame: the labels stay on the image
-        if fr is None:
+        fr = tr.frame_for(f, fallback=False)  # matched to this very frame: the labels stay on the image
+        if tr.frame is None:
             ov.texts.append(f"Moon: {tr.status}")
             return
-        if not tr.tracking:  # the frames no longer match the solved field (slew, clouds, another target)
+        if fr is None or not tr.tracking:  # this frame does not match the solved field (slew, clouds, …)
             ov.texts.append(f"Moon: lost the field, solving again ({tr.status})")
             return
         r = f.roi
@@ -2002,9 +2008,10 @@ class MoonPanel(Panel):
         if self.tracker is None:
             self.win.log("Turn on the labels on the Moon tab to see what is at a spot")
             return
-        fr = self.tracker.frame_for(self.win.view._frame)  # the frame that was clicked on
+        fr = self.tracker.frame_for(self.win.view._frame, fallback=False)  # the frame that was clicked on
         if fr is None:
-            self.win.log("Moon: not plate solved yet")
+            self.win.log("Moon: not plate solved yet" if self.tracker.frame is None
+                         else "Moon: this image does not match the solved field (it moved?): try again in a moment")
             return
         lat, lon, on = fr.selen_of(x, y)
         if not bool(on):
@@ -2410,8 +2417,14 @@ class MosaicPanel(Panel):
                 self._restore_camera()
                 return
         ms = self._settings(phase, orient)
+        from ..lunar import maps
+
+        solve = self._solve if maps.get() is not None else None
+        if solve is None:
+            self.win.log("Moon mosaic: the Moon maps are not downloaded yet, so it cannot plate solve where it "
+                         "starts: it assumes the field is centred on the Moon")
         run = MosaicRunner(eng, ctx.mount, cam.pixel_scale(ctx.settings.effective_focal_mm), ms, self._log,
-                           sky=ctx.sky_angle, solve=self._solve, render_moon=self._render_moon())
+                           sky=ctx.sky_angle, solve=solve, render_moon=self._render_moon())
         if not run.plan.tiles:
             self.win.log("Moon mosaic: nothing to capture (new Moon)")
             self._restore_camera()
@@ -3399,7 +3412,14 @@ class SetupPanel(Panel):
             return
         barlow = round(self._measured[0] / self.ctx.settings.focal_mm, 3)
         old = self.ctx.settings.barlow
+        sky = self.ctx.sky
+        # the simulator: its telescope stays the same, only what the Setup tab says about it changes. (Its
+        # real Barlow is set as an error against the Setup tab's: that error now shrinks to what is left)
+        real = sky.optics.focal_mm * (1 + sky.optics.barlow_error_pct / 100) if sky is not None else None
         self.barlow.setValue(barlow)  # (sets it, and everything that uses the scale starts afresh)
+        if sky is not None:
+            sky.optics.barlow_error_pct = round((real / self.ctx.settings.effective_focal_mm - 1) * 100, 2)
+            self.win.simulator.show_optics()
         self.win.log(f"Barlow factor {old:.3f}× → {barlow:.3f}×, from the measured image scale")
         self._show_measured()
 
@@ -3508,7 +3528,9 @@ class SimulatorPanel(Panel):
                             "pier) or against the vertical (alt-az). Calibrate lock-on again after turning it.",
         "barlow_error_pct": "How far the simulated telescope's real Barlow factor is from the one on the Setup "
                             "tab, in percent (positive: a longer focal length, a finer image scale). Practise "
-                            "measuring the image scale (Setup tab); with a wrong scale the Moon solves fail.",
+                            "measuring the image scale (Setup tab); with a wrong scale the Moon solves fail.\n"
+                            "Using the measured Barlow factor (Setup tab) leaves the simulated telescope as it is: "
+                            "this then goes back to about 0.",
     }
 
     def __init__(self, win) -> None:
@@ -3622,6 +3644,13 @@ class SimulatorPanel(Panel):
             return
         sky.set_time(self._sim_when)
         self.win.apply_mount_type()
+        self.show_optics()
+
+    def show_optics(self) -> None:
+        """The sliders as the simulated optics are now."""
+        sky = self.ctx.sky
+        if sky is None:
+            return
         for key, (s, scale, lb) in self.sliders.items():
             s.blockSignals(True)
             s.setValue(int(round(getattr(sky.optics, key) * scale)))
