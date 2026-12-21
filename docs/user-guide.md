@@ -149,9 +149,16 @@ the old one and copy `config/settings.json` across.
   A mono camera has no white balance, so that row is hidden.
 * **Region of interest (ROI)**: pick a size and binning, then **Apply** (centre of the sensor) or
   **Centre on object**. Smaller regions give higher frame rates.
-* **Auto once** sets the shortest exposure that reaches the target level and adds gain only when
-  needed. *Continuous* keeps adjusting during the preview (never while recording).
-* **Exposure advice** finds the exposure that gives the stack the most fine detail tonight (see below).
+* **Auto exposure and advice** (one group):
+  * **Exposure: Auto** — **Auto once** sets the shortest exposure that reaches the target level and adds
+    gain only when needed. *Continuous* keeps adjusting during the preview (never while recording).
+  * **Exposure: Fixed** — the exposure stays as set; **Auto gain once** and *Continuous* change only the
+    gain. *Max exposure* is not used. Picking another object goes back to Auto (the message log says so),
+    because the best exposure depends on the object's brightness.
+  * **Measure best exposure** finds the exposure that gives the stack the most fine detail tonight, and
+    **Fix at …** fixes it (see [Exposure advice](#exposure-advice) below).
+  * When the gain can go no further, the line under the buttons says so in orange: at its top, allow a
+    longer exposure (or go back to Auto); at its bottom, a shorter one.
 * **Software stabilise** reads a slightly larger area and saves a window centred on the planet: small
   drift and most of the image motion disappear from the recording. **Move ROI to follow planet** moves
   the read-out area on the sensor when the planet wanders further. The saved size is always the ROI
@@ -194,8 +201,18 @@ recording):
 
 The result says the best exposure and how much more signal-to-noise the stack's fine detail gets with it
 than with the exposure set now, for the same recording time. The graph shows it for every exposure the
-burst could imitate (dashed: the exposure set now). **Use** sets the advised exposure and changes the gain
-to keep the image as bright as before. The exposure is always set back after the burst.
+burst could imitate (dashed: the exposure set now). The exposure is always set back after the burst.
+
+**Fix at …** sets the advised exposure, changes the gain to keep the image as bright as before, and
+switches the exposure to **Fixed**: from then on Auto (once or continuous) changes only the gain. At the
+telescope:
+
+1. Centre the planet, focus, and press **Auto once**: a short exposure with enough gain.
+2. Press **Measure best exposure**, then **Fix at …**. Auto brings the gain to the target level.
+3. Turn on *Continuous* if you like: through haze, or as the planet sinks, only the gain follows.
+4. When the air changes (the wind high up, the seeing in the status bar), measure again. With the
+   exposure fixed, **Fix at …** is offered only when the new advice differs by 15 % or more.
+5. Picking another object goes back to Auto; measure again for it.
 
 Fine detail and its noise are measured without one disturbing the other: the two green pixels of each
 2 × 2 cell of a colour sensor (two diagonal ones on a mono sensor) see the same detail with noise of their

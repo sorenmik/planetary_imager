@@ -842,6 +842,12 @@ flowchart TB
 Modes: **Once** (converges, then stops) and **Continuous** (preview only, never while recording). The
 Moon mosaic sets one exposure for all tiles itself (section 14).
 
+**Fixed exposure** (`AutoExposureSettings.fixed_exposure`; the Capture tab's *Exposure: Fixed*, set by
+the exposure advice's **Fix**): the exposure is left as it is, also beyond the maximum, and the whole
+factor goes to the gain. `AutoExposure.limited` says "top" or "bottom" when the level is off but the gain
+(and, in Auto, the exposure) is at the end of its range; the tab shows it instead of "converged". The
+mode is not saved, and picking another object returns to Auto.
+
 ### Exposure advice (`imaging/detail.py`, `imaging/exposure_advice.py`)
 
 **Detail without noise bias.** Each 2 × 2 cell holds two pixels that sample the same picture with
@@ -871,8 +877,9 @@ in a given time then has, in the fine detail, signal-to-noise squared proportion
     min(fps the camera reached, 1 / T) × (T / T0)² × detail per frame (T) / (a + b T)
 
 which is worked out for every reliable point and for Tc (log-log between the points; beyond the last, the
-last slope carried on, never rising). The highest is the advice, with its gain over Tc. **Use** sets it and
-moves the gain by 20 log10(Tc / T) dB (ControlRange.to_db / from_db), within the camera's range.
+last slope carried on, never rising). The highest is the advice, with its gain over Tc. **Fix** sets it,
+moves the gain by 20 log10(Tc / T) dB (ControlRange.to_db / from_db) within the camera's range, fixes the
+exposure (section 8) and runs auto exposure once, on the gain only.
 
 **The simulator** blurs each frame by the seeing's motion during the exposure: the image motion and the
 blur's log are Ornstein-Uhlenbeck processes with the correlation time *seeing time scale*; of the motion's

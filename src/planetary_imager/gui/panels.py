@@ -109,6 +109,14 @@ def _pair_grid(box: QGroupBox, rows: list) -> QGridLayout:
     return grid
 
 
+def _clear_row(name: str) -> QWidget:
+    """A plain holder for a row of buttons inside a group box, without the theme's window background."""
+    w = QWidget()
+    w.setObjectName(name)
+    w.setStyleSheet(f"#{name} {{ background: transparent; }}")
+    return w
+
+
 def box_plot(plot: "pg.PlotWidget") -> None:
     """Framed plot area ("box on": a line on all four sides) and a faint grid, for the analysis graphs."""
     plot.showGrid(x=True, y=True, alpha=0.25)
@@ -280,35 +288,45 @@ class CapturePanel(Panel):
         self.keeper.toggled.connect(lambda _: self._stab(reapply=False))
         lay.addWidget(g)
 
-        g = QGroupBox("Auto exposure (short exposure first, then gain)")
+        # Auto exposure and the exposure advice together. In the field: Auto once (a short exposure, enough
+        # gain), Measure the best exposure for tonight's air, Fix it: from then on Auto (once or continuous)
+        # changes only the gain, keeping the brightness through haze and the planet's sinking.
+        g = QGroupBox("Auto exposure and advice")
+        self.ae_auto_b = QPushButton("Auto")
+        self.ae_fixed_b = QPushButton("Fixed")
+        self._ae_mode = QButtonGroup(self)
+        for btn in (self.ae_auto_b, self.ae_fixed_b):
+            btn.setCheckable(True)
+            self._ae_mode.addButton(btn)
+        self.ae_auto_b.setChecked(True)  # (not saved: a fixed exposure is for one object on one night)
+        self._fixed_for = ""  # the object the exposure was fixed for (bodies key, "" Generic)
+        mode = _clear_row("aeMode")
+        mrow = QHBoxLayout(mode)
+        mrow.setContentsMargins(0, 0, 0, 0)
+        mrow.addWidget(self.ae_auto_b)
+        mrow.addWidget(self.ae_fixed_b)
+        mrow.addStretch(1)
+        self.ae_mode_note = QLabel("")
+        self.ae_mode_note.setWordWrap(True)
         self.ae_max = _spin(0.1, 1000, s.ae_max_exposure_ms, 1, 2, " ms")
         self.ae_target = _spin(30, 95, int(s.ae_target * 100), 5, suffix=" %")
         self.ae_once = QPushButton("Auto once")
         self.ae_cont = QCheckBox("Continuous (preview only)")
         self.ae_status = QLabel("")
-        _pair_grid(g, [[("Max exposure", self.ae_max), ("Target level", self.ae_target)],
-                       [(None, self.ae_once), (None, self.ae_cont)],
-                       [(None, self.ae_status, 2)]])
-        self.ae_once.clicked.connect(self._ae_start_once)
-        lay.addWidget(g)
-        self._ae: AutoExposure | None = None
-        self._ae_once = False
-        self._ae_skip = 0
-
-        g = QGroupBox("Exposure advice (from a burst)")
-        v = QVBoxLayout(g)
-        row = QHBoxLayout()
-        self.adv_b = QPushButton("Measure")
-        self.adv_use_b = QPushButton("Use")
-        self.adv_use_b.setVisible(False)
-        row.addWidget(self.adv_b)
-        row.addWidget(self.adv_use_b)
-        row.addStretch(1)
-        v.addLayout(row)
-        self.adv_label = QLabel("Measures how long an exposure tonight's air allows. Takes a few seconds.")
+        self.ae_status.setWordWrap(True)
+        self.adv_b = QPushButton("Measure best exposure")
+        self.adv_fix_b = QPushButton("Fix")
+        self.adv_fix_b.setVisible(False)
+        adv = _clear_row("advRow")
+        arow = QHBoxLayout(adv)
+        arow.setContentsMargins(0, 6, 0, 0)
+        arow.addWidget(self.adv_b)
+        arow.addWidget(self.adv_fix_b)
+        arow.addStretch(1)
+        self.adv_label = QLabel("Measures which exposure keeps the most detail in tonight's air. Takes a few "
+                                "seconds.")
         self.adv_label.setWordWrap(True)
         self.adv_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        v.addWidget(self.adv_label)
         self.adv_plot = pg.PlotWidget()
         self.adv_plot.setFixedHeight(120)
         self.adv_plot.setMouseEnabled(False, False)
@@ -323,14 +341,28 @@ class CapturePanel(Panel):
         self.adv_now = pg.InfiniteLine(angle=90, pen=pg.mkPen(theme.MUTED, style=Qt.PenStyle.DashLine))
         self.adv_plot.addItem(self.adv_now)
         self.adv_plot.setVisible(False)
-        v.addWidget(self.adv_plot)
+        _pair_grid(g, [[("Exposure", mode, 2)],
+                       [(None, self.ae_mode_note, 2)],
+                       [("Max exposure", self.ae_max), ("Target level", self.ae_target)],
+                       [(None, self.ae_once), (None, self.ae_cont)],
+                       [(None, self.ae_status, 2)],
+                       [(None, adv, 2)],
+                       [(None, self.adv_label, 2)],
+                       [(None, self.adv_plot, 2)]])
         lay.addWidget(g)
+        self.ae_once.clicked.connect(self._ae_start_once)
+        self._ae_mode.buttonToggled.connect(lambda btn, on: on and self._ae_mode_changed())
+        self.exp.valueChanged.connect(lambda _: self._show_ae_mode())
+        self._ae: AutoExposure | None = None
+        self._ae_once = False
+        self._ae_skip = 0
         self.adv_b.clicked.connect(self._advise_clicked)
-        self.adv_use_b.clicked.connect(self._advice_use)
+        self.adv_fix_b.clicked.connect(self._advice_fix)
         self._advising: threading.Thread | None = None
         self._adv_state: dict = {}
         self._adv_stop = threading.Event()
         self._advice = None
+        self._show_ae_mode()
 
         g = QGroupBox("Output")
         f = QFormLayout(g)
@@ -457,23 +489,34 @@ class CapturePanel(Panel):
                               "Off: show only the saved (cropped) frame, as it will be recorded.")
         tip(self.keeper, "When the planet drifts close to the edge of the ROI, move the ROI on the sensor to "
                          "follow it. The mount is not moved (that is lock-on, on the Mount tab).")
+        tip(self.ae_auto_b, "Auto exposure: the shortest exposure that reaches the target level (up to Max "
+                            "exposure), then just enough gain.")
+        tip(self.ae_fixed_b, "Fixed exposure: the exposure stays as set (on the Camera group above, or by Fix "
+                             "after Measure best exposure); Auto once and Continuous change only the gain.\n"
+                             "Picking another object goes back to Auto: the best exposure depends on its "
+                             "brightness.")
+        tip(self.ae_mode_note, "Which exposure Auto keeps, and why.")
         tip(self.ae_max, "Longest exposure Auto may choose. Beyond this it raises the gain instead.\n"
-                         "Keep it short for planets to freeze the seeing.")
+                         "Keep it short for planets to freeze the seeing. Not used while the exposure is fixed.")
         tip(self.ae_target, "Brightness Auto aims for: the brightest part of the object as a percentage of full "
                             "scale. 70–80 % leaves room so bright areas are not clipped.")
-        tip(self.ae_once, "Adjust exposure and gain until the target level is reached, then stop.\n"
+        tip(self.ae_once, "Adjust exposure and gain (only the gain while the exposure is fixed) until the target "
+                          "level is reached, then stop.\n"
                           "Waits while recording, so all frames in a SER file have the same settings.")
-        tip(self.ae_cont, "Keep adjusting exposure and gain while previewing (for example through thin cloud).\n"
+        tip(self.ae_cont, "Keep adjusting while previewing (for example through thin cloud, or as the planet "
+                          "sinks): exposure and gain, or only the gain while the exposure is fixed.\n"
                           "Paused while recording, so all frames in a SER file have the same settings.")
-        tip(self.ae_status, "Measured brightness of the object and the share of clipped (over-exposed) pixels.")
+        tip(self.ae_status, "Measured brightness of the object and the share of clipped (over-exposed) pixels; "
+                            "a warning when the gain can go no further.")
         tip(self.adv_b, "Find the exposure that gives the stack the most fine detail tonight. The camera records "
                         "a second at the set exposure, then a burst of about two seconds at a short one (a "
                         "quarter of it, at most 2 ms; a longer one if the object is faint). Adding neighbouring "
                         "burst frames together shows how much detail longer exposures would keep, smear by the "
                         "moving air included; the noise is measured at both exposures. Not while recording. The "
                         "exposure is set back afterwards. Set the exposure and gain so nothing is clipped first.")
-        tip(self.adv_use_b, "Set the advised exposure. The gain is raised (or lowered) to keep the image as bright "
-                            "as before, as far as the camera's gain range allows.")
+        tip(self.adv_fix_b, "Fix the exposure at the advised one: the gain is raised (or lowered) to keep the image "
+                            "as bright as before, and from then on Auto changes only the gain. Measure again if "
+                            "the air changes (the wind high up, the planet's height).")
         tip(self.adv_label, "The advice: the best exposure and how much more signal-to-noise the stack's fine "
                             "detail gets with it than with the exposure set now.")
         tip(self.adv_plot, "Signal-to-noise of the fine detail in a stack of everything recorded in the same "
@@ -685,6 +728,11 @@ class CapturePanel(Panel):
         self.body.setCurrentIndex(max(i, 0))
         key = self.body_key()
         self.ctx.settings.target_body = key
+        if self.exposure_fixed() and key != self._fixed_for:
+            was = BODIES[self._fixed_for].name if self._fixed_for else "the previous object"
+            self.set_exposure_fixed(False, announce=False)
+            self.win.log(f"Exposure no longer fixed: it was chosen for {was}. Auto sets the exposure again; "
+                         "Measure best exposure for the new object.")
         if key:
             body = BODIES[key]
             if fill_name and by_name(self.target.text()) is not body:
@@ -751,7 +799,46 @@ class CapturePanel(Panel):
         cam = self.ctx.camera
         g = cam.controls().get("gain") if cam else None
         return AutoExposureSettings(target=self.ae_target.value() / 100, max_exposure_us=int(self.ae_max.value() * 1000),
-                                    min_gain=g.min if g else 0, max_gain=g.max if g else 450, gain_range=g)
+                                    min_gain=g.min if g else 0, max_gain=g.max if g else 450, gain_range=g,
+                                    fixed_exposure=self.ae_fixed_b.isChecked())
+
+    def exposure_fixed(self) -> bool:
+        return self.ae_fixed_b.isChecked()
+
+    def set_exposure_fixed(self, on: bool, announce: bool = True) -> None:
+        (self.ae_fixed_b if on else self.ae_auto_b).setChecked(True)
+        self._ae_mode_changed(announce=announce)
+
+    def _ae_mode_changed(self, announce: bool = True) -> None:
+        fixed = self.ae_fixed_b.isChecked()
+        if fixed:
+            self._fixed_for = self.body_key()
+        self._ae = None  # (a new one with the new mode)
+        self._show_ae_mode()
+        if announce:
+            self.win.log(f"Exposure fixed at {self.exp.value():g} ms: Auto changes only the gain" if fixed
+                         else "Auto exposure: Auto sets the exposure and the gain again")
+
+    def _show_ae_mode(self) -> None:
+        fixed = self.ae_fixed_b.isChecked()
+        self.ae_max.setEnabled(not fixed)
+        self.ae_once.setText("Auto gain once" if fixed else "Auto once")
+        if fixed:
+            self.ae_mode_note.setText(f"The exposure stays at {self.exp.value():g} ms; Auto changes only the gain.")
+        else:
+            self.ae_mode_note.setText("The shortest exposure that reaches the target level, then just enough gain.")
+        self._show_fix()
+
+    def _show_fix(self) -> None:
+        """"Fix at …" after an advice: always while Auto may still change the exposure; once the exposure is
+        fixed, only when the advice differs from it by 15 % or more."""
+        a = self._advice
+        if a is None or self._advising is not None:
+            self.adv_fix_b.setVisible(False)
+            return
+        now_s = self.exp.value() / 1000
+        differs = now_s <= 0 or abs(a.best_exposure_s - now_s) / now_s >= 0.15
+        self.adv_fix_b.setVisible(not self.ae_fixed_b.isChecked() or differs)
 
     def show_exposure(self, exposure_us: int, gain: int) -> None:
         """Show exposure and gain set elsewhere (the Moon mosaic) without sending them to the camera again."""
@@ -795,7 +882,7 @@ class CapturePanel(Panel):
         self._advising = threading.Thread(target=run, name="exposure-advice", daemon=True)
         self._advising.start()
         self.adv_b.setText("Stop")
-        self.adv_use_b.setVisible(False)
+        self.adv_fix_b.setVisible(False)
         self.adv_label.setText("Measuring …")
 
     def _advice_tick(self) -> None:
@@ -806,7 +893,7 @@ class CapturePanel(Panel):
             self.adv_label.setText(f"Measuring: {st.get('progress', '')} …")
             return
         self._advising = None
-        self.adv_b.setText("Measure")
+        self.adv_b.setText("Measure best exposure")
         cam = self.ctx.camera
         if cam is not None and self._camera_values:
             self._loading = True  # (the burst set the exposure back on the camera: show it)
@@ -826,11 +913,11 @@ class CapturePanel(Panel):
         self.adv_plot.setVisible(True)
         from ..imaging.exposure_advice import fmt_ms
 
-        better = abs(a.best_exposure_s - a.current_exposure_s) / a.current_exposure_s >= 0.15
-        self.adv_use_b.setText(f"Use {fmt_ms(a.best_exposure_s * 1e3)}")
-        self.adv_use_b.setVisible(better and a.gain_vs_current >= 1.05)
+        self.adv_fix_b.setText(f"Fix at {fmt_ms(a.best_exposure_s * 1e3)}")
+        self._show_fix()
 
-    def _advice_use(self) -> None:
+    def _advice_fix(self) -> None:
+        """Fix the exposure at the advised one (the gain keeps the brightness), then Auto sets only the gain."""
         a, cam = self._advice, self.ctx.camera
         if a is None or cam is None:
             return
@@ -843,7 +930,7 @@ class CapturePanel(Panel):
         new_us = int(a.best_exposure_s * 1e6) if e is None else e.clamp(a.best_exposure_s * 1e6)
         old_us = cam.get_control("exposure")
         g = ctr.get("gain")
-        msg = f"Exposure {old_us / 1000:g} → {new_us / 1000:g} ms"
+        msg = f"Exposure fixed at {new_us / 1000:g} ms (was {old_us / 1000:g} ms)"
         if g is not None and g.writable and new_us > 0:
             old_g = cam.get_control("gain")
             want = g.to_db(old_g) + 20 * math.log10(old_us / new_us)  # the same brightness
@@ -855,8 +942,10 @@ class CapturePanel(Panel):
                 msg += f" (the image is {10 ** (left / 20):.1f}× {'darker' if left > 0 else 'brighter'}: the gain " \
                        f"is at its {'top' if left > 0 else 'bottom'})"
         self.exp.setValue(new_us / 1000)
-        self.adv_use_b.setVisible(False)
-        self.win.log(msg)
+        self.adv_fix_b.setVisible(False)
+        self.set_exposure_fixed(True, announce=False)
+        self.win.log(msg + ". Auto now changes only the gain.")
+        self._ae_start_once()  # (bring the gain to the target level)
 
     def _ae_start_once(self) -> None:
         self._ae = AutoExposure(self._ae_settings())
@@ -895,9 +984,19 @@ class CapturePanel(Panel):
             self.gain.setValue(ch[1])
             self._loading = False
             self._ae_skip = 2
-        lv = self._ae.last
-        self.ae_status.setText(f"level {lv.level * 100:.0f}%  clipped {lv.clipped * 100:.2f}%"
-                               + ("  ✓ converged" if self._ae.converged else ""))
+        lv, lim = self._ae.last, self._ae.limited
+        txt = f"level {lv.level * 100:.0f}%  clipped {lv.clipped * 100:.2f}%"
+        if lim is not None:
+            fixed = self._ae.s.fixed_exposure
+            why = ("the gain is at its top: " + ("a longer exposure (or Auto) would make it brighter" if fixed
+                                                 else "allow a longer Max exposure")
+                   if lim == "top" else
+                   "the gain is at its bottom: " + ("a shorter exposure (or Auto) would make it darker" if fixed
+                                                    else "the image stays too bright"))
+            txt += f"  ·  <span style='color:{theme.ORANGE}'>{why}</span>"
+        elif self._ae.converged:
+            txt += "  ✓ converged"
+        self.ae_status.setText(txt)
         if self._ae_once and self._ae.converged:
             self._ae_once = False
 

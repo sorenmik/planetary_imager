@@ -158,7 +158,8 @@ def test_main_window_warns_and_corrects(tmp_path, monkeypatch, server):
         assert "fast" in w.st_clock.text() and not w.st_clock.isHidden()
         assert "fast" in w.setup.clock_state.text()
         spec = w.capture.record_spec(10, None)
-        assert spec.extra["ClockError_s"].startswith("+3.0") and spec.time_correction_s == 0.0
+        err = spec.extra["ClockError_s"]  # (measured on this computer: +2.99x or +3.00x)
+        assert err.startswith("+") and abs(float(err) - 3.0) < 0.05 and spec.time_correction_s == 0.0
         w.setup.clock_correct.setChecked(True)
         spec = w.capture.record_spec(10, None)
         assert abs(spec.time_correction_s + 3.0) < 0.05 and "corrected" in w.st_clock.text()

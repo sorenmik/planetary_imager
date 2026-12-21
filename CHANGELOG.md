@@ -31,8 +31,10 @@ The first release.
 - **Auto exposure** made for planets: short exposures, then just enough gain.
 - **Exposure advice from a burst**: a few seconds of short exposures show how fast tonight's air blurs
   the detail; with the noise measured at two exposures, the app gives the exposure with the most
-  signal-to-noise in the stack's fine detail, and sets it (gain adjusted) on request. The simulator's
-  exposures now smear with the seeing, with a *seeing time scale* slider.
+  signal-to-noise in the stack's fine detail. **Fix** keeps it: auto exposure then changes only the gain
+  (back to Auto when another object is picked). Auto exposure and the advice are one group on the
+  Capture tab, and it says when the gain can go no further. The simulator's exposures now smear with
+  the seeing, with a *seeing time scale* slider.
 - **Jet stream forecast** (opt-in): the wind 9–12 km above the site from Open-Meteo, now and its calmest
   hour tonight, in the Object view. The request carries the site's position rounded to 0.1°. The Setup
   tab shows which position that is (the mount's own site or the Mount tab's) and warns while it is

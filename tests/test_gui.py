@@ -707,7 +707,8 @@ def test_sequence_cuts_captures_at_the_rotation_limit(tmp_path):
 
 def test_exposure_advice_on_the_simulator(tmp_path):
     """The Capture tab's exposure advice: a burst on the simulated Jupiter in fast seeing advises a shorter
-    exposure than the 30 ms set, and Use sets it with the gain raised to keep the brightness. An over-exposed
+    exposure than the 30 ms set, and Fix sets it with the gain raised to keep the brightness; Auto then
+    changes only the gain, until another object is picked. An over-exposed
     image is refused. (How much shorter depends on the frame rate the simulator reaches on this computer:
     the advice counts it.)"""
     from PySide6.QtWidgets import QApplication
@@ -753,12 +754,24 @@ def test_exposure_advice_on_the_simulator(tmp_path):
         assert a is not None and "Best exposure" in cp.adv_label.text(), cp.adv_label.text()
         assert a.best_exposure_s < 0.02 and a.gain_vs_current > 1.1
         assert w.ctx.camera.get_control("exposure") == 30000  # set back after the burst
-        assert cp.adv_use_b.isVisibleTo(cp) and not cp.adv_plot.isHidden()
-        cp.adv_use_b.click()
+        assert cp.adv_fix_b.isVisibleTo(cp) and not cp.adv_plot.isHidden()
+        assert cp.adv_fix_b.text().startswith("Fix at")
+        cp.adv_fix_b.click()
         pump(0.3)
         cam = w.ctx.camera
-        assert abs(cam.get_control("exposure") - a.best_exposure_s * 1e6) < 100
+        fixed_us = cam.get_control("exposure")
+        assert abs(fixed_us - a.best_exposure_s * 1e6) < 100
         assert cam.get_control("gain") > 5  # raised to keep the brightness
+        # fixed: Auto now changes only the gain, and the Fix button is gone (the advice is in use)
+        assert cp.exposure_fixed() and not cp.ae_max.isEnabled() and cp.ae_once.text() == "Auto gain once"
+        assert not cp.adv_fix_b.isVisibleTo(cp)
+        cp.ae_target.setValue(50)  # (a new level: only the gain may reach it)
+        cp._ae_start_once()
+        pump(15, until=lambda: not cp._ae_once)
+        assert cam.get_control("exposure") == fixed_us and "converged" in cp.ae_status.text()
+        # another object: back to Auto (the best exposure depends on the object's brightness)
+        cp.set_body("saturn")
+        assert not cp.exposure_fixed() and cp.ae_max.isEnabled()
     finally:
         w.close()
 

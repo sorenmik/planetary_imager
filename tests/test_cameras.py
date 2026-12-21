@@ -439,6 +439,27 @@ def test_auto_exposure_zwo_scale_unchanged():
     assert exp == 10_000 and gain == pytest.approx(100 + 120, abs=3)  # ×4 = +12 dB = +120 steps
 
 
+def test_auto_exposure_with_a_fixed_exposure_sets_only_the_gain():
+    """The exposure fixed (by the exposure advice): too dark or too bright, only the gain moves, also when the
+    exposure is longer than Max exposure; at the end of the gain's range it says so."""
+    s = AutoExposureSettings(target=0.8, max_exposure_us=10_000, max_gain=450, damping=1.0, fixed_exposure=True)
+    data = np.full((100, 100), 10, np.uint8)
+    data[40:60, 40:60] = 51  # 4x too dark
+    ae = AutoExposure(s)
+    exp, gain = ae.step(data, 8, 20_000, 100)  # (20 ms: longer than Max exposure, and it stays)
+    assert exp == 20_000 and gain == pytest.approx(220, abs=3) and ae.limited is None
+    assert ae.step(data, 8, 20_000, 450) is None and ae.limited == "top"  # the gain can go no higher
+    data[40:60, 40:60] = 255  # clipped: darker by the gain only
+    exp, gain = ae.step(data, 8, 20_000, 200)
+    assert exp == 20_000 and gain < 200
+    assert ae.step(data, 8, 20_000, 0) is None and ae.limited == "bottom"
+    # not fixed: the same dark image lengthens the exposure first
+    exp, gain = AutoExposure(AutoExposureSettings(target=0.8, max_exposure_us=10_000, max_gain=450,
+                                                  damping=1.0)).step(np.where(data == 255, 51, data).astype(np.uint8),
+                                                                     8, 2_000, 100)
+    assert exp == 8_000 and gain == 100
+
+
 # --------------------------------------------------------------------------- frame queue
 def test_frame_queue_keeps_newest_and_counts_drops():
     q = FrameQueue(depth=2)

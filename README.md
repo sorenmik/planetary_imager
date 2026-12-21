@@ -52,12 +52,13 @@ percentile over 1.5 s.
 
 How short should the exposure be tonight? Too long and the moving air smears the detail; too short and
 read noise eats it. Where the balance lies depends on how fast the air changes and how bright the
-target is. Press **Measure**: the camera records a few seconds of short exposures, and the program works
-out how much fine detail the stack would keep at each exposure. It gives the best one, how much it
-gains over the exposure set now, and a **Use** button that sets it with the gain raised to keep the
-same brightness.
+target is. Press **Measure best exposure**: the camera records a few seconds of short exposures, and
+the program works out how much fine detail the stack would keep at each exposure. It gives the best one
+and how much it gains over the exposure set now. **Fix** keeps that exposure: from then on auto
+exposure changes only the gain, so the brightness follows haze and the planet's height while the
+exposure stays where tonight's air wants it.
 
-![Exposure advice on Jupiter under a fast jet stream: 30 ms is set, the burst advises about 7.5 ms for about 30 % more signal-to-noise in the fine detail](docs/media/exposure_advice.png)
+![Auto exposure and advice on Jupiter under a fast jet stream: 30 ms is set, the burst advises about 7 ms for about 30 % more signal-to-noise in the fine detail, with a button to fix it](docs/media/exposure_advice.png)
 
 ### Atmospheric dispersion (ADC)
 
@@ -135,7 +136,8 @@ practised (and tested) at your desk.
 
 ### And also
 
-* **Auto exposure for planets:** the shortest exposure that reaches the target level, then just enough gain.
+* **Auto exposure for planets:** the shortest exposure that reaches the target level, then just enough gain;
+  or, with the exposure fixed, only the gain.
 * **Stabilising:** a software crop around the planet, a region of interest that follows it on the sensor,
   and a *Surface* mode that does the same on the Moon or the Sun.
 * **Sequences:** N frames or T seconds, repeated every X minutes for timelapses.

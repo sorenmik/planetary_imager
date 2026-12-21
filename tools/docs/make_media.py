@@ -704,7 +704,7 @@ def exposure_advice() -> None:
         bottom = cp.adv_plot.mapTo(sa.widget(), QPoint(0, cp.adv_plot.height())).y()
         sa.verticalScrollBar().setValue(bottom + 16 - sa.viewport().height())
         pump(0.5)
-        box = cp.adv_plot.parentWidget()  # the "Exposure advice" group: its buttons, the advice and the graph
+        box = cp.adv_plot.parentWidget()  # the "Auto exposure and advice" group
         r = box.rect().translated(box.mapTo(w, QPoint(0, 0))).adjusted(-10, -10, 10, 2)
         save_png(a.grab().copy(r), "exposure_advice.png")
     finally:
