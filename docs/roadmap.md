@@ -22,28 +22,31 @@ is [not planned](#not-planned).
 
 ## 1. Done
 
-Version 0.1.0: core, simulators, SER recording, engine and GUI · ZWO driver · auto exposure, sequencer,
-stabiliser and ROI keeper · focus and ADC helpers · OnStep driver, lock-on, field rotation and meridian
-flips · collimation tools with learned screws · lunar ephemeris, plate solver, live labels, Go to and
-click to centre · Moon mosaic fitted to the sunlit Moon · performance work · versions, releases and the
-update check · the Object view (the Sun, the Moon and the planets as they look now) and real planets in
-the simulator · over-exposure highlight (moving stripes on clipped areas, the clipped-pixel count under
-the histogram) · measuring the real image scale (on a planet's disk or by plate solving the Moon) and
-correcting the Barlow factor with it · mounts: built-in drivers for OnStep, ZWO AM, Meade / LX200,
-Celestron, Sky-Watcher and iOptron, every other mount through ASCOM, Alpaca or INDI (with help to install
-them), Find my mount, the connection window and tracking on / off · cameras: Player One, QHYCCD, SVBONY
-and the ToupTek-made brands (Altair, Omegon, MallinCam, RisingCam …) besides ZWO, ASCOM, Alpaca and INDI
-cameras as a fallback; the makers' SDKs kept out of git and fetched by version · mono cameras: tested on
-every driver, no white balance or debayering for them, the ADC tab says it needs colour, a Sensor choice on
-the Setup tab for drivers that report the sensor wrongly, and mono cameras and filters (L, R, G, B, IR,
-CH4) in the simulator · a seeing monitor (arcseconds from the planet's image motion, with a graph and a
-reading in the status bar) and a look-back buffer that starts a recording seconds before Record · a
-clock check against internet time (a warning when the computer's clock is off, and an option to correct
-the recording times) · one recording cut into files at the rotation limit, each ready to stack and for
-WinJUPOS to derotate · exposure advice
-from a one-second burst (the exposure that keeps the most detail in tonight's seeing, with a Use button) ·
-a stack meter (how many seconds to record for a clean stack) and a frame log (`.csv`) beside each SER
-file · a jet-stream forecast in the Object view (off by default; data from Open-Meteo).
+Version 0.1.0:
+
+* Core, simulators, SER recording, engine and GUI
+* ZWO driver
+* Auto exposure, sequencer, stabiliser and ROI keeper
+* Focus and ADC helpers
+* OnStep driver, lock-on, field rotation and meridian flips
+* Collimation tools with learned screws
+* Lunar ephemeris, plate solver, live labels, Go to and click to centre
+* Moon mosaic fitted to the sunlit Moon
+* Performance work
+* Versions, releases and the update check
+* The Object view (the Sun, the Moon and the planets as they look now) and real planets in the simulator
+* Over-exposure highlight (moving stripes on clipped areas, the clipped-pixel count under the histogram)
+* Measuring the real image scale (on a planet's disk or by plate solving the Moon) and correcting the Barlow factor with it
+* Mounts: built-in drivers for OnStep, ZWO AM, Meade / LX200, Celestron, Sky-Watcher and iOptron, every other mount through ASCOM, Alpaca or INDI (with help to install them), Find my mount, the connection window and tracking on / off
+* Cameras: Player One, QHYCCD, SVBONY and the ToupTek-made brands (Altair, Omegon, MallinCam, RisingCam …) besides ZWO, ASCOM, Alpaca and INDI cameras as a fallback; the makers' SDKs kept out of git and fetched by version
+* Mono cameras: tested on every driver, no white balance or debayering for them, the ADC tab says it needs colour, a Sensor choice on the Setup tab for drivers that report the sensor wrongly, and mono cameras and filters (L, R, G, B, IR, CH4) in the simulator
+* A seeing monitor (arcseconds from the planet's image motion, with a graph and a reading in the status bar)
+* A look-back buffer that starts a recording seconds before Record
+* A clock check against internet time (a warning when the computer's clock is off, and an option to correct the recording times)
+* One recording cut into files at the rotation limit, each ready to stack and for WinJUPOS to derotate
+* Exposure advice from a one-second burst (the exposure that keeps the most detail in tonight's seeing, with a Use button)
+* A stack meter (how many seconds to record for a clean stack) and a frame log (`.csv`) beside each SER file
+* A jet-stream forecast in the Object view (off by default; data from Open-Meteo)
 
 ## 2. Next: more equipment
 
