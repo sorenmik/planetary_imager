@@ -33,7 +33,7 @@ config.CONFIG_DIR = TMP / "config"  # never touch the user's settings (the windo
 config.SETTINGS_FILE = TMP / "config" / "settings.json"
 config.LEGACY_SETTINGS_FILE = TMP / "legacy" / "settings.json"
 
-from PySide6.QtCore import QDateTime, QPoint, QPointF, QRectF, Qt  # noqa: E402
+from PySide6.QtCore import QDateTime, QLocale, QPoint, QPointF, QRectF, Qt  # noqa: E402
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
@@ -49,6 +49,7 @@ WEBP_QUALITY = 85  # animations are lossy WebP: a tenth of a GIF's size (the sim
 SIZE = (1280, 720)  # window size for the animations; they are saved at SCALE
 SCALE = 0.7
 
+QLocale.setDefault(QLocale(QLocale.Language.English, QLocale.Country.UnitedStates))  # "30.000 ms", not "30,000"
 app = QApplication.instance() or QApplication([])
 app.setApplicationName("Planetary Imager")
 if sys.platform == "win32":  # the font Windows gives the app; offscreen would pick a condensed one (Agency FB)
@@ -177,6 +178,7 @@ class App:
 
     def __init__(self, size=SIZE, **settings) -> None:
         settings.setdefault("object_view", False)  # (only the Object view's own shot shows it)
+        settings.setdefault("clock_check", False)  # (no time server asked; no warning for this computer's clock)
         s = Settings(out_dir=str(TMP / "captures"), **settings)
         self.w = w = MainWindow(s)
         w.resize(*size)
@@ -673,9 +675,45 @@ def object_view() -> None:
         a.close()
 
 
+def exposure_advice() -> None:
+    """The Capture tab's exposure advice: Jupiter under a fast jet stream, recorded at a long exposure (low
+    gain, the same brightness); a short burst shows how much detail a shorter exposure keeps. Cropped to the
+    advice."""
+    a = App(size=(1600, 900), sim_scene="jupiter")
+    try:
+        w, cp = a.w, a.w.capture
+        o = a.sky.optics
+        o.seeing_tau_s = 0.005  # a fast jet stream: the air changes every few milliseconds
+        a.roi("640x480")
+        a.roi("640x480", centre_on_object=True)
+        a.auto_exposure()
+        a.tab(cp)
+        # the same brightness at 30 ms: what many set to keep the gain (and the noise) low
+        cam = a.cam
+        g = cam.controls()["gain"]
+        e0, g0 = cam.get_control("exposure"), cam.get_control("gain")
+        cp.gain.setValue(g.clamp(g.from_db(g.to_db(g0) - 20 * math.log10(30000 / e0))))
+        cp.exp.setValue(30.0)
+        pump(1.5)
+        cp._advise_clicked()
+        pump_until(lambda: cp._advising is None and "Measuring" not in cp.adv_label.text(), 90, "advice")
+        if cp._advice is None:
+            raise RuntimeError(cp.adv_label.text())
+        pump(1.0)
+        sa = w._scroll[cp]  # scroll the Capture tab so that the advice and its graph are in view
+        bottom = cp.adv_plot.mapTo(sa.widget(), QPoint(0, cp.adv_plot.height())).y()
+        sa.verticalScrollBar().setValue(bottom + 16 - sa.viewport().height())
+        pump(0.5)
+        box = cp.adv_plot.parentWidget()  # the "Exposure advice" group: its buttons, the advice and the graph
+        r = box.rect().translated(box.mapTo(w, QPoint(0, 0))).adjusted(-10, -10, 10, 2)
+        save_png(a.grab().copy(r), "exposure_advice.png")
+    finally:
+        a.close()
+
+
 SHOTS = {"hero": hero, "focus": focus, "adc": adc, "collimation": collimation, "lock": lock,
          "moon_goto": moon_goto, "mosaic_plan": mosaic_plan, "mosaic_run": mosaic_run, "simulator": simulator,
-         "object_view": object_view}
+         "object_view": object_view, "exposure_advice": exposure_advice}
 
 
 def main(names: list[str]) -> int:

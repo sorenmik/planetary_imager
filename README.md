@@ -25,6 +25,17 @@ percentile over 1.5 s.
 
 ![Turning the focuser through focus: the sharpness curve rises, peaks and falls](docs/media/focus.webp)
 
+### Exposure advice from a short burst
+
+How short should the exposure be tonight? Too long and the moving air smears the detail; too short and
+read noise eats it. Where the balance lies depends on how fast the air changes and how bright the
+target is. Press **Measure**: the camera records a few seconds of short exposures, and the program works
+out how much fine detail the stack would keep at each exposure. It gives the best one, how much it
+gains over the exposure set now, and a **Use** button that sets it with the gain raised to keep the
+same brightness.
+
+![Exposure advice on Jupiter under a fast jet stream: 30 ms is set, the burst advises about 7.5 ms for about 30 % more signal-to-noise in the fine detail](docs/media/exposure_advice.png)
+
 ### Atmospheric dispersion (ADC)
 
 The program measures how far the blue image of the planet is shifted from the red one and draws it as

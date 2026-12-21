@@ -83,6 +83,7 @@ def _pair_grid(box: QGroupBox, rows: list) -> QGridLayout:
     grid.setHorizontalSpacing(8)
     grid.setColumnStretch(1, 1)
     grid.setColumnStretch(3, 1)
+    labels = []  # the pairs' labels only: a full-row text (a note) must not widen the label columns
     for r, row in enumerate(rows):
         c = 0
         for item in row:
@@ -100,9 +101,8 @@ def _pair_grid(box: QGroupBox, rows: list) -> QGridLayout:
                     lab.setContentsMargins(10, 0, 0, 0)  # a gap between the two pairs
                 grid.addWidget(lab, r, c)
                 grid.addWidget(w, r, c + 1, 1, 2 * span - 1)
+                labels.append(lab)
             c += 2 * span
-    labels = [grid.itemAtPosition(r, c).widget() for r in range(grid.rowCount()) for c in (0, 2)
-              if grid.itemAtPosition(r, c) is not None and isinstance(grid.itemAtPosition(r, c).widget(), QLabel)]
     lw = max((lab.sizeHint().width() for lab in labels), default=0)
     grid.setColumnMinimumWidth(0, lw)  # equal label columns -> both halves equally wide
     grid.setColumnMinimumWidth(2, lw)
