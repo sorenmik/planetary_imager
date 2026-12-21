@@ -43,9 +43,16 @@ mounts' WiFi, Alpaca and INDI, so it runs only when you press it). **⚙**, or t
 
 ![The main window: live view on the left, tabs on the right](media/hero.png)
 
-* **Live view** (left). Mouse wheel: zoom; double-click: fit. A legend in the corner explains the
-  markers (turn it off on the Capture tab). On the Moon, a left click centres that spot (with a
-  calibrated mount) and a right click tells you what is there (with the Moon labels on).
+* **Live view** (left). A legend in the corner explains the markers (turn it off on the Capture tab).
+  On the Moon, a left click centres that spot (with a calibrated mount) and a right click tells you what
+  is there (with the Moon labels on).
+  * **Zoom** with the mouse wheel, around the pointer, in steps from 12.5 % to 1600 %. **100 %** shows
+    one camera pixel per screen pixel (after Windows' display scaling), so you see the camera's real
+    pixels; **Fit** (the whole image in the view) is one of the steps. The bottom right corner shows the
+    zoom and how much sky one screen pixel covers (*Fit · 37 % · 0.54″ per screen px*). **Double-click**
+    switches between Fit and 100 %. The zoom is kept for the next start.
+  * **Drag** with the left button to move the image when it is larger than the view (the pointer turns
+    into a hand). A click acts after a moment's wait, so that a double-click does not also centre a spot.
 * **Object view** (top right corner of the live view): the planet, the Moon or the Sun picked on the
   Capture tab, as it looks now and turned like the image ([more](#the-object-view)).
 * **Tabs** (right): Capture, Sequence, Mount, Moon, Moon mosaic, Focus, ADC, Collimation, Setup and

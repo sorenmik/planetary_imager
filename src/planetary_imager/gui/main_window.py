@@ -213,6 +213,12 @@ class MainWindow(QMainWindow):
 
         # centre ------------------------------------------------------------------
         self.view = LiveView()
+        vz = self.ctx.settings.view_zoom
+        try:
+            self.view.zoom = "fit" if vz == "fit" else min(6400.0, max(1.0, float(vz)))
+        except (TypeError, ValueError):
+            self.view.zoom = "fit"
+        self.view.zoom_changed = lambda z: setattr(self.ctx.settings, "view_zoom", z)
         self.view.clicked.connect(self._clicked)
         self.view.right_clicked.connect(self._right_clicked)
         self.tabs = QTabWidget()
@@ -260,8 +266,11 @@ class MainWindow(QMainWindow):
         self.logbox = QPlainTextEdit()
         self.logbox.setReadOnly(True)
         self.logbox.setMaximumBlockCount(500)
-        tip(self.view, "Live image from the camera.\nClick: pick a lunar feature for lock-on.  "
-                       "Mouse wheel: zoom.  Double-click: reset zoom.\n"
+        tip(self.view, "Live image from the camera.\nClick: pick a lunar feature for lock-on.\n"
+                       "Mouse wheel: zoom around the pointer, in steps from 12.5 % to 1600 % and Fit (100 % = "
+                       "one camera pixel per screen pixel). Drag: move the image when it is larger than the "
+                       "view. Double-click: Fit ↔ 100 %.\n"
+                       "Bottom right: the zoom and how much sky one screen pixel shows.\n"
                        "The legend in the corner explains the markers (turn it off on the Capture tab).")
         tip(self.logbox, "Messages: connections, saved files, warnings and errors.")
         left = QSplitter(Qt.Orientation.Vertical)
@@ -1408,6 +1417,10 @@ class MainWindow(QMainWindow):
 
     def _slow_tick(self) -> None:
         ctx = self.ctx
+        try:
+            self.view.arcsec_per_px = ctx.image_scale()  # (the zoom label's sky per screen pixel)
+        except Exception:  # noqa: BLE001
+            self.view.arcsec_per_px = None
         self._show_update_bar()
         self._maybe_update_grs()
         self._maybe_check_clock()

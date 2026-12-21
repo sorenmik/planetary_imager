@@ -7,9 +7,9 @@ from dataclasses import dataclass, field
 
 import cv2
 import numpy as np
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QApplication, QWidget
 
 from ..hardware.camera import Frame
 from ..imaging.autoexpose import CLIP_LEVEL
@@ -165,6 +165,25 @@ class Overlays:
             self.legend.append((symbol, color, text))
 
 
+# zoom: percent of the camera's pixels, 100 = one camera (binned) pixel per physical screen pixel. The
+# mouse wheel steps through these and "Fit" (the whole image in the view), in order of size.
+ZOOM_STEPS = (12.5, 25.0, 100 / 3, 50.0, 200 / 3, 100.0, 150.0, 200.0, 300.0, 400.0, 600.0, 800.0, 1200.0, 1600.0)
+DRAG_PX = 4  # a press that moves further than this is a drag (pan), not a click
+
+
+def zoom_steps(fit_pct: float) -> list[float | str]:
+    """The wheel's stops, smallest first: the fixed steps from min(12.5 %, Fit) to max(1600 %, Fit), and
+    "fit" in its place by size (a step within 1 % of Fit is left out: Fit stands for it)."""
+    lo, hi = min(ZOOM_STEPS[0], fit_pct), max(ZOOM_STEPS[-1], fit_pct)
+    out: list[tuple[float, float | str]] = [(fit_pct, "fit")]
+    out += [(z, z) for z in ZOOM_STEPS if lo <= z <= hi and abs(z / fit_pct - 1) > 0.01]
+    return [v for _, v in sorted(out, key=lambda t: t[0])]
+
+
+def fmt_zoom(pct: float) -> str:
+    return f"{pct:.0f} %" if pct >= 20 or abs(pct - round(pct)) < 0.05 else f"{pct:.1f} %"
+
+
 # colours of the standard markers (shared by the drawing code and the legend)
 COL_CROSSHAIR = QColor(255, 60, 60, 160)
 COL_OBJECT = QColor(60, 255, 120)
@@ -185,7 +204,20 @@ class LiveView(QWidget):
         self._buf: np.ndarray | None = None
         self._frame: Frame | None = None
         self._pscale = 1.0
-        self.zoom = 1.0
+        #: "fit" (the whole image in the view, following its size) or percent of the camera's pixels
+        self.zoom: float | str = "fit"
+        self._pan = QPointF(0, 0)  # widget px the image is moved from its place when centred
+        self._wheel = 0  # wheel angle not yet turned into a step (touchpads send small ones)
+        self._press: QPointF | None = None  # left button down here (widget px)
+        self._press_pan = QPointF(0, 0)
+        self._dragging = False
+        self._no_click = False  # the release ending a double-click is not a click
+        self._click_at: tuple[float, float] | None = None
+        self._click_timer = QTimer(self)  # a click waits for the double-click time: a double-click zooms
+        self._click_timer.setSingleShot(True)
+        self._click_timer.timeout.connect(self._emit_click)
+        self.arcsec_per_px: float | None = None  # the image scale per camera (binned) px, for the zoom label
+        self.zoom_changed = None  # callable(zoom) when the user changes the zoom (the window saves it)
         self.overlays = Overlays()
         self.stretch = False
         self.gamma = 1.0
@@ -195,7 +227,9 @@ class LiveView(QWidget):
         self._target_rect = QRectF()
 
     def set_frame(self, frame: Frame) -> None:
-        side = int(max(self.width(), self.height()) * self.zoom * self.devicePixelRatioF())
+        # (the preview is made as large as it is drawn, in physical pixels; never larger than the frame)
+        fw, fh = frame.data.shape[1], frame.data.shape[0]
+        side = int(max(fw, fh) * self._scale_for(fw, fh) * self.devicePixelRatioF()) + 1
         phase = -int(time.monotonic() * 16) % ZEBRA_PERIOD  # the stripes crawl along (about 2 per second)
         info: dict = {}
         img, sc = preview_bgr(frame, max(256, side), self.stretch, self.gamma, self.mark_clipped, phase, info)
@@ -208,23 +242,113 @@ class LiveView(QWidget):
         self.update()
 
     # -- coordinate helpers (frame px <-> widget) ---------------------------------
-    def _geometry(self) -> tuple[float, float, float]:
-        """(scale widget px per frame px, offset x, offset y)."""
+    def _fit_scale(self, fw: int, fh: int) -> float:
+        return min(self.width() / max(1, fw), self.height() / max(1, fh))
+
+    def _scale_for(self, fw: int, fh: int) -> float:
+        """Widget px per frame px at the current zoom."""
+        if self.zoom == "fit":
+            return self._fit_scale(fw, fh)
+        return float(self.zoom) / 100 / self.devicePixelRatioF()
+
+    def zoom_percent(self) -> float | None:
+        """The zoom in percent of the camera's pixels (also at Fit), None without an image."""
         f = self._frame
         if f is None:
-            return 1.0, 0.0, 0.0
+            return None
+        return self._scale_for(f.data.shape[1], f.data.shape[0]) * self.devicePixelRatioF() * 100
+
+    def _base(self, s: float) -> tuple[float, float]:
+        """The image's offset at scale s before panning: centred (stabilised: the saved area centred)."""
+        f = self._frame
         fw, fh = f.data.shape[1], f.data.shape[0]
-        s = min(self.width() / fw, self.height() / fh) * self.zoom
         cb = self.overlays.crop_box
         if cb is not None:
             # stabilised view: keep the saved area fixed in the middle of the widget and let the
             # full read frame move behind it (its edges show how much of the margin is used)
             cx = cb[0] - f.roi.x + cb[2] / 2
             cy = cb[1] - f.roi.y + cb[3] / 2
-            return s, self.width() / 2 - cx * s, self.height() / 2 - cy * s
-        ox = (self.width() - fw * s) / 2
-        oy = (self.height() - fh * s) / 2
-        return s, ox, oy
+            return self.width() / 2 - cx * s, self.height() / 2 - cy * s
+        return (self.width() - fw * s) / 2, (self.height() - fh * s) / 2
+
+    def _geometry(self) -> tuple[float, float, float]:
+        """(scale widget px per frame px, offset x, offset y)."""
+        f = self._frame
+        if f is None:
+            return 1.0, 0.0, 0.0
+        s = self._scale_for(f.data.shape[1], f.data.shape[0])
+        bx, by = self._base(s)
+        self._pan = self._clamp_pan(self._pan, s, bx, by)
+        return s, bx + self._pan.x(), by + self._pan.y()
+
+    def _clamp_pan(self, pan: QPointF, s: float, bx: float, by: float) -> QPointF:
+        """Panning only where the image is larger than the view, and never past its edges."""
+        f = self._frame
+        if f is None or self.zoom == "fit":
+            return QPointF(0, 0)
+        out = []
+        for size, base, view, d in ((f.data.shape[1] * s, bx, self.width(), pan.x()),
+                                    (f.data.shape[0] * s, by, self.height(), pan.y())):
+            if size <= view:
+                out.append(0.0)
+            else:  # the image's left edge between view - size and 0
+                out.append(min(max(d, view - size - base), -base))
+        return QPointF(*out)
+
+    def pannable(self) -> bool:
+        f = self._frame
+        if f is None or self.zoom == "fit":
+            return False
+        s = self._scale_for(f.data.shape[1], f.data.shape[0])
+        return f.data.shape[1] * s > self.width() + 0.5 or f.data.shape[0] * s > self.height() + 0.5
+
+    def set_zoom(self, zoom: float | str, at: QPointF | None = None, announce: bool = False) -> None:
+        """Zoom to `zoom` ("fit" or percent), keeping the image point under `at` (widget px; default the
+        middle of the view) where it is."""
+        f = self._frame
+        if zoom != "fit":
+            zoom = float(min(max(float(zoom), 1.0), 6400.0))
+        if f is None:
+            self.zoom, self._pan = zoom, QPointF(0, 0)
+            return
+        s0, ox0, oy0 = self._geometry()
+        at = at if at is not None else QPointF(self.width() / 2, self.height() / 2)
+        fx, fy = (at.x() - ox0) / s0, (at.y() - oy0) / s0  # the frame point under `at`
+        self.zoom = zoom
+        s1 = self._scale_for(f.data.shape[1], f.data.shape[0])
+        bx, by = self._base(s1)
+        self._pan = self._clamp_pan(QPointF(at.x() - fx * s1 - bx, at.y() - fy * s1 - by), s1, bx, by)
+        self._update_cursor()
+        self.update()
+        if announce and self.zoom_changed is not None:
+            self.zoom_changed(self.zoom)
+
+    def _step_zoom(self, steps: int, at: QPointF) -> None:
+        pct = self.zoom_percent()
+        if pct is None or steps == 0:
+            return
+        f = self._frame
+        fit = self._fit_scale(f.data.shape[1], f.data.shape[0]) * self.devicePixelRatioF() * 100
+        stops = zoom_steps(fit)
+        vals = [fit if v == "fit" else v for v in stops]
+        if steps > 0:
+            bigger = [i for i, v in enumerate(vals) if v > pct * 1.001]
+            i = bigger[min(steps, len(bigger)) - 1] if bigger else len(vals) - 1
+        else:
+            smaller = [i for i, v in enumerate(vals) if v < pct / 1.001]
+            i = smaller[max(0, len(smaller) + steps)] if smaller else 0
+        self.set_zoom(stops[i], at, announce=True)
+
+    def zoom_text(self) -> str:
+        """The zoom label: "Fit · 37 %" or "100 %", and the sky per screen pixel when the scale is known."""
+        pct = self.zoom_percent()
+        if pct is None:
+            return ""
+        txt = f"Fit · {fmt_zoom(pct)}" if self.zoom == "fit" else fmt_zoom(pct)
+        if self.arcsec_per_px:
+            per = self.arcsec_per_px / (pct / 100)
+            txt += f"  ·  {per:.2f}″ per screen px" if per < 10 else f"  ·  {per:.0f}″ per screen px"
+        return txt
 
     def sensor_to_widget(self, x: float, y: float) -> QPointF:
         s, ox, oy = self._geometry()
@@ -232,23 +356,84 @@ class LiveView(QWidget):
         return QPointF(ox + (x - r.x + 0.5) * s, oy + (y - r.y + 0.5) * s)
 
     def wheelEvent(self, e) -> None:  # noqa: N802
-        self.zoom = float(np.clip(self.zoom * (1.25 if e.angleDelta().y() > 0 else 0.8), 1.0, 8.0))
-        self.update()
+        """One zoom step per wheel notch (120), around the mouse pointer."""
+        self._wheel += e.angleDelta().y()
+        steps = int(self._wheel / 120)
+        if steps:
+            self._wheel -= steps * 120
+            self._step_zoom(steps, e.position())
+        e.accept()
 
     def mouseDoubleClickEvent(self, e) -> None:  # noqa: N802
-        self.zoom = 1.0
-        self.update()
+        """Fit <-> 100 % (around the pointer). The clicks of the double-click are not clicks."""
+        if e.button() != Qt.MouseButton.LeftButton:
+            return
+        self._click_timer.stop()
+        self._click_at = None
+        self._no_click = True
+        self.set_zoom(100.0 if self.zoom == "fit" else "fit", e.position(), announce=True)
+
+    def _sensor_at(self, pos: QPointF) -> tuple[float, float] | None:
+        """Sensor (binned) px under a widget point, None outside the image."""
+        s, ox, oy = self._geometry()
+        fx, fy = (pos.x() - ox) / s - 0.5, (pos.y() - oy) / s - 0.5
+        r = self._frame.roi
+        if 0 <= fx < r.w and 0 <= fy < r.h:
+            return r.x + fx, r.y + fy
+        return None
 
     def mousePressEvent(self, e) -> None:  # noqa: N802
         button = e.button()
-        if self._frame is None or button not in (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton):
+        if self._frame is None:
             return
-        s, ox, oy = self._geometry()
-        fx, fy = (e.position().x() - ox) / s - 0.5, (e.position().y() - oy) / s - 0.5
-        r = self._frame.roi
-        if 0 <= fx < r.w and 0 <= fy < r.h:
-            sig = self.clicked if button == Qt.MouseButton.LeftButton else self.right_clicked
-            sig.emit(r.x + fx, r.y + fy)
+        if button == Qt.MouseButton.RightButton:
+            at = self._sensor_at(e.position())
+            if at is not None:
+                self.right_clicked.emit(*at)
+        elif button == Qt.MouseButton.LeftButton:
+            # a click (on release, if the mouse hardly moved) or a drag that pans the image
+            self._press, self._press_pan, self._dragging = e.position(), QPointF(self._pan), False
+
+    def mouseMoveEvent(self, e) -> None:  # noqa: N802
+        if self._press is None:
+            return
+        d = e.position() - self._press
+        if not self._dragging and abs(d.x()) + abs(d.y()) > DRAG_PX:
+            self._dragging = True
+            self._update_cursor()
+        if self._dragging and self.pannable():
+            self._pan = self._press_pan + d
+            self.update()
+
+    def mouseReleaseEvent(self, e) -> None:  # noqa: N802
+        if e.button() != Qt.MouseButton.LeftButton or self._press is None:
+            return
+        was_drag, self._press, self._dragging = self._dragging, None, False
+        self._update_cursor()
+        if was_drag or self._no_click:
+            self._no_click = False
+            return
+        at = self._sensor_at(e.position())
+        if at is not None:  # (sent when no double-click follows)
+            self._click_at = at
+            self._click_timer.start(QApplication.doubleClickInterval())
+
+    def _emit_click(self) -> None:
+        at, self._click_at = self._click_at, None
+        if at is not None:
+            self.clicked.emit(*at)
+
+    def _update_cursor(self) -> None:
+        if self._dragging and self.pannable():
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+        elif self.pannable():
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+        else:
+            self.unsetCursor()
+
+    def resizeEvent(self, e) -> None:  # noqa: N802
+        super().resizeEvent(e)
+        self._update_cursor()
 
     def paintEvent(self, e) -> None:  # noqa: N802
         p = QPainter(self)
@@ -329,9 +514,23 @@ class LiveView(QWidget):
                 y += 16
         if self.show_legend and legend:
             self._draw_legend(p, legend)
-        if self.zoom > 1:
-            p.setPen(QColor(200, 200, 200))
-            p.drawText(QPointF(self.width() - 60, self.height() - 10), f"{self.zoom:.1f}×")
+        self._draw_zoom(p)
+
+    def _draw_zoom(self, p: QPainter) -> None:
+        """The zoom in the bottom right corner: "Fit · 37 %" or "100 %", and the sky per screen pixel."""
+        txt = self.zoom_text()
+        if not txt:
+            return
+        p.setFont(QFont(self.font().family(), 9))
+        fm = p.fontMetrics()
+        w, h = fm.horizontalAdvance(txt) + 12, fm.height() + 6
+        r = QRectF(self.width() - w - 8, self.height() - h - 8, w, h)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(0, 0, 0, 160))
+        p.drawRoundedRect(r, 4, 4)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QColor(225, 225, 225))
+        p.drawText(r, Qt.AlignmentFlag.AlignCenter, txt)
 
     def _draw_features(self, p: QPainter, o: Overlays) -> None:
         """Feature outlines, labels (no overlaps; the first ones win) and the info callout."""

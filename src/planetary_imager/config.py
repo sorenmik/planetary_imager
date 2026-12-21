@@ -133,6 +133,7 @@ class Settings:
     stretch: bool = False
     gamma: float = 1.0
     show_legend: bool = True
+    view_zoom: float | str = "fit"  # the live view's zoom: "fit" or percent of the camera's pixels
     mark_clipped: bool = True  # stripes over over-exposed areas in the live view
     # other tabs
     focus_metric: str = "laplacian"

@@ -29,6 +29,9 @@ The first release.
   them, and a **Sensor** choice on the Setup tab for drivers that report mono or the Bayer pattern
   wrongly. The simulator has mono cameras and a filter in front of the camera (L, R, G, B, IR, CH4).
 - **Auto exposure** made for planets: short exposures, then just enough gain.
+- **Live view zoom** in percent of the camera's pixels (100 % = one camera pixel per screen pixel) from
+  12.5 % to 1600 % and Fit, around the mouse pointer, with drag to pan; the zoom and the sky per screen
+  pixel shown in the corner. Double-click: Fit ↔ 100 %.
 - **Exposure advice from a burst**: a few seconds of short exposures show how fast tonight's air blurs
   the detail; with the noise measured at two exposures, the app gives the exposure with the most
   signal-to-noise in the stack's fine detail, and names the exposures it cannot tell from the best.

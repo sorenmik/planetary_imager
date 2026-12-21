@@ -1846,8 +1846,14 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
   fills the page in. Each kind keeps its own settings.
 * **Live view** (left) with overlays: read-out frame, frame centre, detected planet centre, crop box,
   lock-on target and held spot, ADC arrow, collimation circles, Moon labels, crater outlines, grid and
-  the right-click callout, and a legend that explains whatever is drawn. Wheel: zoom; double-click: fit;
-  left click: centre a spot (Surface); right click: what is here (Moon labels).
+  the right-click callout, and a legend that explains whatever is drawn. Wheel: zoom around the pointer
+  in steps (`ZOOM_STEPS`, percent of the camera's pixels per physical screen pixel, so the
+  device-pixel ratio is divided out; "fit" sorted in by size), with the zoom and the sky per screen pixel
+  in the bottom right; left drag: pan (only where the image is larger than the view, clamped to its
+  edges); double-click: Fit ↔ 100 %; left click: centre a spot (Surface), sent after the double-click
+  interval so a double-click is not also a click; right click: what is here (Moon labels). The preview
+  is made at the drawn size (physical pixels, never above the frame's), and the zoom is saved
+  (`Settings.view_zoom`).
 * **Messages** below the live view; **status bar**: frame rate, size, frames, dropped; recording
   progress and write-queue fill; lock-on state.
 * **Tabs** (right), each a `Panel` in `gui/panels.py`:
@@ -1932,6 +1938,7 @@ keeps them away from the real `config/settings.json`):
 | `test_update.py` | version order, GitHub's answers (release, pre-release, none, errors), the update bar (shown, skipped, hidden while recording, offline), the version in a recording's `.txt` |
 | `test_bodies.py` | planets and the Sun against JPL Horizons (position, size, central meridian, tilt, axis angle), Galilean and Saturn's moons against Horizons, moon events, the rotation limit against Tanga's rule, the Great Red Spot's transit and its online sources (saved answers), the Object view's orientation and rotation arrow, the simulator's planet and Sun scenes |
 | `test_scale.py` | the limb of rendered planets (full, gibbous, crescent, nearly full), the scale measured on the simulated camera with a wrong Barlow, what cannot be measured (Saturn, over-exposed, blurred, cut by the frame, no frames), the Moon close-up scale search |
+| `test_live_view.py` | the zoom steps with Fit in its place; zooming out through 100 % to 12.5 %, the label and the sky per screen pixel; the point under the pointer kept; drag to pan (clamped at the edges) without a click; a click sent after the double-click wait; double-click Fit ↔ 100 % without a click |
 | `test_gui.py` | the whole window: connect, preview, tabs, recording; tooltips everywhere; crop margin; detaching tabs; ADC arrow; Setup tab scale; mosaic map; Moon labels only on a followed Moon; the object picker, Object view and rotation warning; measuring the image scale and using it |
 
 Tools:
