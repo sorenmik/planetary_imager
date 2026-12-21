@@ -290,6 +290,41 @@ class CapturePanel(Panel):
         self._ae_once = False
         self._ae_skip = 0
 
+        g = QGroupBox("Exposure advice (from a burst)")
+        v = QVBoxLayout(g)
+        row = QHBoxLayout()
+        self.adv_b = QPushButton("Measure")
+        self.adv_use_b = QPushButton("Use")
+        self.adv_use_b.setVisible(False)
+        row.addWidget(self.adv_b)
+        row.addWidget(self.adv_use_b)
+        row.addStretch(1)
+        v.addLayout(row)
+        self.adv_label = QLabel("Measures how long an exposure tonight's air allows. Takes a few seconds.")
+        self.adv_label.setWordWrap(True)
+        self.adv_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        v.addWidget(self.adv_label)
+        self.adv_plot = pg.PlotWidget()
+        self.adv_plot.setFixedHeight(120)
+        self.adv_plot.setMouseEnabled(False, False)
+        self.adv_plot.setLogMode(x=True, y=False)
+        self.adv_plot.setLabel("bottom", "exposure", "ms")
+        self.adv_plot.setLabel("left", "S/N")
+        box_plot(self.adv_plot)
+        self.adv_curve = self.adv_plot.plot(pen=pg.mkPen(theme.ORANGE, width=2), symbol="o", symbolSize=5,
+                                            symbolBrush=theme.ORANGE)
+        self.adv_now = pg.InfiniteLine(angle=90, pen=pg.mkPen(theme.MUTED, style=Qt.PenStyle.DashLine))
+        self.adv_plot.addItem(self.adv_now)
+        self.adv_plot.setVisible(False)
+        v.addWidget(self.adv_plot)
+        lay.addWidget(g)
+        self.adv_b.clicked.connect(self._advise_clicked)
+        self.adv_use_b.clicked.connect(self._advice_use)
+        self._advising: threading.Thread | None = None
+        self._adv_state: dict = {}
+        self._adv_stop = threading.Event()
+        self._advice = None
+
         g = QGroupBox("Output")
         f = QFormLayout(g)
         self.target = QLineEdit(s.target)
@@ -424,6 +459,21 @@ class CapturePanel(Panel):
         tip(self.ae_cont, "Keep adjusting exposure and gain while previewing (for example through thin cloud).\n"
                           "Paused while recording, so all frames in a SER file have the same settings.")
         tip(self.ae_status, "Measured brightness of the object and the share of clipped (over-exposed) pixels.")
+        tip(self.adv_b, "Find the exposure that gives the stack the most fine detail tonight. The camera records "
+                        "a second at the set exposure, then a burst of about two seconds at a short one (a "
+                        "quarter of it, at most 2 ms; a longer one if the object is faint). Adding neighbouring "
+                        "burst frames together shows how much detail longer exposures would keep, smear by the "
+                        "moving air included; the noise is measured at both exposures. Not while recording. The "
+                        "exposure is set back afterwards. Set the exposure and gain so nothing is clipped first.")
+        tip(self.adv_use_b, "Set the advised exposure. The gain is raised (or lowered) to keep the image as bright "
+                            "as before, as far as the camera's gain range allows.")
+        tip(self.adv_label, "The advice: the best exposure and how much more signal-to-noise the stack's fine "
+                            "detail gets with it than with the exposure set now.")
+        tip(self.adv_plot, "Signal-to-noise of the fine detail in a stack of everything recorded in the same "
+                           "time, for each exposure the burst could imitate, relative to the exposure set now "
+                           "(dashed line). Longer exposures collect more light per frame but smear the moving "
+                           "air; shorter ones freeze it but add read noise and, at high frame rates, may be "
+                           "limited by the camera.")
         tip(self.target, "Name of the object, used in the file names (e.g. Jupiter).\n"
                          "A planet's, the Moon's or the Sun's name also picks it under Object.")
         tip(self.body, "What you are imaging. A planet, the Moon or the Sun gets the Object view in the corner "
@@ -703,6 +753,104 @@ class CapturePanel(Panel):
         self.gain.setValue(gain)
         self._loading = False
 
+    # ------------------------------------------------------------------ exposure advice
+    def _advise_clicked(self) -> None:
+        if self._advising is not None:
+            self._adv_stop.set()
+            return
+        from ..imaging import detail, exposure_advice
+
+        ctx = self.ctx
+        eng, cam = ctx.engine, ctx.camera
+        why = ("Start the preview first." if eng is None or not eng.running or cam is None
+               else "Not while recording." if eng.recording
+               else "Not while the Moon mosaic runs." if ctx.mosaic is not None and ctx.mosaic.active else "")
+        if why:
+            self.adv_label.setText(why)
+            return
+        s = ctx.settings
+        band = detail.band_for(s.aperture_mm, s.effective_focal_mm, cam.info.pixel_um, cam.roi.bin if cam.roi else 1)
+        state = self._adv_state = {"progress": "starting"}
+        stop = self._adv_stop
+        stop.clear()
+
+        def run() -> None:
+            try:
+                state["result"] = exposure_advice.run_burst(eng, cam, band,
+                                                            progress=lambda t: state.__setitem__("progress", t),
+                                                            stop=stop.is_set)
+            except exposure_advice.BurstError as e:
+                state["error"] = str(e)
+            except Exception:  # noqa: BLE001
+                log.exception("exposure advice")
+                state["error"] = "failed (see the log file)"
+
+        self._advising = threading.Thread(target=run, name="exposure-advice", daemon=True)
+        self._advising.start()
+        self.adv_b.setText("Stop")
+        self.adv_use_b.setVisible(False)
+        self.adv_label.setText("Measuring …")
+
+    def _advice_tick(self) -> None:
+        t, st = self._advising, self._adv_state
+        if t is None:
+            return
+        if t.is_alive():
+            self.adv_label.setText(f"Measuring: {st.get('progress', '')} …")
+            return
+        self._advising = None
+        self.adv_b.setText("Measure")
+        cam = self.ctx.camera
+        if cam is not None and self._camera_values:
+            self._loading = True  # (the burst set the exposure back on the camera: show it)
+            self.exp.setValue(cam.get_control("exposure") / 1000)
+            self._loading = False
+        if "error" in st:
+            msg = "stopped" if st["error"] == "stopped" else f"could not measure: {st['error']}"
+            self.adv_label.setText(msg[0].upper() + msg[1:] + ".")
+            self.win.log(f"Exposure advice: {msg}")
+            return
+        a = self._advice = st["result"]
+        self.adv_label.setText(a.summary())
+        self.win.log(f"Exposure advice: {a.summary()}")
+        pts = sorted(a.snr.items())
+        self.adv_curve.setData([t * 1e3 for t, _ in pts], [v for _, v in pts])
+        self.adv_now.setValue(math.log10(a.current_exposure_s * 1e3))
+        self.adv_plot.setVisible(True)
+        from ..imaging.exposure_advice import fmt_ms
+
+        better = abs(a.best_exposure_s - a.current_exposure_s) / a.current_exposure_s >= 0.15
+        self.adv_use_b.setText(f"Use {fmt_ms(a.best_exposure_s * 1e3)}")
+        self.adv_use_b.setVisible(better and a.gain_vs_current >= 1.05)
+
+    def _advice_use(self) -> None:
+        a, cam = self._advice, self.ctx.camera
+        if a is None or cam is None:
+            return
+        eng = self.ctx.engine
+        if eng is not None and eng.recording:
+            self.win.log("Not while recording: every frame of a SER file has the same settings")
+            return
+        ctr = cam.controls()
+        e = ctr.get("exposure")
+        new_us = int(a.best_exposure_s * 1e6) if e is None else e.clamp(a.best_exposure_s * 1e6)
+        old_us = cam.get_control("exposure")
+        g = ctr.get("gain")
+        msg = f"Exposure {old_us / 1000:g} → {new_us / 1000:g} ms"
+        if g is not None and g.writable and new_us > 0:
+            old_g = cam.get_control("gain")
+            want = g.to_db(old_g) + 20 * math.log10(old_us / new_us)  # the same brightness
+            new_g = g.clamp(g.from_db(want))
+            self.gain.setValue(new_g)
+            msg += f", gain {old_g} → {new_g}"
+            left = want - g.to_db(new_g)
+            if abs(left) > 0.5:
+                msg += f" (the image is {10 ** (left / 20):.1f}× {'darker' if left > 0 else 'brighter'}: the gain " \
+                       f"is at its {'top' if left > 0 else 'bottom'})"
+        self.exp.setValue(new_us / 1000)
+        self.adv_use_b.setVisible(False)
+        self.win.log(msg)
+
     def _ae_start_once(self) -> None:
         self._ae = AutoExposure(self._ae_settings())
         self._ae_once = True
@@ -710,8 +858,8 @@ class CapturePanel(Panel):
 
     def run_auto_exposure(self, f: Frame) -> None:
         """Called on every preview frame (from the main window)."""
-        if self.ctx.camera is None:
-            return
+        if self.ctx.camera is None or self._advising is not None:
+            return  # (nor during the exposure advice's burst: it sets the exposure itself)
         if self.ctx.engine.recording:
             return  # never change exposure or gain inside a SER file ("Auto once" waits until it ends)
         if self.ctx.mosaic is not None and self.ctx.mosaic.active:
@@ -775,6 +923,8 @@ class CapturePanel(Panel):
         recording = eng is not None and eng.recording
         for w in (self.crop, self.margin, self.planet_b, self.surface_b):  # would change the frames mid-file
             w.setEnabled(not recording)
+        self.adv_b.setEnabled(not recording or self._advising is not None)
+        self._advice_tick()
         cam = self.ctx.camera
         if cam is not None and "temperature" in cam.controls():
             try:
@@ -3810,6 +3960,9 @@ class SimulatorPanel(Panel):
                              "short moves (Moon mosaic tiles) take a second or two, as on a real mount.",
         "focus_pos": "Simulated focuser. 0 = perfect focus. Turn it to practise with the Focus tab.",
         "seeing_fwhm": "Atmospheric seeing (blur) in arcseconds: about 1\" is good, 3\" is poor.",
+        "seeing_tau_s": "How fast the seeing changes, in milliseconds: about 5 ms under a fast jet stream, 20–50 "
+                        "ms on a calm night. Exposures longer than this smear the image (the image moves during "
+                        "them) and dilute the lucky moments. Try the exposure advice on the Capture tab.",
         "adc_dispersion": "Simulated atmospheric dispersion (blue-red separation). Practise with the ADC tab.",
         "adc_angle_deg": "Direction of the simulated dispersion in the image.",
         "collimation_error": "Simulated miscollimation (coma). 0 = perfectly collimated. "
@@ -3884,6 +4037,7 @@ class SimulatorPanel(Panel):
         self.sliders = {}
         for key, label, lo, hi, scale in (
             ("focus_pos", "Focus knob", -600, 800, 1), ("seeing_fwhm", "Seeing FWHM (\")", 3, 50, 10),
+            ("seeing_tau_s", "Seeing time scale (ms)", 2, 100, 1000),
             ("adc_dispersion", "Dispersion B−R (\")", 0, 50, 10), ("adc_angle_deg", "Dispersion angle (°)", 0, 359, 1),
             ("collimation_error", "Collimation error (%)", 0, 30, 100),
             ("collimation_angle_deg", "Collimation angle (°)", 0, 359, 1),
@@ -3961,13 +4115,17 @@ class SimulatorPanel(Panel):
             s.blockSignals(True)
             s.setValue(int(round(getattr(sky.optics, key) * scale)))
             s.blockSignals(False)
-            lb.setText(f"{getattr(sky.optics, key):g}")
+            lb.setText(self._shown(key, getattr(sky.optics, key)))
+
+    @staticmethod
+    def _shown(key: str, v: float) -> str:
+        return f"{v * 1000:g}" if key == "seeing_tau_s" else f"{v:g}"  # (kept in seconds, shown in ms)
 
     def _set(self, key: str, v: float, lb: QLabel) -> None:
         sky = self.ctx.sky
         if sky is not None:
             setattr(sky.optics, key, v)
-            lb.setText(f"{v:g}")
+            lb.setText(self._shown(key, v))
 
     def _turn(self, index: int, turns: float) -> None:
         sky = self.ctx.sky

@@ -138,6 +138,7 @@ the old one and copy `config/settings.json` across.
   **Centre on object**. Smaller regions give higher frame rates.
 * **Auto once** sets the shortest exposure that reaches the target level and adds gain only when
   needed. *Continuous* keeps adjusting during the preview (never while recording).
+* **Exposure advice** finds the exposure that gives the stack the most fine detail tonight (see below).
 * **Software stabilise** reads a slightly larger area and saves a window centred on the planet: small
   drift and most of the image motion disappear from the recording. **Move ROI to follow planet** moves
   the read-out area on the sensor when the planet wanders further. The saved size is always the ROI
@@ -158,6 +159,39 @@ the old one and copy `config/settings.json` across.
   marked, and a single clipped pixel still shows when the image is shown smaller. Below the histogram:
   the peak level and how many pixels are clipped (orange when any are), with their share of the object.
   A pixel counts as clipped at 98.5 % of full scale or more.
+
+### Exposure advice
+
+"As short as you can" is not always right. A long exposure smears the moving air, but a short one adds
+read noise and, at high frame rates, may hit the camera's limit. Where the balance lies depends on how
+fast the air moves (the wind high above) and on how bright the object is: in simulations the best
+exposure moved from 1–2 ms (Jupiter under a fast jet stream) to 8–16 ms (a faint methane-band target),
+and a wrong choice cost 14–30 % of the detail.
+
+Set the exposure and gain so that nothing is clipped, then press **Measure** (a few seconds, not while
+recording):
+
+1. The camera records a second at the set exposure, then a burst of about two seconds at a short one (a
+   quarter of the set one, at most 2 ms). If the object is too faint for that, it tries half the set
+   exposure, then the set one.
+2. Neighbouring burst frames are added together, 2, 4, 8 … at a time. Each sum is what one longer exposure
+   would have caught, smear by the moving air included. The fine detail in the best quarter of the sums
+   shows how much detail each exposure keeps.
+3. The noise is measured at both exposures and split into read noise and the light's own noise.
+
+The result says the best exposure and how much more signal-to-noise the stack's fine detail gets with it
+than with the exposure set now, for the same recording time. The graph shows it for every exposure the
+burst could imitate (dashed: the exposure set now). **Use** sets the advised exposure and changes the gain
+to keep the image as bright as before. The exposure is always set back after the burst.
+
+Fine detail and its noise are measured without one disturbing the other: the two green pixels of each
+2 × 2 cell of a colour sensor (two diagonal ones on a mono sensor) see the same detail with noise of their
+own, so what they have in common is detail, and the rest is noise.
+
+The advice can only cover exposures the burst can imitate: from the burst's exposure up to about 60
+burst frames. If the best is the burst's own exposure, shorter ones may be better still. The camera must
+deliver frames close together: make the region of interest small (a frame rate of a few hundred frames
+a second is ideal). It works on a planet's disk, the Moon and the Sun.
 
 ### The Object view
 
@@ -404,7 +438,9 @@ imaged in colour: one recording each through R, G and B. Infrared and methane pa
 very little: raise the exposure and the gain), and the seeing is a little better at longer wavelengths. A
 filter also works on a colour camera: through R only its red pixels get light.
 
-Sliders: focus knob (replaces your hand on the focuser), seeing, dispersion and its angle,
+Sliders: focus knob (replaces your hand on the focuser), seeing, **seeing time scale** (how fast the
+seeing changes: about 5 ms under a fast jet stream, 20–50 ms on a calm night; exposures longer than this
+smear the image, so try the exposure advice with it), dispersion and its angle,
 collimation error and angle, drift in RA and Dec (lock-on should cancel it), camera rotation, **real
 Barlow off by** (the simulated image's scale differs from the Setup tab's by this many percent: practise
 Image scale → Measure, and see the Moon solves measure it or fail; using the measured Barlow factor

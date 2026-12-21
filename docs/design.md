@@ -239,6 +239,8 @@ src/planetary_imager/
     metrics.py            sharpness metrics, FocusAssistant
     tracking.py           disk finder, small copies, phase correlation
     autoexpose.py         planetary auto exposure
+    detail.py             fine detail and noise of a raw frame, free of noise bias (the 2 × 2 cell's pixel pairs)
+    exposure_advice.py    the burst, its blur curve and the best exposure
     adc.py                dispersion vector, AdcAssistant
     collimation.py        donut, in-focus star, planet limb, screw model
     moon.py               Moon phase, sky orientation, lit mask
@@ -835,6 +837,44 @@ flowchart TB
 
 Modes: **Once** (converges, then stops) and **Continuous** (preview only, never while recording). The
 Moon mosaic sets one exposure for all tiles itself (section 14).
+
+### Exposure advice (`imaging/detail.py`, `imaging/exposure_advice.py`)
+
+**Detail without noise bias.** Each 2 × 2 cell holds two pixels that sample the same picture with
+independent noise: the greens of a colour sensor, a diagonal pair of a mono one. On the planet's box
+(the stabiliser's disk, with a margin; the middle of the frame for the Moon and the Sun), the two
+half-resolution grids are windowed and transformed. In a band of fine detail, 0.2–0.6 of the diffraction
+cutoff D / (λ f) (λ = 0.55 µm; at most 0.42 cycles per half-resolution pixel), the cross-spectrum
+A · conj(B), with the half-pixel offset between the grids turned back (exp(2πi f·Δ)), is the picture's
+power free of noise on average; each grid's own power minus it is the noise. The other pair (red and blue,
+the other diagonal) gives the same measure with noise of its own: frames are chosen on that one and measured
+on the first, so the noise that made a frame look good is not counted as its detail.
+
+**The burst.** One second at the set exposure Tc (noise and clipping: more than 0.1 % of the box at full
+scale is refused), then two seconds or 800 frames at T0 = min(Tc / 4, 2 ms), never shorter than the camera
+allows. The frames are cut to the box as they arrive (a tap of 256 frames). Sums of k = 2, 3, 4, 6 … 64
+neighbouring frames, starting every k/2 frames, stand for an exposure as long as their time span (gaps
+between frames included); for each k the best quarter (by the other pair) gives the detail and its
+standard error (√2 larger for overlapping sums). Points less than 3 standard errors above zero are not
+used; with none, a burst at Tc / 2, then at Tc, is tried. The median frame interval must be under
+max(6 ms, 2.5 T0).
+
+**The advice.** A real exposure T holds (T / T0)² times the detail per added frame of the sums standing for
+it (the smear is in the sums). Its noise is a + b T: read noise plus the light's own, from the noise at T0
+and Tc (both photon noise if a would be negative, both read noise if b would). A stack of what is recorded
+in a given time then has, in the fine detail, signal-to-noise squared proportional to
+
+    min(fps the camera reached, 1 / T) × (T / T0)² × detail per frame (T) / (a + b T)
+
+which is worked out for every reliable point and for Tc (log-log between the points; beyond the last, the
+last slope carried on, never rising). The highest is the advice, with its gain over Tc. **Use** sets it and
+moves the gain by 20 log10(Tc / T) dB (ControlRange.to_db / from_db), within the camera's range.
+
+**The simulator** blurs each frame by the seeing's motion during the exposure: the image motion and the
+blur's log are Ornstein-Uhlenbeck processes with the correlation time *seeing time scale*; of the motion's
+variance σ², the share 2/x (1 − (1 − e^(−x)) / x), x = T / τ, stays in the exposure's mean position and the
+rest smears the frame, and the blur's spread shrinks by the same share. Summed short frames and one long
+frame then lose detail alike.
 
 ---
 
@@ -1786,6 +1826,7 @@ keeps them away from the real `config/settings.json`):
 | `test_gui_layout.py` | every form on the main window's tabs and on each page of the setup windows: the labelled fields start at one x and each label is level with its field |
 | `test_control.py`, `test_field.py` | calibration recovers the camera angle, the loop holds a drifting target; surface lock and click to centre; mosaic planning, night side, past the limb, brightest tile, a full simulated run; field rotation and flips |
 | `test_lunar.py` | ephemeris against Meeus, round trips, feature names and outlines, grid; solver (known, turned, blind, refused, near), on simulated cameras, the tracker; the mosaic finding its start |
+| `test_exposure_advice.py` | the detail measure free of noise bias (mono and Bayer), the pixel pairs and band, the planet's box; blur curves of synthetic bursts in slow and fast seeing; shorter advice for a bright target, longer for a faint one; a camera too slow, no detail; the noise model |
 | `test_clock.py` | SNTP against a local fake server: a clock slow, fast and right; refused answers (not synchronised, wrong mode, another request's reply, short); the corrected times in a recording; the main window's warning and correction |
 | `test_update.py` | version order, GitHub's answers (release, pre-release, none, errors), the update bar (shown, skipped, hidden while recording, offline), the version in a recording's `.txt` |
 | `test_bodies.py` | planets and the Sun against JPL Horizons (position, size, central meridian, tilt, axis angle), Galilean and Saturn's moons against Horizons, moon events, the rotation limit against Tanga's rule, the Great Red Spot's transit and its online sources (saved answers), the Object view's orientation and rotation arrow, the simulator's planet and Sun scenes |

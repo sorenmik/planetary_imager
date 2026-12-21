@@ -29,6 +29,10 @@ The first release.
   them, and a **Sensor** choice on the Setup tab for drivers that report mono or the Bayer pattern
   wrongly. The simulator has mono cameras and a filter in front of the camera (L, R, G, B, IR, CH4).
 - **Auto exposure** made for planets: short exposures, then just enough gain.
+- **Exposure advice from a burst**: a few seconds of short exposures show how fast tonight's air blurs
+  the detail; with the noise measured at two exposures, the app gives the exposure with the most
+  signal-to-noise in the stack's fine detail, and sets it (gain adjusted) on request. The simulator's
+  exposures now smear with the seeing, with a *seeing time scale* slider.
 - **Keeping the object centred**: software crop, moving the region of interest on the sensor, and mount
   lock-on (planet disk or the Moon's surface), with field rotation and meridian flips handled.
 - **Focus, ADC and collimation helpers**: live sharpness meter with memory, blue–red dispersion arrow,

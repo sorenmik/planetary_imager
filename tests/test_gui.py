@@ -703,3 +703,61 @@ def test_sequence_cuts_captures_at_the_rotation_limit(tmp_path):
         assert w.ctx.settings.split_mode == "rotation"
     finally:
         w.close()
+
+
+def test_exposure_advice_on_the_simulator(tmp_path):
+    """The Capture tab's exposure advice: a burst on the simulated Jupiter in fast seeing advises a shorter
+    exposure than the 30 ms set, and Use sets it with the gain raised to keep the brightness. An over-exposed
+    image is refused. (How much shorter depends on the frame rate the simulator reaches on this computer:
+    the advice counts it.)"""
+    from PySide6.QtWidgets import QApplication
+
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow(Settings(out_dir=str(tmp_path)))
+
+    def pump(sec, until=None):
+        t = time.time()
+        while time.time() - t < sec:
+            app.processEvents()
+            if until is not None and until():
+                return
+            time.sleep(0.01)
+
+    try:
+        w.cam_combo.setCurrentText("Simulator ASI178MC")
+        w.cam_btn.setChecked(True)
+        pump(1.0)
+        cp = w.capture
+        cp.set_body("jupiter")
+        cp.roi_combo.setCurrentText("320x240")
+        cp.apply_roi()
+        sky = w.ctx.sky
+        sky.optics.focus_pos = sky.optics.best_focus
+        sky.optics.seeing_tau_s = 0.005  # a fast jet stream
+        cp.gain.setValue(250)
+        cp.exp.setValue(10.0)  # over-exposed at this gain
+        pump(0.5)
+        cp._advise_clicked()
+        pump(30, until=lambda: cp._advising is None and "Measuring" not in cp.adv_label.text())
+        assert "over-exposed" in cp.adv_label.text()
+        cp.gain.setValue(5)
+        cp.exp.setValue(30.0)  # about as bright as 10 ms at gain 100, but far too long for this air
+        pump(0.5)
+        cp._advise_clicked()
+        assert cp.adv_b.text() == "Stop"
+        pump(60, until=lambda: cp._advising is None and "Measuring" not in cp.adv_label.text())
+        a = cp._advice
+        assert a is not None and "Best exposure" in cp.adv_label.text(), cp.adv_label.text()
+        assert a.best_exposure_s < 0.02 and a.gain_vs_current > 1.1
+        assert w.ctx.camera.get_control("exposure") == 30000  # set back after the burst
+        assert cp.adv_use_b.isVisibleTo(cp) and not cp.adv_plot.isHidden()
+        cp.adv_use_b.click()
+        pump(0.3)
+        cam = w.ctx.camera
+        assert abs(cam.get_control("exposure") - a.best_exposure_s * 1e6) < 100
+        assert cam.get_control("gain") > 5  # raised to keep the brightness
+    finally:
+        w.close()

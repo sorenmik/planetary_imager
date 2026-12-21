@@ -67,7 +67,10 @@ class Optics:
     barlow_error_pct: float = 0.0
     aperture_mm: float = 254.0
     seeing_fwhm: float = 1.5  # arcsec
-    seeing_tau_s: float = 0.04  # tilt correlation time
+    # how fast the seeing changes (the correlation time of the image motion and of the blur): about 5 ms under
+    # a fast jet stream, 20-50 ms on a calm night. An exposure longer than this averages it: the motion during
+    # the exposure smears the frame, and the lucky moments are diluted
+    seeing_tau_s: float = 0.04
     focus_pos: float = 0.0  # the "focus knob"
     best_focus: float = 137.0  # hidden best position
     defocus_arcsec_per_step: float = 0.012  # blur sigma growth
@@ -120,7 +123,21 @@ def shift_img(img: np.ndarray, dx: float, dy: float) -> np.ndarray:
 class _Seeing:
     tilt: np.ndarray = field(default_factory=lambda: np.zeros(2))
     fwhm: float = 1.5
+    log_blur: float = 0.0  # the blur's deviation (log), correlated over seeing_tau_s
     last_t: float = 0.0
+
+
+LOG_BLUR_SD = 0.25  # spread of the frame-to-frame blur (log): lucky and unlucky moments
+
+
+def kept_by_mean(exposure_s: float, tau_s: float) -> float:
+    """Of a stationary random motion with correlation time tau (Ornstein-Uhlenbeck), the share of its
+    variance left in its average over an exposure: 1 for a short exposure, about 2 tau / T for a long one. The
+    rest (1 minus this) is the smear within the exposure."""
+    x = exposure_s / max(1e-6, tau_s)
+    if x < 1e-4:
+        return 1.0
+    return 2.0 / x * (1.0 - (1.0 - math.exp(-x)) / x)
 
 
 class SimSky:
@@ -386,14 +403,24 @@ class SimSky:
         return d + np.array([info.max_width / 2, info.max_height / 2])
 
     # -- seeing --------------------------------------------------------------
-    def _step_seeing(self, t: float) -> None:
+    def tilt_sigma(self) -> float:
+        """Image motion per axis (arcsec rms) of the simulated seeing."""
+        return 0.42 * self.optics.seeing_fwhm
+
+    def _step_seeing(self, t: float, exposure_s: float = 0.0) -> float:
+        """Move the seeing on to time t; the extra blur (sigma, arcsec) that the motion during an exposure of
+        exposure_s adds. The blur of the frame (s.fwhm) is averaged over the exposure in the same way."""
         s = self._seeing
+        tau = max(1e-4, self.optics.seeing_tau_s)
         dt = max(1e-4, t - s.last_t) if s.last_t else 1.0
-        a = math.exp(-dt / self.optics.seeing_tau_s)
-        sig = 0.42 * self.optics.seeing_fwhm
+        a = math.exp(-dt / tau)
+        sig = self.tilt_sigma()
         s.tilt = a * s.tilt + math.sqrt(1 - a * a) * sig * self.rng.standard_normal(2)
-        s.fwhm = self.optics.seeing_fwhm * float(np.clip(self.rng.lognormal(-0.25, 0.25), 0.4, 2.0))
+        s.log_blur = a * s.log_blur + math.sqrt(1 - a * a) * LOG_BLUR_SD * float(self.rng.standard_normal())
+        kept = kept_by_mean(exposure_s, tau)
+        s.fwhm = self.optics.seeing_fwhm * float(np.clip(math.exp(-0.25 + s.log_blur * math.sqrt(kept)), 0.4, 2.0))
         s.last_t = t
+        return sig * math.sqrt(max(0.0, 1.0 - kept))
 
     # -- rendering -------------------------------------------------------------
     def render(self, info: CameraInfo, roi: Roi, exposure_us: int, gain: int, offset: int,
@@ -401,14 +428,14 @@ class SimSky:
         """Render a raw frame (a Bayer mosaic, or mono when info.bayer is None; uint8 or uint16)."""
         with self._lock:
             t = self.clock()
-            self._step_seeing(t)
+            smear = self._step_seeing(t, exposure_us * 1e-6)
             o = self.optics
             b = roi.bin
             ps = self.pixel_scale(info)
             scb = ps * b  # arcsec per binned pixel
             tilt = self._seeing.tilt.copy()
             p = self.pointing(t) + tilt
-            sigma_seeing = self._seeing.fwhm * self.optics.filt.seeing / 2.355
+            sigma_seeing = math.hypot(self._seeing.fwhm * self.optics.filt.seeing / 2.355, smear)
             defocus = o.defocus_arcsec_per_step * abs(o.focus_pos - o.best_focus)
             scene = self.scene
 
