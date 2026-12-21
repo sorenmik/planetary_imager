@@ -845,8 +845,10 @@ def test_seeing_reading_and_lookback(tmp_path):
         pump(1.0)
         w.capture.set_body("jupiter")
         w.ctx.sky.optics.seeing_fwhm = 2.5
+        w.ctx.engine.seeing.clear()  # (the centres so far were in the default 1.5″ seeing)
         seq = w.sequence
         assert w.ctx.engine.lookback_s == 2.0
+        pump(5.5)  # a whole window of the new seeing
         pump(12, until=lambda: "Seeing" in seq.seeing.text())
         assert "Seeing" in seq.seeing.text() and "seeing" in w.st_seeing.text(), seq.seeing.text()
         val = float(seq.seeing.text().split("″")[0].split()[-1])
