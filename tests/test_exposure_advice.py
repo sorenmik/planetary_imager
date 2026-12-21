@@ -80,6 +80,26 @@ def test_advice_shorter_for_bright_fast_longer_for_faint():
     assert bright.best_exposure_s <= 0.003 and bright.gain_vs_current > 1.2
     assert faint.best_exposure_s > 2 * bright.best_exposure_s
     assert "Best exposure" in bright.summary()
+    for a in (bright, faint):
+        lo, hi = a.tie_range_s
+        assert lo <= a.best_exposure_s <= hi and not a.current_tied
+
+
+def test_advice_names_the_exposures_it_cannot_tell_apart():
+    def pt(span: float, frames: int, per_frame: float, rel_se: float) -> ea.BlurPoint:
+        power = per_frame * frames * frames
+        return ea.BlurPoint(span, frames, power, rel_se * power, 50)
+
+    # read noise only, no frame rate limit: signal-to-noise squared = T × detail per frame, here
+    # 1 : 1.9 : 2 : 1.96 : 0.8 (the last far lower)
+    shape = ((0.001, 1, 1.0), (0.002, 2, 0.95), (0.004, 4, 0.5), (0.008, 8, 0.245), (0.016, 16, 0.05))
+    sharp = ea.advise([pt(*p, 0.002) for p in shape], 0.016, 1e6, (1.0, 0.0))
+    assert sharp.best_exposure_s == 0.004 and sharp.tie_range_s == (0.004, 0.004)
+    assert "as good" not in sharp.summary()
+    noisy = ea.advise([pt(*p, 0.05) for p in shape], 0.016, 1e6, (1.0, 0.0))
+    assert noisy.best_exposure_s == 0.004 and noisy.tie_range_s == (0.002, 0.008) and not noisy.current_tied
+    assert "2 ms to 8 ms are as good" in noisy.summary() and "more signal-to-noise" in noisy.summary()
+    assert ea.advise([pt(*p, 0.05) for p in shape], 0.007, 1e6, (1.0, 0.0)).current_tied
 
 
 def test_camera_too_slow_or_no_detail():

@@ -869,17 +869,47 @@ standard error (√2 larger for overlapping sums). Points less than 3 standard e
 used; with none, a burst at Tc / 2, then at Tc, is tried. The median frame interval must be under
 max(6 ms, 2.5 T0).
 
-**The advice.** A real exposure T holds (T / T0)² times the detail per added frame of the sums standing for
-it (the smear is in the sums). Its noise is a + b T: read noise plus the light's own, from the noise at T0
-and Tc (both photon noise if a would be negative, both read noise if b would). A stack of what is recorded
-in a given time then has, in the fine detail, signal-to-noise squared proportional to
+**The advice** answers one question: recording for a given time and stacking, which exposure T gives the
+stack the most signal-to-noise in the fine detail? Three things pull against each other: a long exposure
+smears the moving air, a short one pays the read noise for little light, and below 1 / (the camera's frame
+rate) a shorter one only throws light away. The figure of merit is built in four steps, all at the gain
+of the burst:
+
+1. *The smear, from the sums.* Without smear, a sum of k frames has k times the detail amplitude of one
+   frame, so k² times its power. The measured power divided by k² (**detail per frame**) is therefore one
+   burst frame's detail times the share that survives the air's motion over the sum's time span T.
+2. *A real exposure T* collects T / T0 times the light of one burst frame: its detail power is
+   (T / T0)² × detail per frame (T).
+3. *Its noise power* is a + b T: read noise, once per frame, plus the light's own, growing with T. a and b
+   come from the noise measured at T0 and at Tc (all photon noise if a would be negative, all read noise
+   if b would).
+4. *The stack.* N frames have N times the signal-to-noise squared of one, and a second gives
+   min(fps the camera reached, 1 / T) of them.
+
+Multiplied, the stack's signal-to-noise squared is proportional to
 
     min(fps the camera reached, 1 / T) × (T / T0)² × detail per frame (T) / (a + b T)
 
-which is worked out for every reliable point and for Tc (log-log between the points; beyond the last, the
-last slope carried on, never rising). The highest is the advice, with its gain over Tc. **Fix** sets it,
-moves the gain by 20 log10(Tc / T) dB (ControlRange.to_db / from_db) within the camera's range, fixes the
-exposure (section 8) and runs auto exposure once, on the gain only.
+Its limits are the familiar rules. With photon noise only (a = 0) and no frame rate limit it is detail per
+frame (T) / b: shorter is never worse. With read noise only it is T × detail per frame (T) / a: longer is
+better until the smear takes more than the light gives. Below T = 1 / fps it rises with T.
+
+It is worked out for every reliable point and for Tc (log-log between the points; beyond the last, the
+last slope carried on, never rising). The highest is the advice, with its gain over Tc.
+
+**Ties.** The advice is the highest of a dozen noisy points, so the highest alone says too much. Each
+point's signal-to-noise has the relative error se / (2 × power) (half the detail's: a square root). The
+points around the best whose signal-to-noise is within one standard error of the difference
+(√(e_best² + e²), the points taken as independent) are named as equally good (`Advice.tie_range_s`), and
+Tc likewise (`Advice.current_tied`, with the error of the nearest point). Fix still uses the highest.
+
+**What it leaves out.** a and b hold at the burst's gain, but a shorter exposure is run at a higher gain,
+where most sensors have less read noise in electrons (and 8-bit data less rounding): short exposures are
+somewhat better than worked out, so the advice leans long. Two seconds of air stand for the session, and
+the stacker is taken to line the frames up equally well at every exposure.
+
+**Fix** sets the advised exposure, moves the gain by 20 log10(Tc / T) dB (ControlRange.to_db / from_db)
+within the camera's range, fixes the exposure (section 8) and runs auto exposure once, on the gain only.
 
 **The simulator** blurs each frame by the seeing's motion during the exposure: the image motion and the
 blur's log are Ornstein-Uhlenbeck processes with the correlation time *seeing time scale*; of the motion's
@@ -1894,7 +1924,7 @@ keeps them away from the real `config/settings.json`):
 | `test_gui_layout.py` | every form on the main window's tabs and on each page of the setup windows: the labelled fields start at one x and each label is level with its field |
 | `test_control.py`, `test_field.py` | calibration recovers the camera angle, the loop holds a drifting target; surface lock and click to centre; mosaic planning, night side, past the limb, brightest tile, a full simulated run; field rotation and flips |
 | `test_lunar.py` | ephemeris against Meeus, round trips, feature names and outlines, grid; solver (known, turned, blind, refused, near), on simulated cameras, the tracker; the mosaic finding its start |
-| `test_exposure_advice.py` | the detail measure free of noise bias (mono and Bayer), the pixel pairs and band, the planet's box; blur curves of synthetic bursts in slow and fast seeing; shorter advice for a bright target, longer for a faint one; a camera too slow, no detail; the noise model |
+| `test_exposure_advice.py` | the detail measure free of noise bias (mono and Bayer), the pixel pairs and band, the planet's box; blur curves of synthetic bursts in slow and fast seeing; shorter advice for a bright target, longer for a faint one; the exposures named as equally good; a camera too slow, no detail; the noise model |
 | `test_stack_meter.py` | the frame log's values (sharpness, position) and rows, a recording writing it; the meter's estimate, its window before recording and all samples while recording; its text (frames needed, the rotation limit, reached, no detail) |
 | `test_seeing.py` | motion and seeing as inverses (r0 for 1.5″ on 254 mm), a reading through mount drift with its time scale, none without data, scale or after a jump; long exposures corrected or flagged; the simulator's seeing read back through the engine; the look-back buffer starting a file before Record without a gap or a repeated frame, and its memory cap |
 | `test_weather.py` | Open-Meteo's answer (the fastest level, missing values, refused answers), the hour now and the calmest, the rule of thumb, the position rounded in the request, the Object view's row; the main window asking only when turned on, once, and dropping the forecast when turned off |

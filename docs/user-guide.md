@@ -203,6 +203,12 @@ The result says the best exposure and how much more signal-to-noise the stack's 
 than with the exposure set now, for the same recording time. The graph shows it for every exposure the
 burst could imitate (dashed: the exposure set now). The exposure is always set back after the burst.
 
+A few seconds of air give a rough measurement. When neighbouring exposures are as good as the best
+within the measurement's error, the result names them ("5 ms to 10 ms are as good"): any of them will
+do, and a second measurement may pick another one of them. The same is said of the exposure set now
+when it cannot be told from the best. The advice also leans a little long: it counts the read noise at
+the gain set now, and a shorter exposure runs at a higher gain, where most cameras have less of it.
+
 **Fix at …** sets the advised exposure, changes the gain to keep the image as bright as before, and
 switches the exposure to **Fixed**: from then on Auto (once or continuous) changes only the gain. At the
 telescope:

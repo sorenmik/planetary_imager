@@ -14,7 +14,8 @@ target's brightness (2 to 8 times apart in simulations). The burst measures it:
 
        frames per second (T) × T² × blur(T) / noise(T),
 
-   which is worked out for each exposure the curve covers. The highest is the advice.
+   which is worked out for each exposure the curve covers. The highest is the advice; the exposures around
+   it that are not measurably lower are named with it.
 
 The analysis is Qt-free; the Capture tab takes the frames and shows the result.
 """
@@ -69,12 +70,20 @@ class Advice:
     gain_vs_current: float = 1.0  # stack signal-to-noise at the best exposure / at the current one
     current_extrapolated: bool = False  # the current exposure lies beyond the measured curve
     shorter_may_help: bool = False  # the best is the shortest measured: a shorter burst could find shorter
+    #: the exposures around the best whose signal-to-noise is not measurably lower (the best alone: both it)
+    tie_range_s: tuple[float, float] = (0.0, 0.0)
+    current_tied: bool = False  # the current exposure is not measurably worse than the best
 
     def summary(self) -> str:
         best, cur = self.best_exposure_s * 1e3, self.current_exposure_s * 1e3
         txt = f"Best exposure about {fmt_ms(best)}"
+        lo, hi = self.tie_range_s[0] * 1e3, self.tie_range_s[1] * 1e3
+        if hi > lo * 1.15:
+            txt += f" ({fmt_ms(lo)} to {fmt_ms(hi)} are as good within the measurement's error)"
         if abs(best - cur) / cur < 0.15 or self.gain_vs_current < 1.05:
             txt += f": the {fmt_ms(cur)} set now is as good (within {max(0.0, self.gain_vs_current - 1) * 100:.0f} %)."
+        elif self.current_tied:
+            txt += f": the {fmt_ms(cur)} set now is as good within the measurement's error."
         else:
             txt += (f": about {(self.gain_vs_current - 1) * 100:.0f} % more signal-to-noise in the fine detail of "
                     f"the stack than at the {fmt_ms(cur)} set now.")
@@ -194,6 +203,20 @@ def advise(curve: list[BlurPoint], current_exposure_s: float, fps_cap: float,
     adv = Advice(curve, t0, current_exposure_s, fps_cap, a / max(nz(current_exposure_s), 1e-30),
                  {t: v / ref for t, v in snr.items()}, best, snr[best] / ref, extra,
                  shorter_may_help=best == shortest == t0 and len(pts) > 1 and snr[t0] > 1.02 * snr[pts[1].span_s])
+    # The best is the highest of a dozen noisy points: say which others are not measurably lower. A point's
+    # signal-to-noise is the root of its detail, so its relative error is half the detail's; a difference
+    # within one standard error of its own (the points taken as independent) is a tie.
+    err = {p.span_s: snr[p.span_s] * p.se / (2 * p.power) for p in pts}
+    tied = lambda v, e: snr[best] - v <= math.hypot(err[best], e)  # noqa: E731
+    spans = [p.span_s for p in pts]
+    i = j = spans.index(best)
+    while i > 0 and tied(snr[spans[i - 1]], err[spans[i - 1]]):
+        i -= 1
+    while j < len(spans) - 1 and tied(snr[spans[j + 1]], err[spans[j + 1]]):
+        j += 1
+    adv.tie_range_s = (spans[i], spans[j])
+    near = min(spans, key=lambda t: abs(math.log(t / current_exposure_s)))  # (its error stands for Tc's)
+    adv.current_tied = tied(cur, cur * err[near] / max(snr[near], 1e-30))
     if cur > snr[best]:  # the set exposure is between the points and better than them all
         adv.best_exposure_s, adv.gain_vs_current = current_exposure_s, 1.0
     return adv
