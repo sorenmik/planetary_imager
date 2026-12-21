@@ -1,36 +1,17 @@
 """Minimal ctypes bindings for ZWO's ASICamera2 SDK (Windows .dll / Linux .so).
 
-The SDK's runtime libraries (MIT licence, see sdk/LICENSE-ZWO.txt) are bundled in ``sdk/`` for
-Windows x64 and Linux x64/arm64/armv7; refresh them with scripts/update_zwo_sdk.py.
-``ZWO_ASI_LIB`` (or the settings) can point at another ASICamera2.dll / libASICamera2.so.
-``long`` follows the platform (32-bit on Windows, 64-bit on Linux), which ``ctypes.c_long`` mirrors.
+The library (MIT licence) comes from the SDK store (``hardware/sdk_store.py``, vendor "zwo"); ``hardware.native``
+finds it. ``ZWO_ASI_LIB`` or the settings (``sdk_paths["zwo"]``) can point at another ASICamera2.dll /
+libASICamera2.so. ``long`` follows the platform (32-bit on Windows, 64-bit on Linux), which ``ctypes.c_long``
+mirrors.
 """
 from __future__ import annotations
 
-import ctypes
-import ctypes.util
-import os
-import platform
-import sys
-
-SDK_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sdk")
-
-
-def bundled_library() -> str | None:
-    """Path of the bundled SDK library for this OS/CPU, or None if there is none."""
-    m = platform.machine().lower()
-    arch = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64", "arm64": "arm64"}.get(m)
-    if arch is None and m.startswith("armv7"):
-        arch = "armv7"
-    if sys.platform.startswith("win"):
-        sub, name = f"windows-{arch}", "ASICamera2.dll"
-    elif sys.platform.startswith("linux"):
-        sub, name = f"linux-{arch}", "libASICamera2.so"
-    else:
-        return None
-    p = os.path.join(SDK_DIR, sub, name)
-    return p if os.path.isfile(p) else None
 from ctypes import POINTER, Structure, byref, c_char, c_char_p, c_double, c_float, c_int, c_long, c_ubyte
+
+from ...native import LibSpec, load
+
+LIB = LibSpec("zwo", "ASICamera2.dll", "libASICamera2.so", env="ZWO_ASI_LIB")
 
 ASI_ERRORS = [
     "SUCCESS", "INVALID_INDEX", "INVALID_ID", "INVALID_CONTROL_TYPE", "CAMERA_CLOSED", "CAMERA_REMOVED",
@@ -86,6 +67,10 @@ class ASI_CONTROL_CAPS(Structure):
     ]
 
 
+class ASI_ID(Structure):
+    _fields_ = [("id", c_ubyte * 8)]
+
+
 class AsiError(RuntimeError):
     def __init__(self, func: str, code: int) -> None:
         self.code = code
@@ -93,43 +78,9 @@ class AsiError(RuntimeError):
         super().__init__(f"{func} failed: ASI_ERROR_{name}")
 
 
-def _candidates(path: str | None) -> list[str]:
-    out = []
-    for p in (path, os.environ.get("ZWO_ASI_LIB")):
-        if p:
-            out.append(p)
-    bundled = bundled_library()
-    if bundled:
-        out.append(bundled)
-    name = "ASICamera2.dll" if sys.platform.startswith("win") else "libASICamera2.so"
-    # next to the frozen executable (PyInstaller build), then the usual system search
-    if getattr(sys, "frozen", False):
-        out.append(os.path.join(os.path.dirname(sys.executable), name))
-    if sys.platform.startswith("win"):
-        out += [name]
-    else:
-        found = ctypes.util.find_library("ASICamera2")
-        if found:
-            out.append(found)
-        out += [name, "/usr/local/lib/libASICamera2.so", "/usr/lib/libASICamera2.so"]
-    return out
-
-
 class AsiSdk:
     def __init__(self, path: str | None = None) -> None:
-        errors = []
-        self.lib = None
-        for cand in _candidates(path):
-            try:
-                self.lib = ctypes.CDLL(cand)
-                self.path = cand
-                break
-            except OSError as e:
-                errors.append(f"{cand}: {e}")
-        if self.lib is None:
-            raise OSError("ZWO ASI SDK library not found (no bundled copy for this platform). "
-                          "Set ZWO_ASI_LIB to ASICamera2.dll / libASICamera2.so.\n"
-                          + "\n".join(errors))
+        self.lib, self.path = load(LIB, path)
         L = self.lib
         L.ASIGetNumOfConnectedCameras.restype = c_int
         L.ASIGetCameraProperty.argtypes = [POINTER(ASI_CAMERA_INFO), c_int]
@@ -149,6 +100,10 @@ class AsiSdk:
         L.ASIStopVideoCapture.argtypes = [c_int]
         L.ASIGetVideoData.argtypes = [c_int, POINTER(c_ubyte), c_long, c_int]
         L.ASIGetSDKVersion.restype = c_char_p
+        self.has_serial = hasattr(L, "ASIGetSerialNumber")  # SDK 1.15 and later
+        if self.has_serial:
+            L.ASIGetSerialNumber.argtypes = [c_int, POINTER(ASI_ID)]
+            L.ASIGetSerialNumber.restype = c_int
         for name in ("ASIGetCameraProperty", "ASIOpenCamera", "ASIInitCamera", "ASICloseCamera", "ASIGetNumOfControls",
                      "ASIGetControlCaps", "ASIGetControlValue", "ASISetControlValue", "ASISetROIFormat",
                      "ASIGetROIFormat", "ASISetStartPos", "ASIGetStartPos", "ASIGetDroppedFrames",
@@ -174,6 +129,15 @@ class AsiSdk:
     def open(self, cam_id: int) -> None:
         self._ok("ASIOpenCamera", self.lib.ASIOpenCamera(cam_id))
         self._ok("ASIInitCamera", self.lib.ASIInitCamera(cam_id))
+
+    def serial(self, cam_id: int) -> str:
+        """The camera's serial number (hex), "" if the camera or the SDK has none. The camera must be open."""
+        if not self.has_serial:
+            return ""
+        sn = ASI_ID()
+        if self.lib.ASIGetSerialNumber(cam_id, byref(sn)) != 0:
+            return ""
+        return bytes(sn.id).hex().upper()
 
     def close(self, cam_id: int) -> None:
         self.lib.ASICloseCamera(cam_id)

@@ -1,0 +1,551 @@
+"""The camera registry, the library loader, the SDK store, and every driver against its fake SDK (the camera
+contract in camera_contract.py). ``--camera=<kind>`` also runs the contract on a real camera."""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import time
+import zipfile
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from camera_contract import check_camera
+from planetary_imager.config import Settings
+from planetary_imager.hardware import native, sdk_store
+from planetary_imager.hardware.camera import GAIN_DB10, GAIN_PERCENT, ControlRange, FrameQueue
+from planetary_imager.hardware.cameras import registry
+from planetary_imager.hardware.cameras.registry import CameraRef
+from planetary_imager.hardware.cameras.zwo.driver import ZwoCamera
+from planetary_imager.hardware.sim.camera import SimCamera
+from planetary_imager.hardware.cameras.playerone.driver import PlayerOneCamera
+from planetary_imager.hardware.cameras.qhy.driver import QhyCamera
+from planetary_imager.hardware.cameras.svbony.driver import SvbonyCamera
+from planetary_imager.hardware.cameras.touptek.driver import ToupCamera
+from planetary_imager.hardware.sim.fake_sdks import FakeAsiSdk, FakePoaSdk, FakeQhySdk, FakeSensor, FakeSvbSdk, FakeToupSdk, fake_info
+from planetary_imager.imaging.autoexpose import AutoExposure, AutoExposureSettings
+
+
+# --------------------------------------------------------------------------- the contract, per driver
+def test_contract_simulator(sky):
+    check_camera(SimCamera(sky, realtime=False))
+
+
+def test_contract_zwo_fake():
+    check_camera(ZwoCamera(0, asi=FakeAsiSdk()))
+
+
+def test_contract_playerone_fake():
+    check_camera(PlayerOneCamera(0, poa=FakePoaSdk()))
+
+
+def _toup(toup=None) -> ToupCamera:
+    toup = toup or FakeToupSdk()
+    return ToupCamera(toup.enum()[0], "altaircam", toup=toup)
+
+
+def test_contract_touptek_fake():
+    check_camera(_toup())
+
+
+def test_contract_touptek_fake_mono_right_aligned():
+    check_camera(_toup(FakeToupSdk([FakeSensor(fake_info("ATR3CMOS26000KMA", 1920, 1080, color=False))],
+                                   right_aligned=True)))
+
+
+def test_touptek_controls_serial_and_bayer():
+    cam = _toup(FakeToupSdk([FakeSensor(fake_info("ATR585C", 1920, 1080, bayer="GBRG"))]))
+    cam.open()
+    try:
+        c = cam.controls()
+        assert c["gain"].unit == GAIN_PERCENT and c["gain"].min == 100
+        assert c["offset"].max == 31 * 16  # 12-bit black level
+        assert c["bandwidth"].max == 3 and cam.get_control("temperature") == 215
+        assert cam.info.bayer == "GBRG" and cam.info.bit_depth == 12 and cam.info.serial.startswith("TP")
+        cam.set_control("offset", 40)
+        assert cam.get_control("offset") == 40
+    finally:
+        cam.close()
+
+
+def test_touptek_16_bit_is_left_aligned_either_way():
+    tops = []
+    for right in (False, True):
+        cam = _toup(FakeToupSdk(right_aligned=right))
+        cam.open()
+        try:
+            cam.set_control("exposure", 20000)
+            cam.set_roi(cam.centered_roi(256, 128), 16)
+            cam.start()
+            f = next(f for f in iter(lambda: cam.read_frame(2000), 0) if f is not None)
+            assert not (f.data & 0x0F).any()  # 12-bit data in the top bits
+            tops.append(int(f.data.max()))
+        finally:
+            cam.close()
+    assert abs(tops[0] - tops[1]) < 0.2 * tops[0]
+
+
+def test_touptek_binning_uses_sensor_pixels():
+    toup = FakeToupSdk()
+    cam = _toup(toup)
+    cam.open()
+    try:
+        r = cam.set_roi(cam.centered_roi(200, 100, bin=2), 8)
+        x, y, w, h = toup.get_roi(cam.h)
+        assert (x, y, w, h) == (r.x * 2, r.y * 2, r.w * 2, r.h * 2)
+        cam.start()
+        f = next(f for f in iter(lambda: cam.read_frame(2000), 0) if f is not None)
+        assert f.data.shape == (r.h, r.w) and f.roi.bin == 2
+    finally:
+        cam.close()
+
+
+def test_touptek_disconnect_is_reported():
+    from planetary_imager.hardware.camera import CameraError
+    from planetary_imager.hardware.cameras.touptek import sdk as tp
+
+    toup = FakeToupSdk()
+    cam = _toup(toup)
+    cam.open()
+    try:
+        cam.start()
+        toup.events.append(tp.EVENT_DISCONNECTED)
+        with pytest.raises(CameraError, match="disconnected"):
+            for _ in range(20):
+                cam.read_frame(500)
+    finally:
+        cam.close()
+
+
+def test_touptek_brands():
+    from planetary_imager.hardware.cameras.touptek import sdk as tp
+
+    assert tp.BRANDS["omegonprocam"].prefix == "Omegonprocam_"
+    assert tp.lib_spec("altaircam").filename("win32") == "altaircam.dll"
+    assert tp.lib_spec("altaircam").filename("linux") == "libaltaircam.so"
+    assert tp.fourcc(ord("G") | ord("B") << 8 | ord("R") << 16 | ord("G") << 24) == "GBRG"
+    for key, b in registry.BACKENDS.items():
+        if b.module == ".touptek":
+            assert key in tp.BRANDS and b.sdk == key
+
+
+def _qhy(qhy=None) -> QhyCamera:
+    qhy = qhy or FakeQhySdk()
+    cid, model = qhy.scan()[0]
+    return QhyCamera(cid, model, qhy=qhy)
+
+
+def test_contract_qhy_fake():
+    check_camera(_qhy())
+
+
+def test_contract_qhy_fake_mono():
+    check_camera(_qhy(FakeQhySdk([FakeSensor(fake_info("QHY5III174M", 1920, 1200, 5.86, color=False))])))
+
+
+def test_qhy_controls_and_ids():
+    qhy = FakeQhySdk([FakeSensor(fake_info("QHY5III462C", 1920, 1080, bayer="GBRG"))])
+    cam = _qhy(qhy)
+    cam.open()
+    try:
+        c = cam.controls()
+        assert c["gain"].unit == "" and c["exposure"].unit == "µs"
+        assert cam.get_control("temperature") == 215 and not c["temperature"].writable
+        assert cam.info.bayer == "GBRG" and cam.info.bins == (1, 2) and cam.info.serial == cam.cam_id
+        cam.start()
+        r = cam.move_roi(100, 60)  # QHY moves only with the stream stopped: restarted
+        assert qhy.sensors[0].roi.x == r.x == 100 and cam.running
+    finally:
+        cam.close()
+
+
+def test_contract_svbony_fake():
+    check_camera(SvbonyCamera(0, svb=FakeSvbSdk()))
+
+
+def test_contract_svbony_fake_mono_right_aligned():
+    check_camera(SvbonyCamera(0, svb=FakeSvbSdk([FakeSensor(fake_info("SV305M PRO", 1920, 1080, color=False))],
+                                                right_aligned=True)))
+
+
+def test_svbony_raw12_comes_out_left_aligned():
+    cam = SvbonyCamera(0, svb=FakeSvbSdk(right_aligned=True))
+    cam.open()
+    try:
+        assert cam.info.serial == "SVB00000000" and "temperature" in cam.controls()
+        cam.set_roi(cam.centered_roi(256, 128), 16)
+        cam.start()
+        f = next(f for f in iter(lambda: cam.read_frame(2000), 0) if f is not None)
+        assert f.data.dtype == np.uint16 and f.data.any() and not (f.data & 0x0F).any()
+    finally:
+        cam.close()
+
+
+def test_playerone_temperature_and_serial():
+    cam = PlayerOneCamera(0, poa=FakePoaSdk())
+    cam.open()
+    assert cam.info.serial == "POA00000" and cam.info.width_align == 4
+    assert cam.get_control("temperature") == 215  # 21.5 °C in the shared 0.1 °C
+    assert cam.controls()["temperature"].max == 1000
+    cam.close()
+
+
+def test_zwo_live_move_refused_restarts():
+    asi = FakeAsiSdk()
+    asi.refuse_live_move = True
+    cam = ZwoCamera(0, asi=asi)
+    cam.open()
+    cam.start()
+    r = cam.move_roi(100, 60)
+    assert asi.sensors[0].roi.x == r.x == 100 and cam.running
+    cam.close()
+
+
+def test_zwo_serial_and_units():
+    cam = ZwoCamera(0, asi=FakeAsiSdk())
+    cam.open()
+    assert cam.info.serial.startswith("ABCDEF")
+    assert cam.controls()["gain"].unit == GAIN_DB10
+    cam.close()
+    cam = ZwoCamera(0, asi=FakeAsiSdk(serials=False))
+    cam.open()
+    assert cam.info.serial == ""
+    cam.close()
+
+
+@pytest.mark.all_cameras
+def test_contract_real_camera(request):
+    kind = request.config.getoption("--camera")
+    if not kind:
+        pytest.skip("no --camera=<kind> given")
+    res = registry.scan(Settings(), [kind])
+    if not res.cameras:
+        pytest.skip(f"no {kind} camera found: {res.problems.get(kind, '')}")
+    check_camera(registry.open_camera(res.cameras[0], Settings()))
+
+
+# --------------------------------------------------------------------------- ASCOM / Alpaca / INDI cameras
+def test_contract_alpaca_camera():
+    from planetary_imager.hardware.cameras.alpaca_camera import AlpacaCamera
+    from planetary_imager.hardware.sim.camera_servers import FakeAlpacaCamera
+
+    srv = FakeAlpacaCamera()
+    try:
+        cam = AlpacaCamera(srv.host, srv.port, 0, "Alpaca Sim Camera")
+        check_camera(cam)
+        assert cam.info.bit_depth == 12 and cam.info.bayer == "RGGB" and cam.info.bins == (1, 2)
+    finally:
+        srv.close()
+
+
+def test_alpaca_camera_json_images_and_scan():
+    from planetary_imager.hardware.cameras.alpaca_camera import AlpacaCamera
+    from planetary_imager.hardware.sim.camera_servers import FakeAlpacaCamera
+
+    srv = FakeAlpacaCamera(imagebytes=False)
+    try:
+        st = Settings()
+        st.camera_params = {"alpaca": {"servers": [f"{srv.host}:{srv.port}"]}}
+        b = registry.BACKENDS["alpaca"]
+        refs = [r for r in b.driver().scan(b, st) if r.where == f"{srv.host}:{srv.port}"]
+        assert refs and refs[0].model == "Alpaca Sim Camera"
+        cam = b.driver().open_camera(b, refs[0], st)
+        assert isinstance(cam, AlpacaCamera)
+        cam.open()
+        try:
+            cam.set_roi(cam.centered_roi(64, 48), 16)
+            cam.start()
+            f = next(f for f in iter(lambda: cam.read_frame(3000), 0) if f is not None)
+            assert f.data.shape == (48, 64) and f.data.any() and not (f.data & 0x0F).any()
+            assert cam.get_control("temperature") == 215
+        finally:
+            cam.close()
+    finally:
+        srv.close()
+
+
+def test_contract_indi_camera():
+    from planetary_imager.hardware.cameras.indi_camera import IndiCamera
+    from planetary_imager.hardware.sim.camera_servers import FakeIndiCamera
+
+    srv = FakeIndiCamera()
+    try:
+        st = Settings()
+        st.camera_params = {"indi": {"host": srv.host, "port": srv.port}}
+        b = registry.BACKENDS["indi"]
+        refs = b.driver().scan(b, st)
+        assert [r.model for r in refs] == ["CCD Simulator"]
+        cam = b.driver().open_camera(b, refs[0], st)
+        assert isinstance(cam, IndiCamera)
+        check_camera(cam)
+        assert cam.info.bayer == "RGGB" and cam.info.bit_depth == 12 and cam.info.bins == (1, 2, 3, 4)
+        assert srv.gain == cam.controls()["gain"].clamp(50)
+    finally:
+        srv.close()
+
+
+def test_contract_ascom_camera():
+    """Through the COM worker thread, with a stand-in for the driver's COM object (GainMin = GainMax: gains by
+    name, an index)."""
+    from planetary_imager.hardware.cameras.ascom_camera import AscomCamera
+    from planetary_imager.hardware.sim.camera_servers import FakeAscomCameraObject
+
+    obj = FakeAscomCameraObject()
+    obj.GainMin = obj.GainMax = None
+    cam = AscomCamera("ASCOM.Simulator.Camera", "Camera V2 simulator", create=lambda: obj)
+    check_camera(cam)
+    assert cam.controls()["gain"].max == 1 and "offset" not in cam.controls() and not obj.Connected
+
+
+def test_library_status_says_where_each_library_comes_from(tmp_path):
+    st = Settings()
+    zwo, altair = registry.BACKENDS["zwo"], registry.BACKENDS["altaircam"]
+    assert registry.library(registry.BACKENDS["sim"]) is None and registry.library(registry.BACKENDS["ascom"]) is None
+    assert registry.library(altair).filename("win32") == "altaircam.dll"
+    where, how = registry.library_status(altair, st)
+    assert how in ("missing", "installed")
+    lib = tmp_path / "altaircam.dll"
+    lib.write_bytes(b"x")
+    st.sdk_paths = {"altaircam": str(lib)}
+    assert registry.library_status(altair, st) == (str(lib), "chosen")
+    st.sdk_paths = {"altaircam": str(tmp_path / "gone.dll")}
+    assert registry.library_status(altair, st)[1] == "missing"
+    if registry.library(zwo).bundled() is not None:
+        assert registry.library_status(zwo, Settings())[1] == "bundled"
+
+
+def test_indi_scan_without_server_is_a_problem(monkeypatch):
+    monkeypatch.setattr(registry, "backends", lambda: [registry.BACKENDS["indi"]])
+    st = Settings()
+    st.camera_params = {"indi": {"host": "127.0.0.1", "port": 1}}
+    res = registry.scan(st, ["indi"], timeout=5)
+    assert not res.cameras and "INDI" in res.problems.get("indi", "")
+
+
+def test_fits_round_trip():
+    from planetary_imager.hardware.cameras import fits
+
+    a = (np.arange(48, dtype=np.uint16).reshape(6, 8) * 1000)
+    b, cards = fits.read(fits.write(a, {"BAYERPAT": "RGGB"}))
+    assert (a == b).all() and b.dtype == np.uint16 and cards["BAYERPAT"] == "RGGB"
+    import zlib
+
+    c, _ = fits.read(zlib.compress(fits.write(a)), ".fits.z")
+    assert (a == c).all()
+    with pytest.raises(ValueError):
+        fits.read(b"SIMPLE  =                    T" + b" " * 3000)
+
+
+def test_alpaca_imagebytes_parse():
+    import struct
+
+    from planetary_imager.hardware.cameras.alpaca_camera import parse_imagebytes
+
+    img = np.arange(12, dtype=np.uint16).reshape(3, 4)  # 3 rows, 4 columns
+    data = struct.pack("<11i", 1, 0, 0, 0, 44, 2, 8, 2, 4, 3, 0) + np.ascontiguousarray(img.T).tobytes()
+    assert (parse_imagebytes(data) == img).all()
+
+
+# --------------------------------------------------------------------------- the registry
+def test_refs_and_keys():
+    a = CameraRef("zwo", "0", "ASI462MC")
+    b = CameraRef("zwo", "0", "ASI462MC", serial="12AB")
+    assert a.key == "zwo:ASI462MC" and b.key == "zwo:12AB"
+    assert b.matches("zwo:12AB") and b.matches("zwo:ASI462MC") and not b.matches("qhy:ASI462MC")
+    assert registry.label(b) == "ZWO ASI462MC"
+    assert registry.label(CameraRef("sim", "ASI178MC", "ASI178MC")) == "Simulator ASI178MC"
+
+
+def test_legacy_settings_are_migrated():
+    s = Settings()
+    s.camera_choice, s.zwo_lib, s.guide_cal_camera = "ZWO #1 ASI678MC", "C:/x/ASICamera2.dll", "Simulator ASI120MC"
+    registry.migrate(s)
+    assert s.camera_choice == "zwo:ASI678MC" and s.guide_cal_camera == "sim:ASI120MC"
+    assert s.sdk_paths == {"zwo": "C:/x/ASICamera2.dll"} and s.zwo_lib == ""
+    s.camera_choice = ""
+    registry.migrate(s)
+    assert s.camera_choice == "sim:ASI178MC"
+
+
+def test_settings_file_migrates(tmp_path):
+    p = tmp_path / "settings.json"
+    p.write_text(json.dumps({"camera_choice": "Simulator ASI533MC", "zwo_lib": "/opt/libASICamera2.so"}))
+    s = Settings.load(p)
+    assert s.camera_choice == "sim:ASI533MC" and s.sdk_paths["zwo"] == "/opt/libASICamera2.so"
+
+
+@pytest.mark.all_cameras
+def test_scan_reports_missing_libraries_and_finds_simulators(tmp_path):
+    s = Settings()
+    s.sdk_paths = {"zwo": str(tmp_path / "nothing.dll")}
+    res = registry.scan(s, ["sim", "zwo"])
+    assert [c.model for c in res.cameras if c.backend == "sim"] == ["ASI178MC", "ASI120MC", "ASI533MC", "Custom"]
+    # (the bundled ZWO library may load: then no problem, and no cameras unless one is plugged in)
+    assert "zwo" not in res.problems or "zwo" in res.problems["zwo"]
+
+
+def test_scan_survives_a_failing_and_a_hanging_backend(monkeypatch):
+    import types
+
+    bad = types.ModuleType("bad")
+    bad.scan = lambda b, s: (_ for _ in ()).throw(RuntimeError("broken SDK\nmore"))
+    slow = types.ModuleType("slow")
+    slow.scan = lambda b, s: (time.sleep(5), [])[1]
+    mods = {".bad": bad, ".slow": slow}
+    fake = {k: registry.Backend(k, k, f".{k}", systems=("win32", "linux", "darwin")) for k in ("bad", "slow")}
+    monkeypatch.setattr(registry.Backend, "driver", lambda self: mods[self.module])
+    monkeypatch.setattr(registry, "backends", lambda: list(fake.values()))
+    t0 = time.monotonic()
+    res = registry.scan(Settings(), timeout=0.5)
+    assert time.monotonic() - t0 < 2
+    assert res.problems == {"bad": "broken SDK", "slow": "no answer in time"} and res.cameras == []
+
+
+def test_open_unknown_kind():
+    with pytest.raises(Exception, match="unknown kind"):
+        registry.open_camera(CameraRef("nope", "0", "X"), Settings())
+
+
+# --------------------------------------------------------------------------- gain units, auto exposure
+@pytest.mark.parametrize("c", [ControlRange("gain", 0, 600, 0, unit=GAIN_DB10),
+                               ControlRange("gain", 100, 5000, 100, unit=GAIN_PERCENT),
+                               ControlRange("gain", 0, 100, 0)])
+def test_gain_db_round_trip(c):
+    for v in (c.min, (c.min + c.max) / 2, c.max):
+        assert c.from_db(c.to_db(v)) == pytest.approx(v)
+    assert c.to_db(c.max) > c.to_db(c.min)
+
+
+def test_auto_exposure_steps_a_percent_gain_in_db():
+    """Too dark at the longest exposure: the gain goes up by about the missing dB, on a linear (percent) scale."""
+    g = ControlRange("gain", 100, 5000, 100, unit=GAIN_PERCENT)
+    ae = AutoExposure(AutoExposureSettings(target=0.8, max_exposure_us=10_000, min_gain=100, max_gain=5000,
+                                           gain_range=g, damping=1.0))
+    data = np.full((100, 100), 10, np.uint8)
+    data[40:60, 40:60] = 51  # the object at 20 % of full scale: 4x too dark
+    exp, gain = ae.step(data, 8, 10_000, 100)
+    assert exp == 10_000 and gain == pytest.approx(400, rel=0.1)
+
+
+def test_auto_exposure_zwo_scale_unchanged():
+    """Without a gain range the steps are ZWO's 0.1 dB, as before."""
+    ae = AutoExposure(AutoExposureSettings(target=0.8, max_exposure_us=10_000, max_gain=450, damping=1.0))
+    data = np.full((100, 100), 10, np.uint8)
+    data[40:60, 40:60] = 51
+    exp, gain = ae.step(data, 8, 10_000, 100)
+    assert exp == 10_000 and gain == pytest.approx(100 + 120, abs=3)  # ×4 = +12 dB = +120 steps
+
+
+# --------------------------------------------------------------------------- frame queue
+def test_frame_queue_keeps_newest_and_counts_drops():
+    q = FrameQueue(depth=2)
+    for i in range(5):
+        q.put(SimpleNamespace(seq=i))
+    assert q.dropped == 3 and q.get(0.1).seq == 3 and q.get(0.1).seq == 4 and q.get(0.05) is None
+    q.fail(RuntimeError("unplugged"))
+    with pytest.raises(RuntimeError, match="unplugged"):
+        q.get(0.1)
+
+
+# --------------------------------------------------------------------------- library loader
+def test_platform_tags():
+    assert native.platform_tag("win32", "AMD64") == "windows-x64"
+    assert native.platform_tag("linux", "aarch64") == "linux-arm64"
+    assert native.platform_tag("linux", "armv7l") == "linux-armv7"
+    assert native.platform_tag("darwin", "arm64") == "macos-arm64"
+    assert native.platform_tag("linux", "riscv64") is None
+
+
+def test_library_search_order(tmp_path, monkeypatch):
+    spec = native.LibSpec("testvendor", "Test.dll", "libTest.so", env="TEST_VENDOR_LIB")
+    monkeypatch.setattr(native, "SDK_DIR", tmp_path)
+    tag = native.platform_tag()
+    (tmp_path / "testvendor" / tag).mkdir(parents=True)
+    bundled = tmp_path / "testvendor" / tag / spec.filename()
+    bundled.write_bytes(b"x")
+    monkeypatch.setenv("TEST_VENDOR_LIB", "/env/lib")
+    c = spec.candidates("/chosen/lib")
+    assert c[:3] == ["/chosen/lib", "/env/lib", str(bundled)] and c[-1] == spec.filename()
+
+
+def test_library_not_found_lists_the_places():
+    spec = native.LibSpec("nobody", "NoSuchLib123.dll", "libNoSuchLib123.so")
+    with pytest.raises(native.LibraryNotFound, match="nobody camera library"):
+        native.load(spec)
+
+
+# --------------------------------------------------------------------------- the SDK store
+def _zip(files: dict[str, bytes]) -> bytes:
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        for k, v in files.items():
+            z.writestr(k, v)
+    return b.getvalue()
+
+
+def _manifest(data: bytes) -> dict:
+    return {"repo": "someone/sdks", "sdks": {"acme": {"version": "1.0", "tag": "acme-1.0", "licence": "MIT",
+            "platforms": {"linux-x64": {"asset": "acme-1.0-linux-x64.zip",
+                                        "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}}}}}
+
+
+def test_store_fetches_checks_and_unpacks(tmp_path, monkeypatch):
+    data = _zip({"libAcme.so": b"elf", "LICENSE-ACME.txt": b"MIT"})
+    monkeypatch.setattr(sdk_store, "SDK_DIR", tmp_path)
+    monkeypatch.setattr(sdk_store, "load_manifest", lambda path=None: _manifest(data))
+    [a] = sdk_store.assets(platform="linux-x64")
+    assert a.url == "https://github.com/someone/sdks/releases/download/acme-1.0/acme-1.0-linux-x64.zip"
+    monkeypatch.setattr(sdk_store.Asset, "folder", property(lambda self: tmp_path / self.vendor / self.platform))
+    monkeypatch.setattr(sdk_store, "download", lambda a, timeout=0: data)
+    assert sdk_store.missing("linux-x64") == [a]
+    assert sdk_store.fetch("linux-x64", say=lambda *_: None) == [a]
+    assert (tmp_path / "acme" / "linux-x64" / "libAcme.so").read_bytes() == b"elf"
+    assert sdk_store.missing("linux-x64") == [] and sdk_store.fetch("linux-x64", say=lambda *_: None) == []
+
+
+def test_store_refuses_a_wrong_hash(monkeypatch):
+    data = _zip({"x": b"1"})
+    a = sdk_store.Asset("acme", "1", "linux-x64", "a.zip", "0" * 64, len(data), "https://example.invalid/a.zip")
+
+    class R(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *e):
+            return False
+
+    monkeypatch.setattr(sdk_store.urllib.request, "urlopen", lambda req, timeout=0: R(data))
+    with pytest.raises(ValueError, match="SHA-256"):
+        sdk_store.download(a)
+
+
+def test_store_refuses_paths_outside_the_folder(tmp_path, monkeypatch):
+    data = _zip({"../evil.txt": b"x"})
+    a = sdk_store.Asset("acme", "1", "linux-x64", "a.zip", "", 0, "")
+    monkeypatch.setattr(sdk_store.Asset, "folder", property(lambda self: tmp_path / "acme" / "linux-x64"))
+    with pytest.raises(ValueError, match="bad path"):
+        sdk_store.unpack(a, data)
+    assert not (tmp_path / "acme" / "evil.txt").exists()
+
+
+def test_manifest_is_valid():
+    """The committed manifest names a release and a SHA-256 for every zip."""
+    m = sdk_store.load_manifest()
+    assert m["repo"] == "sorenmik/planetary_imager_sdks"
+    for a in sdk_store.assets(m):
+        assert len(a.sha256) == 64 and a.size > 0 and a.name.startswith(f"{a.vendor}-{a.version}-")
+        assert native.platform_tag(*{"windows": ("win32",), "linux": ("linux",), "macos": ("darwin",)}
+                                   [a.platform.split("-")[0]], {"x64": "x86_64", "arm64": "arm64",
+                                                                "armv7": "armv7l"}[a.platform.split("-")[1]]) \
+            == a.platform
+
+
+# --------------------------------------------------------------------------- simulated sensor helper
+def test_fake_sensor_renders_roi():
+    s = FakeSensor(fake_info())
+    from planetary_imager.hardware.camera import Roi
+
+    s.roi = Roi(100, 50, 64, 32)
+    assert s.render().shape == (32, 64)

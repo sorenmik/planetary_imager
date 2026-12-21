@@ -20,3 +20,7 @@ captures/
 
 # written by PyInstaller on every build (scripts/make_executable.sh)
 *.spec
+
+# the camera makers' SDK libraries: fetched by scripts/fetch_sdks.py, never committed (only their manifest is)
+/src/planetary_imager/sdk/*
+!/src/planetary_imager/sdk/manifest.json

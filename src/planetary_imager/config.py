@@ -69,14 +69,17 @@ class Settings:
     grs_auto: bool = True  # take the values from the internet once a day (bodies.grs_online); off once edited
     grs_source: str = ""  # where the values came from, e.g. "IMCCE (JUPOS)" ("": the built-in or typed ones)
     grs_checked_at: float = 0.0  # time.time() of the last answer
-    zwo_lib: str = ""
+    zwo_lib: str = ""  # older settings: the ZWO library's path (read once into sdk_paths["zwo"])
     # the OnStep connection before the mount connection window (read once, into mount_params["OnStep"])
     onstep_port: str = "COM3"
     onstep_baud: int = 9600
     onstep_host: str = "192.168.0.1"
     onstep_tcp_port: int = 9999
     guide_rate: float = 0.5
-    camera_choice: str = "Simulator ASI178MC"
+    camera_choice: str = "sim:ASI178MC"  # the camera's key (hardware.cameras.registry.CameraRef.key)
+    sdk_paths: dict = field(default_factory=dict)  # per maker (SDK key): another copy of its library to use
+    camera_params: dict = field(default_factory=dict)  # per kind of camera: its own settings (INDI server ...)
+    camera_scan_skip: list = field(default_factory=list)  # kinds of camera not looked for (registry keys)
     mount_choice: str = "Simulator"  # a kind of mount (hardware.connections.KINDS)
     mount_params: dict = field(default_factory=dict)  # per kind: its port, address, driver... (connections)
     sim_scene: str = "jupiter"
@@ -97,7 +100,9 @@ class Settings:
     mosaic_expose_brightest: bool = True  # set the (fixed) exposure on the brightest tile first
     adc_always_arrow: bool = False  # draw the ADC dispersion arrow on the preview whatever tab is open
 
-    # camera controls, pushed to the camera on connect (None = keep the camera's own value)
+    # camera controls, pushed to the camera on connect (None = keep the camera's own value). Only exposure is
+    # pushed to a camera of another kind than controls_backend's: gain, offset ... use each maker's own scale
+    controls_backend: str = ""
     exposure_ms: float | None = None
     gain: int | None = None
     offset: int | None = None
@@ -186,6 +191,9 @@ class Settings:
         from .hardware.connections import migrate
 
         migrate(s)  # the older mount choices ("OnStep (USB serial)"...) to the kinds of mount
+        from .hardware.cameras.registry import migrate as migrate_cameras
+
+        migrate_cameras(s)  # "ZWO #0 ASI462MC" -> "zwo:ASI462MC", zwo_lib -> sdk_paths["zwo"]
         return s
 
     def save(self, path: Path | None = None) -> None:

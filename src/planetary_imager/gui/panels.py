@@ -147,6 +147,18 @@ def _spin(lo, hi, val, step=1, decimals=None, suffix=""):
     return w
 
 
+def controls_family(camera_key: str) -> str:
+    """Cameras whose gain, offset, white balance and bandwidth mean the same: the simulator is ZWO-like, the
+    ToupTek-made brands share one SDK."""
+    backend = camera_key.split(":", 1)[0]
+    if backend in ("sim", "zwo", ""):
+        return "zwo"
+    from ..hardware.cameras.registry import BACKENDS
+
+    b = BACKENDS.get(backend)
+    return "touptek" if b is not None and b.module == ".touptek" else backend
+
+
 class Panel(QWidget):
     title = ""
     tab_tip = ""
@@ -369,10 +381,12 @@ class CapturePanel(Panel):
                        "raw Bayer captures can be rebalanced later when stacking.")
         tip(self.wb_b, "White balance: gain of the blue channel in the camera. Only changes the colour balance; "
                        "raw Bayer captures can be rebalanced later when stacking.")
-        tip(self.bw, "Share of the USB bandwidth the camera may use.\nLower it if frames are dropped or the camera "
-                     "freezes on a slow port or hub; raise it for the highest frame rate.")
-        tip(self.hs, "ZWO high-speed mode: faster sensor readout (10-bit conversion). Gives a higher frame rate "
-                     "with slightly more noise; usually worth it for planets.")
+        tip(self.bw, "How much of the USB bandwidth the camera may use (ZWO, SVBONY: %; QHY: USB traffic; "
+                     "ToupTek family: speed level).\nLower it if frames are dropped or the camera freezes on a slow "
+                     "port or hub; raise it for the highest frame rate.")
+        tip(self.hs, "High-speed mode: faster sensor readout (e.g. ZWO's 10-bit conversion). Gives a higher "
+                     "frame rate with slightly more noise; usually worth it for planets. Only for cameras that "
+                     "have it.")
         tip(self.bits, "8 bit: smallest files and highest frame rate, normally best for planets.\n"
                        "16 bit: the sensor's full dynamic range; half the frame rate and twice the file size.")
         tip(self.temp, "Sensor temperature reported by the camera.")
@@ -465,9 +479,14 @@ class CapturePanel(Panel):
         self._loading = True
         try:
             ctr = cam.controls()
-            # the values saved last session are pushed to the camera; without one, show the camera's own
-            saved = {"exposure": None if s.exposure_ms is None else s.exposure_ms * 1000, "gain": s.gain,
-                     "offset": s.offset, "wb_r": s.wb_r, "wb_b": s.wb_b, "bandwidth": s.bandwidth}
+            # the values saved last session are pushed to the camera; without one, show the camera's own.
+            # Gain, offset, white balance and bandwidth only to a camera of the same kind (each maker has its
+            # own scale); the exposure is the same everywhere
+            same = controls_family(s.controls_backend or "zwo") == controls_family(s.camera_choice)
+            saved = {"exposure": None if s.exposure_ms is None else s.exposure_ms * 1000,
+                     "gain": s.gain if same else None, "offset": s.offset if same else None,
+                     "wb_r": s.wb_r if same else None, "wb_b": s.wb_b if same else None,
+                     "bandwidth": s.bandwidth if same else None}
             for name, w, scale in (("exposure", self.exp, 1000), ("gain", self.gain, 1), ("offset", self.offset, 1),
                                    ("wb_r", self.wb_r, 1), ("wb_b", self.wb_b, 1), ("bandwidth", self.bw, 1)):
                 c = ctr.get(name)
@@ -483,9 +502,10 @@ class CapturePanel(Panel):
                     except Exception as e:  # noqa: BLE001
                         self.win.log(f"{name}: {e}")
                 w.setValue(cam.get_control(name) / scale)
+            self.bw.setSuffix(" %" if ctr.get("bandwidth") and ctr["bandwidth"].unit == "%" else "")
             self.hs.setEnabled("high_speed" in ctr)
             if "high_speed" in ctr:
-                if s.high_speed is not None:
+                if s.high_speed is not None and same:
                     try:
                         cam.set_control("high_speed", int(s.high_speed))
                     except Exception as e:  # noqa: BLE001
@@ -514,6 +534,7 @@ class CapturePanel(Panel):
         s.ae_max_exposure_ms = self.ae_max.value()
         s.ae_target = self.ae_target.value() / 100
         if self._camera_values:  # only values that came from (or went to) a camera
+            s.controls_backend = controls_family(s.camera_choice)
             s.exposure_ms = self.exp.value()
             s.gain, s.offset = int(self.gain.value()), int(self.offset.value())
             s.wb_r, s.wb_b, s.bandwidth = int(self.wb_r.value()), int(self.wb_b.value()), int(self.bw.value())
@@ -663,7 +684,7 @@ class CapturePanel(Panel):
         cam = self.ctx.camera
         g = cam.controls().get("gain") if cam else None
         return AutoExposureSettings(target=self.ae_target.value() / 100, max_exposure_us=int(self.ae_max.value() * 1000),
-                                    max_gain=g.max if g else 450)
+                                    min_gain=g.min if g else 0, max_gain=g.max if g else 450, gain_range=g)
 
     def show_exposure(self, exposure_us: int, gain: int) -> None:
         """Show exposure and gain set elsewhere (the Moon mosaic) without sending them to the camera again."""

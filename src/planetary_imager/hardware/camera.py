@@ -1,7 +1,10 @@
-"""Camera abstraction shared by the ZWO driver and the simulator."""
+"""Camera abstraction shared by every camera driver (hardware/cameras/) and the simulator."""
 from __future__ import annotations
 
+import collections
+import math
 import threading
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field, replace
 
@@ -43,8 +46,19 @@ class Roi:
         return replace(self, x=x, y=y)
 
 
+#: units of the "gain" control (ControlRange.unit), so auto exposure can step it in decibels
+GAIN_DB10 = "0.1 dB"  # ZWO (and the simulator): one step is 0.1 dB
+GAIN_PERCENT = "%"  # ToupTek family: 100 = unity, linear (200 = twice the signal)
+#: decibels assumed across the whole range of a gain without a known unit (Player One, QHY, SVBONY, the fallbacks)
+UNKNOWN_GAIN_SPAN_DB = 36.0
+
+
 @dataclass(frozen=True)
 class ControlRange:
+    """One camera control. The names are shared by every driver, with these meanings:
+    exposure (µs), gain (unit: GAIN_DB10, GAIN_PERCENT or the camera's own), offset (black level),
+    wb_r / wb_b (white balance gains), bandwidth (USB bandwidth or speed, the camera's own scale),
+    high_speed (0/1), temperature (read-only, 0.1 °C), gamma, flip."""
     name: str
     min: int
     max: int
@@ -52,6 +66,25 @@ class ControlRange:
     writable: bool = True
     auto_supported: bool = False
     description: str = ""
+    unit: str = ""
+
+    def clamp(self, value: float) -> int:
+        return int(min(self.max, max(self.min, round(value))))
+
+    # -- gain in decibels (auto exposure works in dB, whatever the camera's scale) ------------------------
+    def to_db(self, value: float) -> float:
+        if self.unit == GAIN_DB10:
+            return value / 10.0
+        if self.unit == GAIN_PERCENT:
+            return 20.0 * math.log10(max(value, 1.0) / 100.0)
+        return (value - self.min) / max(1, self.max - self.min) * UNKNOWN_GAIN_SPAN_DB
+
+    def from_db(self, db: float) -> float:
+        if self.unit == GAIN_DB10:
+            return db * 10.0
+        if self.unit == GAIN_PERCENT:
+            return 100.0 * 10 ** (db / 20.0)
+        return self.min + db / UNKNOWN_GAIN_SPAN_DB * (self.max - self.min)
 
 
 @dataclass(frozen=True)
@@ -68,6 +101,9 @@ class CameraInfo:
     width_align: int = 8
     height_align: int = 2
     area_align: int = 1  # ASI120: w*h must be a multiple of 1024
+    x_align: int = 2  # the ROI's start: even keeps the Bayer phase (some cameras want more)
+    y_align: int = 2
+    serial: str = ""  # the camera's serial number or other lasting id, "" if it has none
 
 
 @dataclass
@@ -144,8 +180,8 @@ class Camera(ABC):
         if info.area_align > 1:
             while (w * h) % info.area_align and h > info.height_align:
                 h -= info.height_align
-        x = int(np.clip(roi.x, 0, maxw - w)) & ~1
-        y = int(np.clip(roi.y, 0, maxh - h)) & ~1
+        x = int(np.clip(roi.x, 0, maxw - w)) // info.x_align * info.x_align
+        y = int(np.clip(roi.y, 0, maxh - h)) // info.y_align * info.y_align
         return Roi(x, y, w, h, b)
 
     def full_roi(self, bin: int = 1) -> Roi:
@@ -186,3 +222,46 @@ class Camera(ABC):
         """Arcsec per (binned) pixel."""
         b = self._roi.bin if self._roi else 1
         return 206.265 * self.info.pixel_um * b / focal_mm
+
+
+class FrameQueue:
+    """Frames handed over by a camera's own thread or callback (ToupTek, the ASCOM / Alpaca / INDI cameras),
+    waiting for read_frame. Keeps the newest few; older ones count as dropped."""
+
+    def __init__(self, depth: int = 4) -> None:
+        self._q: collections.deque[Frame] = collections.deque()
+        self._depth = depth
+        self._cond = threading.Condition()
+        self.dropped = 0
+        self.error: Exception | None = None  # raised by the next get(): the camera stopped working
+
+    def put(self, f: Frame) -> None:
+        with self._cond:
+            self._q.append(f)
+            while len(self._q) > self._depth:
+                self._q.popleft()
+                self.dropped += 1
+            self._cond.notify_all()
+
+    def fail(self, e: Exception) -> None:
+        with self._cond:
+            self.error = e
+            self._cond.notify_all()
+
+    def get(self, timeout_s: float) -> Frame | None:
+        end = time.monotonic() + timeout_s
+        with self._cond:
+            while not self._q:
+                if self.error is not None:
+                    e, self.error = self.error, None
+                    raise e
+                left = end - time.monotonic()
+                if left <= 0:
+                    return None
+                self._cond.wait(left)
+            return self._q.popleft()
+
+    def clear(self) -> None:
+        with self._cond:
+            self._q.clear()
+            self.error = None

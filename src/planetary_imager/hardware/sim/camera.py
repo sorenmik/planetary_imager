@@ -1,9 +1,9 @@
-"""Simulated ZWO colour camera rendering from a SimSky."""
+"""Simulated ZWO-like colour camera rendering from a SimSky."""
 from __future__ import annotations
 
 import time
 
-from ..camera import Camera, CameraError, CameraInfo, ControlRange, Frame, Roi, shift_bayer
+from ..camera import GAIN_DB10, Camera, CameraError, CameraInfo, ControlRange, Frame, Roi, shift_bayer
 from .sky import SimSky
 
 MODELS = {
@@ -23,12 +23,12 @@ def custom_model(width: int, height: int, pixel_um: float) -> CameraInfo:
                       (1, 2, 3, 4))
 
 _CONTROLS = {
-    "gain": ControlRange("gain", 0, 510, 200, description="Gain (0.1 dB)"),
-    "exposure": ControlRange("exposure", 32, 2_000_000_000, 10_000, description="Exposure (µs)"),
+    "gain": ControlRange("gain", 0, 510, 200, description="Gain (0.1 dB)", unit=GAIN_DB10),
+    "exposure": ControlRange("exposure", 32, 2_000_000_000, 10_000, description="Exposure (µs)", unit="µs"),
     "offset": ControlRange("offset", 0, 600, 10, description="Offset"),
     "wb_r": ControlRange("wb_r", 1, 99, 52, description="White balance red"),
     "wb_b": ControlRange("wb_b", 1, 99, 95, description="White balance blue"),
-    "bandwidth": ControlRange("bandwidth", 40, 100, 80, description="USB bandwidth %"),
+    "bandwidth": ControlRange("bandwidth", 40, 100, 80, description="USB bandwidth %", unit="%"),
     "high_speed": ControlRange("high_speed", 0, 1, 0, description="High speed mode"),
     "gamma": ControlRange("gamma", 1, 100, 50, description="Gamma"),
     "temperature": ControlRange("temperature", -500, 1000, 0, writable=False, description="Sensor temp (0.1 °C)"),

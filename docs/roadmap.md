@@ -31,16 +31,19 @@ the simulator · over-exposure highlight (moving stripes on clipped areas, the c
 the histogram) · measuring the real image scale (on a planet's disk or by plate solving the Moon) and
 correcting the Barlow factor with it · mounts: built-in drivers for OnStep, ZWO AM, Meade / LX200,
 Celestron, Sky-Watcher and iOptron, every other mount through ASCOM, Alpaca or INDI (with help to install
-them), Find my mount, the connection window and tracking on / off.
+them), Find my mount, the connection window and tracking on / off · cameras: Player One, QHYCCD, SVBONY
+and the ToupTek-made brands (Altair, Omegon, MallinCam, RisingCam …) besides ZWO, ASCOM, Alpaca and INDI
+cameras as a fallback; the makers' SDKs kept out of git and fetched by version.
 
 ## 2. Next: more equipment
 
-Today the program works with ZWO colour cameras and nearly every mount (built in for the common brands,
-the rest through ASCOM, Alpaca or INDI). Cameras are now the narrow end, so they come first.
+The program now drives the common planetary cameras and nearly every mount. Most drivers are tested
+against simulated SDKs and devices only, so trying them on real equipment comes first.
 
 | Item | What | Why |
 |---|---|---|
-| **More cameras** | Native drivers for QHYCCD, Player One, the ToupTek family (ToupTek, Altair, Omegon, RisingCam …) and SVBONY; ASCOM and INDI cameras as a fallback ([details](design.md#cameras)). | Other capture programs support a dozen or more brands. Many planetary imagers do not use ZWO. |
+| **Testing with real cameras** | Try the Player One, QHY, SVBONY and ToupTek-family drivers (an Altair camera first) and the ASCOM / Alpaca / INDI cameras on real hardware; check 16-bit data alignment and ROI moves on each ([details](design.md#cameras)). | They are written from the makers' headers and tested against simulated SDKs so far. |
+| **Permission to include more SDKs** | Ask QHYCCD, ToupTek (and the brands it builds for) and SVBONY for written permission to pass their libraries on with the app. | Today their cameras need the maker's own software installed first. |
 | **Mono cameras** | Test and support mono cameras fully: capture, display, auto exposure, stabilising, the Moon solver. | Serious planetary imaging is mostly done with a mono camera and filters (R, G, B, IR, CH4). Mono should already capture with ZWO, but it is untested. |
 | **Testing with real mounts** | Try the built-in mount drivers on real Sky-Watcher, Celestron, iOptron, ZWO and Meade mounts, and ASCOM with real drivers ([details](design.md#mounts)). | They are written from the makers' documents and tested against simulated controllers so far. |
 | **Motorised focusers** | ASCOM, INDI and OnStep's focuser commands. Then an automatic focus run driven by the [focus meter](design.md#10-focus-helper), and buttons to step in and out from the Focus tab. | Focusing by hand shakes the telescope. The focus meter is ready to drive a focuser. |

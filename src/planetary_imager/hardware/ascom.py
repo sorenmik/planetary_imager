@@ -66,13 +66,18 @@ def platform_installed() -> bool:
 
 def telescope_drivers() -> list[tuple[str, str]]:
     """(ProgID, name) of the installed ASCOM mount drivers."""
+    return drivers("Telescope")
+
+
+def drivers(kind: str) -> list[tuple[str, str]]:
+    """(ProgID, name) of the installed ASCOM drivers of one kind ("Telescope", "Camera" ...)."""
     if not available():
         return []
     import winreg
 
     out = []
     try:
-        key = _hklm32(r"SOFTWARE\ASCOM\Telescope Drivers")
+        key = _hklm32(rf"SOFTWARE\ASCOM\{kind} Drivers")
     except OSError:
         return []
     with key:

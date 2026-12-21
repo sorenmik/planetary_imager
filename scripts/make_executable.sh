@@ -49,24 +49,21 @@ ARGS=(
     --exclude-module matplotlib
     --exclude-module PySide6.QtWebEngineCore  # not used; keeps the bundle smaller
     --exclude-module PySide6.Qt3DCore
+    --collect-submodules planetary_imager.hardware.cameras  # the camera drivers are imported by name
 )
-# bundled ZWO SDK library for this platform, plus its licence (and udev rules on Linux)
-SDK_SRC="src/planetary_imager/hardware/zwo/sdk"
-SDK_DST="planetary_imager/hardware/zwo/sdk"
-case "$OS-$ARCH" in
-    windows-x64) SDK_SUB=windows-x64 ;;
-    linux-x64)   SDK_SUB=linux-x64 ;;
-    linux-arm64) SDK_SUB=linux-arm64 ;;
-    linux-armv7) SDK_SUB=linux-armv7 ;;
-    *)           SDK_SUB="" ;;
-esac
-if [ -n "$SDK_SUB" ] && [ -d "$SDK_SRC/$SDK_SUB" ]; then
-    ARGS+=(--add-binary "$SDK_SRC/$SDK_SUB:$SDK_DST/$SDK_SUB"
-           --add-data "$SDK_SRC/LICENSE-ZWO.txt:$SDK_DST"
-           --add-data "$SDK_SRC/asi.rules:$SDK_DST")
-else
-    warn "no bundled ZWO SDK library for $OS/$ARCH - the build will need ZWO_ASI_LIB"
-fi
+# the camera makers' SDK libraries for this platform, each with its maker's licence (fetched from the SDK
+# repository's releases as pinned in src/planetary_imager/sdk/manifest.json; never committed)
+"$PY" scripts/fetch_sdks.py --platform "$OS-$ARCH" || die "could not fetch the camera SDK libraries"
+"$PY" scripts/fetch_sdks.py --platform "$OS-$ARCH" --check >/dev/null ||
+    die "camera SDK libraries missing for $OS-$ARCH (scripts/fetch_sdks.py --check)"
+SDK_SRC="src/planetary_imager/sdk"
+ARGS+=(--add-data "$SDK_SRC/manifest.json:planetary_imager/sdk")
+# only the makers the manifest lists (a local folder of another, e.g. one on hold, never goes into a build)
+for vendor in $("$PY" -c 'import json, sys; print(" ".join(json.load(open(sys.argv[1]))["sdks"]))' \
+                "$SDK_SRC/manifest.json"); do
+    d="$SDK_SRC/$vendor/$OS-$ARCH"
+    [ -d "$d" ] && ARGS+=(--add-data "$d:planetary_imager/sdk/$vendor/$OS-$ARCH")
+done
 if [ "$OS" = windows ]; then  # ASCOM mount drivers are reached through COM (pywin32)
     ARGS+=(--hidden-import win32com.client --hidden-import pythoncom --hidden-import pywintypes)
 fi
@@ -95,6 +92,12 @@ if [ "$OS" = windows ] && [ $CONSOLE = 0 ]; then
     ARGS+=(--windowed)
 fi
 
+if [ "$OS" = windows ]; then
+    # Python's own DLLs (OpenSSL above all) first: PyInstaller takes a DLL from the first PATH folder that has one,
+    # and other programs put older copies on PATH (HP One Agent's OpenSSL 3.3 broke HTTPS in a build)
+    PYDLLS="$("$PY" -c 'import os, sys; print(os.path.join(sys.base_prefix, "DLLs"))')"
+    PATH="$(cygpath -u "$PYDLLS" 2>/dev/null || echo "$PYDLLS"):$PATH"
+fi
 "$PY" -m PyInstaller "${ARGS[@]}" packaging/entry.py
 
 # --- locate the result -------------------------------------------------------------
@@ -107,6 +110,28 @@ else
 fi
 [ -f "$EXE" ] || die "PyInstaller did not produce $EXE"
 
+# --- leave out what the program never uses (about 75 MB) -------------------------------
+# OpenCV's video I/O plugin (the SER writer is the program's own), Qt's software OpenGL, and the Qt Quick / QML /
+# PDF / virtual keyboard libraries that only the PDF image plugin and the virtual keyboard input plugin pull in.
+# The smoke test below starts the trimmed program, so anything still needed shows up there.
+if [ $ONEFILE = 0 ]; then
+    INT="dist/$NAME/_internal"
+    for f in "$INT"/cv2/opencv_videoio_ffmpeg*.dll \
+             "$INT"/PySide6/opengl32sw.dll \
+             "$INT"/PySide6/plugins/imageformats/qpdf.dll "$INT"/PySide6/plugins/imageformats/libqpdf.so \
+             "$INT"/PySide6/plugins/platforminputcontexts/qtvirtualkeyboardplugin.dll \
+             "$INT"/PySide6/plugins/platforminputcontexts/libqtvirtualkeyboardplugin.so \
+             "$INT"/PySide6/Qt6Pdf.dll "$INT"/PySide6/Qt6VirtualKeyboard.dll "$INT"/PySide6/Qt6Quick.dll \
+             "$INT"/PySide6/Qt6Qml.dll "$INT"/PySide6/Qt6QmlMeta.dll "$INT"/PySide6/Qt6QmlModels.dll \
+             "$INT"/PySide6/Qt6QmlWorkerScript.dll \
+             "$INT"/PySide6/Qt/lib/libQt6Pdf.so.6 "$INT"/PySide6/Qt/lib/libQt6VirtualKeyboard.so.6 \
+             "$INT"/PySide6/Qt/lib/libQt6Quick.so.6 "$INT"/PySide6/Qt/lib/libQt6Qml.so.6 \
+             "$INT"/PySide6/Qt/lib/libQt6QmlMeta.so.6 "$INT"/PySide6/Qt/lib/libQt6QmlModels.so.6 \
+             "$INT"/PySide6/Qt/lib/libQt6QmlWorkerScript.so.6; do
+        [ -e "$f" ] && rm -f "$f"
+    done
+fi
+
 # --- smoke test: the frozen app must start and report its version --------------------
 info "Smoke test: $EXE --version"
 if [ "$OS" = windows ] && [ $CONSOLE = 0 ]; then
@@ -117,17 +142,20 @@ else
     echo "    $out"
     [[ "$out" == *"$VERSION"* ]] || die "unexpected version output: $out"
 fi
+# ... and open its window, connect the simulated camera and get frames (offscreen, no window shown)
+info "Smoke test: $EXE --smoke-test"
+QT_QPA_PLATFORM=offscreen "$EXE" --smoke-test || die "frozen executable failed the smoke test (see config/app.log)"
 
 # --- archive -----------------------------------------------------------------------
 README_TXT="$(mktemp)"
 cat > "$README_TXT" <<EOF
 Planetary Imager $VERSION ($OS/$ARCH)
 
-Start: $( [ "$OS" = windows ] && echo "$NAME.exe" || echo "./$NAME" )   (add --sim for simulation mode, --hardware for ZWO + OnStep)
+Start: $( [ "$OS" = windows ] && echo "$NAME.exe" || echo "./$NAME" )   (add --sim for simulation mode, --hardware for the first camera found)
 
-The ZWO ASI SDK library is included (MIT licence: LICENSE-ZWO.txt).
-$( [ "$OS" = windows ] && echo "Install the ZWO camera driver from zwoastro.com before connecting the camera." \
-                        || echo "To open the camera without root: sudo install asi.rules /etc/udev/rules.d/ and reconnect it." )
+The camera makers' SDK libraries are included, each under its maker's licence: see THIRD-PARTY-NOTICES.txt.
+$( [ "$OS" = windows ] && echo "Install your camera maker's driver (from the maker's website) before connecting the camera." \
+                        || echo "To open the camera without root: sudo cp udev/*.rules /etc/udev/rules.d/ and reconnect it." )
 Settings: config/settings.json next to the program. Captures: images/<target>/<date>/.
 EOF
 
@@ -139,9 +167,26 @@ else
 fi
 rm -f "$ARCHIVE"
 # python's shutil keeps executable bits in tar and works the same on both OSes
-"$PY" - "$PAYLOAD" "$ARCHIVE" "$STEM" "$README_TXT" <<'PYEOF'
+SDK_PLATFORM="$OS-$ARCH" "$PY" - "$PAYLOAD" "$ARCHIVE" "$STEM" "$README_TXT" <<'PYEOF'
 import os, sys, tarfile, zipfile
+import glob, json
 payload, archive, stem, readme = sys.argv[1:]
+plat = os.environ["SDK_PLATFORM"]
+sdk = "src/planetary_imager/sdk"
+manifest = json.load(open(os.path.join(sdk, "manifest.json"), encoding="utf-8"))
+# every SDK in the build: maker, version, licence, and the licence text itself
+parts = ["Planetary Imager includes the camera makers' SDK libraries listed below, unchanged, each under its "
+         "maker's licence.\n"]
+for vendor, e in sorted(manifest.get("sdks", {}).items()):
+    folder = os.path.join(sdk, vendor, plat)
+    if not os.path.isdir(folder):
+        continue
+    parts.append("=" * 78 + f"\n{vendor} SDK {e['version']} - {e['licence']} ({e['source']})\n" + "=" * 78)
+    for lic in sorted(glob.glob(os.path.join(folder, "LICENSE*"))):
+        parts.append(open(lic, encoding="utf-8", errors="replace").read().strip() + "\n")
+notices = os.path.join(os.path.dirname(readme), "THIRD-PARTY-NOTICES.txt")
+open(notices, "w", encoding="utf-8").write("\n".join(parts))
+rules = sorted(glob.glob(os.path.join(sdk, "*", plat, "*.rules")))
 def items():
     if os.path.isdir(payload):
         for root, _, files in os.walk(payload):
@@ -152,10 +197,9 @@ def items():
         yield payload, os.path.join(stem, os.path.basename(payload))
     yield readme, os.path.join(stem, "README.txt")
     yield "LICENSE", os.path.join(stem, "LICENSE.txt")
-    sdk = "src/planetary_imager/hardware/zwo/sdk"
-    yield os.path.join(sdk, "LICENSE-ZWO.txt"), os.path.join(stem, "LICENSE-ZWO.txt")
-    if os.name != "nt":
-        yield os.path.join(sdk, "asi.rules"), os.path.join(stem, "asi.rules")
+    yield notices, os.path.join(stem, "THIRD-PARTY-NOTICES.txt")
+    for r in rules:  # Linux: the makers' udev rules, to open the cameras without root
+        yield r, os.path.join(stem, "udev", os.path.basename(r))
 if archive.endswith(".zip"):
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
         for src, arc in items():

@@ -1,0 +1,337 @@
+"""What the drivers of the makers' video SDKs share. ZWO, Player One, SVBONY and QHY (live mode) all work the same
+way: set the ROI and format while stopped, start the stream, pull frames with a timeout. ``PullVideoCamera`` does
+that once; a driver only maps its SDK's calls (the ``_sdk_*`` methods)."""
+from __future__ import annotations
+
+import ctypes
+import logging
+import threading
+import time
+
+import numpy as np
+
+from ..camera import Camera, CameraError, ControlRange, Frame, FrameQueue, Roi, shift_bayer
+
+log = logging.getLogger(__name__)
+
+
+class PullVideoCamera(Camera):
+    """A camera whose SDK hands over the next frame when asked (with a timeout)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._caps: dict[str, ControlRange] = {}
+        self._cache: dict[str, int] = {}  # exposure and gain as last set (for the frames' metadata)
+        self._seq = 0
+        self._open = False
+
+    # -- what a driver supplies ---------------------------------------------------------------
+    def _sdk_open(self) -> dict[str, ControlRange]:
+        """Open the camera; return its controls (only those the app uses, by the shared names)."""
+        raise NotImplementedError
+
+    def _sdk_close(self) -> None:
+        raise NotImplementedError
+
+    def _sdk_get(self, name: str) -> int:
+        raise NotImplementedError
+
+    def _sdk_set(self, name: str, value: int) -> None:
+        raise NotImplementedError
+
+    def _sdk_format(self, roi: Roi, bit_depth: int) -> None:
+        """Size, binning and pixel format (the stream is stopped)."""
+        raise NotImplementedError
+
+    def _sdk_start_pos(self, x: int, y: int) -> None:
+        """The ROI's start (binned pixels). May raise while streaming: the stream is then restarted."""
+        raise NotImplementedError
+
+    def _sdk_start(self) -> None:
+        raise NotImplementedError
+
+    def _sdk_stop(self) -> None:
+        raise NotImplementedError
+
+    def _sdk_read(self, buf: np.ndarray, wait_ms: int) -> bool:
+        """Fill buf with the next frame; False when none came in wait_ms."""
+        raise NotImplementedError
+
+    def _sdk_dropped(self) -> int:
+        return 0
+
+    #: start the stream again after a live ROI move is refused (some SDKs need a stop for any move)
+    live_move = True
+
+    # -- the Camera API ------------------------------------------------------------------------
+    def open(self) -> None:
+        with self._lock:
+            self._caps = self._sdk_open()
+            self._open = True
+            for name in ("exposure", "gain"):
+                if name in self._caps:
+                    self._cache[name] = self._sdk_get(name)
+            self.set_roi(self.centered_roi(640, 480), 8)
+
+    def close(self) -> None:
+        with self._lock:
+            if self._running:
+                self.stop()
+            if self._open:
+                self._sdk_close()
+            self._open = False
+
+    def controls(self) -> dict[str, ControlRange]:
+        return dict(self._caps)
+
+    def get_control(self, name: str) -> int:
+        if name not in self._caps:
+            raise CameraError(f"control {name} not available")
+        with self._lock:
+            return int(self._sdk_get(name))
+
+    def set_control(self, name: str, value: int) -> None:
+        c = self._caps.get(name)
+        if c is None or not c.writable:
+            raise CameraError(f"control {name} not available")
+        v = c.clamp(value)
+        with self._lock:
+            self._sdk_set(name, v)
+            self._cache[name] = v
+
+    def set_roi(self, roi: Roi, bit_depth: int = 8) -> Roi:
+        roi = self.normalize_roi(roi)
+        with self._lock:
+            was = self._running
+            if was:
+                self.stop()
+            self._sdk_format(roi, 16 if bit_depth > 8 else 8)
+            self._sdk_start_pos(roi.x, roi.y)
+            self._roi = roi
+            self._bit_depth = 16 if bit_depth > 8 else 8
+            if was:
+                self.start()
+            return roi
+
+    def move_roi(self, x: int, y: int) -> Roi:
+        new = self.normalize_roi(self._roi.moved(x, y))
+        with self._lock:
+            moved = False
+            if self.live_move or not self._running:
+                try:
+                    self._sdk_start_pos(new.x, new.y)
+                    moved = True
+                except Exception as e:  # noqa: BLE001 - the SDK refuses while streaming
+                    log.info("live ROI move refused (%s), restarting the stream", e)
+            if not moved:
+                was = self._running
+                if was:
+                    self.stop()
+                self._sdk_start_pos(new.x, new.y)
+                if was:
+                    self.start()
+            self._roi = new
+            return new
+
+    def start(self) -> None:
+        with self._lock:
+            self._sdk_start()
+            self._running = True
+
+    def stop(self) -> None:
+        with self._lock:
+            if self._running:
+                self._sdk_stop()
+            self._running = False
+
+    def dropped_frames(self) -> int:
+        try:
+            return self._sdk_dropped()
+        except Exception:  # noqa: BLE001
+            return 0
+
+    def read_frame(self, timeout_ms: int = 1000) -> Frame | None:
+        if not self._running:
+            time.sleep(0.01)
+            return None
+        with self._lock:
+            r, bd = self._roi, self._bit_depth
+            exp, gain = self._cache.get("exposure", 0), self._cache.get("gain", 0)
+        buf = np.empty(r.w * r.h * (2 if bd == 16 else 1), np.uint8)
+        wait = int(max(timeout_ms, exp / 1000 * 2 + 500))
+        if not self._sdk_read(buf, wait):
+            return None
+        data = buf.view("<u2" if bd == 16 else np.uint8).reshape(r.h, r.w)
+        self._seq += 1
+        return Frame(data, r, shift_bayer(self.info.bayer, r.x * r.bin, r.y * r.bin), time.time(), self._seq, exp,
+                     gain, bd)
+
+
+class ExposureLoopCamera(Camera):
+    """A camera that takes single exposures (the ASCOM, Alpaca and INDI cameras): a thread of its own exposes one
+    frame after the other with the ROI of the moment and queues them for read_frame. A driver supplies the
+    ``_dev_*`` methods and ``_expose``; the exposure time is kept here and given to each exposure."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._caps: dict[str, ControlRange] = {}
+        self._exposure_us = 10_000
+        self._gain = 0
+        self._queue = FrameQueue(2)
+        self._stop_event = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._seq = 0
+
+    # -- what a driver supplies ---------------------------------------------------------------
+    def _dev_open(self) -> dict[str, ControlRange]:
+        """Connect; set self.info; return the controls other than exposure, plus "exposure" with its range."""
+        raise NotImplementedError
+
+    def _dev_close(self) -> None:
+        raise NotImplementedError
+
+    def _dev_get(self, name: str) -> int:
+        raise NotImplementedError
+
+    def _dev_set(self, name: str, value: int) -> None:
+        raise NotImplementedError
+
+    def _expose(self, roi: Roi, exposure_us: int, stop: threading.Event) -> np.ndarray | None:
+        """One exposure of roi: (h, w) uint16 with the ADC's bits at the top; None when stopped meanwhile."""
+        raise NotImplementedError
+
+    # -- the Camera API ------------------------------------------------------------------------
+    def open(self) -> None:
+        with self._lock:
+            self._caps = self._dev_open()
+            e = self._caps["exposure"]
+            self._exposure_us = e.clamp(e.default or 10_000)
+            if "gain" in self._caps:
+                self._gain = self._dev_get("gain")
+            self.set_roi(self.centered_roi(640, 480), 8)
+
+    def close(self) -> None:
+        self.stop()
+        with self._lock:
+            self._dev_close()
+
+    def controls(self) -> dict[str, ControlRange]:
+        return dict(self._caps)
+
+    def get_control(self, name: str) -> int:
+        if name not in self._caps:
+            raise CameraError(f"control {name} not available")
+        if name == "exposure":
+            return self._exposure_us
+        with self._lock:
+            return int(self._dev_get(name))
+
+    def set_control(self, name: str, value: int) -> None:
+        c = self._caps.get(name)
+        if c is None or not c.writable:
+            raise CameraError(f"control {name} not available")
+        v = c.clamp(value)
+        if name == "exposure":
+            self._exposure_us = v
+            return
+        with self._lock:
+            self._dev_set(name, v)
+            if name == "gain":
+                self._gain = v
+
+    def set_roi(self, roi: Roi, bit_depth: int = 8) -> Roi:
+        roi = self.normalize_roi(roi)
+        with self._lock:
+            self._roi = roi
+            self._bit_depth = 16 if bit_depth > 8 else 8
+            self._queue.clear()
+        return roi
+
+    def move_roi(self, x: int, y: int) -> Roi:
+        return self.set_roi(self._roi.moved(x, y), self._bit_depth)
+
+    def start(self) -> None:
+        with self._lock:
+            if self._thread is not None:
+                return
+            self._stop_event.clear()
+            self._queue.clear()
+            self._thread = threading.Thread(target=self._loop, daemon=True, name=f"exposures-{self.info.name}")
+            self._running = True
+            self._thread.start()
+
+    def stop(self) -> None:
+        t = self._thread
+        self._stop_event.set()
+        if t is not None:
+            t.join(10.0)
+        self._thread = None
+        self._running = False
+
+    def dropped_frames(self) -> int:
+        return self._queue.dropped
+
+    def read_frame(self, timeout_ms: int = 1000) -> Frame | None:
+        if not self._running:
+            time.sleep(0.01)
+            return None
+        return self._queue.get(timeout_ms / 1000)
+
+    def _loop(self) -> None:
+        while not self._stop_event.is_set():
+            with self._lock:
+                roi, bd, exp, gain = self._roi, self._bit_depth, self._exposure_us, self._gain
+            try:
+                data = self._expose(roi, exp, self._stop_event)
+            except Exception as e:  # noqa: BLE001 - reported by the next read_frame
+                log.warning("%s: exposure failed: %s", self.info.name, e)
+                self._queue.fail(e if isinstance(e, CameraError) else CameraError(str(e)))
+                self._stop_event.wait(1.0)
+                continue
+            if data is None or data.shape != (roi.h, roi.w):
+                continue
+            if bd == 8:
+                data = (data >> 8).astype(np.uint8)
+            self._seq += 1
+            self._queue.put(Frame(data, roi, shift_bayer(self.info.bayer, roi.x * roi.bin, roi.y * roi.bin),
+                                  time.time(), self._seq, exp, gain, bd))
+
+
+def to_top_bits(image: np.ndarray, max_adu: int) -> np.ndarray:
+    """Pixel values 0…max_adu as uint16 with their bits at the top (a 12-bit 4095 becomes 65520)."""
+    bits = max(1, min(16, int(max_adu).bit_length()))
+    img = np.clip(image, 0, (1 << bits) - 1).astype(np.uint16)
+    return img << (16 - bits) if bits < 16 else img
+
+
+class Align16:
+    """Puts 16-bit frames into the shared form: the ADC's bits at the top (a 12-bit camera gives multiples of 16).
+    Some SDKs send them right-aligned (0…4095) or switch between versions; the first frame with any signal tells
+    which: right-aligned data has values in the low bits that left-aligned data never has."""
+
+    def __init__(self, bits: int, name: str = "") -> None:
+        self.bits = bits
+        self.name = name
+        self.shift: int | None = 0 if bits >= 16 else None
+
+    def reset(self) -> None:
+        self.shift = 0 if self.bits >= 16 else None
+
+    def apply(self, src: np.ndarray, dst: np.ndarray) -> None:
+        if self.shift is None and src.any():
+            low = (1 << (16 - self.bits)) - 1
+            self.shift = 16 - self.bits if (src & low).any() else 0
+            log.info("%s: 16-bit data is %s-aligned", self.name, "right" if self.shift else "left")
+        if self.shift:
+            np.left_shift(src, self.shift, out=dst)
+        elif dst is not src:
+            dst[:] = src
+
+
+def pointer(buf: np.ndarray):
+    """buf's memory as the unsigned char * the SDKs take."""
+    return buf.ctypes.data_as(ctypes.POINTER(ctypes.c_ubyte))
+
+
+def text(raw: bytes) -> str:
+    return raw.split(b"\0", 1)[0].decode("utf-8", "replace").strip()

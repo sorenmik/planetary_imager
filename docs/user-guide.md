@@ -370,9 +370,18 @@ mount, so each driver can be tried without its mount. *Direct* skips the driver.
 
 ## 13. Connecting your own equipment
 
-* **ZWO camera**: on Windows install ZWO's camera driver; on Linux install the udev rules once (see the
-  [README](../README.md#install)). Choose the camera in the toolbar (⟳ rescans) or start with
-  `--hardware`. `planetary-imager --zwo-probe` lists the camera's controls and measures its frame rate.
+* **Camera**: on Windows install the maker's camera driver; on Linux the maker's udev rules once (see
+  the [README](../README.md#install)). ZWO cameras then work at once. For Player One, QHY, SVBONY and
+  the ToupTek-made brands (Altair, Omegon, MallinCam, RisingCam …) install the maker's own capture
+  software too: the app uses its library. **⚙ next to the camera list** (Camera setup) shows, for each
+  maker, which library was found, and lets you choose the file yourself (for example from the folder of
+  the maker's capture program). It also holds the INDI server's address and Alpaca servers the discovery
+  does not reach. Choose the camera in the toolbar (⟳ rescans) or start with `--hardware`.
+  `planetary-imager --camera-probe <kind>` (zwo, playerone, qhy, svbony, altaircam …) lists a camera's
+  controls and measures its frame rate.
+* **Any other camera** with an ASCOM driver (Windows), on an Alpaca server or on an INDI server appears in
+  the list too (as "ASCOM …", "Alpaca …", "INDI …"). These take single exposures one after the other: fine
+  for focusing and the Moon, too slow for lucky imaging of planets.
 * **Mount**: switch the mount on and plug in its USB cable (or join its WiFi network), press ⚙ next to the
   mount list and then **Find my mount**. It asks every serial port, the mounts' usual WiFi addresses,
   Alpaca servers on the network and an INDI server on this computer who they are, and lists what
@@ -442,7 +451,7 @@ Which other cameras are planned: [README](../README.md#supported-hardware) and
 | The Object view is turned or mirrored wrong | Calibrate lock-on (Mount tab); without it, drag the picture to match and use ⇋ (or set it on the Setup tab). |
 | The Object view's Sun is a plain disk | Today's image needs the internet once; the messages say if the download failed. |
 | The Great Red Spot is in the wrong place | Setup tab: press **Update now**, or type a recent longitude from JUPOS, the BAA or ALPO. The online values are partly extrapolated, so they can be a few degrees off (each degree is about 1⅔ minutes of transit time). |
-| No ZWO camera found | Windows: the ZWO driver. Linux: the udev rules, then reconnect. `planetary-imager --zwo-probe` lists the cameras the SDK sees. |
+| Camera not in the list | Windows: the maker's camera driver. Linux: its udev rules, then reconnect. ⟳ rescans and the messages say which makers' libraries are missing; QHY, SVBONY and the ToupTek-made brands need the maker's software installed, or the library chosen in Camera setup (⚙). `planetary-imager --camera-probe <kind>` lists the cameras an SDK sees. |
 | Find my mount finds no mount | The mount is on and its cable in (or this computer is on the mount's WiFi). Another program (the SynScan app, EQMOD, a planetarium) that holds the serial port keeps it from answering: close it. Linux: the `dialout` group. A Celestron must be past the hand controller's start screens. |
 | "Could not connect mount" | The message says why. A wrong port or address: ⚙ → Find my mount. ASCOM "cannot load the driver": the driver is not installed, or it is 32-bit only (ask its maker, or use it through Alpaca with ASCOM Remote). INDI: the driver's messages are in the program's log (`-v`). |
 | The mount moves the wrong way with the N/S/E/W buttons | ASCOM drivers choose the direction themselves; the iOptron and Celestron directions follow their makers' documents. Lock-on is not affected. |

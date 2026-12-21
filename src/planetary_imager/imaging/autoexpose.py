@@ -7,6 +7,8 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from ..hardware.camera import GAIN_DB10, ControlRange
+
 
 CLIP_LEVEL = 0.985  # a pixel at or above this fraction of full scale counts as clipped (over-exposed)
 
@@ -30,6 +32,8 @@ class AutoExposureSettings:
     min_exposure_us: int = 50
     min_gain: int = 0
     max_gain: int = 450
+    #: the camera's gain control: its unit turns gain steps into decibels (None: ZWO-like 0.1 dB steps)
+    gain_range: ControlRange | None = None
     clip_limit: float = 0.002  # fraction of object pixels allowed at saturation
     tolerance: float = 0.06  # |ln factor| considered converged
     damping: float = 0.7  # apply factor**damping per step
@@ -76,23 +80,24 @@ class AutoExposure:
             return None
         self.converged = False
         f = f**s.damping
-        exp, g = float(exposure_us), float(gain)
+        gr = s.gain_range or ControlRange("gain", s.min_gain, s.max_gain, s.min_gain, unit=GAIN_DB10)
+        exp, g = float(exposure_us), gr.to_db(float(gain))  # the gain in dB from here on
+        lo, hi = gr.to_db(float(s.min_gain)), gr.to_db(float(s.max_gain))
         if f > 1:
             new_exp = min(float(s.max_exposure_us), exp * f)
             new_exp = max(new_exp, exp)  # never shorten when too dark
             rem = f * exp / new_exp
-            new_g = min(float(s.max_gain), g + 200 * math.log10(rem))
-            if new_g < g:
-                new_g = g
+            new_g = max(g, min(hi, g + 20 * math.log10(rem)))
         else:
-            new_g = max(float(s.min_gain), g + 200 * math.log10(f))
-            rem = f / 10 ** ((new_g - g) / 200)
+            new_g = max(lo, g + 20 * math.log10(f))
+            rem = f / 10 ** ((new_g - g) / 20)
             new_exp = max(float(s.min_exposure_us), exp * rem)
         # if the exposure is above the user's max, pull it down and compensate with gain
         if new_exp > s.max_exposure_us:
             comp = new_exp / s.max_exposure_us
             new_exp = s.max_exposure_us
-            new_g = min(float(s.max_gain), new_g + 200 * math.log10(comp))
+            new_g = min(hi, new_g + 20 * math.log10(comp))
+        new_g = min(float(s.max_gain), max(float(s.min_gain), gr.from_db(new_g)))
         ne, ng = int(round(new_exp)), int(round(new_g))
         if ne == exposure_us and ng == gain:
             self.converged = True

@@ -121,10 +121,10 @@ practised (and tested) at your desk.
 
 | | Supported now | Planned |
 |---|---|---|
-| **Cameras** | ZWO ASI (colour cameras; ZWO's SDK is included) | QHYCCD · Player One · ToupTek-based (Altair, ToupTek, Omegon, RisingCam …) · SVBONY · any camera through ASCOM (Windows) or INDI (Linux) |
+| **Cameras** | ZWO ASI (its SDK comes with the app) · Player One · QHYCCD · SVBONY · ToupTek-made cameras (ToupTek, Altair, Omegon, MallinCam, RisingCam, OGMA, Bresser, Orion, TS, Meade, SVBONY SV605 …) with the maker's own software installed · any other camera through ASCOM (Windows), ASCOM Alpaca or INDI, at a few frames a second. Only ZWO cameras are tested on hardware so far | |
 | **Mounts** | Built in, nothing to install (USB or WiFi): OnStep / OnStepX · ZWO AM3 / AM5 / AM7 · Sky-Watcher equatorial mounts (EQ3 to EQ8, HEQ5, AZ-EQ5/6, Star Adventurer GTi) · Celestron (NexStar / StarSense hand controller) · iOptron (CEM26 to CEM120, GEM28/45) · Meade LX200 and compatibles. Any other mount: ASCOM (Windows), ASCOM Alpaca (network) or INDI (Linux, or an INDI server elsewhere). **Find my mount** looks for it | Celestron's WiFi (SkyPortal) without ASCOM · Sky-Watcher alt-az mounts without ASCOM / INDI |
 | **Focusers** | focus by hand, with the focus meter | motorised focusers |
-| **Computer** | Windows 10/11 (x64), Linux (x64; the ZWO libraries also for ARM64 / ARMv7) | |
+| **Computer** | Windows 10/11 (x64), Linux (x64; the included camera libraries also for ARM64 / ARMv7) | |
 
 More detail (protocols, commands, what a new driver needs): [docs/design.md](docs/design.md#4-hardware-support).
 
@@ -149,14 +149,18 @@ You need Python 3.11 or newer.
 uv venv && uv pip install -e ".[gui,dev]"      # or: python -m venv .venv && pip install -e ".[gui,dev]"
 ```
 
-**ZWO cameras.** The ZWO ASI SDK (v1.42, MIT licence, see
-[LICENSE-ZWO.txt](src/planetary_imager/hardware/zwo/sdk/LICENSE-ZWO.txt)) is included for Windows x64 and
-Linux x64 / arm64 / armv7. `python scripts/update_zwo_sdk.py` fetches the newest one from ZWO. To use
-another copy, set `ZWO_ASI_LIB=/path/to/ASICamera2.dll` (or `libASICamera2.so`).
+**Cameras.** The libraries of the makers whose licence allows it come with the app: so far ZWO (MIT;
+Player One has been asked to confirm its licence). They are not in this repository: `python scripts/fetch_sdks.py` downloads the pinned versions from
+[planetary_imager_sdks](https://github.com/sorenmik/planetary_imager_sdks) and checks them (`scripts/run.sh`
+and the build do it for you). Player One, QHY, SVBONY and the ToupTek-made brands (Altair, Omegon …) use the library
+their own capture software or driver package installs; Camera setup (⚙ next to the camera list) shows
+what was found and lets you choose the file. Each maker's licence is in `src/planetary_imager/sdk/<maker>/`
+and in the release archive's `THIRD-PARTY-NOTICES.txt`.
 
-* **Windows:** install the ZWO camera driver (zwoastro.com → Software → Camera Driver).
-* **Linux:** to use the camera without root, install the udev rules once, then reconnect the camera:
-  `sudo install src/planetary_imager/hardware/zwo/sdk/asi.rules /etc/udev/rules.d/`
+* **Windows:** install the maker's camera driver (ZWO: zwoastro.com → Software → Camera Driver).
+* **Linux:** to use the camera without root, install the maker's udev rules once, then reconnect the
+  camera: `sudo install src/planetary_imager/sdk/zwo/linux-x64/*.rules /etc/udev/rules.d/` (other makers'
+  software installs its own).
 
 **Mounts.** OnStep, ZWO AM, Sky-Watcher, Celestron, iOptron and Meade/LX200 mounts need nothing
 installed: plug in the USB cable (or join the mount's WiFi), press ⚙ next to the mount list and then
@@ -176,16 +180,16 @@ Other mounts go through their maker's driver, which you install:
 ```bash
 scripts/run.sh                   # asks: simulation or hardware (creates .venv on first run)
 scripts/run.sh sim               # straight into the simulator
-scripts/run.sh hardware          # the first ZWO camera, the last real mount preselected
+scripts/run.sh hardware          # the first real camera, the last real mount preselected
 ```
 
 or directly:
 
 ```bash
 planetary-imager --sim           # simulated camera and mount, connected
-planetary-imager --hardware      # connects the first ZWO camera
+planetary-imager --hardware      # connects the first real camera
 planetary-imager                 # connect devices yourself
-planetary-imager --zwo-probe     # check the camera: lists its controls and measures the frame rate
+planetary-imager --camera-probe zwo   # check a camera (zwo, playerone, qhy, altaircam …): controls, frame rate
 planetary-imager --fake-mount onstep 9999   # a simulated mount controller for other software (also zwo,
                                              # meade, celestron, skywatcher, ioptron, alpaca, indi)
 pytest                           # all tests run against the simulators
@@ -213,7 +217,7 @@ Windows file properties of `planetary-imager.exe` and the git tag `v<version>`. 
 3. On the other OS: `git checkout v0.2.0 && scripts/make_release.sh 0.2.0 --upload-only`.
 
 PyInstaller cannot cross-compile: build the Windows archive on Windows and the Linux one on Linux. The
-ZWO library is included in both.
+included camera libraries (those in the manifest: ZWO) for that platform go into both, with their licences.
 
 The screenshots and animations above are made by the program itself, with the simulator:
 `python tools/docs/make_media.py` ([tools/docs](tools/docs/make_media.py)).

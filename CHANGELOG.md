@@ -11,7 +11,12 @@ into every recording's `.txt` file, and (if allowed on the Setup tab) tells you 
 
 The first release.
 
-- **Capture**: ZWO ASI cameras, SER recording (raw Bayer or debayered), WinJUPOS file names, region of
+- **Cameras**: ZWO ASI (its library comes with the app), Player One, QHYCCD, SVBONY and the
+  ToupTek-made brands (ToupTek, Altair, Omegon, MallinCam, RisingCam, OGMA, Bresser, Orion, TS, Meade,
+  SVBONY's SV605 line) with the library from the maker's own software, and any other camera through
+  ASCOM, ASCOM Alpaca or INDI (single exposures). **Camera setup** (⚙ next to the camera list) shows
+  which library each maker's cameras use and lets you choose one.
+- **Capture**: SER recording (raw Bayer or debayered), WinJUPOS file names, region of
   interest and binning, sequences (N frames or T seconds, repeated every X minutes).
 - **Auto exposure** made for planets: short exposures, then just enough gain.
 - **Keeping the object centred**: software crop, moving the region of interest on the sensor, and mount

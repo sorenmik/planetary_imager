@@ -1,7 +1,7 @@
 [project]
 name = "planetary-imager"
 dynamic = ["version"]
-description = "Lunar & planetary capture for ZWO cameras and OnStep mounts"
+description = "Lunar & planetary capture: astronomy cameras (ZWO, Player One, QHY, SVBONY, ToupTek family, ASCOM, Alpaca, INDI) and mounts"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]

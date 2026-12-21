@@ -1,0 +1,34 @@
+{
+  "repo": "sorenmik/planetary_imager_sdks",
+  "sdks": {
+    "zwo": {
+      "version": "1.42",
+      "tag": "zwo-1.42",
+      "licence": "MIT",
+      "licence_source": "in the maker's download: 1794378673605-WhUVWbdDbT.zip.d/ASI_Camera_SDK/ASI_Windows_SDK_V1.42.zip.d/ASI SDK/license.txt",
+      "source": "https://dl.zwoastro.com/software?app=DeveloperCameraSdk&platform=windows86&region=Overseas",
+      "platforms": {
+        "windows-x64": {
+          "asset": "zwo-1.42-windows-x64.zip",
+          "sha256": "2bedf87a3ac903b48794e9799d8939dc27c57e8150bdf213188dd338cdf254eb",
+          "size": 1229704
+        },
+        "linux-x64": {
+          "asset": "zwo-1.42-linux-x64.zip",
+          "sha256": "f28e5db3f893f99ec2392809495cd89b836e95cc0d69b47837bbd39661738d47",
+          "size": 1193056
+        },
+        "linux-arm64": {
+          "asset": "zwo-1.42-linux-arm64.zip",
+          "sha256": "5c75730537e9bad109969d3741c2e30ba53454f26adda65cd355c362687ea535",
+          "size": 1159614
+        },
+        "linux-armv7": {
+          "asset": "zwo-1.42-linux-armv7.zip",
+          "sha256": "9a7a0cc58257c89a22983f55d1c2ba0ef0f534f0bbec08f8a5eadbd04affc888",
+          "size": 1102976
+        }
+      }
+    }
+  }
+}

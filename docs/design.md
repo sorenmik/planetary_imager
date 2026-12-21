@@ -104,10 +104,10 @@ Simulated camera models, with the scale at 2500 mm as an example:
 * **Python ≥ 3.11**, **PySide6** (Qt 6) for the GUI and **pyqtgraph** for the plots.
 * **NumPy + OpenCV** for all image work (debayering, resizing, moments, phase correlation, template
   matching, warping, FFT).
-* **ctypes** wrapper around ZWO's `ASICamera2` library (`ASICamera2.dll` on Windows,
-  `libASICamera2.so` on Linux). ZWO's SDK is MIT-licensed; its libraries are included in
-  `hardware/zwo/sdk/` (refreshed by `scripts/update_zwo_sdk.py`). Another copy can be chosen in the
-  settings or with the `ZWO_ASI_LIB` environment variable.
+* **ctypes** bindings of the camera makers' SDK libraries (ZWO, Player One, QHYCCD, SVBONY, ToupTek and the
+  brands it builds for). Those whose licence allows it (ZWO so far) come with the app, fetched by
+  version from a release repository rather than kept in git; the others are loaded from the maker's own
+  software, or a file chosen in Camera setup ([details](#camera-drivers-and-the-makers-libraries)).
 * **pyserial** for mounts over USB/serial, and plain sockets for mounts over WiFi (TCP, UDP) and for
   INDI (TCP) and Alpaca (HTTP, `urllib`). **pywin32** (Windows only) for ASCOM drivers (COM).
 * The **core has no Qt dependency**. The capture engine, analysis, guiding, sequencer, mosaic and lunar
@@ -190,8 +190,12 @@ flowchart LR
 ```
 src/planetary_imager/
   config.py               settings dataclass + JSON persistence (config/settings.json)
+  sdk/manifest.json       the camera SDKs the app includes (version, zips, SHA-256); the libraries themselves
+                          are fetched into sdk/<vendor>/<platform>/ (not in git)
   hardware/
-    camera.py             Camera ABC, CameraInfo, Frame, Roi, ControlRange
+    camera.py             Camera ABC, CameraInfo, Frame, Roi, ControlRange (gain units), FrameQueue
+    native.py             finding and loading the makers' libraries (LibSpec, platform tags)
+    sdk_store.py          the SDKs the app includes: manifest, download, hash check, unpack
     mount.py              Mount ABC (goto_offset, wait_idle, slew speeds), PulseTimer, local sidereal time
     transport.py          SerialTransport / TcpTransport / UdpTransport (byte links to a mount)
     lx200.py              Lx200Mount (the LX200 family) + ZwoAmMount, MeadeMount; RA/Dec text formats
@@ -205,12 +209,22 @@ src/planetary_imager/
     indi.py               IndiClient (XML over TCP), IndiMount, IndiServer, install hints
     connections.py        the kinds of mount, their settings, make_mount(), settings migration
     detect.py             Find my mount: serial ports, WiFi addresses, Alpaca, INDI
-    zwo/asi_sdk.py        raw ctypes bindings, library search
-    zwo/zwo_camera.py     ZwoCamera(Camera)
-    zwo/sdk/              ZWO's libraries (Windows x64, Linux x64/arm64/armv7), udev rules
+    cameras/registry.py   the kinds of camera (backends), scan, open, settings migration, library status
+    cameras/common.py     PullVideoCamera (SDKs with a video stream), ExposureLoopCamera (single exposures),
+                          Align16 (16-bit data to the top bits)
+    cameras/simulated.py  the simulator backend
+    cameras/zwo/          sdk.py (ctypes bindings of ASICamera2) + driver.py (ZwoCamera)
+    cameras/playerone/    sdk.py (PlayerOneCamera) + driver.py (PlayerOneCamera)
+    cameras/qhy/          sdk.py (qhyccd) + driver.py (QhyCamera, live mode)
+    cameras/svbony/       sdk.py (SVBCameraSDK) + driver.py (SvbonyCamera)
+    cameras/touptek/      sdk.py (one binding for every ToupTek-made brand) + driver.py (ToupCamera)
+    cameras/ascom_like.py AscomLikeCamera: the ICameraV3 interface, shared by ASCOM and Alpaca
+    cameras/ascom_camera.py, alpaca_camera.py, indi_camera.py   the fallbacks; fits.py reads INDI's images
     sim/sky.py            SimSky: scenes, pointing, seeing, optics model
     sim/scenes.py         the planets and the Sun as at a moment (bodies.render), the Moon, a star
     sim/camera.py         SimCamera(Camera) and the simulated camera models
+    sim/fake_sdks.py      stand-ins for the makers' SDK bindings (ZWO, Player One, QHY, SVBONY, ToupTek)
+    sim/camera_servers.py fake Alpaca and INDI cameras, a stand-in ASCOM camera object
     sim/mount.py          SimMount(Mount)
     sim/onstep_server.py  fake LX200 controllers over TCP: OnStep, ZWO AM, Meade
     sim/nexstar_server.py fake Celestron hand controller
@@ -299,12 +313,49 @@ Status: ✅ supported · 🔜 planned · — not planned
 
 | Vendor | Connection | Status | Notes |
 |---|---|---|---|
-| **ZWO ASI** (USB 2 and USB 3 cameras) | ZWO's `ASICamera2` SDK through ctypes; the SDK (MIT) is included | ✅ | Video mode (`ASIStartVideoCapture` / `ASIGetVideoData`), every control the camera reports, ROI and binning, ROI moves while streaming (`ASISetStartPos`), 8/16 bit. Colour cameras are the target; a mono camera should work for capture (no Bayer pattern) but is untested, and the ADC helper needs colour. |
-| **QHYCCD** | `qhyccd` SDK (live mode) | 🔜 | Planetary cameras (QHY5III series and others) in live-frame mode. |
-| **Player One** | `PlayerOneCamera` SDK | 🔜 | Its video API is close to ZWO's, so a driver can follow `ZwoCamera`. |
-| **ToupTek family**: ToupTek, Altair, Omegon, RisingCam, Mallincam and other OEM brands | `toupcam` SDK (the brands ship renamed copies, e.g. `altaircam`) | 🔜 | One driver can serve all brands by loading the library under its brand's name. |
-| **SVBONY** | `SVBCameraSDK` | 🔜 | ZWO-like video API. |
-| **ASCOM** (Windows) / **INDI** (Linux) cameras | ASCOM COM or Alpaca; INDI over TCP | 🔜 | A fallback for any camera. Slower than a native SDK: these interfaces are built around single exposures, not high-rate video (INDI has a video stream property, ASCOM does not). |
+| **ZWO ASI** (USB 2 and USB 3 cameras) | ZWO's `ASICamera2` SDK; included (MIT) | ✅ | Video mode (`ASIStartVideoCapture` / `ASIGetVideoData`), ROI moves while streaming (`ASISetStartPos`), 8/16 bit, serial numbers. Gain in 0.1 dB. |
+| **Player One** | `PlayerOneCamera` SDK; **not included yet** (its licence does not name redistribution; Player One has been asked) | ✅ untested on hardware | Continuous exposure mode (`POAStartExposure(…, false)` / `POAGetImageData`). ROI width a multiple of 4. |
+| **QHYCCD** | `qhyccd` SDK, live mode; **not included** (no licence to pass it on): QHY's own driver package installs it | ✅ untested on hardware | `BeginQHYCCDLive` / `GetQHYCCDLiveFrame` (polled). The ROI moves with the stream stopped. Gain has no stated unit. |
+| **ToupTek family**: ToupTek, Altair, Omegon, MallinCam, RisingCam, OGMA, Bresser, Orion, TS, Meade, SVBONY's SV605 line | the brand's own copy of ToupTek's SDK (`altaircam`, `omegonprocam` …); **not included** (no licence): the brand's capture software installs it | ✅ untested on hardware | One binding for every brand (library name and function prefix per brand). Pull mode with the SDK's event callback, RAW mode, gain in percent, black level as offset, digital binning. |
+| **SVBONY** (SV105, SV205, SV305, SV405 …) | `SVBCameraSDK`; **not included** (no stated terms) | ✅ untested on hardware | ZWO-like video API; the ROI moves with the stream stopped. |
+| **ASCOM** cameras (Windows), **ASCOM Alpaca** (network), **INDI** (any system) | COM, HTTP, INDI XML | ✅ | Fallbacks for any other camera: single exposures one after the other, so a few frames a second at best. Alpaca images as ImageBytes when offered; INDI images as FITS. |
+
+#### Camera drivers and the makers' libraries
+
+Every kind of camera is a **backend** in `cameras/registry.py`: a module with `scan()` (the cameras that can
+be opened now) and `open_camera()`. The toolbar's list scans every backend at once in threads, so a slow or
+missing SDK only affects its own cameras; a backend's trouble (no library, no server) is reported, never
+fatal. A camera is remembered by `backend:serial` (or `backend:model` when it has no serial).
+
+Two base classes do the common work. `PullVideoCamera` is for SDKs that hand over the next video frame
+when asked (ZWO, Player One, SVBONY, QHY, ToupTek): a driver maps a handful of `_sdk_*` calls (open,
+format, start position, start, stop, read) and gets controls, ROI changes and moves (with a restart where
+the SDK needs one) from the base class. `ExposureLoopCamera` is for the single-exposure interfaces
+(ASCOM, Alpaca, INDI): a thread exposes with the ROI of the moment and queues the frames.
+
+Gain units differ: ZWO's gain is in 0.1 dB, ToupTek's in percent (100 = unity), the others have no stated
+unit. `ControlRange.unit` says which, and auto exposure steps the gain in decibels whatever the unit
+(an unknown unit is taken to span 36 dB). Saved gain, offset and white balance values are applied only to
+a camera of the same family. 16-bit frames always carry the ADC's bits at the top; `Align16` detects
+SDKs that send them right-aligned (some ToupTek versions, SVBONY's RAW12).
+
+**Which libraries the app includes.** Only those whose licence clearly allows it: ZWO (MIT) so far; Player
+One is on hold until it confirms its licence (`VendorSpec.hold`). They
+are not kept in git: each version is a release of
+[planetary_imager_sdks](https://github.com/sorenmik/planetary_imager_sdks) with one zip per platform
+(library, licence, udev rules), pinned with its SHA-256 in `sdk/manifest.json`.
+`scripts/fetch_sdks.py` downloads and checks them (the build and `scripts/run.sh` call it);
+`scripts/update_sdks.py` makes the zips from the maker's download and refuses one without a licence.
+The other makers' libraries come from their own software; `hardware/native.py` looks in this order: the
+file chosen in Camera setup (⚙ next to the camera list, `sdk_paths`), the maker's environment variable
+(`QHY_LIB`, `ALTAIRCAM_LIB` …), the included copy, the maker's install folders, next to the executable,
+the system's search.
+
+**Testing.** `sim/fake_sdks.py` stands in for each maker's binding and renders a simulated sky, and
+`sim/camera_servers.py` serves fake Alpaca and INDI cameras; `tests/camera_contract.py` runs the same
+checks on every driver (controls, gain in dB, ROI rules, 8 and 16 bit, Bayer phase after a move).
+`tests/test_native_sdks.py` checks each binding against the real library where it is installed, and
+`pytest --camera=<backend>` runs the contract on a real camera.
 
 ### Mounts
 
@@ -348,12 +399,14 @@ adjusted for the ROI's start position), `timestamp` (UTC, as a float), `seq` (fr
 `exposure_us`, `gain`, `bit_depth` and `meta` (a dict the pipeline uses to pass results along, e.g. the
 planet's position and the shared small copy, section 17).
 
-ROI rules (ZWO's, enforced in the base class): the width is a multiple of 8, the height a multiple of 2,
-and the start x and y are **even**, so the Bayer phase never changes. The ASI120 also needs
-`w*h % 1024 == 0`.
+ROI rules come from `CameraInfo` (`width_align`, `height_align`, `x_align`, `y_align`, `area_align`) and
+are enforced in the base class: ZWO and SVBONY want widths in multiples of 8, Player One and QHY of 4, the
+others of 2; heights are even, and the start x and y are **even**, so the Bayer phase never changes. The
+ASI120 also needs `w*h % 1024 == 0`.
 
-`move_roi` first tries `ASISetStartPos` while the stream is running (supported by most current
-cameras). If the SDK refuses, it stops the stream, moves the ROI and restarts.
+`move_roi` moves the ROI while the stream runs where the SDK allows it (ZWO's `ASISetStartPos`, Player
+One, ToupTek's `put_Roi`); otherwise (QHY, SVBONY, or a ZWO camera that refuses) it stops the stream,
+moves the ROI and restarts.
 
 ### Mount interface
 
@@ -532,9 +585,12 @@ lock-protected `command()`, so the guider, the mosaic code and the GUI can share
 
 ### Adding a driver
 
-* **Camera**: subclass `Camera` (the ROI rules come with the base class), return frames with the right
-  Bayer pattern for the ROI (`shift_bayer`), and add the camera to the toolbar list
-  (`MainWindow._fill_cameras` / `toggle_camera`). `--zwo-probe` is a model for a command-line check.
+* **Camera**: write `cameras/<maker>/sdk.py` (ctypes bindings with a `LibSpec`) and `driver.py`, usually a
+  `PullVideoCamera` (or `ExposureLoopCamera` for single exposures) with `scan()` and `open_camera()`, and
+  add a `Backend` to `registry.BACKENDS`. Add a fake of the binding to `sim/fake_sdks.py`, run
+  `tests/camera_contract.py` on it, and a check of the real library to `tests/test_native_sdks.py`.
+  `--camera-probe <backend>` tries a real camera from the command line. Include the library with the app
+  (a spec in `scripts/update_sdks.py`) only if the maker's licence allows passing it on.
 * **Mount**: subclass `Mount`. `get_radec`, `pulse_guide`, `goto` and `is_slewing` are enough for
   lock-on and the mosaic; the optional methods enable field-rotation compensation (sidereal time,
   latitude, pier side), `get_tracking`/`set_tracking` the Mount tab's switch. Keep the
@@ -1662,6 +1718,8 @@ keeps them away from the real `config/settings.json`):
 | `test_engine.py`, `test_settings_persist.py` | capture engine, recording, sequencer; settings saved and restored |
 | `test_onstep.py`, `test_lx200.py` | OnStep, ZWO AM and Meade drivers ↔ the fake LX200 server in each dialect (parsing, low precision, GoTo, pulses in pieces or as timed moves, tracking, site, pier side, errors) |
 | `test_nexstar.py`, `test_ioptron.py`, `test_synscan.py` | Celestron, iOptron, Sky-Watcher ↔ their fake devices: identify, coordinates, GoTo, pulses in each sky direction (and the fallbacks for old firmware), tracking, moves; Sky-Watcher's model (round trip, home, south), a fresh controller, alt-az refused |
+| `test_cameras.py`, `camera_contract.py` | the same contract on every camera driver (simulator; ZWO, Player One, QHY, SVBONY and ToupTek against fake SDKs; ASCOM, Alpaca and INDI against fake devices): controls, gain in dB, ROI rules, 8/16 bit, Bayer phase after moves; 16-bit alignment, disconnects, the registry and scan, settings migration, the library search order, the SDK store (hash check, unsafe paths), FITS and ImageBytes |
+| `test_native_sdks.py` (`-m all_cameras`) | each binding against the maker's real library, where it is installed |
 | `test_alpaca_ascom.py`, `test_indi.py` | Alpaca ↔ fake Alpaca server (discovery, devices, GoTo, pulses, moves); the COM thread with a stand-in driver; the ASCOM Platform download (picked, checked, cleaned up); INDI ↔ fake INDI server (connect, GoTo, pulses, tracking, failures), install hints, driver names |
 | `test_detect.py`, `test_gui_mount.py` | Find my mount on fake serial ports and addresses; every simulator protocol; settings migration and per-kind settings; the connection window (tooltips, Find, Use), background connect, failures, Tracking on |
 | `test_control.py`, `test_field.py` | calibration recovers the camera angle, the loop holds a drifting target; surface lock and click to centre; mosaic planning, night side, past the limb, brightest tile, a full simulated run; field rotation and flips |
@@ -1673,8 +1731,10 @@ keeps them away from the real `config/settings.json`):
 
 Tools:
 
-* `planetary-imager --zwo-probe`: lists the ZWO cameras and their controls and measures the frame rate
-  (hardware smoke test).
+* `planetary-imager --camera-probe [KIND]`: lists the cameras of one backend (zwo, playerone, qhy, svbony,
+  altaircam …; all when none is given), their controls, and measures the frame rate (hardware smoke test).
+* `pytest --camera=<backend>`: the camera contract on a real camera; `pytest -m all_cameras` also checks
+  each binding against the real library where it is installed.
 * `planetary-imager --fake-mount KIND PORT`: a simulated mount controller for testing other software
   (`onstep`, `zwo`, `meade`, `celestron`, `skywatcher`, `ioptron`, `alpaca`, `indi`; port 0 picks a free
   one, and the port used is printed). `--fake-onstep PORT` is the same as `--fake-mount onstep PORT`.

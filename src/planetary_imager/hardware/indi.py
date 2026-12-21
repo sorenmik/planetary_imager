@@ -66,6 +66,22 @@ def parse_number(text: str) -> float:
 
 
 @dataclass
+class Blob:
+    format: str  # ".fits", ".fits.z" ...
+    data: bytes
+
+
+def _blob_bytes(text: str) -> bytes:
+    import base64
+    import binascii
+
+    try:
+        return base64.b64decode("".join(text.split()))
+    except (binascii.Error, ValueError):
+        return b""
+
+
+@dataclass
 class Prop:
     device: str
     name: str
@@ -75,6 +91,8 @@ class Prop:
     perm: str = ""
     order: list[str] = field(default_factory=list)
     values: dict[str, object] = field(default_factory=dict)
+    ranges: dict[str, tuple[float, float, float]] = field(default_factory=dict)  # numbers: (min, max, step)
+    seq: int = 0  # how many times the server has sent it (a new image is a new BLOB)
 
 
 class IndiClient:
@@ -160,6 +178,7 @@ class IndiClient:
                     self.props[key] = p
                 if el.get("state"):
                     p.state = el.get("state")
+                p.seq += 1
                 for child in el:
                     ename = child.get("name", "")
                     text = (child.text or "").strip()
@@ -170,6 +189,14 @@ class IndiClient:
                             p.values[ename] = parse_number(text)
                         except MountError:
                             pass
+                        if m[1] == "def":
+                            try:
+                                p.ranges[ename] = tuple(parse_number(child.get(k, "0"))  # type: ignore[assignment]
+                                                        for k in ("min", "max", "step"))
+                            except MountError:
+                                pass
+                    elif p.kind == "BLOB":
+                        p.values[ename] = Blob(child.get("format", ""), _blob_bytes(text))
                     elif p.kind == "Switch":
                         p.values[ename] = text == "On"
                     else:
@@ -237,6 +264,10 @@ class IndiClient:
         with self._cond:
             p.state = "Busy"
         self.send(f"<newNumberVector device={quoteattr(device)} name={quoteattr(name)}>{items}</newNumberVector>")
+
+    def enable_blobs(self, device: str, mode: str = "Also") -> None:
+        """Have the server send this device's BLOBs (images) too ("Also"), or not ("Never")."""
+        self.send(f"<enableBLOB device={quoteattr(device)}>{mode}</enableBLOB>")
 
     def set_text(self, device: str, name: str, values: dict[str, str]) -> None:
         p = self.prop(device, name)

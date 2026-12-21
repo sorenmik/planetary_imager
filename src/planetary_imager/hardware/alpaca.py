@@ -100,16 +100,21 @@ def discover(timeout: float = 1.5, targets: tuple[str, ...] = ("255.255.255.255"
     return list(found)
 
 
-def telescopes(host: str, port: int, timeout: float = 3.0) -> list[AlpacaDevice]:
-    """The telescopes (mounts) an Alpaca server offers."""
+def devices(host: str, port: int, kind: str = "telescope", timeout: float = 3.0) -> list[AlpacaDevice]:
+    """The devices of one kind ("telescope", "camera" ...) an Alpaca server offers."""
     reply = _http("GET", f"http://{host}:{port}/management/v1/configureddevices?ClientID={CLIENT_ID}"
                          f"&ClientTransactionID={next(_transactions)}", timeout=timeout)
     out = []
     for d in _value(reply, "Alpaca devices") or []:
-        if str(d.get("DeviceType", "")).lower() == "telescope":
+        if str(d.get("DeviceType", "")).lower() == kind:
             out.append(AlpacaDevice(host, port, int(d.get("DeviceNumber", 0)), str(d.get("DeviceName", "")),
                                     str(d.get("UniqueID", ""))))
     return out
+
+
+def telescopes(host: str, port: int, timeout: float = 3.0) -> list[AlpacaDevice]:
+    """The telescopes (mounts) an Alpaca server offers."""
+    return devices(host, port, "telescope", timeout)
 
 
 class AlpacaMount(AscomLikeMount):

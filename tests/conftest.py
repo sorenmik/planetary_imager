@@ -87,3 +87,25 @@ def cam(sky):
     c.start()
     yield c
     c.close()
+
+
+def pytest_addoption(parser):
+    parser.addoption("--camera", default=None, metavar="KIND",
+                     help="also run the camera contract on the first real camera of this kind (zwo, qhy, altaircam …)")
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "all_cameras: the camera scan asks every kind of camera, not only the "
+                                       "simulator (tests that need the makers' libraries)")
+
+
+@pytest.fixture(autouse=True)
+def _scan_only_simulators(request, monkeypatch):
+    """The main window's camera scan sees only the simulated cameras (no makers' libraries are loaded, and a
+    camera that happens to be plugged in does not change the tests), unless the test is marked all_cameras."""
+    if request.node.get_closest_marker("all_cameras") or request.config.getoption("--camera"):
+        return
+    from planetary_imager.hardware.cameras import registry
+
+    only = [registry.BACKENDS["sim"]]
+    monkeypatch.setattr(registry, "backends", lambda: list(only))

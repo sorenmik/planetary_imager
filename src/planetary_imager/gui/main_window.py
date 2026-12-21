@@ -30,8 +30,6 @@ from .panels import (
 
 log = logging.getLogger(__name__)
 
-SIM_MODELS = ["ASI178MC", "ASI120MC", "ASI533MC", "Custom"]  # Custom: the sensor on the Setup tab
-
 
 @dataclass
 class AppContext:
@@ -121,14 +119,14 @@ class DetachedPanel(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self, settings: Settings, mode: str | None = None) -> None:
         """mode: None (manual), "sim" (simulated camera + mount, auto-connect) or
-        "hardware" (first ZWO camera auto-connected; a real mount kind preselected, OnStep if it was the
+        "hardware" (the first real camera auto-connected; a real mount kind preselected, OnStep if it was the
         simulator)."""
         super().__init__()
         from .. import __version__
 
         self.setWindowTitle(f"Planetary Imager {__version__}" + (" — SIMULATION" if mode == "sim" else ""))
         if mode == "sim":
-            settings.camera_choice = "Simulator ASI178MC"
+            settings.camera_choice = "sim:ASI178MC"
             settings.mount_choice = "Simulator"
         elif mode == "hardware" and settings.mount_choice == "Simulator":
             settings.mount_choice = "OnStep"
@@ -144,7 +142,10 @@ class MainWindow(QMainWindow):
         self.addToolBar(tb)
         self.cam_combo = QComboBox()
         self.cam_combo.setMinimumWidth(230)
-        self._fill_cameras()
+        self._cam_refs: dict = {}  # combo item data (CameraRef.key) -> CameraRef
+        self._scan_token = 0  # the camera scan running in the background (its number), see _fill_cameras
+        self._after_scan: list = []  # called (on the GUI thread) when that scan is done
+        self._fill_cameras(announce=False)
         self.cam_btn = QPushButton("Connect camera")
         self.cam_btn.setCheckable(True)
         from ..hardware import connections
@@ -165,9 +166,14 @@ class MainWindow(QMainWindow):
         self.rec_btn.setStyleSheet(theme.record_button_stylesheet())
         refresh = QPushButton("⟳")
         refresh.setAccessibleName("Rescan cameras")
-        refresh.clicked.connect(self._fill_cameras)
+        refresh.clicked.connect(lambda: self._fill_cameras(announce=True))
+        self.cam_setup_btn = QPushButton("⚙")
+        self.cam_setup_btn.setAccessibleName("Camera setup")
+        self.cam_setup_btn.clicked.connect(self.camera_setup)
+        tip(self.cam_setup_btn, "Camera setup: the makers' camera libraries (for makers whose library cannot come "
+                                "with the app) and the INDI and Alpaca servers to look on.")
         tip(self.cam_combo, "Camera to use. 'Simulator …' cameras work without any hardware.")
-        tip(refresh, "Scan again for connected ZWO cameras (e.g. after plugging one in).")
+        tip(refresh, "Scan again for connected cameras (e.g. after plugging one in).")
         tip(self.cam_btn, "Connect or disconnect the selected camera.")
         tip(self.mount_combo, "The mount: None (no mount control), Simulator, one of the mounts the app drives "
                               "itself (OnStep, ZWO AM, Meade/LX200, Celestron, Sky-Watcher, iOptron), or any "
@@ -178,7 +184,7 @@ class MainWindow(QMainWindow):
         tip(self.preview_btn, "Start or stop the live image from the camera.")
         tip(self.rec_btn, "Start or stop recording a SER file, using the frame/duration/repeat settings on the "
                           "Sequence tab.")
-        for w in (QLabel(" Camera "), self.cam_combo, refresh, self.cam_btn, QLabel("   Mount "), self.mount_combo,
+        for w in (QLabel(" Camera "), self.cam_combo, refresh, self.cam_setup_btn, self.cam_btn, QLabel("   Mount "), self.mount_combo,
                   self.mount_setup_btn, self.mount_btn, QLabel("   "), self.preview_btn, self.rec_btn):
             tb.addWidget(w)
         ext = tb.findChild(QToolButton, "qt_toolbar_ext_button")
@@ -302,12 +308,19 @@ class MainWindow(QMainWindow):
 
     def _autostart(self, mode: str) -> None:
         if mode == "hardware":
-            zwo = [i for i in range(self.cam_combo.count()) if self.cam_combo.itemText(i).startswith("ZWO")]
-            if not zwo:
-                QMessageBox.warning(self, "Hardware mode", "No ZWO camera found (or the ASI SDK library is "
-                                    "missing — set ZWO_ASI_LIB). Pick a camera manually.")
+            if self._scan_token and self._scanning:  # the cameras are still being looked for
+                self._after_scan.append(lambda: self._autostart(mode))
                 return
-            self.cam_combo.setCurrentIndex(zwo[0])
+            from ..hardware.cameras.registry import BACKENDS
+
+            real = [i for i in range(self.cam_combo.count())
+                    if (r := self._cam_refs.get(self.cam_combo.itemData(i))) is not None and r.backend != "sim"
+                    and BACKENDS[r.backend].native]
+            if not real:
+                QMessageBox.warning(self, "Hardware mode", "No camera found (is it plugged in, and is the maker's "
+                                    "driver installed?). Pick a camera manually.")
+                return
+            self.cam_combo.setCurrentIndex(real[0])
             self.cam_btn.setChecked(True)
             self.log(f"Hardware mode: mount preselected as '{self.mount_combo.currentText()}' — "
                      "check the port in settings, then press Connect mount.")
@@ -392,20 +405,96 @@ class MainWindow(QMainWindow):
         self.bridge.log.emit(msg)
 
     # ------------------------------------------------------------------ devices
-    def _fill_cameras(self) -> None:
-        cur = self.cam_combo.currentText() or self.ctx.settings.camera_choice
-        self.cam_combo.clear()
-        self.cam_combo.addItems([f"Simulator {m}" for m in SIM_MODELS])
-        try:
-            from ..hardware.zwo.zwo_camera import list_cameras
+    _scanning = False
+    _last_scan: list = []  # the real cameras the last scan found
 
-            for i, name in list_cameras(self.ctx.settings.zwo_lib or None):
-                self.cam_combo.addItem(f"ZWO #{i} {name}")
-        except Exception as e:  # noqa: BLE001
-            log.info("ZWO SDK not available: %s", e)
-        idx = self.cam_combo.findText(cur)
+    def _fill_cameras(self, announce: bool = False) -> None:
+        """The simulated cameras at once, then the real ones from a scan in the background (some makers' SDKs
+        take a few seconds). announce: say in the log what was found and which makers' libraries are missing."""
+        from ..hardware.cameras import registry
+
+        s = self.ctx.settings
+        cur = self.cam_combo.currentData() or s.camera_choice
+        sims = registry.scan(s, ["sim"]).cameras
+        self._set_camera_items(sims, cur)
+        self._scan_token += 1
+        token = self._scan_token
+        self._scanning = True
+        # the connected camera's own SDK is not asked again (some, QHY's, do not like a scan while a camera
+        # streams): its cameras from the last scan stay in the list
+        busy = None
+        if self.ctx.camera is not None:
+            ref = self._cam_refs.get(self.cam_combo.currentData())
+            busy = ref.backend if ref is not None else None
+        kept = [r for r in self._last_scan if r.backend == busy]
+        others = [b.key for b in registry.backends() if b.key not in ("sim", busy)]
+
+        def run() -> None:
+            res = registry.scan(s, others)
+            res.cameras = kept + res.cameras
+            self.bridge.call.emit(lambda: self._scan_done(token, sims, res, announce))
+
+        threading.Thread(target=run, daemon=True, name="camera-scan").start()
+
+    def _scan_done(self, token: int, sims: list, res, announce: bool) -> None:
+        if token != self._scan_token:  # an older scan: a newer one is running
+            return
+        self._scanning = False
+        self._last_scan = res.cameras
+        self._set_camera_items(sims + res.cameras, self.cam_combo.currentData() or self.ctx.settings.camera_choice)
+        log.info("cameras found: %s; not available: %s", [c.key for c in res.cameras], res.problems)
+        if announce:
+            from ..hardware.cameras.registry import BACKENDS, label
+
+            names = ", ".join(label(c) for c in res.cameras) or "none"
+            self.log(f"Cameras found: {names}")
+            from ..hardware import sdk_store
+
+            bundled = set(sdk_store.load_manifest().get("sdks", {}))
+            missing = {k for k, why in res.problems.items()
+                       if BACKENDS[k].native and "library" in why and "not found" in why}
+            ours = sorted({BACKENDS[k].label for k in missing if BACKENDS[k].sdk in bundled})
+            if ours:
+                self.log("Missing camera libraries that come with the app: " + ", ".join(ours)
+                         + " (from source: run scripts/fetch_sdks.py)")
+            if missing - {k for k in missing if BACKENDS[k].sdk in bundled}:
+                self.log("Cameras of other makers (Player One, QHY, SVBONY, Altair, Omegon and the other ToupTek-made "
+                         "brands) need the maker's own software installed, or its library chosen with ⚙ (Camera setup).")
+        todo, self._after_scan = self._after_scan, []
+        for fn in todo:
+            fn()
+
+    def _set_camera_items(self, refs: list, cur: str) -> None:
+        from ..hardware.cameras.registry import label
+
+        self.cam_combo.blockSignals(True)
+        self.cam_combo.clear()
+        self._cam_refs = {}
+        seen: dict[str, int] = {}
+        for r in refs:
+            text = label(r)
+            seen[text] = seen.get(text, 0) + 1
+            if seen[text] > 1:  # two cameras of the same model
+                text += f" ({seen[text]})"
+            key = r.key if r.key not in self._cam_refs else f"{r.key}#{seen[label(r)]}"
+            self._cam_refs[key] = r
+            self.cam_combo.addItem(text, key)
+        idx = self.cam_combo.findData(cur)
+        if idx < 0:  # by model: older settings, or the camera's serial is not known before it is opened
+            idx = next((i for i in range(self.cam_combo.count())
+                        if self._cam_refs[self.cam_combo.itemData(i)].matches(cur)), -1)
         if idx >= 0:
             self.cam_combo.setCurrentIndex(idx)
+        self.cam_combo.blockSignals(False)
+
+    def camera_setup(self) -> None:
+        from .camera_dialog import CameraDialog
+
+        d = CameraDialog(self, self.ctx.settings)
+        if d.exec():
+            d.apply()
+            self.ctx.settings.save()
+            self._fill_cameras(announce=True)
 
     def toggle_camera(self, on: bool) -> None:
         ctx = self.ctx
@@ -423,27 +512,22 @@ class MainWindow(QMainWindow):
             for p in self.panels:
                 p.on_connected()
             return
-        choice = self.cam_combo.currentText()
-        try:
-            if choice.startswith("Simulator"):
-                from ..hardware.sim.camera import SimCamera
-                from ..hardware.sim.sky import SimSky
+        from ..hardware.cameras import registry
 
-                from ..hardware.sim.camera import CUSTOM, custom_model
+        ref = self._cam_refs.get(self.cam_combo.currentData())
+        try:
+            if ref is None:
+                raise RuntimeError("choose a camera")
+            if ref.backend == "sim":
+                from ..hardware.sim.sky import SimSky
 
                 s = self.ctx.settings
                 ctx.sky = SimSky(s.sim_scene)
                 ctx.sky.grs = (s.grs_l2, s.grs_date, s.grs_drift)
-                model = choice.split()[-1]
-                info = custom_model(s.sim_sensor_w, s.sim_sensor_h, s.sim_pixel_um) if model == CUSTOM else None
-                cam = SimCamera(ctx.sky, model, info=info)
-            else:
-                from ..hardware.zwo.zwo_camera import ZwoCamera
-
-                idx = int(choice.split("#")[1].split()[0])
-                cam = ZwoCamera(idx, self.ctx.settings.zwo_lib or None)
+            cam = registry.open_camera(ref, self.ctx.settings, ctx.sky)
             cam.open()
         except Exception as e:  # noqa: BLE001
+            ctx.sky = None
             QMessageBox.warning(self, "Camera", f"Could not open camera:\n{e}")
             self.cam_btn.setChecked(False)
             return
@@ -453,7 +537,11 @@ class MainWindow(QMainWindow):
         ctx.engine = CaptureEngine(cam)
         ctx.sequencer = Sequencer(ctx.engine)
         self.capture._stab(reapply=self.capture.crop.isChecked())
-        ctx.settings.camera_choice = choice
+        if ref.backend != "sim" and cam.info.serial:  # remember it by its serial number from now on
+            ref = replace(ref, serial=cam.info.serial)
+        if ref.matches(ctx.settings.guide_cal_camera):  # the lock-on calibration was made with this camera
+            ctx.settings.guide_cal_camera = ref.key
+        ctx.settings.camera_choice = ref.key
         self.cam_btn.setText("Disconnect camera")
         self.log(f"Connected {cam.info.name}: {cam.info.max_width}×{cam.info.max_height}, "
                  f"{cam.info.pixel_um:g} µm, {ctx.image_scale():.3f}\"/px at "

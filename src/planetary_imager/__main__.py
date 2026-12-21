@@ -16,10 +16,15 @@ def main(argv: list[str] | None = None) -> int:
                     help="run only a simulated mount controller on this port (for testing other software). "
                          f"KIND: {', '.join(FAKE_MOUNTS)}")
     ap.add_argument("--fake-onstep", type=int, metavar="PORT", help="the same as --fake-mount onstep PORT")
-    ap.add_argument("--zwo-probe", action="store_true", help="list ZWO cameras/controls and grab 100 frames")
+    ap.add_argument("--camera-probe", nargs="?", const="all", metavar="KIND",
+                    help="list the connected cameras (of one KIND, e.g. zwo, qhy, altaircam), then open the first "
+                         "one, list its controls and grab 100 frames")
+    ap.add_argument("--zwo-probe", action="store_true", help=argparse.SUPPRESS)  # older name: --camera-probe zwo
+    # the build's check: open the window, connect the simulated camera, get frames, quit (exit 0 = all well)
+    ap.add_argument("--smoke-test", action="store_true", help=argparse.SUPPRESS)
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--sim", action="store_true", help="start with simulated camera + mount, connected")
-    mode.add_argument("--hardware", action="store_true", help="start with the first ZWO camera connected")
+    mode.add_argument("--hardware", action="store_true", help="start with the first real camera connected")
     ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
@@ -39,7 +44,9 @@ def main(argv: list[str] | None = None) -> int:
         return _fake_mount(kind, port_n)
 
     if args.zwo_probe:
-        return _zwo_probe()
+        args.camera_probe = "zwo"
+    if args.camera_probe:
+        return _camera_probe(args.camera_probe)
 
     from PySide6.QtWidgets import QApplication
 
@@ -51,9 +58,53 @@ def main(argv: list[str] | None = None) -> int:
     theme.apply(app)  # before any window or plot is created (plots read their colours on creation)
     from .gui.main_window import MainWindow
     mode = "sim" if args.sim else "hardware" if args.hardware else None
+    if args.smoke_test:
+        return _smoke_test(app, MainWindow)
     w = MainWindow(Settings.load(), mode=mode)
     w.showMaximized()
     return app.exec()
+
+
+def _smoke_test(app, window_class) -> int:
+    """Start the GUI on a simulated camera and mount with throw-away settings; 0 when frames arrive in time."""
+    from PySide6.QtCore import QTimer
+
+    from .config import Settings
+    from .hardware.cameras import registry
+
+    try:  # the update check and the downloads need HTTPS
+        import ssl  # noqa: F401
+    except ImportError as e:
+        print(f"smoke test: no HTTPS (ssl does not import: {e})", flush=True)
+        return 1
+    for b in registry.BACKENDS.values():  # every driver module is in the build (they are imported by name)
+        try:
+            b.driver()
+        except ImportError as e:
+            print(f"smoke test: the {b.key} camera driver is missing: {e}", flush=True)
+            return 1
+    w = window_class(Settings(), mode="sim")
+    w.ctx.settings.save = lambda *a, **k: None  # never touch the real settings
+    w.show()
+    result = {"code": 1}
+    start = time.monotonic()
+
+    def check() -> None:
+        eng = w.ctx.engine
+        if eng is not None and eng.latest() is not None:
+            print(f"smoke test: frames from {w.ctx.camera.info.name}", flush=True)
+            result["code"] = 0
+        elif time.monotonic() - start < 30:
+            QTimer.singleShot(250, check)
+            return
+        else:
+            print("smoke test: no frames in 30 s", flush=True)
+        w.close()
+        app.quit()
+
+    QTimer.singleShot(500, check)
+    app.exec()
+    return result["code"]
 
 
 FAKE_MOUNTS = ("onstep", "zwo", "meade", "celestron", "skywatcher", "ioptron", "alpaca", "indi")
@@ -110,19 +161,34 @@ def _fake_mount(kind: str, port: int) -> int:
     return 0
 
 
-def _zwo_probe() -> int:
-    from .hardware.zwo.zwo_camera import ZwoCamera, list_cameras
+def _camera_probe(kind: str) -> int:
+    from .config import Settings
+    from .hardware.cameras import registry
 
-    cams = list_cameras()
-    print("SDK cameras:", cams)
+    settings = Settings.load()
+    which = None if kind == "all" else [kind]
+    if which and kind not in registry.BACKENDS:
+        print(f"unknown kind {kind!r}; one of: {', '.join(registry.BACKENDS)}")
+        return 2
+    res = registry.scan(settings, which)
+    for key, why in res.problems.items():
+        print(f"  {key}: {why}")
+    cams = [c for c in res.cameras if c.backend != "sim" or kind == "sim"]
+    print("Cameras:", ", ".join(f"{registry.label(c)} [{c.key}]" for c in cams) or "none")
     if not cams:
         return 1
-    cam = ZwoCamera(0)
+    sky = None
+    if cams[0].backend == "sim":
+        from .hardware.sim.sky import SimSky
+
+        sky = SimSky()
+    cam = registry.open_camera(cams[0], settings, sky)
     cam.open()
     print(cam.info)
     for c in cam.controls().values():
-        print(f"  {c.name:12s} {c.min}..{c.max} default {c.default} writable={c.writable}")
-    cam.set_control("exposure", 5000)
+        print(f"  {c.name:12s} {c.min}..{c.max} default {c.default} {c.unit} writable={c.writable}")
+    if "exposure" in cam.controls():
+        cam.set_control("exposure", 5000)
     cam.start()
     t0, n = time.time(), 0
     while n < 100 and time.time() - t0 < 30:
