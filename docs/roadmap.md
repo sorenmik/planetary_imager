@@ -41,7 +41,8 @@ CH4) in the simulator.
 ## 2. Next: more equipment
 
 The program now drives the common planetary cameras and nearly every mount. Most drivers are tested
-against simulated SDKs and devices only, so trying them on real equipment comes first.
+against simulated SDKs and devices only, so trying them on real equipment comes first: what to try is in
+[hardware-testing.md](hardware-testing.md).
 
 | Item | What | Why |
 |---|---|---|

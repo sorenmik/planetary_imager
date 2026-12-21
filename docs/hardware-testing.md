@@ -1,0 +1,174 @@
+# Planetary Imager – Testing with real hardware
+
+The camera and mount drivers are written from the makers' documents and headers. The automated tests run
+them against simulated SDKs and simulated mount controllers ([design.md](design.md#cameras)), so the logic
+is checked, but how each real device behaves is not. This page lists what to try on real equipment, in a
+useful order, and what to report.
+
+Most camera checks work in daylight, aimed at something far away through a window. Mount checks need the
+mount set up; the features at the end need a clear night.
+
+## Contents
+
+1. [Before you start](#1-before-you-start)
+2. [Cameras](#2-cameras)
+3. [Mounts](#3-mounts)
+4. [At the telescope: the features end to end](#4-at-the-telescope-the-features-end-to-end)
+5. [Reporting](#5-reporting)
+6. [What has been tested](#6-what-has-been-tested)
+
+---
+
+## 1. Before you start
+
+* Use the newest code or release, and note its version (window title, or the Setup tab).
+* Start from a terminal with `-v` (`planetary-imager --hardware -v`, or `scripts/run.sh hardware -v`), so
+  the driver's messages are printed. Keep that output: it is the most useful part of a report.
+* Install the maker's camera driver (Windows) or udev rules (Linux) first, as in the
+  [user guide](user-guide.md#13-connecting-your-own-equipment). For Player One, QHY, SVBONY and the
+  ToupTek-made brands, also the maker's capture software: the app uses its library.
+* **Safety with a mount**: balance the telescope, keep cables free to move, and stay within reach of the
+  power switch. Start with a low GoTo speed (Mount tab). **In daylight, cap the telescope and the finder
+  before any GoTo**: a slew can pass the Sun.
+
+## 2. Cameras
+
+### 2.1 Automated checks (about 5 minutes)
+
+With the camera plugged in:
+
+```
+python -m pytest tests/test_native_sdks.py -v
+python -m pytest tests/test_cameras.py --camera=<kind> -k real_camera -v
+planetary-imager --camera-probe <kind>
+```
+
+`<kind>` is the camera's backend: `zwo`, `playerone`, `qhy`, `svbony`, `toupcam`, `altaircam`,
+`omegonprocam`, `mallincam`, `ogmacam`, `bressercam`, `nncam` (RisingCam), `starshootg` (Orion),
+`tscam`, `meadecam`, `svbonycam` (SV605 line), `ascom`, `alpaca` or `indi`.
+
+* **test_native_sdks** checks that the maker's library loads and has every function the app uses.
+* **The camera contract** runs the checks every driver gets against its fake SDK on the first real camera
+  of that kind: controls, gain in decibels, ROI rules, 8 and 16-bit frames, the Bayer phase after an ROI
+  move, start and stop. For `ascom` the first camera may be ASCOM's own simulator: unplug or skip it.
+* **--camera-probe** lists the camera's controls and grabs 100 frames, with the frame rate.
+
+### 2.2 In the app: every camera
+
+| Check | What to look for |
+|---|---|
+| Connect | The message and the Setup tab's camera line give the right model, sensor size, pixel size and *mono* or *colour (pattern)*. |
+| Controls | Exposure, gain, offset, USB bandwidth, high-speed mode and the sensor temperature (if it has one) do what they say. A mono camera shows no white balance row. |
+| Preview | A clean picture with no fine grid pattern, no tint, no stripes or torn frames. |
+| ROI sizes | 320×240, 640×480, the full sensor, bin 2 (and 3, 4 if offered). No errors in the messages; the frame rate goes up as the ROI gets smaller. |
+| ROI moves | **Centre on object** and the stabiliser's *Move ROI to follow planet* move the read-out area while the preview runs, without long stalls. |
+| 8 and 16 bit | On the same scene the *peak … % of full scale* under the histogram is about the same in both. If 16 bit reads about 1/16 (or 1/4) of 8 bit, the 16-bit data is aligned wrongly: report it with the camera's bit depth. |
+| Frame rate | Note the frame rate at 640×480, 8 bit, and the dropped frames in the status bar. If frames stall or drop, lower the USB bandwidth and note where it became steady. |
+| Auto exposure | **Auto once** settles on a bright target, with the level within the Capture tab's target. The gain steps look sensible (the gain unit differs per maker). |
+| Clipping | Stripes appear on a clipped area (a lamp, a sunlit roof) and the clipped-pixel count goes up. |
+| Recording | Record about 200 frames in 8 bit and in 16 bit. Open them in AutoStakkert!, PIPP or SER Player: the right size, the right colour mode, the timestamps rising. The `.txt` file next to each holds the camera, ROI, exposure, gain and frame rate. |
+| Long run | Ten minutes of preview, then a 2-minute recording: no growing delay, no error. |
+| Reconnect | Disconnect and connect again; close and restart the app: the camera is found again and its settings come back. |
+| Unplug | Pull the USB cable during the preview: the app reports it and keeps running; after plugging in, ⟳ finds the camera again. |
+
+### 2.3 Mono cameras
+
+* Grey preview with no grid; the Capture tab's debayer choice is greyed out; the ADC tab says it needs a
+  colour camera.
+* Recordings open as mono, and the `.txt` file says `Sensor=mono` and `Bayer=-`.
+* Setup → **Sensor** → *Colour, RGGB* turns the preview into speckled colour noise (the override works);
+  set it back to *As the driver reports*.
+
+### 2.4 Colour cameras
+
+* **Colours right**: a red object is red and a blue one blue. Red and blue swapped, or a green or magenta
+  tint, means a wrong Bayer pattern: note which pattern on the Setup tab's **Sensor** choice fixes it.
+* **After ROI moves**: the colours stay right when the ROI is moved (the start is kept even, so the
+  pattern never changes).
+* White balance red and blue change the preview's colour balance.
+* A debayered recording opens as colour (RGB) in AutoStakkert! or SER Player.
+
+### 2.5 What is special per maker
+
+| Maker | Also check |
+|---|---|
+| **ZWO** | ROI moves while streaming (no restart). The USB 2 ASI120MM / MC needs a frame area that is a multiple of 1024 and a low USB bandwidth; the original ASI120 may need ZWO's "compatible" firmware on USB 3 ports. |
+| **Player One** | ROI widths in multiples of 4. Its library is not included yet: the Player One software must be installed. |
+| **QHYCCD** | Live mode; an ROI move restarts the stream (a short pause is expected). The gain has no stated unit: does auto exposure step it sensibly? *USB traffic* (shown as bandwidth): higher is slower. A colour camera must deliver raw Bayer data, not colour. |
+| **SVBONY** | An ROI move restarts the stream. 16-bit alignment (some models send RAW12 right-aligned). Mono models use the Y8 / Y16 formats. |
+| **ToupTek family** (Altair, Omegon, MallinCam, RisingCam, OGMA, Bresser, Orion, TS, Meade, SV605) | 16-bit alignment (some SDK versions send it right-aligned). Gain in percent (100 = unity), black level as the offset, binning. The brand's own library is the one found (Camera setup ⚙ shows it). |
+| **ASCOM / Alpaca** | Single exposures: a few frames a second is normal. `SensorType` and the Bayer offsets (colours right?). Gains by name (a list) or by number. |
+| **INDI** | A colour camera without `CCD_CFA` is taken for mono: fix it on the Setup tab and report the driver. Binning, ROI and gain reach the driver. |
+
+## 3. Mounts
+
+### 3.1 Every mount
+
+| Check | What to look for |
+|---|---|
+| Find my mount | ⚙ next to the mount list → **Find my mount** lists the mount with the right name. Close other programs that hold the port first. |
+| Connect | It connects, and the Mount tab shows a position that matches the hand controller or the mount's app, and the site (latitude, longitude). |
+| Manual moves | N, S, E and W move the mount while held down, at each rate, in the directions the buttons say; ■ stops. Through ASCOM the directions may be swapped on some drivers: note which. |
+| Tracking | **Tracking on** shows the mount's own state and switches it. Sidereal, lunar and solar rates are taken. |
+| GoTo | The Moon tab's **Go to** (a feature by name) and the Moon mosaic's moves end where intended. The GoTo speed is taken (OnStep only; other mounts keep their own). ■ stops a GoTo. |
+| Guide pulses and calibration | Mount tab → **Calibrate** on a planet or the Moon finishes, and its result (the image's angle, mirrored or not) matches the camera's orientation. |
+| Lock-on | **Lock** holds a planet (Planet) or the Moon's surface (Surface) for 15 minutes or more. Note the error graph's size and any steps. |
+| Click to centre | On the Moon, a click on a crater brings it to the centre of the image. |
+| Pier side | The side shown matches the telescope (German equatorial mounts; Sky-Watcher and Meade report none). |
+| Meridian flip | After a flip (the mount's own, or by GoTo across the meridian), lock-on and the Moon labels keep working without a new calibration. |
+| Alt-az | The Mount tab's type set to *Alt-az*: lock-on keeps working for an hour while the field turns. |
+| Reconnect and unplug | Disconnect and connect again. Pull the cable while connected: the app reports it and keeps running. |
+
+### 3.2 What is special per mount
+
+| Mount | Also check |
+|---|---|
+| **OnStep / OnStepX** | USB and WiFi (192.168.0.1:9999). Guide pulses up to the longest the calibration uses. GoTo speed from the Mount tab. |
+| **ZWO AM3 / AM5 / AM7** | USB and WiFi (192.168.4.1:4030). Guide pulses only while tracking. The park state, and the error messages when a GoTo is refused (below the horizon, parked). |
+| **Meade LX200 / Autostar** | The alignment mode (alt-az, polar, land) is read. Guide pulses are short moves at the guide rate: is the calibration clean? |
+| **Celestron** | Align with the hand controller first; GoTo before that is refused with a message. Timed guide pulses need motor firmware 6.12 or newer: note the firmware the messages give. Pier side in the southern hemisphere, if possible. |
+| **Sky-Watcher** | The mount's USB port (115200), an EQDIR cable (9600), a hand controller in PC-direct mode, and WiFi. A mount just switched on is set up at home (counterweight down, at the pole) and starts tracking: check the position then reads right. GoTo legs land on target. No pier side: after a flip made elsewhere, calibrate again. |
+| **iOptron** | USB and WiFi (10.10.100.254:8899). Pulse guiding with new (2021 or later) and older firmware, if possible. A small GoTo never flips the counterweight side. |
+| **ASCOM** | With the maker's real driver (not only the simulator). 64-bit drivers load; a 32-bit-only driver gets a clear message. **Driver settings…** opens the driver's window. |
+| **Alpaca** | Discovery finds the server; the address can also be typed. Pulses and GoTo as above. |
+| **INDI** | With the app starting `indiserver` (localhost) and with a server on another computer. The *Mount's port* setting reaches the driver. |
+
+## 4. At the telescope: the features end to end
+
+On a clear night with a planet or the Moon up:
+
+* **Image scale**: Setup → Image scale → **Measure** on a planet's disk or the Moon. The Barlow factor
+  it finds is plausible and repeats within about 1 %.
+* **Focus**: the focus meter's curve peaks where the image looks sharpest.
+* **ADC** (colour camera): the arrow points along the vertical and shrinks as the ADC is adjusted.
+* **Collimation**: the donut on a defocused star; learning the screws, if the telescope has them.
+* **Moon labels**: Capture → Object *Surface*, Moon tab → labels. The plate solve succeeds, and the
+  names sit on the right craters at the edges of the field too.
+* **Moon mosaic**: plan and run a small mosaic (4–6 tiles). Every tile is recorded, `tiles.json` and the
+  preview PNG are saved, and the tiles stitch (Microsoft ICE, Hugin).
+* **Sequence**: a repeated recording (3 × 60 s every 2 minutes). The file names load in WinJUPOS.
+* **Object view**: after lock-on is calibrated, the Object view is turned and mirrored like the live
+  view.
+
+## 5. Reporting
+
+Open an issue at [github.com/sorenmik/planetary_imager/issues](https://github.com/sorenmik/planetary_imager/issues)
+with:
+
+* the program's version and the operating system;
+* the equipment: the camera's exact model as the app shows it, the mount and its firmware, the
+  connection (USB, WiFi, EQDIR …), and for ASCOM / INDI the driver's name and version;
+* what was tried, what happened and what was expected;
+* the terminal output from `-v`, and a screenshot or a short SER file for anything visual;
+* the readings asked for above (8- and 16-bit peak levels, frame rate, the bandwidth that worked).
+
+A report that something works is as useful as one that it does not: it moves the device into the table
+below.
+
+## 6. What has been tested
+
+| Device | Connection | Tested by, date | Version | Result |
+|---|---|---|---|---|
+| ZWO ASI120MM (mono) | USB 2 | planned | | |
+
+Add a row for each device tried, with a link to its issue when there is one.

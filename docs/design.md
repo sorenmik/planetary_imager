@@ -355,7 +355,8 @@ the system's search.
 `sim/camera_servers.py` serves fake Alpaca and INDI cameras; `tests/camera_contract.py` runs the same
 checks on every driver (controls, gain in dB, ROI rules, 8 and 16 bit, Bayer phase after a move).
 `tests/test_native_sdks.py` checks each binding against the real library where it is installed, and
-`pytest --camera=<backend>` runs the contract on a real camera.
+`pytest --camera=<backend>` runs the contract on a real camera. What to try by hand on real cameras and
+mounts is in [hardware-testing.md](hardware-testing.md).
 
 ### Mounts
 
