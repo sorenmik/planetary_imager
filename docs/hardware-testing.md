@@ -33,14 +33,25 @@ mount set up; the features at the end need a clear night.
 
 ## 2. Cameras
 
-### 2.1 Automated checks (about 5 minutes)
+**A first session**, per camera, in daylight, with the camera on its lens or telescope and aimed through a
+window at something still and far away with detail in it (a roof, a tree line, an aerial):
 
-With the camera plugged in:
+1. The automated checks of 2.1, keeping the probe's report (about 10 minutes).
+2. The table in 2.2, down to *Recording*.
+3. 2.3 for a mono camera, 2.4 for a colour one, and the maker's row in 2.5.
+4. A row in [section 6](#6-what-has-been-tested), and an issue for anything that failed, with the report.
+
+The rest of 2.2 (long run, unplugging) and the night-time features (section 4) can wait for a later
+session.
+
+### 2.1 Automated checks (about 10 minutes)
+
+With the camera plugged in and the maker's capture program closed (it would hold the camera):
 
 ```
 python -m pytest tests/test_native_sdks.py -v
 python -m pytest tests/test_cameras.py --camera=<kind> -k real_camera -v
-planetary-imager --camera-probe <kind>
+planetary-imager --camera-probe <kind> --probe-report probe-<model>.txt
 ```
 
 `<kind>` is the camera's backend: `zwo`, `playerone`, `qhy`, `svbony`, `toupcam`, `altaircam`,
@@ -51,7 +62,32 @@ planetary-imager --camera-probe <kind>
 * **The camera contract** runs the checks every driver gets against its fake SDK on the first real camera
   of that kind: controls, gain in decibels, ROI rules, 8 and 16-bit frames, the Bayer phase after an ROI
   move, start and stop. For `ascom` the first camera may be ASCOM's own simulator: unplug or skip it.
-* **--camera-probe** lists the camera's controls and grabs 100 frames, with the frame rate.
+* **--camera-probe** lists the cameras it finds, each with its key in [ ], and tests the first: with two
+  cameras of one kind plugged in (a colour and a mono ZWO), give the one's key instead, as printed
+  (`--camera-probe zwo:` and the serial number, or the model for a camera without one). Its report, one line per check marked OK, WARN, FAIL, INFO or SKIP:
+
+  | Check | What it measures | What to look for |
+  |---|---|---|
+  | Camera, Controls | what the driver reports: sensor, pixel size, mono or colour, ADC bits, binnings; every control's range and value | the right model and sensor; no control that cannot be read |
+  | Exposure | an exposure that puts the picture at about 30 % of full scale | WARN *too dark*: aim at something brighter, the next checks need light |
+  | 16 bit | the same scene at 8 and 16 bit, as a fraction of full scale | about equal. FAIL *right-aligned*: the 16-bit data sits in the low bits |
+  | Frame rate | frames per second and dropped frames at the full sensor, 640 × 480 (8 and 16 bit), 320 × 240 and each binning, at 1 ms | higher for smaller ROIs; WARN on dropped frames: try a lower USB bandwidth |
+  | ROI bin *n* | at each binning, six ROI moves while streaming: how long until the frames have the new ROI, and where each frame came from, found again in a full frame of the same scene | OK *landed where asked*. FAIL *not where the app asked*: the SDK takes the ROI start in other units (unbinned, say); SKIP: the scene was too plain or moving |
+  | Restart | three stops and starts | frames after each start |
+
+  `--probe-report FILE` saves the report to attach to an issue; `--probe-quick` makes the frame-rate
+  part shorter. The probe uses the app's own settings, so a library chosen in Camera setup (⚙) is used.
+* **For a maker whose library is not included** (all but ZWO, for now), the tests use their own settings:
+  point the maker's variable at the library first, e.g. for Altair, with AltairCapture installed (search
+  its program folder for `altaircam.dll`):
+
+  ```
+  set ALTAIRCAM_LIB=C:\Program Files\AltairCapture\altaircam.dll     (Windows cmd; the real path)
+  export ALTAIRCAM_LIB=/path/to/libaltaircam.so                     (Linux)
+  ```
+
+  The variable is the brand's library name in capitals with `_LIB`: `QHY_LIB`, `SVBONY_LIB`,
+  `PLAYERONE_LIB`, `TOUPCAM_LIB`, `OMEGONPROCAM_LIB` …
 
 ### 2.2 In the app: every camera
 
@@ -170,5 +206,7 @@ below.
 | Device | Connection | Tested by, date | Version | Result |
 |---|---|---|---|---|
 | ZWO ASI120MM (mono) | USB 2 | planned | | |
+| ZWO colour camera (model?) | USB 3 | planned | | |
+| Altair camera (model?) | USB | planned | | |
 
 Add a row for each device tried, with a link to its issue when there is one.

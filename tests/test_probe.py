@@ -1,0 +1,123 @@
+"""``--camera-probe``'s checks (hardware/cameras/probe.py): they must pass a good driver and catch the faults they
+are there for, an ROI start in the wrong units and right-aligned 16-bit data."""
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from planetary_imager.__main__ import main
+from planetary_imager.hardware.camera import CameraInfo, Roi
+from planetary_imager.hardware.cameras.probe import FAIL, OK, SKIP, Probe
+from planetary_imager.hardware.cameras.touptek.driver import ToupCamera
+from planetary_imager.hardware.cameras.zwo.driver import ZwoCamera
+from planetary_imager.hardware.sim.fake_sdks import FakeAsiSdk, FakeSensor, FakeToupSdk, fake_info
+
+
+class StillScene:
+    """A still scene with detail everywhere (a daylight target): the level follows the exposure.
+
+    unbinned_start: the SDK takes the ROI start in unbinned pixels, so a binned ROI reads from the wrong place.
+    right_aligned: 16-bit data in the low bits, as some SDKs send it.
+    """
+
+    def __init__(self, unbinned_start: bool = False, right_aligned: bool = False, brightness: float = 1.0) -> None:
+        self.unbinned_start = unbinned_start
+        self.right_aligned = right_aligned
+        self.brightness = brightness
+        self._full: dict[tuple[int, int, int], np.ndarray] = {}
+
+    def _binned(self, info: CameraInfo, b: int) -> np.ndarray:
+        key = (info.max_width, info.max_height, b)
+        if key not in self._full:
+            import cv2
+
+            rng = np.random.default_rng(7)
+            img = cv2.GaussianBlur(rng.random((info.max_height, info.max_width), dtype=np.float32), (0, 0), 4)
+            img = (img - img.min()) / (img.max() - img.min())
+            h, w = info.max_height // b * b, info.max_width // b * b
+            self._full[key] = img[:h, :w].reshape(h // b, b, w // b, b).mean(axis=(1, 3))
+        return self._full[key]
+
+    def render(self, info, roi: Roi, exposure_us, gain, offset, wb_r, wb_b, bit_depth) -> np.ndarray:
+        img = self._binned(info, roi.bin)
+        x, y = (roi.x // roi.bin, roi.y // roi.bin) if self.unbinned_start else (roi.x, roi.y)
+        level = np.clip(img[y:y + roi.h, x:x + roi.w] * (exposure_us / 20000) * self.brightness, 0, 1)
+        if bit_depth == 8:
+            return (level * 255).astype(np.uint8)
+        top = (level * ((1 << info.bit_depth) - 1)).astype(np.uint16)
+        return top if self.right_aligned else top << (16 - info.bit_depth)
+
+
+def _zwo(scene: StillScene) -> ZwoCamera:
+    return ZwoCamera(0, asi=FakeAsiSdk([FakeSensor(fake_info("ZWO ASI462MC"), scene)]))
+
+
+def _run(cam) -> dict[str, list]:
+    cam.open()
+    try:
+        probe = Probe(cam, say=lambda _: None)
+        probe.rate_s = 0.2
+        checks = probe.run()
+    finally:
+        cam.close()
+    out: dict[str, list] = {}
+    for c in checks:
+        out.setdefault(c.name, []).append(c)
+    return out
+
+
+def test_probe_passes_a_good_camera():
+    res = _run(_zwo(StillScene()))
+    assert not [c for cs in res.values() for c in cs if c.status == FAIL], res
+    assert res["Exposure"][0].status == OK
+    assert res["16 bit"][0].status == OK
+    assert res["ROI bin 1"][0].status == OK and res["ROI bin 2"][0].status == OK
+    assert "landed where asked" in res["ROI bin 2"][0].detail
+    assert res["Restart"][0].status == OK
+    rates = res["Frame rate"][0].detail
+    assert "full bin 2" in rates and "16 bit" in rates
+
+
+def test_probe_finds_a_start_in_unbinned_pixels():
+    res = _run(_zwo(StillScene(unbinned_start=True)))
+    assert res["ROI bin 1"][0].status == OK  # unbinned, the two units are the same
+    assert res["ROI bin 2"][0].status == FAIL
+    assert "not where the app asked" in res["ROI bin 2"][0].detail
+
+
+def test_probe_finds_right_aligned_16_bit():
+    res = _run(_zwo(StillScene(right_aligned=True)))
+    c = res["16 bit"][0]
+    assert c.status == FAIL and "right-aligned" in c.detail
+
+
+def test_probe_touptek_corrects_right_aligned_16_bit():
+    """The ToupTek driver shifts right-aligned 16-bit data up itself (Align16): the probe then sees it right."""
+    toup = FakeToupSdk([FakeSensor(fake_info("Altair GPCAM3 224C", bits=12), StillScene(right_aligned=True))])
+    dev = toup.enum()[0]
+    res = _run(ToupCamera(dev, "altaircam", toup=toup))
+    assert res["16 bit"][0].status == OK, res["16 bit"][0].detail
+
+
+def test_probe_says_when_too_dark_to_judge():
+    res = _run(_zwo(StillScene(brightness=1e-4)))
+    assert "too dark" in res["Exposure"][0].detail
+    assert res["16 bit"][0].status == SKIP
+
+
+def test_camera_probe_command_writes_a_report(tmp_path, capsys):
+    report = tmp_path / "probe.txt"
+    assert main(["--camera-probe", "sim:ASI462MM", "--probe-quick", "--probe-report", str(report)]) == 0
+    text = report.read_text(encoding="utf-8")
+    assert "camera probe" in text and "Camera: Simulator ASI462MM" in text
+    assert "Frame rate" in text and "Restart" in text and " OK, " in text
+
+
+def test_camera_probe_command_unknown_camera(capsys):
+    assert main(["--camera-probe", "sim:NoSuchCamera"]) == 1
+    assert "no camera 'sim:NoSuchCamera'" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("kind", ["nosuchkind", "nosuchkind:X"])
+def test_camera_probe_command_unknown_kind(kind, capsys):
+    assert main(["--camera-probe", kind]) == 2

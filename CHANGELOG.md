@@ -15,7 +15,8 @@ The first release.
   ToupTek-made brands (ToupTek, Altair, Omegon, MallinCam, RisingCam, OGMA, Bresser, Orion, TS, Meade,
   SVBONY's SV605 line) with the library from the maker's own software, and any other camera through
   ASCOM, ASCOM Alpaca or INDI (single exposures). **Camera setup** (⚙ next to the camera list) shows
-  which library each maker's cameras use and lets you choose one.
+  which library each maker's cameras use and lets you choose one. `--camera-probe` tests a real camera
+  (frame rates, 16-bit data, where ROI moves land) and writes a report for an issue.
 - **Capture**: SER recording (raw Bayer or debayered), WinJUPOS file names, region of
   interest and binning, sequences (N frames or T seconds, repeated every X minutes).
 - **Mono cameras** from every maker: saved as mono SER files, no white balance or debayer choice for

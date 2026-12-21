@@ -189,7 +189,8 @@ or directly:
 planetary-imager --sim           # simulated camera and mount, connected
 planetary-imager --hardware      # connects the first real camera
 planetary-imager                 # connect devices yourself
-planetary-imager --camera-probe zwo   # check a camera (zwo, playerone, qhy, altaircam …): controls, frame rate
+planetary-imager --camera-probe zwo   # test a camera (zwo, playerone, qhy, altaircam …): frame rates,
+                                      # 16-bit data, ROI moves; see docs/hardware-testing.md
 planetary-imager --fake-mount onstep 9999   # a simulated mount controller for other software (also zwo,
                                              # meade, celestron, skywatcher, ioptron, alpaca, indi)
 pytest                           # all tests run against the simulators

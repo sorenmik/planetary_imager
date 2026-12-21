@@ -339,13 +339,18 @@ unit. `ControlRange.unit` says which, and auto exposure steps the gain in decibe
 a camera of the same family. 16-bit frames always carry the ADC's bits at the top; `Align16` detects
 SDKs that send them right-aligned (some ToupTek versions, SVBONY's RAW12).
 
-**Which libraries the app includes.** Only those whose licence clearly allows it: ZWO (MIT) so far; Player
-One is on hold until it confirms its licence (`VendorSpec.hold`). They
-are not kept in git: each version is a release of
+**Which libraries the app includes.** Only those whose licence clearly allows it, ZWO (MIT) so far, and those
+whose maker has given written permission. They are not kept in git: each version is a release of
 [planetary_imager_sdks](https://github.com/sorenmik/planetary_imager_sdks) with one zip per platform
 (library, licence, udev rules), pinned with its SHA-256 in `sdk/manifest.json`.
 `scripts/fetch_sdks.py` downloads and checks them (the build and `scripts/run.sh` call it);
-`scripts/update_sdks.py` makes the zips from the maker's download and refuses one without a licence.
+`scripts/update_sdks.py` makes the zips from the maker's download. It packs a maker without more only when a
+person has read its licence and found that it allows redistribution (`VendorSpec.redistributable`: ZWO);
+every other maker needs a permission file, the maker's answer with its date, sender and covered SDK versions
+and its own words quoted. The script checks the file, refuses an SDK version it does not cover, puts it into
+every zip (as `LICENSE-<VENDOR>-PERMISSION.md`, so the build's notices pick it up) and onto the release, and
+on upload adds it to the SDK repository's `permissions/` folder; the manifest records it (`permission`).
+Player One, QHYCCD, ToupTek (with the brands it builds for) and SVBONY have been asked (December 2026).
 The other makers' libraries come from their own software; `hardware/native.py` looks in this order: the
 file chosen in Camera setup (⚙ next to the camera list, `sdk_paths`), the maker's environment variable
 (`QHY_LIB`, `ALTAIRCAM_LIB` …), the included copy, the maker's install folders, next to the executable,
@@ -603,8 +608,9 @@ lock-protected `command()`, so the guider, the mosaic code and the GUI can share
   `PullVideoCamera` (or `ExposureLoopCamera` for single exposures) with `scan()` and `open_camera()`, and
   add a `Backend` to `registry.BACKENDS`. Add a fake of the binding to `sim/fake_sdks.py`, run
   `tests/camera_contract.py` on it, and a check of the real library to `tests/test_native_sdks.py`.
-  `--camera-probe <backend>` tries a real camera from the command line. Include the library with the app
-  (a spec in `scripts/update_sdks.py`) only if the maker's licence allows passing it on.
+  `--camera-probe <backend>` tests a real camera from the command line. Include the library with the app
+  (a spec in `scripts/update_sdks.py`) only if the maker's licence allows passing it on or the maker has
+  given written permission (a permission file).
 * **Mount**: subclass `Mount`. `get_radec`, `pulse_guide`, `goto` and `is_slewing` are enough for
   lock-on and the mosaic; the optional methods enable field-rotation compensation (sidereal time,
   latitude, pier side), `get_tracking`/`set_tracking` the Mount tab's switch. Keep the
@@ -1742,6 +1748,7 @@ keeps them away from the real `config/settings.json`):
 | `test_cameras.py`, `camera_contract.py` | the same contract on every camera driver (simulator; ZWO, Player One, QHY, SVBONY and ToupTek against fake SDKs; ASCOM, Alpaca and INDI against fake devices): controls, gain in dB, ROI rules, 8/16 bit, Bayer phase after moves; 16-bit alignment, disconnects, the registry and scan, settings migration, the library search order, the SDK store (hash check, unsafe paths), FITS and ImageBytes |
 | `test_mono.py` | mono cameras: the simulated mono sensor and filters, the contract on every driver with a mono sensor, the sensor override, mono recording (ColorID 0, *debayered* ignored), the mono preview, and finding, following, exposing, focusing, the image scale and the Moon solver (through IR) on mono frames |
 | `test_native_sdks.py` (`-m all_cameras`) | each binding against the maker's real library, where it is installed |
+| `test_probe.py`, `test_update_sdks.py` | `--camera-probe` passes a good driver and finds an ROI start in unbinned pixels and right-aligned 16-bit data on a still fake scene; the report file. The SDK packing script: permission files (fields, quote, vendors, versions), packing refused without a licence that allows redistribution or a permission, the permission in every zip and the manifest |
 | `test_alpaca_ascom.py`, `test_indi.py` | Alpaca ↔ fake Alpaca server (discovery, devices, GoTo, pulses, moves); the COM thread with a stand-in driver; the ASCOM Platform download (picked, checked, cleaned up); INDI ↔ fake INDI server (connect, GoTo, pulses, tracking, failures), install hints, driver names |
 | `test_detect.py`, `test_gui_mount.py` | Find my mount on fake serial ports and addresses; every simulator protocol; settings migration and per-kind settings; the connection window (tooltips, Find, Use), background connect, failures, Tracking on |
 | `test_control.py`, `test_field.py` | calibration recovers the camera angle, the loop holds a drifting target; surface lock and click to centre; mosaic planning, night side, past the limb, brightest tile, a full simulated run; field rotation and flips |
@@ -1754,7 +1761,14 @@ keeps them away from the real `config/settings.json`):
 Tools:
 
 * `planetary-imager --camera-probe [KIND]`: lists the cameras of one backend (zwo, playerone, qhy, svbony,
-  altaircam …; all when none is given), their controls, and measures the frame rate (hardware smoke test).
+  altaircam …; all when none is given; or one camera by its key, `zwo:ASI462MC`) and tests the first
+  (`hardware/cameras/probe.py`): its controls, an exposure that gives a usable picture, the 16-bit data's
+  alignment against 8 bit, frame rates and dropped frames at several ROI sizes and binnings, ROI moves at
+  every binning (each ROI frame is found again in a full frame, which shows a start taken in the wrong units)
+  and restarts. `--probe-report FILE` saves the report; `--probe-quick` shortens it. Exit code 1 when a
+  check failed.
+* `scripts/update_sdks.py --permission-template VENDOR` / `--check-permission FILE VENDOR`: a maker's
+  permission file, empty or checked.
 * `pytest --camera=<backend>`: the camera contract on a real camera; `pytest -m all_cameras` also checks
   each binding against the real library where it is installed.
 * `planetary-imager --fake-mount KIND PORT`: a simulated mount controller for testing other software

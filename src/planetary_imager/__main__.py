@@ -17,8 +17,11 @@ def main(argv: list[str] | None = None) -> int:
                          f"KIND: {', '.join(FAKE_MOUNTS)}")
     ap.add_argument("--fake-onstep", type=int, metavar="PORT", help="the same as --fake-mount onstep PORT")
     ap.add_argument("--camera-probe", nargs="?", const="all", metavar="KIND",
-                    help="list the connected cameras (of one KIND, e.g. zwo, qhy, altaircam), then open the first "
-                         "one, list its controls and grab 100 frames")
+                    help="list the connected cameras (of one KIND, e.g. zwo, qhy, altaircam), then test the first "
+                         "one: frame rates, 16-bit alignment, ROI moves (KIND may also be a camera's key from the "
+                         "list, e.g. zwo:ASI462MC)")
+    ap.add_argument("--probe-report", metavar="FILE", help="also write --camera-probe's report to FILE")
+    ap.add_argument("--probe-quick", action="store_true", help="shorter frame-rate measurements")
     ap.add_argument("--zwo-probe", action="store_true", help=argparse.SUPPRESS)  # older name: --camera-probe zwo
     # the build's check: open the window, connect the simulated camera, get frames, quit (exit 0 = all well)
     ap.add_argument("--smoke-test", action="store_true", help=argparse.SUPPRESS)
@@ -46,7 +49,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.zwo_probe:
         args.camera_probe = "zwo"
     if args.camera_probe:
-        return _camera_probe(args.camera_probe)
+        return _camera_probe(args.camera_probe, args.probe_report, args.probe_quick)
 
     from PySide6.QtWidgets import QApplication
 
@@ -161,43 +164,66 @@ def _fake_mount(kind: str, port: int) -> int:
     return 0
 
 
-def _camera_probe(kind: str) -> int:
+def _camera_probe(kind: str, report: str | None = None, quick: bool = False) -> int:
+    """List the cameras, then test the first (see hardware/cameras/probe.py); the report is printed, and
+    written to `report` when given."""
+    import platform
+    from datetime import datetime, timezone
+
     from .config import Settings
     from .hardware.cameras import registry
+    from .hardware.cameras.probe import Probe
 
     settings = Settings.load()
-    which = None if kind == "all" else [kind]
-    if which and kind not in registry.BACKENDS:
-        print(f"unknown kind {kind!r}; one of: {', '.join(registry.BACKENDS)}")
+    backend = kind.split(":", 1)[0]
+    if kind != "all" and backend not in registry.BACKENDS:
+        print(f"unknown kind {backend!r}; one of: {', '.join(registry.BACKENDS)}")
         return 2
-    res = registry.scan(settings, which)
+    res = registry.scan(settings, None if kind == "all" else [backend])
     for key, why in res.problems.items():
         print(f"  {key}: {why}")
-    cams = [c for c in res.cameras if c.backend != "sim" or kind == "sim"]
+    cams = [c for c in res.cameras if c.backend != "sim" or backend == "sim"]
     print("Cameras:", ", ".join(f"{registry.label(c)} [{c.key}]" for c in cams) or "none")
+    if ":" in kind:
+        cams = [c for c in cams if c.key == kind]
+        if not cams:
+            print(f"no camera {kind!r}: give one of the keys in [ ] above")
+            return 1
     if not cams:
         return 1
+    ref = cams[0]
+    lines: list[str] = []
+
+    def say(text: str) -> None:
+        print(text)
+        lines.append(text)
+
+    say(f"Planetary Imager {__version__} camera probe, {datetime.now(timezone.utc):%Y-%m-%d %H:%M} UTC, "
+        f"{platform.platform()}, Python {platform.python_version()}")
+    say(f"Camera: {registry.label(ref)} [{ref.key}]")
+    b = registry.BACKENDS[ref.backend]
+    if registry.library(b) is not None:
+        where, how = registry.library_status(b, settings)
+        say(f"Library: {where} ({how})")
     sky = None
-    if cams[0].backend == "sim":
+    if ref.backend == "sim":
         from .hardware.sim.sky import SimSky
 
         sky = SimSky()
-    cam = registry.open_camera(cams[0], settings, sky)
+    cam = registry.open_camera(ref, settings, sky)
     cam.open()
-    print(cam.info)
-    for c in cam.controls().values():
-        print(f"  {c.name:12s} {c.min}..{c.max} default {c.default} {c.unit} writable={c.writable}")
-    if "exposure" in cam.controls():
-        cam.set_control("exposure", 5000)
-    cam.start()
-    t0, n = time.time(), 0
-    while n < 100 and time.time() - t0 < 30:
-        if cam.read_frame(2000) is not None:
-            n += 1
-    dt = time.time() - t0
-    print(f"{n} frames in {dt:.1f}s = {n / dt:.1f} fps, dropped {cam.dropped_frames()}")
-    cam.close()
-    return 0
+    try:
+        probe = Probe(cam, say, quick=quick)
+        probe.run()
+    finally:
+        cam.close()
+    say(probe.summary())
+    if report:
+        from pathlib import Path
+
+        Path(report).write_text("\n".join(lines) + "\n", encoding="utf-8")
+        print(f"Report written to {report}")
+    return 1 if any(c.status == "FAIL" for c in probe.checks) else 0
 
 
 if __name__ == "__main__":

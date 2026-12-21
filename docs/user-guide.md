@@ -393,8 +393,8 @@ mount, so each driver can be tried without its mount. *Direct* skips the driver.
   maker, which library was found, and lets you choose the file yourself (for example from the folder of
   the maker's capture program). It also holds the INDI server's address and Alpaca servers the discovery
   does not reach. Choose the camera in the toolbar (⟳ rescans) or start with `--hardware`.
-  `planetary-imager --camera-probe <kind>` (zwo, playerone, qhy, svbony, altaircam …) lists a camera's
-  controls and measures its frame rate.
+  `planetary-imager --camera-probe <kind>` (zwo, playerone, qhy, svbony, altaircam …) tests a camera:
+  frame rates, 16-bit data and ROI moves, as described in [hardware-testing.md](hardware-testing.md).
 * **Any other camera** with an ASCOM driver (Windows), on an Alpaca server or on an INDI server appears in
   the list too (as "ASCOM …", "Alpaca …", "INDI …"). These take single exposures one after the other: fine
   for focusing and the Moon, too slow for lucky imaging of planets.
