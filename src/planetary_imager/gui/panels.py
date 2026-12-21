@@ -1778,10 +1778,12 @@ class MountPanel(Panel):
 
     def _longitude_changed(self, v: float) -> None:
         self.ctx.settings.longitude_deg = v
+        self.ctx.settings.site_set = True
         self.win.apply_mount_type()
 
     def _latitude_changed(self, v: float) -> None:
         self.ctx.settings.latitude_deg = v
+        self.ctx.settings.site_set = True
         self.win.apply_mount_type()
 
     def _update_field(self) -> None:
@@ -3698,8 +3700,11 @@ class SetupPanel(Panel):
         self.jet_now_b = QPushButton("Get now")
         self.jet_state = QLabel("")
         self.jet_state.setWordWrap(True)
+        self.jet_site = QLabel("")
+        self.jet_site.setWordWrap(True)
         _pair_grid(g, [[(None, self.jet_forecast), (None, self.jet_now_b)],
-                       [(None, self.jet_state, 2)]])
+                       [(None, self.jet_state, 2)],
+                       [(None, self.jet_site, 2)]])
         tip(self.jet_forecast, "Fast wind high up (9–12 km, where airliners fly) makes the image boil: on many "
                                "nights it decides the seeing. With this on, the program asks Open-Meteo "
                                "(open-meteo.com, free) every 3 hours for the wind there, and the Object view shows "
@@ -3710,9 +3715,12 @@ class SetupPanel(Panel):
                                "Weather data by Open-Meteo.com, CC BY 4.0.")
         tip(self.jet_now_b, "Ask Open-Meteo now.")
         tip(self.jet_state, "The last forecast: when it was fetched and the wind now.")
+        tip(self.jet_site, "The position the forecast is for: the mount's own site when the connected mount "
+                           "reports one, otherwise the latitude and longitude on the Mount tab.")
         self.jet_forecast.toggled.connect(self._jet_forecast_changed)
         self.jet_now_b.clicked.connect(lambda: self.win.fetch_jet(manual=True))
         self.show_jet_state()
+        self.show_jet_site()
         lay.addWidget(g)
 
         from .. import __version__
@@ -3784,6 +3792,22 @@ class SetupPanel(Panel):
         else:
             self.ctx.jet = None
             self.show_jet_state()
+        self.show_jet_site()
+
+    def show_jet_site(self, site=None, source: str | None = None) -> None:
+        """The position the forecast is for, and a warning while it is still the program's default."""
+        if not self.ctx.settings.jet_forecast:
+            self.jet_site.setText("")
+            return
+        if site is None:
+            site, source = self.win.site_and_source()
+        lat, lon = site.latitude, site.longitude
+        where = (f"{abs(lat):.1f}° {'N' if lat >= 0 else 'S'}, {abs(lon):.1f}° {'E' if lon >= 0 else 'W'}")
+        text = f"For {where} ({'from the mount' if source == 'mount' else 'Mount tab'})."
+        if self.win.site_is_default(source):
+            text += (" <b>⚠ This is the program's default position, not yours: enter your site's latitude "
+                     "and longitude on the Mount tab.</b>")
+        self.jet_site.setText(text)
 
     def show_jet_state(self, text: str | None = None) -> None:
         """The last forecast (or `text`, e.g. while asking)."""

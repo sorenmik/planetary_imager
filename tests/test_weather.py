@@ -125,6 +125,14 @@ def test_main_window_asks_only_when_turned_on(tmp_path, monkeypatch):
         site = w.lunar_site()
         assert asked == [(site.latitude, site.longitude)]
         assert "m/s now" in w.setup.jet_state.text() and "CC BY 4.0" in w.setup.jet_state.text()
+        # the position it is for, and a warning while that is the program's default
+        assert "For 56.0° N, 10.0° E (Mount tab)" in w.setup.jet_site.text()
+        assert "default position" in w.setup.jet_site.text()
+        w.mount_panel.latitude.setValue(-33.9)  # entered on the Mount tab: no warning
+        assert "For 33.9° S, 10.0° E (Mount tab)." in w.setup.jet_site.text()
+        assert "default" not in w.setup.jet_site.text()
+        w.mount_panel.latitude.setValue(56.0)  # (entered, even if it equals the default: still no warning)
+        assert w.ctx.settings.site_set and "default" not in w.setup.jet_site.text()
         bv = w.body_view() if w.capture.body_key() else None
         if bv is None:
             w.capture.set_body("jupiter")

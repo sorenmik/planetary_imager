@@ -141,6 +141,7 @@ class Settings:
     latitude_deg: float = 56.0  # site latitude, used when the mount does not report one (alt-az)
     slew_percent: int = 100  # GoTo speed, % of the mount's own GoTo rate (hardware.mount.SLEW_SPEEDS)
     longitude_deg: float = 10.0  # site longitude, east positive (the Moon's libration seen from here)
+    site_set: bool = False  # the latitude / longitude were entered on the Mount tab (not just the defaults)
     lock_where: int = 0  # 0 sensor centre, 1 where it is now
     # Moon tab: live feature labels on the preview
     moon_labels: bool = False

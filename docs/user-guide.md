@@ -131,6 +131,10 @@ is usually poor); 14 m/s at 23:00*). Under about 20 m/s it rarely spoils the see
 usually does: a rule of thumb, not a seeing forecast (low wind, the ground and the telescope's own heat
 count too). The request carries your site's latitude and longitude, **rounded to 0.1° (about 10 km)**,
 and nothing else; that is why it is off until you turn it on. Weather data by Open-Meteo.com, CC BY 4.0.
+The program does not look up where you are: the position is the mount's own site when the connected
+mount reports one, otherwise the latitude and longitude on the Mount tab. The line under the forecast
+says which (*For 56.0° N, 10.0° E (Mount tab)*) and warns while it is still the program's default
+position (56° N, 10° E) rather than one you entered.
 
 **Program** shows the version you are running (also in the window title). With *Look for new versions*
 on, the program asks GitHub once a day whether a newer version has been released; if so, a thin bar

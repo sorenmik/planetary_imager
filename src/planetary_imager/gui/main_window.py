@@ -931,18 +931,34 @@ class MainWindow(QMainWindow):
 
     def lunar_site(self):
         """Where we observe from: the simulator's site, the mount's, or the Mount tab's."""
+        return self.site_and_source()[0]
+
+    def site_and_source(self):
+        """(site, where it comes from): "mount" when the connected mount reports its site, otherwise "tab"
+        (the Mount tab's latitude and longitude, which the simulator uses too)."""
         from ..lunar.ephemeris import Site
 
         ctx, s = self.ctx, self.ctx.settings
         if ctx.sky is not None:
-            return ctx.sky.site()
+            return ctx.sky.site(), "tab"
         lat = lon = None
         if ctx.mount is not None:
             try:
                 lat, lon = ctx.mount.get_latitude(), ctx.mount.get_longitude()
             except Exception:  # noqa: BLE001
                 lat = lon = None
-        return Site(s.latitude_deg if lat is None else lat, s.longitude_deg if lon is None else lon)
+        if lat is not None and lon is not None:
+            return Site(lat, lon), "mount"
+        return Site(s.latitude_deg, s.longitude_deg), "tab"
+
+    def site_is_default(self, source: str) -> bool:
+        """True when the site is still the program's default position: taken from the Mount tab, never
+        entered there, and equal to the defaults."""
+        from ..config import Settings
+
+        s, d = self.ctx.settings, Settings()
+        return (source == "tab" and not s.site_set
+                and (s.latitude_deg, s.longitude_deg) == (d.latitude_deg, d.longitude_deg))
 
     def lunar_view(self):
         """The Moon now (the simulated time with the simulated camera), seen from our site."""
@@ -1004,7 +1020,8 @@ class MainWindow(QMainWindow):
             return
         now = time.time()
         fc = self.ctx.jet
-        site = self.lunar_site()
+        site, source = self.site_and_source()
+        self.setup.show_jet_site(site, source)
         moved = fc is not None and (round(site.latitude, 1), round(site.longitude, 1)) != (fc.lat, fc.lon)
         if fc is not None and not moved and now - fc.fetched_at < weather.CHECK_EVERY_S:
             return
@@ -1161,6 +1178,8 @@ class MainWindow(QMainWindow):
             ctx.sky_angle.invalidate()
         if ctx.sky is not None:
             ctx.sky.mount_type, ctx.sky.latitude, ctx.sky.longitude = s.mount_type, s.latitude_deg, s.longitude_deg
+        if getattr(self, "setup", None) is not None:
+            self.setup.show_jet_site()
 
     def apply_sensor(self, announce: bool = True) -> None:
         """The sensor chosen on the Setup tab for the connected camera (settings.sensor_override: mono or a

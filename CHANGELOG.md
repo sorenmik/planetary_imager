@@ -34,7 +34,9 @@ The first release.
   signal-to-noise in the stack's fine detail, and sets it (gain adjusted) on request. The simulator's
   exposures now smear with the seeing, with a *seeing time scale* slider.
 - **Jet stream forecast** (opt-in): the wind 9–12 km above the site from Open-Meteo, now and its calmest
-  hour tonight, in the Object view. The request carries the site's position rounded to 0.1°.
+  hour tonight, in the Object view. The request carries the site's position rounded to 0.1°. The Setup
+  tab shows which position that is (the mount's own site or the Mount tab's) and warns while it is
+  still the program's default.
 - **Seeing monitor**: the seeing in arcseconds (with r0 and how fast the air changes) from how the
   planet's image moves, with a 15-minute graph on the Sequence tab and the reading in the status bar.
 - **Look back**: each recording starts 10 s (you choose) before you press Record, so the moment of
