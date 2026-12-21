@@ -164,6 +164,11 @@ class Settings:
     update_latest_url: str = ""  # its release page
     update_skip: str = ""  # "Skip this version": no reminder for this one
 
+    # the computer's clock (clock.py): checked against an internet time server at the start and every 2 hours;
+    # clock_correct: add the measured error (sign turned) to every recording's times
+    clock_check: bool = True
+    clock_correct: bool = False
+
     # learned per screw: change of the donut error vector (fraction of radius) per clockwise turn
     collimation_screw_response: list = field(default_factory=list)
     collimation_learn_turn: float = 0.125  # turn used while learning (1/8)

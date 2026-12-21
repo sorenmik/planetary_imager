@@ -190,6 +190,7 @@ flowchart LR
 ```
 src/planetary_imager/
   config.py               settings dataclass + JSON persistence (config/settings.json)
+  clock.py                the computer clock's error against an internet time server (SNTP)
   sdk/manifest.json       the camera SDKs the app includes (version, zips, SHA-256); the libraries themselves
                           are fetched into sdk/<vendor>/<platform>/ (not in git)
   hardware/
@@ -761,6 +762,16 @@ flowchart LR
 **midpoint** of the capture (in UTC, T = tenths of a minute). Files are written under a temporary name
 and renamed when they are closed. A `.txt` sidecar records the camera, ROI, exposure, gain, offset,
 white balance, bit depth, frame count, frames per second, dropped frames and telescope.
+
+**Times.** Every time written (SER timestamps, the name, the `.txt`) is the frame's UTC time from the
+computer's clock, plus `RecordSpec.time_correction_s`. `clock.py` measures the clock's error with SNTP
+(RFC 4330): one 48-byte request to pool.ntp.org (then Cloudflare, Google), three exchanges, the one with
+the shortest round trip kept; offset = ((t2 − t1) + (t3 − t4)) / 2, right to about half the round trip.
+A reply must be mode 4, stratum 1–15, and echo the request's transmit time. The check runs in a thread
+a few seconds after the start and every 2 hours (ten minutes' wait after a failure: offline, UDP 123
+blocked). The `.txt` always gets `ClockError_s` (computer minus true time) with when and where it was
+measured; with *Correct the recording times* the correction is minus that error, and `TimeCorrection_s`
+records it. The app never sets the clock: that needs administrator rights.
 
 ---
 
@@ -1765,6 +1776,7 @@ keeps them away from the real `config/settings.json`):
 | `test_gui_layout.py` | every form on the main window's tabs and on each page of the setup windows: the labelled fields start at one x and each label is level with its field |
 | `test_control.py`, `test_field.py` | calibration recovers the camera angle, the loop holds a drifting target; surface lock and click to centre; mosaic planning, night side, past the limb, brightest tile, a full simulated run; field rotation and flips |
 | `test_lunar.py` | ephemeris against Meeus, round trips, feature names and outlines, grid; solver (known, turned, blind, refused, near), on simulated cameras, the tracker; the mosaic finding its start |
+| `test_clock.py` | SNTP against a local fake server: a clock slow, fast and right; refused answers (not synchronised, wrong mode, another request's reply, short); the corrected times in a recording; the main window's warning and correction |
 | `test_update.py` | version order, GitHub's answers (release, pre-release, none, errors), the update bar (shown, skipped, hidden while recording, offline), the version in a recording's `.txt` |
 | `test_bodies.py` | planets and the Sun against JPL Horizons (position, size, central meridian, tilt, axis angle), Galilean and Saturn's moons against Horizons, moon events, the rotation limit against Tanga's rule, the Great Red Spot's transit and its online sources (saved answers), the Object view's orientation and rotation arrow, the simulator's planet and Sun scenes |
 | `test_scale.py` | the limb of rendered planets (full, gibbous, crescent, nearly full), the scale measured on the simulated camera with a wrong Barlow, what cannot be measured (Saturn, over-exposed, blurred, cut by the frame, no frames), the Moon close-up scale search |
@@ -1790,7 +1802,8 @@ Tools:
 * `tools/docs/make_media.py`: renders the README's screenshots and animations by driving the real app
   off screen with the simulator (animated WebP; settings go to a temporary folder).
 
-No test goes online: fixtures replace the update check and the download of today's Sun.
+No test goes online: fixtures replace the update check, the clock check (only a local fake time server
+answers) and the download of today's Sun.
 
 ### Versions and releases
 

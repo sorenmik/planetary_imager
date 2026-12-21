@@ -109,6 +109,20 @@ ALPO), just type it: that turns the updates off. The line below says where the v
 longitude they give for today. The Object view draws the spot there and says when it crosses the
 central meridian.
 
+**Computer clock**: WinJUPOS combines and derotates captures by their times, so the times in the file
+names, the SER file and the `.txt` file must be right. Jupiter's surface moves 0.1″ at the centre of the
+disk in about 25 seconds, and a computer clock that is not synchronised drifts by seconds a week. With
+*Check against internet time* on (the default), the program asks an internet time server (pool.ntp.org)
+a few seconds after it starts and every 2 hours how far the computer's clock is off. From 0.5 s it warns
+in the log and in the status bar (*⚠ clock 5.43 s fast*). Only the computer's current time is sent. The
+error goes into every recording's `.txt` file (`ClockError_s`, positive = the computer is fast).
+
+The best fix is to synchronise the clock: on Windows *Settings → Time & language → Date & time → Sync
+now*; on Linux `timedatectl set-ntp true`. Where that is not possible (setting the clock needs
+administrator rights), turn on *Correct the recording times*: the measured error is then taken off every
+time the program writes (file name, SER timestamps, `.txt` file), and `TimeCorrection_s` in the `.txt`
+file says by how much. *Check now* asks at once.
+
 **Program** shows the version you are running (also in the window title). With *Look for new versions*
 on, the program asks GitHub once a day whether a newer version has been released; if so, a thin bar
 above the live view says so, with a link to what is new and the downloads (never during a recording).
@@ -470,6 +484,8 @@ Which other cameras are planned: [README](../README.md#supported-hardware) and
   Each kind of mount keeps its own connection (port, address, driver) in `mount_params`, so switching
   between, say, a Sky-Watcher at home and a ZWO AM in the field needs no typing.
 * **Captures** go to `images/<target>/<date>/` next to the program unless you choose another folder.
+  Each SER file has a `.txt` file beside it with the settings it was recorded with, including the
+  computer clock's error at the last check (`ClockError_s`).
 * **Moon maps**: `data/lunar/` next to the program.
 * **Today's Sun** (the SDO image and NOAA's sunspot groups): `data/sun/` next to the program.
 
@@ -477,6 +493,7 @@ Which other cameras are planned: [README](../README.md#supported-hardware) and
 
 | Symptom | What to check |
 |---|---|
+| ⚠ clock … fast / slow in the status bar | The computer's clock is wrong. Synchronise it, or turn on *Correct the recording times* (Setup → Computer clock). If the check cannot reach a time server, a firewall may block UDP port 123: the check then simply stays off. |
 | The Moon plate solve fails ("no clear match", "the image scale looks … off") | The image scale: focal length and especially the Barlow factor on the Setup tab (measure it: Setup → Image scale → Measure). Focus, and enough lit surface in view. |
 | The Moon tab says the image scale is a few % off | The labels already use the measured scale. Measure it on the Setup tab and use it, so the mosaic and the rest do too. |
 | The mosaic stops: "could not find where on the Moon the telescope points" | As for a failing plate solve (above). Or start it from a part of the Moon with more detail than a smooth mare. |

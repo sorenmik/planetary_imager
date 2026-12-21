@@ -40,6 +40,22 @@ def _no_sun_download(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_clock_check(monkeypatch):
+    """Tests never ask an internet time server (the main window checks the clock a few seconds after it
+    starts); tests of the check itself use a local server."""
+    import planetary_imager.clock as clock
+
+    real = clock.query
+
+    def local_only(server, port=clock.PORT, timeout=clock.TIMEOUT_S):
+        if server not in ("127.0.0.1", "localhost"):
+            raise OSError("no network in tests")
+        return real(server, port, timeout)
+
+    monkeypatch.setattr(clock, "query", local_only)
+
+
+@pytest.fixture(autouse=True)
 def _no_grs_download(monkeypatch):
     """Tests never ask IMCCE or Sky & Telescope for the Great Red Spot's longitude."""
     import planetary_imager.bodies.grs_online as grs_online

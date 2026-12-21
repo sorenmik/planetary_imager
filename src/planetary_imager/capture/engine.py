@@ -34,6 +34,9 @@ class RecordSpec:
     observer: str = ""
     telescope: str = ""
     extra: dict = field(default_factory=dict)
+    # added to every time written (SER timestamps, file name, .txt): the computer clock's measured error with
+    # the sign turned (clock.ClockCheck), when the user asked for the times to be corrected
+    time_correction_s: float = 0.0
 
 
 @dataclass
@@ -260,18 +263,19 @@ class CaptureEngine:
                 data = f.data
                 if rec.spec.debayer and data.ndim == 2 and f.bayer:  # (mono frames stay as they are)
                     data = debayer(data, f.bayer)
+                ts = f.timestamp + rec.spec.time_correction_s
                 if writer is None:
-                    d = capture_dir(rec.spec.out_dir, rec.spec.target, f.timestamp)
-                    tmp = unique(d / f".recording-{int(f.timestamp)}.ser.part")
+                    d = capture_dir(rec.spec.out_dir, rec.spec.target, ts)
+                    tmp = unique(d / f".recording-{int(ts)}.ser.part")
                     color = "BGR" if data.ndim == 3 else (f.bayer or "MONO")
                     writer = SerWriter(tmp, data.shape[1], data.shape[0], color, 16 if data.dtype == np.uint16 else 8,
                                        observer=rec.spec.observer, instrument=getattr(self.camera.info, "name", ""),
                                        telescope=rec.spec.telescope)
-                    first = f.timestamp
+                    first = ts
                     meta = {"exposure_ms": f.exposure_us / 1000, "gain": f.gain, "roi": f.roi, "bayer": f.bayer,
                             "debayered": data.ndim == 3}
-                writer.write(data, f.timestamp)
-                last = f.timestamp
+                writer.write(data, ts)
+                last = ts
                 n += 1
         except Exception as e:  # noqa: BLE001
             log.exception("writer")
@@ -297,6 +301,9 @@ class CaptureEngine:
                 "Telescope": rec.spec.telescope, "Software": f"Planetary Imager {__version__}",
                 **{k: v for k, v in rec.spec.extra.items()},
             }
+            if rec.spec.time_correction_s:
+                info["TimeCorrection_s"] = f"{rec.spec.time_correction_s:+.3f}"
+
             for k in ("offset", "wb_r", "wb_b", "bandwidth", "high_speed"):
                 try:
                     info[k] = self.camera.get_control(k)

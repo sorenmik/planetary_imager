@@ -781,7 +781,8 @@ class CapturePanel(Panel):
         return RecordSpec(out_dir=str(resolve_out_dir(self.out_dir.text())), target=self.target.text() or "Target", tag=tag,
                           max_frames=max_frames or None, max_seconds=max_seconds or None,
                           debayer=self.debayer_on(), observer=s.observer,
-                          telescope=telescope_text(s))
+                          telescope=telescope_text(s), extra=self.win.clock_record_info(),
+                          time_correction_s=self.win.time_correction())
 
     def debayer_on(self) -> bool:
         """Record debayered RGB: chosen, and the camera is a colour one (a mono camera has nothing to debayer)."""
@@ -2390,7 +2391,7 @@ class MosaicPanel(Panel):
                               out_dir=str(resolve_out_dir(cp.out_dir.text())), debayer=cp.debayer_on(),
                               phase=phase, skip_night=self.skip_night.isChecked(), orientation=orient,
                               expose_on_brightest=self.expose_brightest.isChecked(),
-                              auto_exposure=cp._ae_settings())
+                              auto_exposure=cp._ae_settings(), record_template=cp.record_spec(None, None))
 
     def _render_moon(self):
         """The Moon's predicted brightness now (lunar.render.render), or None without the Moon maps."""
@@ -3297,6 +3298,32 @@ class SetupPanel(Panel):
         self.grs_now_b.clicked.connect(self._grs_update_now)
         lay.addWidget(g)
 
+        g = QGroupBox("Computer clock")
+        self.clock_check = QCheckBox("Check against internet time")
+        self.clock_check.setChecked(s.clock_check)
+        self.clock_correct = QCheckBox("Correct the recording times")
+        self.clock_correct.setChecked(s.clock_correct)
+        self.clock_now_b = QPushButton("Check now")
+        self.clock_state = QLabel("")
+        self.clock_state.setWordWrap(True)
+        _pair_grid(g, [[(None, self.clock_check), (None, self.clock_correct)],
+                       [(None, self.clock_state), (None, self.clock_now_b)]])
+        tip(self.clock_check, "When the program starts and every 2 hours, ask an internet time server (pool.ntp.org) "
+                              "how far the computer's clock is off, and warn in the status bar from 0.5 s. WinJUPOS "
+                              "combines and derotates captures by their times, and Jupiter's surface moves 0.1″ in "
+                              "about 25 seconds. Only the computer's current time is sent. The error is also written "
+                              "into every recording's .txt file.")
+        tip(self.clock_correct, "Add the measured error to the times in every recording (the file name, the SER "
+                                "timestamps and the .txt file), so they are right even when the computer's clock "
+                                "is not (setting the clock itself needs administrator rights). The .txt file says "
+                                "by how much the times were corrected.")
+        tip(self.clock_now_b, "Ask an internet time server now.")
+        tip(self.clock_state, "The computer clock's error at the last check.")
+        self.clock_check.toggled.connect(self._clock_check_changed)
+        self.clock_correct.toggled.connect(self._clock_correct_changed)
+        self.clock_now_b.clicked.connect(lambda: self.win.check_clock(manual=True))
+        lay.addWidget(g)
+
         from .. import __version__
 
         g = QGroupBox("Program")
@@ -3321,6 +3348,7 @@ class SetupPanel(Panel):
         lay.addStretch(1)
         self.show_update_state()
         self.show_grs_state()
+        self.show_clock_state()
         self.on_connected()
 
     # ------------------------------------------------------------------ new versions
@@ -3349,6 +3377,31 @@ class SetupPanel(Panel):
                 else:
                     text = f"this is the newest version (checked {when})"
         self.update_state.setText(text)
+
+    # ------------------------------------------------------------------ the computer's clock
+    def _clock_check_changed(self, on: bool) -> None:
+        self.ctx.settings.clock_check = on
+        if on:
+            self.win.check_clock()
+        self.win.show_clock_warning()
+
+    def _clock_correct_changed(self, on: bool) -> None:
+        self.ctx.settings.clock_correct = on
+        self.win.show_clock_warning()
+        self.show_clock_state()
+
+    def show_clock_state(self, text: str | None = None) -> None:
+        """The last check (or `text`, e.g. while asking)."""
+        if text is None:
+            c = self.ctx.clock
+            if c is None:
+                text = "not checked yet"
+            else:
+                when = datetime.fromtimestamp(c.checked_at).strftime("%H:%M")
+                text = f"{c.text()} ({c.server}, {when})"
+                if self.ctx.settings.clock_correct and abs(c.error_s) >= 0.001:
+                    text += f"; recording times corrected by {-c.error_s:+.3f} s"
+        self.clock_state.setText(text)
 
     # ------------------------------------------------------------------ the Object view
     def _view_changed(self, *_) -> None:

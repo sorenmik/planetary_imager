@@ -10,7 +10,7 @@ import logging
 import math
 import threading
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
@@ -510,6 +510,9 @@ class MosaicSettings:
     search_px: int = 48
     out_dir: str = "captures"
     debayer: bool = False
+    # observer, telescope, the clock's error and its time correction for each tile's recording (the Capture
+    # tab's); target, tag, limits and the debayer choice are the mosaic's own
+    record_template: RecordSpec | None = None
     tracking_rate: str = "lunar"
     phase: MoonPhase | None = None  # with a phase, only the sunlit part is covered (see skip_night)
     skip_night: bool = True
@@ -1037,9 +1040,11 @@ class MosaicRunner:
             return
         done = threading.Event()
         res = {}
-        spec = RecordSpec(out_dir=self.s.out_dir, target="Moon", tag=f"mosaic-r{tile.row:02d}c{tile.col:02d}",
-                          max_frames=self.s.frames_per_tile, max_seconds=self.s.seconds_per_tile,
-                          debayer=self.s.debayer, extra={"MosaicTile": f"{tile.index + 1}/{len(self.plan.tiles)}"})
+        base = self.s.record_template or RecordSpec()
+        spec = replace(base, out_dir=self.s.out_dir, target="Moon", tag=f"mosaic-r{tile.row:02d}c{tile.col:02d}",
+                       max_frames=self.s.frames_per_tile, max_seconds=self.s.seconds_per_tile,
+                       debayer=self.s.debayer,
+                       extra={**base.extra, "MosaicTile": f"{tile.index + 1}/{len(self.plan.tiles)}"})
         self.engine.start_recording(spec, on_done=lambda r: (res.setdefault("r", r), done.set()))
         while not done.wait(0.2):
             if self._stop.is_set():

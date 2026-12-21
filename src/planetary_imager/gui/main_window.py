@@ -18,7 +18,7 @@ from ..capture.sequencer import Sequencer
 from ..config import Settings
 from ..hardware.camera import Camera, CameraError, sensor_text
 from ..hardware.mount import Mount
-from .. import update
+from .. import clock, update
 from . import theme
 from .live_view import LiveView, Overlays
 from .object_view import ObjectView, manual_px_to_sky
@@ -48,6 +48,7 @@ class AppContext:
     mosaic: object | None = None
     fake_server: object | None = None
     driver_pixel_um: float = 0.0  # the connected camera's pixel size as its driver reports it
+    clock: object | None = None  # clock.ClockCheck: the computer clock's error, last measured
 
     def image_scale(self) -> float | None:
         """Arcsec per (binned) pixel of the connected camera at the effective focal length, or None."""
@@ -286,11 +287,17 @@ class MainWindow(QMainWindow):
         self.st_fps = QLabel("–")
         self.st_rec = QLabel("")
         self.st_lock = QLabel("")
+        self.st_clock = QLabel("")
+        style(self.st_clock, "clockWarning", f"color: {theme.ORANGE};")
+        self.st_clock.setVisible(False)
+        tip(self.st_clock, "The computer's clock is wrong by this much (checked against an internet time server). "
+                           "WinJUPOS combines and derotates captures by their times: synchronise the clock, or "
+                           "let the app correct the recording times (Setup tab, Computer clock).")
         tip(self.st_fps, "Camera frame rate, image size, frames received and frames dropped.")
         tip(self.st_rec, "Recording progress: frames, seconds and how full the write buffer is "
                          "(if it stays high, the disk is too slow).")
         tip(self.st_lock, "Lock-on state.")
-        for w in (self.st_fps, self.st_rec, self.st_lock):
+        for w in (self.st_clock, self.st_fps, self.st_rec, self.st_lock):
             self.statusBar().addPermanentWidget(w)
 
         self._last_seq = -1
@@ -310,6 +317,8 @@ class MainWindow(QMainWindow):
         from ..bodies.grs_online import RETRY_S
 
         self._grs_last_try = time.time() - RETRY_S + 6.0  # the first try a few seconds after the start
+        self._clock_thread: threading.Thread | None = None
+        self._clock_last_try = time.time() - clock.RETRY_S + 3.0  # the first check a few seconds after the start
         age = time.time() - settings.update_checked_at
         if settings.check_updates and not 0 <= age < update.CHECK_EVERY_S:
             QTimer.singleShot(5000, self.check_for_update)  # (after the start: the camera comes first)
@@ -406,6 +415,77 @@ class MainWindow(QMainWindow):
     def dismiss_update(self) -> None:
         self._update_dismissed = True
         self._show_update_bar()
+
+    # ------------------------------------------------------------------ the computer's clock
+    def _maybe_check_clock(self) -> None:
+        s = self.ctx.settings
+        if not s.clock_check or (self._clock_thread is not None and self._clock_thread.is_alive()):
+            return
+        c = self.ctx.clock
+        wait = clock.CHECK_EVERY_S if c is not None and c.checked_at >= self._clock_last_try else clock.RETRY_S
+        if time.time() - self._clock_last_try >= wait:
+            self.check_clock()
+
+    def check_clock(self, manual: bool = False) -> None:
+        """Measure the computer clock's error against an internet time server, in a thread."""
+        if self._clock_thread is not None and self._clock_thread.is_alive():
+            return
+        self._clock_last_try = time.time()
+
+        def run() -> None:
+            try:
+                res, err = clock.check(), None
+            except Exception as e:  # noqa: BLE001  (offline, UDP blocked by a firewall ...)
+                res, err = None, e
+            self.bridge.call.emit(lambda: self._clock_answer(res, err, manual))
+
+        self.setup.show_clock_state("asking an internet time server …")
+        self._clock_thread = threading.Thread(target=run, name="clock-check", daemon=True)
+        self._clock_thread.start()
+
+    def _clock_answer(self, res, err, manual: bool) -> None:
+        if err is not None:
+            log.info("clock check failed: %s", err)
+            if manual:
+                self.log(f"Could not reach an internet time server to check the clock ({err}).")
+            self.setup.show_clock_state()
+            return
+        before = self.ctx.clock
+        self.ctx.clock = res
+        self.setup.show_clock_state()
+        self.show_clock_warning()
+        if res.is_off:
+            if manual or before is None or not before.is_off:
+                fix = ("the recording times are corrected by it (Setup tab)" if self.ctx.settings.clock_correct
+                       else "synchronise it (Windows: Settings → Time & language → Date & time → Sync now; Linux: "
+                            "timedatectl set-ntp true), or let the app correct the recording times (Setup tab)")
+                self.log(f"⚠ The computer's clock is {res.text()} ({res.server}). WinJUPOS combines and derotates "
+                         f"captures by their times: {fix}.")
+        elif manual or before is None:
+            self.log(f"Computer clock: {res.text()} ({res.server}).")
+
+    def show_clock_warning(self) -> None:
+        c = self.ctx.clock
+        txt = ""
+        if self.ctx.settings.clock_check and c is not None and c.is_off:
+            txt = f"⚠ clock {c.text()}" + (" (times corrected)" if self.ctx.settings.clock_correct else "") + "  "
+        self.st_clock.setText(txt)
+        self.st_clock.setVisible(bool(txt))
+
+    def time_correction(self) -> float:
+        """Seconds to add to the recordings' times: the clock's error with the sign turned, when asked for."""
+        c = self.ctx.clock
+        return -c.error_s if self.ctx.settings.clock_correct and c is not None else 0.0
+
+    def clock_record_info(self) -> dict:
+        """The clock's error for the recordings' .txt files."""
+        c = self.ctx.clock
+        if c is None:
+            return {"ClockError_s": "not checked"}
+        from datetime import datetime, timezone
+
+        when = datetime.fromtimestamp(c.checked_at, timezone.utc).isoformat(timespec="seconds")
+        return {"ClockError_s": f"{c.error_s:+.3f}", "ClockChecked_UTC": when, "ClockServer": c.server}
 
     # ------------------------------------------------------------------ logging
     def log(self, msg: str) -> None:
@@ -1209,6 +1289,7 @@ class MainWindow(QMainWindow):
         ctx = self.ctx
         self._show_update_bar()
         self._maybe_update_grs()
+        self._maybe_check_clock()
         try:
             self.object_view.refresh()
         except Exception:  # noqa: BLE001
