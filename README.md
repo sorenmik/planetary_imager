@@ -48,6 +48,8 @@ percentile over 1.5 s.
 
 ![Turning the focuser through focus: the sharpness curve rises, peaks and falls](docs/media/focus.webp)
 
+More: [user guide](docs/user-guide.md#6-focus) · [how it works](docs/design.md#10-focus-helper)
+
 ### Exposure advice from a short burst
 
 How short should the exposure be tonight? Too long and the moving air smears the detail; too short and
@@ -60,12 +62,16 @@ exposure stays where tonight's air wants it.
 
 ![Auto exposure and advice on Jupiter under a fast jet stream: 30 ms is set, the burst advises about 7 ms for about 30 % more signal-to-noise in the fine detail, with a button to fix it](docs/media/exposure_advice.png)
 
+More: [user guide](docs/user-guide.md#exposure-advice) · how it works: [auto exposure](docs/design.md#8-auto-exposure-planetary-style), [the advice](docs/design.md#exposure-advice-imagingdetailpy-imagingexposure_advicepy)
+
 ### Atmospheric dispersion (ADC)
 
 The program measures how far the blue image of the planet is shifted from the red one and draws it as
 an arrow (20× longer). Spread the ADC prisms until the arrow and the graph get down to zero.
 
 ![Spreading the ADC prisms: the dispersion arrow shrinks and the graph falls toward zero](docs/media/adc.webp)
+
+More: [user guide](docs/user-guide.md#7-adc) · [how it works](docs/design.md#11-adc-helper)
 
 ### Collimation
 
@@ -75,6 +81,8 @@ how far, and the dot on the target walks into the green.
 
 ![Following the collimation advice: the error dot moves into the green zone](docs/media/collimation.webp)
 
+More: [user guide](docs/user-guide.md#8-collimation) · [how it works](docs/design.md#16-collimation-helper)
+
 ### Lock-on: the mount keeps the target centred
 
 Calibrate once with a few guide pulses, then press **Lock**. The mount holds the planet's disk where
@@ -82,6 +90,8 @@ you want it. On the Moon it holds the whole field. This also works on alt-az mou
 and after a meridian flip.
 
 ![The planet is off centre and drifting; after Lock the mount brings it to the centre and holds it](docs/media/lock.webp)
+
+More: [user guide](docs/user-guide.md#9-mount-lock-on-and-click-to-centre) · [how it works](docs/design.md#12-mount-lock-on)
 
 ### Names on the Moon
 
@@ -92,12 +102,16 @@ longitude, the height of the Sun there and the named features at that point.
 
 ![Feature names, crater outlines and a latitude/longitude grid on the Moon; a right-click shows what is at a spot](docs/media/moon_labels.png)
 
+More: [user guide](docs/user-guide.md#10-moon-feature-names) · [how it works](docs/design.md#13-the-real-moon-plate-solving-and-feature-names)
+
 ### Click to centre, or go to a feature by name
 
 Click a crater in the live view and the mount brings it to the centre (and keeps it there with Lock on).
 You can also type a name such as *Plato* and press **Go to**.
 
 ![Clicking the crater Stadius: the mount brings it to the centre while the labels stay on the surface](docs/media/moon_goto.webp)
+
+More: user guide: [click to centre](docs/user-guide.md#9-mount-lock-on-and-click-to-centre), [go to a feature](docs/user-guide.md#10-moon-feature-names) · [how it works](docs/design.md#12-mount-lock-on)
 
 ### What you are looking at, turned like your camera sees it
 
@@ -110,6 +124,8 @@ shadows, and the **longest capture** before the rotation smears detail at your r
 warning when the planned capture is longer.
 
 ![The Object view: Jupiter as it is now, turned like the camera's image, with its axis, rotation and moons](docs/media/object_view.webp)
+
+More: [user guide](docs/user-guide.md#the-object-view) · [how it works](docs/design.md#15-the-planets-the-sun-and-the-object-view)
 
 ### Moon mosaics
 
@@ -124,6 +140,8 @@ The plan adapts as the focal length changes:
 
 ![The mosaic plan following the focal length: fewer, larger tiles at short focal lengths](docs/media/mosaic_plan.webp)
 
+More: [user guide](docs/user-guide.md#11-moon-mosaic) · [how it works](docs/design.md#14-moon-mosaic)
+
 ### A simulator for everything
 
 The simulator shows the Sun, the Moon and every planet as they really look at any date and time: Jupiter
@@ -134,22 +152,26 @@ practised (and tested) at your desk.
 
 ![The simulator's scenes: Jupiter with changing seeing, Saturn, Mars, the Sun, the Moon and a defocused star](docs/media/simulator.webp)
 
+More: [user guide](docs/user-guide.md#12-simulator) · [how it works](docs/design.md#5-simulators)
+
 ### And also
 
 * **Auto exposure for planets:** the shortest exposure that reaches the target level, then just enough gain;
-  or, with the exposure fixed, only the gain.
+  or, with the exposure fixed, only the gain. ([user guide](docs/user-guide.md#4-capture-exposure-region-of-interest-stabilising), [how it works](docs/design.md#8-auto-exposure-planetary-style))
 * **Stabilising:** a software crop around the planet, a region of interest that follows it on the sensor,
-  and a *Surface* mode that does the same on the Moon or the Sun.
-* **Sequences:** N frames or T seconds, repeated every X minutes for timelapses.
-* **WinJUPOS-ready files:** `2026-12-20-2112_4-Jupiter.ser` (midpoint UTC) with a `.txt` file of the settings.
+  and a *Surface* mode that does the same on the Moon or the Sun. ([user guide](docs/user-guide.md#4-capture-exposure-region-of-interest-stabilising), [how it works](docs/design.md#7-keeping-the-object-centred-three-layers))
+* **Sequences:** N frames or T seconds, repeated every X minutes for timelapses. ([user guide](docs/user-guide.md#5-sequence-recording), [how it works](docs/design.md#9-sequencer))
+* **WinJUPOS-ready files:** `2026-12-20-2112_4-Jupiter.ser` (midpoint UTC) with a `.txt` file of the settings. ([how it works](docs/design.md#file-naming-works-with-winjupos))
 * **Your optics:** telescope, Barlow or reducer, and camera give the image scale that everything uses.
   **Measure** checks it on the live image (a planet's disk or a Moon plate solve) and corrects the
-  Barlow factor.
+  Barlow factor ([user guide](docs/user-guide.md#3-setup-your-telescope-and-camera), [how it works](docs/design.md#measuring-the-image-scale)).
 * **Detachable tabs:** keep the Focus graph or the Simulator open in its own window.
 * **New versions:** once a day it asks GitHub whether a newer version is out and says so in a small bar
-  (never during a recording; turn it off on the Setup tab). Nothing about you or your computer is sent.
+  (never during a recording; turn it off on the Setup tab). Nothing about you or your computer is sent
+  ([how it works](docs/design.md#versions-and-releases)).
 * **Jet stream forecast** (if you turn it on): the wind high above your site from Open-Meteo, now and
-  its calmest hour tonight. The request carries your position rounded to about 10 km.
+  its calmest hour tonight. The request carries your position rounded to about 10 km
+  ([user guide](docs/user-guide.md#3-setup-your-telescope-and-camera)).
 * **Fast:** the analysis keeps up with high frame rates on an ordinary laptop
   ([benchmarks](docs/design.md#17-performance-how-it-is-made-fast)).
 
