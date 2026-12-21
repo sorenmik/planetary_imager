@@ -518,6 +518,48 @@ def mosaic_plan() -> None:
         a.close()
 
 
+def mosaic_run() -> None:
+    """A whole Moon mosaic in the simulator, the whole window filmed, with the feature names on: the GoTo
+    calibration, the exposure set on the brightest tile, then every tile (10 frames each, to keep it short),
+    the names following the field from tile to tile and the map showing the field of view."""
+    a = App(size=(1600, 900), moon_labels=True, moon_density=6, object_type="surface", target="Moon",
+            sim_scene="moon", mosaic_frames=10, mosaic_seconds=0.0)
+    try:
+        a.moon()
+        a.roi("Full")
+        a.auto_exposure()
+        a.w.moon.on.setChecked(True)
+        a.solved()
+        a.tab(a.w.mosaic)
+        pump(2.0)
+        gif = Gif(scale=0.6)
+        record(gif, a.grab, 2.5, 4, None,
+               lambda img, t: caption(img, "Moon mosaic: the tiles fitted to tonight's sunlit Moon"))
+        a.w.mosaic.start_b.click()
+        pump_until(lambda: a.w.ctx.mosaic is not None and a.w.ctx.mosaic.active, 10, "mosaic start")
+        run = a.w.ctx.mosaic
+        speed, every = 6, 0.75  # a frame every 0.75 s, played 6x faster
+        t0 = time.monotonic()
+        while run.active and time.monotonic() - t0 < 900:
+            pump(every)
+            img = a.grab()
+            tile = run.current_tile
+            what = (f"tile {tile.index + 1} of {len(run.plan.tiles)}" if tile is not None
+                    else "calibrating the GoTo, finding where it starts" if run.exposure is None and run.cal is None
+                    else "setting the exposure on the brightest tile")
+            caption(img, f"Moon mosaic with live feature names: {what} ({speed}× speed)")
+            gif.add(img, every * 1000 / speed)
+        if run.state != "done":
+            raise RuntimeError(f"mosaic {run.state}")
+        pump(2.0)
+        img = a.grab()
+        caption(img, f"Done: {len(run.plan.tiles)} tiles, back at the Moon's centre")
+        gif.add(img, 3000)
+        gif.save("mosaic_run.webp")
+    finally:
+        a.close()
+
+
 def simulator() -> None:
     """The simulator: every scene, with seeing, focus and dispersion to play with."""
     a = App(sim_scene="jupiter")
@@ -632,7 +674,8 @@ def object_view() -> None:
 
 
 SHOTS = {"hero": hero, "focus": focus, "adc": adc, "collimation": collimation, "lock": lock,
-         "moon_goto": moon_goto, "mosaic_plan": mosaic_plan, "simulator": simulator, "object_view": object_view}
+         "moon_goto": moon_goto, "mosaic_plan": mosaic_plan, "mosaic_run": mosaic_run, "simulator": simulator,
+         "object_view": object_view}
 
 
 def main(names: list[str]) -> int:

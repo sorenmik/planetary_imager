@@ -79,9 +79,13 @@ warning when the planned capture is longer.
 ### Moon mosaics
 
 Point at any part of the Moon and press **Start mosaic**. The tiles are fitted to the sunlit part of
-tonight's Moon, so none is wasted on the night side. Below, the plan adapts as the focal length changes.
-During the run, the exposure is set once on the brightest tile, each tile is placed by matching lunar
-features, and the map shows the live field of view.
+tonight's Moon, so none is wasted on the night side. During the run, the exposure is set once on the
+brightest tile, each tile is placed by matching lunar features, and the map shows the live field of view.
+Below, a whole run in the simulator with the feature names on: they follow the field from tile to tile.
+
+![A whole Moon mosaic in the simulator: the GoTo calibration, the exposure set on the brightest tile, then 15 tiles, with the feature names following the field and the map filling in](docs/media/mosaic_run.webp)
+
+The plan adapts as the focal length changes:
 
 ![The mosaic plan following the focal length: fewer, larger tiles at short focal lengths](docs/media/mosaic_plan.webp)
 
