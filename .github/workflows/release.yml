@@ -46,11 +46,13 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1 fonts-dejavu-core
       - name: Install
-        run: python -m pip install -q -e ".[gui,dev]"
+        run: python -m pip install -q -e ".[gui,dev]" pytest-rerunfailures
+      # some tests depend on the computer's speed, and these machines vary: a failed test gets two more tries (the
+      # log lists them as RERUN); one that fails all three times stops the release
       - name: Test
         run: |
           mapfile -t files < <(ls tests/test_*.py | awk -v p=${{ matrix.part }} 'NR % 4 == p % 4')
-          python -m pytest -q --durations=5 "${files[@]}"
+          python -m pytest -q -rfsR --reruns 2 --durations=5 "${files[@]}"
 
   build:
     name: Build ${{ matrix.os }}

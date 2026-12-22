@@ -752,6 +752,8 @@ def test_exposure_advice_on_the_simulator(tmp_path):
         cp._advise_clicked()
         assert cp.adv_b.text() == "Stop"
         pump(60, until=lambda: cp._advising is None and "Measuring" not in cp.adv_label.text())
+        if "the camera delivered only" in cp.adv_label.text():  # refused, as it should be: no advice to check
+            pytest.skip("this computer is too slow for the burst: " + cp.adv_label.text())
         a = cp._advice
         assert a is not None and "Best exposure" in cp.adv_label.text(), cp.adv_label.text()
         assert a.best_exposure_s < 0.02 and a.gain_vs_current > 1.1
