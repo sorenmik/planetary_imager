@@ -28,7 +28,9 @@ def test_gui_connect_preview_and_tabs(tmp_path):
     try:
         w.cam_combo.setCurrentText("Simulator ASI120MC")
         w.cam_btn.setChecked(True)
-        pump(1.0)
+        t0 = time.time()
+        while w.ctx.engine.frames == 0 and time.time() - t0 < 15:  # the first frame takes a while on a slow computer
+            pump(0.1)
         assert w.ctx.engine.running and w.ctx.engine.frames > 0
         for i in range(w.tabs.count()):
             w.tabs.setCurrentIndex(i)

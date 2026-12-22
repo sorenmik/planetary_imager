@@ -10,13 +10,35 @@ It records SER videos (raw Bayer or mono, WinJUPOS-style file names) for stackin
 similar programs, and leaves processing to them. Every device has a simulator, so you can try all of it
 without a telescope.
 
-**[Install](#install)** · **[User guide](docs/user-guide.md)** · **[How it works](docs/design.md)** ·
+**[Download](#download)** · **[User guide](docs/user-guide.md)** · **[How it works](docs/design.md)** ·
 **[Supported hardware](#supported-hardware)** · **[Releases](#releases)** · **[Roadmap](docs/roadmap.md)**
+
+---
+
+## Download
+
+**[⬇ Download Planetary Imager](https://github.com/sorenmik/planetary_imager/releases)**: open the newest
+release and pick the file for your computer under *Assets*. There is nothing to install or build, and you do
+not need Python.
+
+| Your computer | File | Start it |
+|---|---|---|
+| **Windows** 10 / 11 | `planetary-imager-<version>-windows-x64.zip` | Right-click the file → *Extract All*, then open `planetary-imager.exe` in the new folder |
+| **Linux** (x64, Ubuntu 22.04 or newer) | `planetary-imager-<version>-linux-x64.tar.gz` | `tar -xzf planetary-imager-*.tar.gz`, then run `./planetary-imager` in the new folder |
+
+* Put the folder somewhere you can write to, such as your Documents, not `Program Files`: settings and
+  recordings are kept next to the program.
+* Windows may say it *protected your PC*, because the program is not signed: *More info* → *Run anyway*.
+* No telescope at hand? Choose a simulated camera and mount in the program.
+
+Then [connect your camera and mount](#connect-your-camera-and-mount). The
+**[user guide](docs/user-guide.md)** walks through every tab, starting with the simulator.
 
 ---
 
 ## Contents
 
+* [Download](#download)
 * [Features](#features)
   * [Focus](#focus)
   * [Exposure advice from a short burst](#exposure-advice-from-a-short-burst)
@@ -31,9 +53,7 @@ without a telescope.
   * [And also](#and-also)
 * [Supported hardware](#supported-hardware)
 * [Releases](#releases)
-* [Install](#install)
-* [Run](#run)
-* [Build and release](#build-and-release)
+* [Connect your camera and mount](#connect-your-camera-and-mount)
 * [Licence](#licence)
 
 ---
@@ -196,30 +216,19 @@ More detail (protocols, commands, what a new driver needs): [docs/design.md](doc
 |---|---|---|
 | 0.1.0 | unreleased | First release: capture, auto exposure, centring and lock-on, focus / ADC / collimation helpers, Moon names and plate solving, Moon mosaics, mounts (OnStep, ZWO AM, Sky-Watcher, Celestron, iOptron, Meade built in; ASCOM, Alpaca, INDI; Find my mount), simulator, update check |
 
-Details: [CHANGELOG.md](CHANGELOG.md). Downloads: [GitHub releases](https://github.com/sorenmik/planetary_imager/releases)
-(`planetary-imager-<version>-windows-x64.zip`, `…-linux-x64.tar.gz`).
+Details: [CHANGELOG.md](CHANGELOG.md). To get it: [Download](#download).
 
 ---
 
-## Install
+## Connect your camera and mount
 
-You need Python 3.11 or newer.
-
-```bash
-uv venv && uv pip install -e ".[gui,dev]"      # or: python -m venv .venv && pip install -e ".[gui,dev]"
-```
-
-**Cameras.** The libraries of the makers whose licence allows it come with the app: so far ZWO (MIT;
-Player One has been asked to confirm its licence). They are not in this repository: `python scripts/fetch_sdks.py` downloads the pinned versions from
-[planetary_imager_sdks](https://github.com/sorenmik/planetary_imager_sdks) and checks them (`scripts/run.sh`
-and the build do it for you). Player One, QHY, SVBONY and the ToupTek-made brands (Altair, Omegon …) use the library
-their own capture software or driver package installs; Camera setup (⚙ next to the camera list) shows
-what was found and lets you choose the file. Each maker's licence is in `src/planetary_imager/sdk/<maker>/`
-and in the release archive's `THIRD-PARTY-NOTICES.txt`.
+**Cameras.** ZWO cameras work with the library that comes with the program. Player One, QHY, SVBONY and the
+ToupTek-made brands (Altair, Omegon …) use the library their own capture software or driver package installs;
+Camera setup (⚙ next to the camera list) shows what was found and lets you choose the file.
 
 * **Windows:** install the maker's camera driver (ZWO: zwoastro.com → Software → Camera Driver).
 * **Linux:** to use the camera without root, install the maker's udev rules once, then reconnect the
-  camera: `sudo install src/planetary_imager/sdk/zwo/linux-x64/*.rules /etc/udev/rules.d/` (other makers'
+  camera. For ZWO, in the program's folder: `sudo cp udev/*.rules /etc/udev/rules.d/` (other makers'
   software installs its own).
 
 **Mounts.** OnStep, ZWO AM, Sky-Watcher, Celestron, iOptron and Meade/LX200 mounts need nothing
@@ -235,71 +244,14 @@ Other mounts go through their maker's driver, which you install:
   can run it). The app starts and stops the INDI server with your mount's driver itself.
 * **Alpaca:** nothing on this computer; the mount (or a program on another computer) serves it.
 
-## Run
-
-```bash
-scripts/run.sh                   # asks: simulation or hardware (creates .venv on first run)
-scripts/run.sh sim               # straight into the simulator
-scripts/run.sh hardware          # the first real camera, the last real mount preselected
-```
-
-or directly:
-
-```bash
-planetary-imager --sim           # simulated camera and mount, connected
-planetary-imager --hardware      # connects the first real camera
-planetary-imager                 # connect devices yourself
-planetary-imager --camera-probe zwo   # test a camera (zwo, playerone, qhy, altaircam …): frame rates,
-                                      # 16-bit data, ROI moves; see docs/hardware-testing.md
-planetary-imager --fake-mount onstep 9999   # a simulated mount controller for other software (also zwo,
-                                             # meade, celestron, skywatcher, ioptron, alpaca, indi)
-pytest                           # all tests run against the simulators
-```
-
-New here? The **[user guide](docs/user-guide.md)** walks through every tab, starting with the simulator.
-
-## Build and release
-
-```bash
-scripts/make_executable.sh             # PyInstaller build for this OS -> dist/planetary-imager-<ver>-<os>-<arch>.zip|.tar.gz
-scripts/make_release.sh 0.2.0          # set version, test, tag v0.2.0, push; GitHub builds a draft release
-scripts/make_release.sh 0.2.0 --upload-only   # by hand: build here, add it to the draft (needs gh)
-```
-
-The version lives in one place, `__version__` in `src/planetary_imager/__init__.py`. From there it
-reaches the window title, the Setup tab, each recording's `.txt` file, the archive and folder names, the
-Windows file properties of `planetary-imager.exe` and the git tag `v<version>`. To release:
-
-1. Write what is new under `## 0.2.0 — unreleased` in [CHANGELOG.md](CHANGELOG.md) and add a row
-   `| 0.2.0 | unreleased | … |` to the [Releases](#releases) table above.
-2. `scripts/make_release.sh 0.2.0`: sets the version, runs the tests, puts today's date in both places,
-   commits, tags `v0.2.0` and pushes.
-3. The tag starts [GitHub Actions](https://github.com/sorenmik/planetary_imager/actions), which tests and
-   builds on Windows and Linux and puts both archives in a **draft** release, with the changelog section as
-   its text. Only people with write access to the repository see a draft.
-4. Try both archives from the draft on the
-   [releases page](https://github.com/sorenmik/planetary_imager/releases), then press *Edit* and *Publish
-   release*. Nothing publishes it for you. Running copies of the program then find it with their daily
-   update check.
-
-If the draft is no good, delete it and its tag (`git push --delete origin v0.2.0 && git tag -d v0.2.0`), fix
-the problem and run step 2 again. After publishing, fix it in a new version instead.
-
-To try the builds without a release: *Actions → Release → Run workflow*; the archives are at the bottom of
-the run's page for 7 days.
-
-PyInstaller cannot cross-compile, so each archive is built on its own system. The Linux one is built on
-Ubuntu 22.04 and needs a system at least as new (glibc 2.35). Without GitHub Actions: on each system,
-`git checkout v0.2.0 && scripts/make_release.sh 0.2.0 --upload-only`. The included camera libraries (those
-in the manifest: ZWO) for that platform go into both, with their licences.
-
-The screenshots and animations above are made by the program itself, with the simulator:
-`python tools/docs/make_media.py` ([tools/docs](tools/docs/make_media.py)).
-
 ## Licence
 
-MIT, see [LICENSE](LICENSE). Free to use, change and share; no warranty.
+MIT, see [LICENSE](LICENSE). Free to use, change and share; no warranty. The licences of the included
+camera libraries are in the download's `THIRD-PARTY-NOTICES.txt`.
 
 Moon data: NASA's Scientific Visualization Studio, "CGI Moon Kit" (LROC WAC mosaic, NASA/GSFC/Arizona
 State University; LOLA elevation, NASA/GSFC), and the IAU/USGS Gazetteer of Planetary Nomenclature for
 the feature names. All public domain.
+
+For developers, and others who want to do more than just use the program:
+[install from the source code](docs/development.md).

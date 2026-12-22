@@ -1966,6 +1966,8 @@ answers) and the download of today's Sun.
 
 ### Versions and releases
 
+How to make a release, step by step: [releasing.md](releasing.md).
+
 ```mermaid
 flowchart LR
     V["__version__ = &quot;0.2.0&quot;<br/>src/planetary_imager/__init__.py"] --> T[window title, Setup tab, --version]

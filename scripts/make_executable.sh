@@ -98,7 +98,9 @@ if [ "$OS" = windows ]; then
     PYDLLS="$("$PY" -c 'import os, sys; print(os.path.join(sys.base_prefix, "DLLs"))')"
     PATH="$(cygpath -u "$PYDLLS" 2>/dev/null || echo "$PYDLLS"):$PATH"
 fi
-"$PY" -m PyInstaller "${ARGS[@]}" packaging/entry.py
+# offscreen: PyInstaller imports pyqtgraph's examples to list its modules, and one opens a Qt application, which
+# aborts on a Linux machine without a screen (GitHub's)
+QT_QPA_PLATFORM=offscreen "$PY" -m PyInstaller "${ARGS[@]}" packaging/entry.py
 
 # --- locate the result -------------------------------------------------------------
 if [ $ONEFILE = 1 ]; then

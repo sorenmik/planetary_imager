@@ -25,8 +25,10 @@ at your desk before a night out. For how the program works inside, see [design.m
 
 ## 1. First start
 
-Start the program in simulation mode (`scripts/run.sh sim` or `planetary-imager --sim`). It connects
-the simulated camera (an ASI178MC) and a simulated mount, and shows Jupiter. Nothing else is needed.
+[Download the program](../README.md#download), unpack it and start `planetary-imager`. To try it without
+hardware, start it with `--sim` (in a terminal in its folder: `.\planetary-imager.exe --sim` on Windows,
+`./planetary-imager --sim` on Linux). It connects the simulated camera (an ASI178MC) and a simulated mount,
+and shows Jupiter.
 
 To connect devices yourself, choose a camera in the toolbar (the *Simulator …* entries work without
 hardware) and press **Connect camera**; the preview starts. Then choose a mount and press
@@ -564,7 +566,7 @@ list's *Other camera…* / *Other mount…*) opens it.
 | **OK** | keeps it and looks for cameras again | keeps it and puts the mount in the list |
 
 * **Camera**: on Windows install the maker's camera driver; on Linux the maker's udev rules once (see
-  the [README](../README.md#install)). ZWO cameras then work at once. For Player One, QHY, SVBONY and
+  the [README](../README.md#connect-your-camera-and-mount)). ZWO cameras then work at once. For Player One, QHY, SVBONY and
   the ToupTek-made brands (Altair, Omegon, MallinCam, RisingCam …) install the maker's own capture
   software too: the app uses its library. **Camera setup** (⚙ next to the camera list) shows, per
   maker, which library was found, and lets you choose the file yourself (for example from the folder of
