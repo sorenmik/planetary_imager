@@ -1,6 +1,6 @@
 import math
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import cv2
@@ -22,8 +22,9 @@ from planetary_imager.imaging.moon import SkyOrientation
 
 
 def _at_hour_angle(sky: SimSky, ha_h: float) -> None:
-    """Move the simulated clock so the target is at this hour angle."""
-    sky.set_time(None)
+    """Move the simulated clock so the target is at this hour angle, always near the same fixed moment: from the
+    real time, two angles an hour apart could land on different days, with a different Moon."""
+    sky.set_time(datetime(2026, 12, 21, 20, tzinfo=timezone.utc))
     d = (ha_h - sky.hour_angle() + 12) % 24 - 12
     sky.set_time(sky.now() + timedelta(hours=d / 1.0027379))
 
