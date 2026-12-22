@@ -5,9 +5,9 @@
     python scripts/update_sdks.py zwo --upload          also publish them: a release of the SDK repository
                                                         (needs the GitHub CLI, gh, logged in)
     python scripts/update_sdks.py --list                the makers this script knows
-    python scripts/update_sdks.py qhy --permission permissions/qhy.md       pack with the maker's written permission
+    python scripts/update_sdks.py qhy --permission docs/permissions/qhy.md  pack with the maker's written permission
     python scripts/update_sdks.py --permission-template qhy                 print an empty permission file
-    python scripts/update_sdks.py --check-permission permissions/qhy.md qhy check one without packing
+    python scripts/update_sdks.py --check-permission docs/permissions/qhy.md qhy  check one without packing
 
 One zip per platform (windows-x64, linux-x64, linux-arm64, linux-armv7) holds the libraries, the maker's licence
 and, on Linux, its udev rules. They are written to build/sdk_release/<vendor>-<version>/ and published as the
@@ -16,11 +16,12 @@ release "<vendor>-<version>" of https://github.com/sorenmik/planetary_imager_sdk
 
 Licences and permissions: a maker's SDK is packed without more only when the licence in its own download allows
 redistribution, as a person has read and confirmed (VendorSpec.redistributable: ZWO's MIT licence). Every other
-maker needs its written permission, kept as a permission file (permissions/<vendor>.md in the SDK repository; the
-format is below and --permission-template prints one). The script checks the file's fields, that it covers this
-maker and this SDK version, and that it quotes the maker's own words; the file then goes into every zip (with the
-maker's licence, if its download has one), onto the release, and with --upload into the SDK repository's
-permissions/ folder. Never publish a maker's files without one of the two.
+maker needs its written permission, kept as a permission file (the format is below and --permission-template
+prints one). The permission file is private: it quotes the maker's email, which is never published (it is kept in
+docs/permissions/, ignored by git). The script checks the file's fields, that it covers this maker and this SDK
+version, and that it quotes the maker's own words; every zip then gets a short notice made from it (the maker,
+the date and the versions covered, no email text: LICENSE-<VENDOR>-PERMISSION.txt), next to the maker's licence
+if its download has one. Never publish a maker's files without one of the two.
 
 A permission file (Markdown; the fields before the first heading, one per line):
 
@@ -43,14 +44,15 @@ A permission file (Markdown; the fields before the first heading, one per line):
 
     What was asked (optional).
 
-Makers in SPECS: ZWO (MIT, published) and Player One (its licence does not name redistribution explicitly: it
-needs a permission file; asked in December 2026, see VendorSpec.hold). Not here yet: QHYCCD (the only licence in
-its SDK is fxload's GPL, not the SDK's), ToupTek and the brands it builds for (Altair, Omegon, MallinCam,
-RisingCam, OGMA, Bresser, Orion, TS, Meade: no licence in their downloads) and SVBONY (no stated terms); all
-asked in December 2026, the state of each is in the SDK repository's permissions/README.md. Their cameras work
-with the library from the maker's own software (see the app's Camera setup). When a maker agrees, add its spec
-here (redistributable=False) and pack it with --permission. Before marking a maker redistributable, read the
-licence in its own download: a licence file that merely exists is not enough, it has to allow redistribution.
+Makers in SPECS: ZWO (MIT, published), and with their written permission (December 2026, published) Player One
+(its licence does not name redistribution, Player One confirmed it), ToupTek (toupcam) and MallinCam (mallincam;
+ToupTek's permission does not cover the brands' copies of its SDK, so each brand gives its own). Not here: QHYCCD
+(the only licence in its SDK is fxload's GPL, not the SDK's), SVBONY (no stated terms), OGMA (agreed, but
+publishes no SDK download) and the other ToupTek-made brands; the state of each is kept privately
+(docs/SDK-redist-licences.md, ignored by git). Their cameras work with the library from the maker's own software (see the app's Camera
+setup). When a maker agrees, add its spec here (redistributable=False; a ToupTek-made brand: _touptek_spec) and
+pack it with --permission. Before marking a maker redistributable, read the licence in its own download: a
+licence file that merely exists is not enough, it has to allow redistribution.
 """
 from __future__ import annotations
 
@@ -82,7 +84,7 @@ class VendorSpec:
     key: str
     name: str  # the maker, for the release notes
     urls: tuple[str, ...]  # the maker's own downloads (latest): one, or e.g. Windows and Linux separately
-    #: regex on the unpacked files' paths; group 1 is the SDK version
+    #: regex on the unpacked files' paths; group 1 is the SDK version (see also version_in)
     version: str
     #: platform -> [(glob of a file in the unpacked download, its name in the zip)]
     files: dict[str, list[tuple[str, str]]]
@@ -98,6 +100,23 @@ class VendorSpec:
     #: why it must not be published yet (a licence that is unclear about redistribution, a question to the
     #: maker), shown when packing is refused for want of a permission file
     hold: str = ""
+    #: (glob of a file in the download, regex on its text; group 1 is the version): for SDKs whose file names
+    #: carry only a date (ToupTek's "toupcamsdk.20260908.zip" is version 60.32549.20260908, in its header)
+    version_in: tuple[str, str] = ()
+
+
+def _touptek_spec(key: str, name: str, url: str, homepage: str) -> VendorSpec:
+    """ToupTek's SDK, or a brand's copy of it (the same layout, the brand's library name): no licence file in the
+    download, so it is packed only with a permission file (ToupTek's for toupcam, each brand's for its copy)."""
+    return VendorSpec(
+        key, name, (url,), rf"{key}sdk\.(\d+)",
+        {"windows-x64": [(f"*/win/x64/{key}.dll", f"{key}.dll")],
+         "linux-x64": [(f"*/linux/x64/lib{key}.so", f"lib{key}.so")],
+         "linux-arm64": [(f"*/linux/arm64/glibc/lib{key}.so", f"lib{key}.so")],
+         "linux-armv7": [(f"*/linux/armhf/lib{key}.so", f"lib{key}.so")]},
+        [], "written permission",
+        {p: [(f"*/linux/udev/99-{key}.rules", f"99-{key}.rules")] for p in LINUX},
+        homepage, version_in=(f"*/inc/{key}.h", r"Version:\s*([\d.]+)"))
 
 
 LINUX = ("linux-x64", "linux-arm64", "linux-armv7")
@@ -126,8 +145,13 @@ SPECS: dict[str, VendorSpec] = {s.key: s for s in [
         {p: [("*Linux*/udev/99-player_one_astronomy.rules", "99-player_one_astronomy.rules")] for p in LINUX},
         "https://player-one-astronomy.com/service/software/",
         hold="its licence allows use 'without any restrictions' and asks for the notice in all copies, but does "
-             "not say redistribution in so many words: asked Player One (support@player-one-astronomy.com) to "
-             "confirm, December 2026"),
+             "not say redistribution in so many words: Player One confirmed it in writing on 2026-12-22 (a "
+             "permission file, kept privately)"),
+    _touptek_spec("toupcam", "ToupTek", "https://www.touptek-astro.com/dl_software/toupcamsdk.20260908.zip",
+                  "https://www.touptek-astro.com/"),
+    _touptek_spec("mallincam", "MallinCam",
+                  "https://www.mallincam.net/uploads/2/6/9/1/26913006/mallincamsdk.20260627.zip",
+                  "https://www.mallincam.net/"),
 ]}
 
 
@@ -246,6 +270,19 @@ def read_permission(path: Path, vendor: str) -> Permission:
     return perm
 
 
+def permission_notice(spec: VendorSpec, permission: Permission) -> str:
+    """The notice that goes into the zips in place of the (private) permission file: who agreed, when, and to
+    which versions; any notice the maker asked for. No email text, no sender."""
+    f = permission.fields
+    text = (f"{spec.name} camera SDK: included with the maker's written permission\n\n"
+            f"The {spec.name} libraries in this package are included, unchanged, with Planetary Imager and in its\n"
+            f"SDK releases (https://github.com/{REPO}) with the written permission of\n"
+            f"{f['Maker']}, given on {f['Date']} (SDK versions: {f['Versions']}).\n")
+    if f.get("Notice") and f["Notice"].strip().lower() != "none":
+        text += f"\nAsked by the maker: {f['Notice']}\n"
+    return text
+
+
 def permission_template(spec: VendorSpec) -> str:
     return f"""# {spec.name} camera SDK: permission to redistribute
 
@@ -272,7 +309,12 @@ source) and in the release files of https://github.com/{REPO}, on Windows x64 an
 def pack(spec: VendorSpec, root: Path, permission: Permission | None) -> tuple[str, Path, dict]:
     """(version, folder of the zips, manifest entry)."""
     names = [p.relative_to(root).as_posix() for p in root.rglob("*")]
-    version = next((m.group(1).rstrip(".") for n in names if (m := re.search(spec.version, n))), None)
+    version = None
+    if spec.version_in:
+        glob, rx = spec.version_in
+        m = re.search(rx, one(root, glob, f"{spec.key} version").read_text(encoding="utf-8", errors="replace"))
+        version = m.group(1).rstrip(".") if m else None
+    version = version or next((m.group(1).rstrip(".") for n in names if (m := re.search(spec.version, n))), None)
     if not version:
         raise SystemExit(f"{spec.key}: no version found ({spec.version!r})")
     found = [p for g in spec.licence for p in find(root, g)]
@@ -282,10 +324,8 @@ def pack(spec: VendorSpec, root: Path, permission: Permission | None) -> tuple[s
         if not permission.covers(version):
             raise SystemExit(f"{permission.path} covers {spec.name} SDK versions {', '.join(permission.versions)}, "
                              f"not {version}: ask {spec.name} again, or pin the version that is covered")
-        # the name starts with LICENSE: the build's notices and the About box collect LICENSE* files
-        lic.append((permission.path, f"LICENSE-{spec.key.upper()}-PERMISSION.md"))
-        lic_source = (f"written permission from {permission.fields['Maker']}, {permission.fields['Date']}: "
-                      f"permissions/{spec.key}.md in the SDK repository")
+        lic_source = (f"written permission from {permission.fields['Maker']}, {permission.fields['Date']} "
+                      "(kept privately by the maintainer)")
     elif spec.redistributable and found:
         lic_source = "in the maker's download: " + ", ".join(p.relative_to(root).as_posix() for p, _ in lic)
     elif spec.redistributable:
@@ -297,6 +337,12 @@ def pack(spec: VendorSpec, root: Path, permission: Permission | None) -> tuple[s
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
+    if permission is not None:
+        # a notice, not the permission file: that quotes the maker's email, which stays private. The name starts
+        # with LICENSE: the build's notices and the About window collect LICENSE* files
+        notice = out / f"LICENSE-{spec.key.upper()}-PERMISSION.txt"
+        notice.write_text(permission_notice(spec, permission), encoding="utf-8", newline="\n")
+        lic.append((notice, notice.name))
     platforms = {}
     for plat, wanted in spec.files.items():
         zname = f"{spec.key}-{version}-{plat}.zip"
@@ -316,9 +362,8 @@ def pack(spec: VendorSpec, root: Path, permission: Permission | None) -> tuple[s
              f"written permission from {permission.fields['Maker']} ({permission.fields['Date']})",
              "licence_source": lic_source, "source": spec.urls[0], "platforms": platforms}
     if permission is not None:
-        shutil.copyfile(permission.path, out / f"{spec.key}-permission.md")
-        entry["permission"] = {"file": f"permissions/{spec.key}.md", "maker": permission.fields["Maker"],
-                               "date": permission.fields["Date"], "from": permission.fields["From"],
+        # no sender and no text: the permission file stays private (its hash shows which one it was)
+        entry["permission"] = {"maker": permission.fields["Maker"], "date": permission.fields["Date"],
                                "versions": permission.fields["Versions"], "sha256": permission.sha256}
     return version, out, entry
 
@@ -340,29 +385,9 @@ def _gh() -> str:
     return gh
 
 
-def publish_permission(permission: Permission, vendor: str) -> None:
-    """Put the permission file into the SDK repository's permissions/ folder, unless the same file is there; a
-    different one there stops the upload."""
-    import base64
-
-    gh, path = _gh(), f"permissions/{vendor}.md"
-    r = subprocess.run([gh, "api", f"repos/{REPO}/contents/{path}"], capture_output=True, text=True)
-    body = {"message": f"Add {permission.fields['Maker']}'s permission to redistribute its SDK",
-            "content": base64.b64encode(permission.path.read_bytes()).decode()}
-    if r.returncode == 0:
-        there = json.loads(r.stdout)
-        if base64.b64decode(there["content"]) == permission.path.read_bytes():
-            return
-        raise SystemExit(f"{path} in {REPO} differs from {permission.path}: make them the same first (a new "
-                         "permission is a new file's content there, with the old one kept in its history)")
-    if "Not Found" not in (r.stderr + r.stdout):
-        raise SystemExit(f"could not read {path} from {REPO}: {r.stderr.strip()}")
-    subprocess.run([gh, "api", "-X", "PUT", f"repos/{REPO}/contents/{path}", "--input", "-"],
-                   input=json.dumps(body), text=True, check=True, capture_output=True)
-    print(f"Added {path} to {REPO}")
-
-
 def upload(spec: VendorSpec, entry: dict, folder: Path, permission: Permission | None = None) -> None:
+    """Create the release (or, if it is there, replace its zips and notes). The notes and the zips never carry
+    a maker's email: a permission is named by the maker and its date only."""
     tag = entry["tag"]
     try:
         gh = _gh()
@@ -370,18 +395,20 @@ def upload(spec: VendorSpec, entry: dict, folder: Path, permission: Permission |
         raise SystemExit(f"gh (the GitHub CLI) is not installed: create the release {tag} on "
                          f"https://github.com/{REPO}/releases by hand and attach the files in {folder}")
     notes = (f"{spec.name} camera SDK {entry['version']}: the libraries Planetary Imager uses, unchanged, as "
-             f"published by {spec.name} ({spec.homepage or spec.urls[0]}).\n\n"
-             f"Licence: {entry['licence']} ({entry['licence_source']}); the licence text is in every zip.")
-    files = [str(folder / p["asset"]) for p in entry["platforms"].values()]
+             f"published by {spec.name} ({spec.homepage or spec.urls[0]}).")
     if permission is not None:
-        publish_permission(permission, spec.key)
-        quote = "\n".join("> " + line for line in permission.quote.splitlines())
-        notes += (f"\n\nPermission from {permission.fields['From']}, {permission.fields['Date']} "
-                  f"(versions: {permission.fields['Versions']}):\n\n{quote}\n\n"
-                  f"The whole record: https://github.com/{REPO}/blob/main/permissions/{spec.key}.md")
-        files.append(str(folder / f"{spec.key}-permission.md"))
-    subprocess.run([gh, "release", "create", tag, "-R", REPO, "--title", f"{spec.name} SDK {entry['version']}",
-                    "--notes", notes, *files], check=True)
+        notes += (f"\n\nIncluded with {permission.fields['Maker']}'s written permission "
+                  f"({permission.fields['Date']}).")
+    else:
+        notes += f"\n\nLicence: {entry['licence']}; the licence text is in every zip."
+    files = [str(folder / p["asset"]) for p in entry["platforms"].values()]
+    exists = subprocess.run([gh, "release", "view", tag, "-R", REPO], capture_output=True).returncode == 0
+    if exists:
+        subprocess.run([gh, "release", "upload", tag, "-R", REPO, "--clobber", *files], check=True)
+        subprocess.run([gh, "release", "edit", tag, "-R", REPO, "--notes", notes], check=True, capture_output=True)
+    else:
+        subprocess.run([gh, "release", "create", tag, "-R", REPO, "--title", f"{spec.name} SDK {entry['version']}",
+                        "--notes", notes, *files], check=True)
 
 
 def main() -> int:

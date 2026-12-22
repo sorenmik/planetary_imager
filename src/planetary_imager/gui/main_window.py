@@ -10,7 +10,7 @@ from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QComboBox, QFrame, QHBoxLayout, QLabel, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
-    QScrollArea, QSplitter, QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget,
+    QScrollArea, QSizePolicy, QSplitter, QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget,
 )
 
 from ..capture.engine import CaptureEngine
@@ -195,9 +195,16 @@ class MainWindow(QMainWindow):
         tip(self.preview_btn, "Start or stop the live image from the camera.")
         tip(self.rec_btn, "Start or stop recording a SER file, using the frame/duration/repeat settings on the "
                           "Sequence tab.")
+        self.about_btn = QPushButton("ⓘ")
+        self.about_btn.setAccessibleName("About Planetary Imager")
+        self.about_btn.clicked.connect(self.show_about)
+        tip(self.about_btn, "About Planetary Imager: the version, the licence, and the credits (the camera makers' "
+                            "SDKs included, the data and the libraries it uses).")
+        spacer = QWidget()
+        spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         for w in (QLabel(" Camera "), self.cam_combo, refresh, self.cam_setup_btn, self.cam_btn, QLabel("   Mount "),
                   self.mount_combo, self.mount_find_btn, self.mount_setup_btn, self.mount_btn, QLabel("   "),
-                  self.preview_btn, self.rec_btn):
+                  self.preview_btn, self.rec_btn, spacer, self.about_btn):
             tb.addWidget(w)
         ext = tb.findChild(QToolButton, "qt_toolbar_ext_button")
         if ext is not None:  # "»" shown when the window is too narrow for the toolbar
@@ -610,6 +617,12 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, self.camera_setup)
             return
         self._cam_index = index
+
+    def show_about(self) -> None:
+        """The About window: the version, the licence and the credits (every included camera SDK's maker)."""
+        from .about_dialog import AboutDialog
+
+        AboutDialog(self, self.ctx.settings).exec()
 
     def camera_setup(self) -> None:
         """Camera setup (⚙, or 'Other camera…'): the same layout as Mount setup."""

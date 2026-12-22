@@ -64,6 +64,9 @@ mounts' WiFi, Alpaca and INDI, so it runs only when you press it). **⚙**, or t
 * **Messages** (below the live view): connections, saved files, warnings.
 * **Status bar**: frame rate, image size, frames received and dropped; while recording, the frames,
   seconds and how full the write buffer is; the lock-on state.
+* **ⓘ** (right end of the toolbar): the About window: the version, the licence, and the credits: the
+  camera makers whose libraries come with the app (with each library's version), the data the app
+  downloads and the software it is built with. Its *Licences* tab holds the licence texts.
 
 Hover over any control for an explanation.
 

@@ -105,7 +105,8 @@ Simulated camera models, with the scale at 2500 mm as an example:
 * **NumPy + OpenCV** for all image work (debayering, resizing, moments, phase correlation, template
   matching, warping, FFT).
 * **ctypes** bindings of the camera makers' SDK libraries (ZWO, Player One, QHYCCD, SVBONY, ToupTek and the
-  brands it builds for). Those whose licence allows it (ZWO so far) come with the app, fetched by
+  brands it builds for). Those whose licence or written permission allows it (ZWO, Player One, ToupTek,
+  MallinCam) come with the app, fetched by
   version from a release repository rather than kept in git; the others are loaded from the maker's own
   software, or a file chosen in Camera setup ([details](#camera-drivers-and-the-makers-libraries)).
 * **pyserial** for mounts over USB/serial, and plain sockets for mounts over WiFi (TCP, UDP) and for
@@ -192,6 +193,8 @@ src/planetary_imager/
   config.py               settings dataclass + JSON persistence (config/settings.json)
   clock.py                the computer clock's error against an internet time server (SNTP)
   weather.py              the jet stream forecast (Open-Meteo, opt-in: the request carries the site's position)
+  credits.py              the About window's content: the included camera SDKs (maker, version, licence), the
+                          data sources, the libraries it is built with, the licence texts
   sdk/manifest.json       the camera SDKs the app includes (version, zips, SHA-256); the libraries themselves
                           are fetched into sdk/<vendor>/<platform>/ (not in git)
   hardware/
@@ -320,9 +323,9 @@ Status: ✅ supported · 🔜 planned · — not planned
 | Vendor | Connection | Status | Notes |
 |---|---|---|---|
 | **ZWO ASI** (USB 2 and USB 3 cameras) | ZWO's `ASICamera2` SDK; included (MIT) | ✅ | Video mode (`ASIStartVideoCapture` / `ASIGetVideoData`), ROI moves while streaming (`ASISetStartPos`), 8/16 bit, serial numbers. Gain in 0.1 dB. |
-| **Player One** | `PlayerOneCamera` SDK; **not included yet** (its licence does not name redistribution; Player One has been asked) | ✅ untested on hardware | Continuous exposure mode (`POAStartExposure(…, false)` / `POAGetImageData`). ROI width a multiple of 4. |
+| **Player One** | `PlayerOneCamera` SDK; **included** (Player One's written permission) | ✅ untested on hardware | Continuous exposure mode (`POAStartExposure(…, false)` / `POAGetImageData`). ROI width a multiple of 4. |
 | **QHYCCD** | `qhyccd` SDK, live mode; **not included** (no licence to pass it on): QHY's own driver package installs it | ✅ untested on hardware | `BeginQHYCCDLive` / `GetQHYCCDLiveFrame` (polled). The ROI moves with the stream stopped. Gain has no stated unit. |
-| **ToupTek family**: ToupTek, Altair, Omegon, MallinCam, RisingCam, OGMA, Bresser, Orion, TS, Meade, SVBONY's SV605 line | the brand's own copy of ToupTek's SDK (`altaircam`, `omegonprocam` …); **not included** (no licence): the brand's capture software installs it | ✅ untested on hardware | One binding for every brand (library name and function prefix per brand). Pull mode with the SDK's event callback, RAW mode, gain in percent, black level as offset, digital binning. |
+| **ToupTek family**: ToupTek, Altair, Omegon, MallinCam, RisingCam, OGMA, Bresser, Orion, TS, Meade, SVBONY's SV605 line | the brand's own copy of ToupTek's SDK (`altaircam`, `omegonprocam` …); ToupTek's `toupcam` and MallinCam's `mallincam` **included** (their written permission); the others **not included** (no licence): the brand's capture software installs it | ✅ untested on hardware | One binding for every brand (library name and function prefix per brand). Pull mode with the SDK's event callback, RAW mode, gain in percent, black level as offset, digital binning. |
 | **SVBONY** (SV105, SV205, SV305, SV405 …) | `SVBCameraSDK`; **not included** (no stated terms) | ✅ untested on hardware | ZWO-like video API; the ROI moves with the stream stopped. |
 | **ASCOM** cameras (Windows), **ASCOM Alpaca** (network), **INDI** (any system) | COM, HTTP, INDI XML | ✅ | Fallbacks for any other camera: single exposures one after the other, so a few frames a second at best. Alpaca images as ImageBytes when offered; INDI images as FITS. |
 
@@ -345,18 +348,28 @@ unit. `ControlRange.unit` says which, and auto exposure steps the gain in decibe
 a camera of the same family. 16-bit frames always carry the ADC's bits at the top; `Align16` detects
 SDKs that send them right-aligned (some ToupTek versions, SVBONY's RAW12).
 
-**Which libraries the app includes.** Only those whose licence clearly allows it, ZWO (MIT) so far, and those
-whose maker has given written permission. They are not kept in git: each version is a release of
+**Which libraries the app includes.** Only those whose licence clearly allows it, ZWO (MIT), and those
+whose maker has given written permission: Player One, ToupTek (`toupcam`) and MallinCam (`mallincam`), all
+December 2026. They are not kept in git: each version is a release of
 [planetary_imager_sdks](https://github.com/sorenmik/planetary_imager_sdks) with one zip per platform
 (library, licence, udev rules), pinned with its SHA-256 in `sdk/manifest.json`.
 `scripts/fetch_sdks.py` downloads and checks them (the build and `scripts/run.sh` call it);
 `scripts/update_sdks.py` makes the zips from the maker's download. It packs a maker without more only when a
 person has read its licence and found that it allows redistribution (`VendorSpec.redistributable`: ZWO);
 every other maker needs a permission file, the maker's answer with its date, sender and covered SDK versions
-and its own words quoted. The script checks the file, refuses an SDK version it does not cover, puts it into
-every zip (as `LICENSE-<VENDOR>-PERMISSION.md`, so the build's notices pick it up) and onto the release, and
-on upload adds it to the SDK repository's `permissions/` folder; the manifest records it (`permission`).
-Player One, QHYCCD, ToupTek (with the brands it builds for) and SVBONY have been asked (December 2026).
+and its own words quoted. The permission file is **private**: the makers' emails are never published (it is kept
+in `docs/permissions/`, ignored by git). The script checks the file and refuses an SDK version it does not
+cover; every zip gets a short notice made from it instead (`LICENSE-<VENDOR>-PERMISSION.txt`: the maker, the
+date, the versions, any notice the maker asked for; no email text), the release notes name only the maker and
+the date, and the manifest records the maker, date, versions and the file's hash (`permission`).
+QHYCCD, SVBONY and the other ToupTek-made brands have been asked too; OGMA has agreed but publishes no SDK
+download. A ToupTek-made brand's spec is one line (`_touptek_spec`: the same layout as ToupTek's download,
+the version read from the brand's header with `VendorSpec.version_in`, since the file names carry only a
+date).
+The About window (ⓘ, `credits.py`) credits every maker whose SDK is included, with the SDK's version from the
+manifest: ToupTek asks for that, and every included maker is credited the same way (`credits.MAKERS`: the
+brand, its SDK, the company, and ToupTek as the maker of the brands' copies; a test checks that every maker
+the packing script knows has an entry).
 The other makers' libraries come from their own software; `hardware/native.py` looks in this order: the
 file chosen in Camera setup (⚙ next to the camera list, `sdk_paths`), the maker's environment variable
 (`QHY_LIB`, `ALTAIRCAM_LIB` …), the included copy, the maker's install folders, next to the executable,
@@ -1827,7 +1840,7 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
 ![The main window](media/hero.png)
 
 * **Toolbar**: the camera and the mount are chosen the same way: `Camera [list] ⟳ ⚙ [Connect camera]
-  Mount [list] ⟳ ⚙ [Connect mount]`, then ▶ Preview, ● Record. Each list holds the devices that can be
+  Mount [list] ⟳ ⚙ [Connect mount]`, then ▶ Preview, ● Record, and ⓘ (About) at the right end. Each list holds the devices that can be
   connected now (cameras: found and simulated; mounts: None, Simulator, the ones set up, the ones found),
   and ends with *Other camera…* / *Other mount…*, which opens the setup window and leaves the list as it
   was. ⟳ looks for devices: the camera scan (also at the start), or Find my mount in the background (only
@@ -1844,6 +1857,10 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
   Choose…, Driver settings…, Install ASCOM Platform…, the maker's driver page; Alpaca: address, port,
   device; INDI: host, port, driver, start the server here, install help with Copy / Install INDI; Use
   fills the page in. Each kind keeps its own settings.
+* **About window** (ⓘ, `gui/about_dialog.py`): the version, the MIT licence, the camera SDKs included (each
+  maker, the SDK and its version, its licence or permission; a library chosen instead in Camera setup is
+  noted), the data sources and the libraries the app is built with; a *Licences* tab with the app's licence
+  and every included SDK's licence and permission files.
 * **Live view** (left) with overlays: read-out frame, frame centre, detected planet centre, crop box,
   lock-on target and held spot, ADC arrow, collimation circles, Moon labels, crater outlines, grid and
   the right-click callout, and a legend that explains whatever is drawn. Wheel: zoom around the pointer
@@ -1924,9 +1941,10 @@ keeps them away from the real `config/settings.json`):
 | `test_cameras.py`, `camera_contract.py` | the same contract on every camera driver (simulator; ZWO, Player One, QHY, SVBONY and ToupTek against fake SDKs; ASCOM, Alpaca and INDI against fake devices): controls, gain in dB, ROI rules, 8/16 bit, Bayer phase after moves; 16-bit alignment, disconnects, the registry and scan, settings migration, the library search order, the SDK store (hash check, unsafe paths), FITS and ImageBytes |
 | `test_mono.py` | mono cameras: the simulated mono sensor and filters, the contract on every driver with a mono sensor, the sensor override, mono recording (ColorID 0, *debayered* ignored), the mono preview, and finding, following, exposing, focusing, the image scale and the Moon solver (through IR) on mono frames |
 | `test_native_sdks.py` (`-m all_cameras`) | each binding against the maker's real library, where it is installed |
-| `test_probe.py`, `test_update_sdks.py` | `--camera-probe` passes a good driver and finds an ROI start in unbinned pixels and right-aligned 16-bit data on a still fake scene; the report file. The SDK packing script: permission files (fields, quote, vendors, versions), packing refused without a licence that allows redistribution or a permission, the permission in every zip and the manifest |
+| `test_probe.py`, `test_update_sdks.py` | `--camera-probe` passes a good driver and finds an ROI start in unbinned pixels and right-aligned 16-bit data on a still fake scene; the report file. The SDK packing script: permission files (fields, quote, vendors, versions), packing refused without a licence that allows redistribution or a permission, a notice in every zip, never the maker's email (zips, release notes, manifest) |
 | `test_alpaca_ascom.py`, `test_indi.py` | Alpaca ↔ fake Alpaca server (discovery, devices, GoTo, pulses, moves); the COM thread with a stand-in driver; the ASCOM Platform download (picked, checked, cleaned up); INDI ↔ fake INDI server (connect, GoTo, pulses, tracking, failures), install hints, driver names |
 | `test_detect.py`, `test_gui_mount.py`, `test_gui_devices.py` | Find my mount on fake serial ports and addresses; every simulator protocol; settings migration and per-kind settings; Mount setup (tooltips, Find, Use), background connect, failures, Tracking on; the camera and mount chosen the same way (one setup layout with Simulator in both, *Other …* entries, Camera setup's libraries, servers and Find, the mount ⟳ finding and connecting a mount, mount labels) |
+| `test_credits.py` | the About window: every included SDK credited with its maker and version (the brands' copies also credit ToupTek), the licence and permission texts, a library chosen in Camera setup, every maker the packing script knows has a credit, the toolbar's ⓘ |
 | `test_gui_layout.py` | every form on the main window's tabs and on each page of the setup windows: the labelled fields start at one x and each label is level with its field |
 | `test_control.py`, `test_field.py` | calibration recovers the camera angle, the loop holds a drifting target; surface lock and click to centre; mosaic planning, night side, past the limb, brightest tile, a full simulated run; field rotation and flips |
 | `test_lunar.py` | ephemeris against Meeus, round trips, feature names and outlines, grid; solver (known, turned, blind, refused, near), on simulated cameras, the tracker; the mosaic finding its start |

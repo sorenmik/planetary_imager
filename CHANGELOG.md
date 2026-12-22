@@ -11,12 +11,15 @@ into every recording's `.txt` file, and (if allowed on the Setup tab) tells you 
 
 The first release.
 
-- **Cameras**: ZWO ASI (its library comes with the app), Player One, QHYCCD, SVBONY and the
-  ToupTek-made brands (ToupTek, Altair, Omegon, MallinCam, RisingCam, OGMA, Bresser, Orion, TS, Meade,
-  SVBONY's SV605 line) with the library from the maker's own software, and any other camera through
+- **Cameras**: ZWO ASI, Player One, ToupTek and MallinCam (their libraries come with the app, by the
+  makers' leave), QHYCCD, SVBONY and the other ToupTek-made brands (Altair, Omegon, RisingCam, OGMA,
+  Bresser, Orion, TS, Meade, SVBONY's SV605 line) with the library from the maker's own software, and any other camera through
   ASCOM, ASCOM Alpaca or INDI (single exposures). **Camera setup** (⚙ next to the camera list) shows
   which library each maker's cameras use and lets you choose one. `--camera-probe` tests a real camera
   (frame rates, 16-bit data, where ROI moves land) and writes a report for an issue.
+- **About window** (ⓘ at the right end of the toolbar): the version and licence, and credits for the
+  camera makers whose libraries come with the app (with each library's version), the data sources and the
+  software it is built with; the licence texts on its second tab.
 - **Capture**: SER recording (raw Bayer or debayered), WinJUPOS file names, region of
   interest and binning, sequences (N frames or T seconds, repeated every X minutes).
 - **Captures cut at the rotation limit**: one recording without a break, saved as files no longer

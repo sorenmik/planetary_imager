@@ -1,6 +1,111 @@
 {
   "repo": "sorenmik/planetary_imager_sdks",
   "sdks": {
+    "mallincam": {
+      "version": "60.31839.20260627",
+      "tag": "mallincam-60.31839.20260627",
+      "licence": "written permission from MallinCam (2026-12-22)",
+      "licence_source": "written permission from MallinCam, 2026-12-22 (kept privately by the maintainer)",
+      "source": "https://www.mallincam.net/uploads/2/6/9/1/26913006/mallincamsdk.20260627.zip",
+      "platforms": {
+        "windows-x64": {
+          "asset": "mallincam-60.31839.20260627-windows-x64.zip",
+          "sha256": "20e2cd71e59de60a7d92d32e6acd67631c13f56065464c0e70e643814eacf865",
+          "size": 4790285
+        },
+        "linux-x64": {
+          "asset": "mallincam-60.31839.20260627-linux-x64.zip",
+          "sha256": "7e22ead1bd36a16ea1db97b49a3badea3896ba07f6422babb3658f3f351eb371",
+          "size": 8561231
+        },
+        "linux-arm64": {
+          "asset": "mallincam-60.31839.20260627-linux-arm64.zip",
+          "sha256": "e2660082555504df00b8903e19235a8c7d081b3f78b73d25adea474e7c48545e",
+          "size": 1607489
+        },
+        "linux-armv7": {
+          "asset": "mallincam-60.31839.20260627-linux-armv7.zip",
+          "sha256": "2a5926546ea3fa131eb049493a64d82a6c0ff1ec7779a6a84d8847c2bc81bfbe",
+          "size": 1171922
+        }
+      },
+      "permission": {
+        "maker": "MallinCam",
+        "date": "2026-12-22",
+        "versions": "60.31839.20260627",
+        "sha256": "e8596334cbef9144746a6a4b57c5c4fc7accfc9e7103a00da41732cda6af1293"
+      }
+    },
+    "playerone": {
+      "version": "3.11.0",
+      "tag": "playerone-3.11.0",
+      "licence": "written permission from Player One Astronomy (2026-12-22)",
+      "licence_source": "written permission from Player One Astronomy, 2026-12-22 (kept privately by the maintainer)",
+      "source": "https://player-one-astronomy.com/download/softwares/PlayerOne_Camera_SDK_Windows_V3.11.0.zip",
+      "platforms": {
+        "windows-x64": {
+          "asset": "playerone-3.11.0-windows-x64.zip",
+          "sha256": "b3bdea2f2e79ce691effcf21756c1177242a708505faf556b05a9532144139f9",
+          "size": 218419
+        },
+        "linux-x64": {
+          "asset": "playerone-3.11.0-linux-x64.zip",
+          "sha256": "41c3300e9af4ab2549786c13d57abb34500a6649ba4848fc167a0ac9dc1a3d62",
+          "size": 198922
+        },
+        "linux-arm64": {
+          "asset": "playerone-3.11.0-linux-arm64.zip",
+          "sha256": "150dd1e49ae1a294959825b64e8f869b2a4a0d3a161b8f5372fd5d50ccbb2ac2",
+          "size": 189883
+        },
+        "linux-armv7": {
+          "asset": "playerone-3.11.0-linux-armv7.zip",
+          "sha256": "28e0f61ac55ffdd58e51d8cdfce79f22edd5900751e5d4e4bc2a00d8034ae881",
+          "size": 184285
+        }
+      },
+      "permission": {
+        "maker": "Player One Astronomy",
+        "date": "2026-12-22",
+        "versions": "all",
+        "sha256": "e8cb20e9e7997a84a6f863c6a916511b5c3dc3f452fbc72da3990bfd54011437"
+      }
+    },
+    "toupcam": {
+      "version": "60.32549.20260908",
+      "tag": "toupcam-60.32549.20260908",
+      "licence": "written permission from ToupTek (Hangzhou ToupTek Photonics Co., Ltd.) (2026-12-22)",
+      "licence_source": "written permission from ToupTek (Hangzhou ToupTek Photonics Co., Ltd.), 2026-12-22 (kept privately by the maintainer)",
+      "source": "https://www.touptek-astro.com/dl_software/toupcamsdk.20260908.zip",
+      "platforms": {
+        "windows-x64": {
+          "asset": "toupcam-60.32549.20260908-windows-x64.zip",
+          "sha256": "fedab3309fc71e5ea2dc615171e2d60d58a201a294cb5c4773b1def2b54cb57d",
+          "size": 8175348
+        },
+        "linux-x64": {
+          "asset": "toupcam-60.32549.20260908-linux-x64.zip",
+          "sha256": "a3f1400c7f7b9d0790f3b67bcb0b11ccfe4d46809f42a9cd1b3375b879d544e3",
+          "size": 17150465
+        },
+        "linux-arm64": {
+          "asset": "toupcam-60.32549.20260908-linux-arm64.zip",
+          "sha256": "4155d1ebd36391eda1f062e8333fbc60f04256c8ebbcbe4e5fb4adf1efdbcda3",
+          "size": 10386598
+        },
+        "linux-armv7": {
+          "asset": "toupcam-60.32549.20260908-linux-armv7.zip",
+          "sha256": "f336a34d9c1cedaaaa418b814fbce0d879e73ba308ebdf8ba5872e54070087cf",
+          "size": 5350472
+        }
+      },
+      "permission": {
+        "maker": "ToupTek (Hangzhou ToupTek Photonics Co., Ltd.)",
+        "date": "2026-12-22",
+        "versions": "all",
+        "sha256": "5fed444f0eeb0cbe10a0e0a6272d7b528d195b3e3f2490483a851410d01bfefa"
+      }
+    },
     "zwo": {
       "version": "1.42",
       "tag": "zwo-1.42",

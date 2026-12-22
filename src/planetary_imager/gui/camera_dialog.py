@@ -90,13 +90,17 @@ class CameraDialog(DeviceDialog):
         bundled = set(sdk_store.load_manifest().get("sdks", {}))
         w = QWidget()
         v = QVBoxLayout(w)
-        if any(b.sdk in bundled for b in backends):
+        included = [b for b in backends if b.sdk in bundled]
+        if name == TOUPTEK:
+            text = ("Each brand has its own copy of ToupTek's library. "
+                    + (f"{' and '.join(b.label + chr(39) + 's' for b in included)} come with the app; the others' cannot. "
+                       if included else "They cannot come with the app. ")
+                    + "For another brand, install its capture software (AltairCapture, ToupSky …) or its driver "
+                      "package: the app finds the brand's library there. Or choose the library file, e.g. from "
+                      "that software's folder.")
+        elif included:
             text = (f"The {name} library comes with the app. Install {name}'s camera driver (Windows) or its udev "
                     "rules (Linux), then plug the camera in.")
-        elif name == TOUPTEK:
-            text = ("These libraries cannot come with the app. Install the capture software of your camera's brand "
-                    "(AltairCapture, ToupSky …) or its driver package: the app finds the brand's library there. Or "
-                    "choose the library file, e.g. from that software's folder. Each brand has its own copy.")
         else:
             text = (f"The {name} library cannot come with the app. Install {name}'s own capture software (or its "
                     "driver package): the app finds the library there. Or choose the library file, e.g. from "

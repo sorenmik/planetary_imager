@@ -1,5 +1,6 @@
 """scripts/update_sdks.py: a maker's SDK is packed only with a licence that allows redistribution or with the
-maker's written permission (a permission file), and the permission travels with the zips."""
+maker's written permission (a permission file). The permission file stays private (it quotes the maker's
+email): the zips, the release notes and the manifest only name the maker, the date and the versions."""
 from __future__ import annotations
 
 import importlib.util
@@ -100,17 +101,42 @@ def test_pack_needs_permission_unless_the_licence_allows_it(tmp_path, monkeypatc
 
 
 def test_pack_with_permission(tmp_path, monkeypatch):
+    """The zips get a notice made from the permission (maker, date, versions), never the permission file: that
+    quotes the maker's email, which stays private."""
     monkeypatch.setattr(upd, "OUT", tmp_path / "out")
-    perm = upd.read_permission(_write(tmp_path, GOOD), "acme")
+    perm = upd.read_permission(_write(tmp_path, GOOD.replace("Notice: none", "Notice: credit Acme in the program")),
+                               "acme")
     version, folder, entry = upd.pack(_spec_acme(), _download(tmp_path), perm)
     with zipfile.ZipFile(folder / "acme-2.2-windows-x64.zip") as z:
-        assert sorted(z.namelist()) == ["LICENSE-ACME-PERMISSION.md", "acme.dll"]
-        assert z.read("LICENSE-ACME-PERMISSION.md").decode() == GOOD
-    assert (folder / "acme-permission.md").read_text(encoding="utf-8") == GOOD  # for the release
+        assert sorted(z.namelist()) == ["LICENSE-ACME-PERMISSION.txt", "acme.dll"]
+        notice = z.read("LICENSE-ACME-PERMISSION.txt").decode()
+    assert "written permission of\nAcme Optics, given on 2027-01-05 (SDK versions: 2.1, 2.2)" in notice
+    assert "Asked by the maker: credit Acme in the program" in notice
+    for private in ("Yes, you may include", "support@acme.example", "Acme support", "To include the Acme"):
+        assert private not in notice
+    assert not list(folder.glob("*.md"))  # nothing for the release but the zips
     assert entry["licence"] == "written permission from Acme Optics (2027-01-05)"
-    assert entry["permission"]["file"] == "permissions/acme.md" and entry["permission"]["versions"] == "2.1, 2.2"
-    assert entry["permission"]["sha256"] == perm.sha256
-    json.dumps(entry)  # it goes into the manifest
+    assert entry["permission"] == {"maker": "Acme Optics", "date": "2027-01-05", "versions": "2.1, 2.2",
+                                   "sha256": perm.sha256}
+    assert "support@acme.example" not in json.dumps(entry)  # it goes into the (public) manifest
+
+
+def test_upload_notes_carry_no_email(tmp_path, monkeypatch):
+    perm = upd.read_permission(_write(tmp_path, GOOD), "acme")
+    calls = []
+
+    class Done:
+        returncode = 1  # no release yet
+
+    monkeypatch.setattr(upd, "_gh", lambda: "gh")
+    monkeypatch.setattr(upd.subprocess, "run", lambda args, **kw: calls.append(args) or Done())
+    entry = {"tag": "acme-2.2", "version": "2.2", "licence": "x", "platforms": {"windows-x64": {"asset": "a.zip"}}}
+    upd.upload(_spec_acme(), entry, tmp_path, perm)
+    create = next(c for c in calls if c[1:3] == ["release", "create"])
+    notes = create[create.index("--notes") + 1]
+    assert "Acme Optics's written permission (2027-01-05)" in notes
+    assert "Yes, you may include" not in notes and "@" not in notes
+    assert [a for a in create if a.endswith((".md", ".zip"))] == [str(tmp_path / "a.zip")]
 
 
 def test_pack_refuses_a_version_the_permission_does_not_cover(tmp_path, monkeypatch):
