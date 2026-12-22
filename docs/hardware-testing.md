@@ -56,7 +56,7 @@ planetary-imager --camera-probe <kind> --probe-report probe-<model>.txt
 
 `<kind>` is the camera's backend: `zwo`, `playerone`, `qhy`, `svbony`, `toupcam`, `altaircam`,
 `omegonprocam`, `mallincam`, `ogmacam`, `bressercam`, `nncam` (RisingCam), `starshootg` (Orion),
-`tscam`, `meadecam`, `svbonycam` (SV605 line), `ascom`, `alpaca` or `indi`.
+`tscam`, `meadecam`, `svbonycam` (SVBONY SC571CC / SC715C), `ascom`, `alpaca` or `indi`.
 
 * **test_native_sdks** checks that the maker's library loads and has every function the app uses.
 * **The camera contract** runs the checks every driver gets against its fake SDK on the first real camera
@@ -77,7 +77,7 @@ planetary-imager --camera-probe <kind> --probe-report probe-<model>.txt
 
   `--probe-report FILE` saves the report to attach to an issue; `--probe-quick` makes the frame-rate
   part shorter. The probe uses the app's own settings, so a library chosen in Camera setup (⚙) is used.
-* **For a maker whose library is not included** (all but ZWO, Player One, ToupTek and MallinCam, for now),
+* **For a maker whose library is not included** (all but ZWO, Player One, SVBONY, ToupTek and MallinCam, for now),
   the tests use their own settings:
   point the maker's variable at the library first, e.g. for Altair, with AltairCapture installed (search
   its program folder for `altaircam.dll`):
@@ -133,7 +133,7 @@ planetary-imager --camera-probe <kind> --probe-report probe-<model>.txt
 | **Player One** | ROI widths in multiples of 4. Its library comes with the app. |
 | **QHYCCD** | Live mode; an ROI move restarts the stream (a short pause is expected). The gain has no stated unit: does auto exposure step it sensibly? *USB traffic* (shown as bandwidth): higher is slower. A colour camera must deliver raw Bayer data, not colour. |
 | **SVBONY** | An ROI move restarts the stream. 16-bit alignment (some models send RAW12 right-aligned). Mono models use the Y8 / Y16 formats. |
-| **ToupTek family** (Altair, Omegon, MallinCam, RisingCam, OGMA, Bresser, Orion, TS, Meade, SV605) | 16-bit alignment (some SDK versions send it right-aligned). Gain in percent (100 = unity), black level as the offset, binning. The brand's own library is the one found (Camera setup ⚙ shows it). |
+| **ToupTek family** (Altair, Omegon, MallinCam, RisingCam, OGMA, Bresser, Orion, TS, Meade, SVBONY SC571CC / SC715C) | 16-bit alignment (some SDK versions send it right-aligned). Gain in percent (100 = unity), black level as the offset, binning. The brand's own library is the one found (Camera setup ⚙ shows it). |
 | **ASCOM / Alpaca** | Single exposures: a few frames a second is normal. `SensorType` and the Bayer offsets (colours right?). Gains by name (a list) or by number. |
 | **INDI** | A colour camera without `CCD_CFA` is taken for mono: fix it on the Setup tab and report the driver. Binning, ROI and gain reach the driver. |
 

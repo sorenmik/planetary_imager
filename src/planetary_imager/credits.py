@@ -41,7 +41,7 @@ MAKERS: dict[str, Maker] = {
     "starshootg": Maker("Orion", "Orion StarShoot camera library (starshootg)", made_by=TOUPTEK),
     "tscam": Maker("Teleskop-Service (TS)", "TS camera library (tscam)", made_by=TOUPTEK),
     "meadecam": Maker("Meade", "Meade camera library (meadecam)", made_by=TOUPTEK),
-    "svbonycam": Maker("SVBONY", "SVBONY camera library for the SV605 / SV705 line (svbonycam)", made_by=TOUPTEK),
+    "svbonycam": Maker("SVBONY", "SVBONY camera library for its ToupTek-made cameras (svbonycam)", made_by=TOUPTEK),
 }
 
 
@@ -68,7 +68,7 @@ def included_sdks(settings=None, manifest: dict | None = None, platform: str | N
     for a in sdk_store.assets(m, plat):
         files = sorted(a.folder.glob("LICENSE*")) if a.folder.is_dir() else []
         out.append(SdkCredit(a.vendor, MAKERS.get(a.vendor, Maker(a.vendor, f"{a.vendor} camera SDK")), a.version,
-                             str(m["sdks"][a.vendor].get("licence", "")), _has_library(a.folder), files,
+                             str(sdk_store.for_platform(m["sdks"][a.vendor], plat).get("licence", "")), _has_library(a.folder), files,
                              chosen.get(a.vendor) or ""))
     return sorted(out, key=lambda c: (c.maker.name.lower(), c.vendor))
 

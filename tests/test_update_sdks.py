@@ -17,6 +17,13 @@ upd = importlib.util.module_from_spec(_spec)
 sys.modules["update_sdks"] = upd  # its dataclasses look it up
 _spec.loader.exec_module(upd)
 
+@pytest.fixture(autouse=True)
+def _no_real_output(tmp_path, monkeypatch):
+    """No test writes into build/sdk_release or the real manifest: a zip packed there could be uploaded."""
+    monkeypatch.setattr(upd, "OUT", tmp_path / "out")
+    monkeypatch.setattr(upd, "MANIFEST", tmp_path / "manifest.json")
+
+
 GOOD = """# Acme camera SDK: permission to redistribute
 
 Maker: Acme Optics
@@ -65,7 +72,7 @@ def test_read_permission(tmp_path, capsys):
     assert perm.fields["Maker"] == "Acme Optics" and perm.vendors == ["acme", "acmebrand"]
     assert perm.quote == "Yes, you may include our SDK with your program\nand in your GitHub releases."
     assert perm.covers("2.2") and not perm.covers("2.3")
-    assert "support@acme.example" in capsys.readouterr().out  # a reminder: the file will be public
+    assert "support@acme.example" not in capsys.readouterr().out  # the file is private: nothing to warn about
 
 
 @pytest.mark.parametrize("change, why", [
@@ -148,3 +155,65 @@ def test_pack_refuses_a_version_the_permission_does_not_cover(tmp_path, monkeypa
 
 def test_only_zwo_is_packed_without_permission():
     assert [k for k, s in upd.SPECS.items() if s.redistributable] == ["zwo"]
+
+
+def test_svbonycam_comes_from_indi_pinned_and_named():
+    """SVBONY publishes no svbonycam SDK: its Linux builds come from INDI's repository at a fixed commit, each
+    saved under its own name (the three architectures' files are all called libsvbonycam.bin)."""
+    spec = upd.SPECS["svbonycam"]
+    names = [u.partition("#")[2] for u in spec.urls]
+    assert all(upd.INDI_COMMIT in u for u in spec.urls) and len(set(names)) == len(names) and all(names)
+    assert set(spec.files) - set(spec.by_hand) == {"linux-x64", "linux-arm64", "linux-armv7"}
+    assert set(spec.by_hand) == {"windows-x64"} and not spec.redistributable
+    assert upd.packed_platforms(spec, None) == ["linux-x64", "linux-arm64", "linux-armv7"]
+
+
+def test_a_platform_given_by_hand_is_packed_alone(tmp_path):
+    """svbonycam on Windows: its DLL comes from SVBONY's driver installer, another version than INDI's Linux
+    builds. It is packed on its own, its version read from the DLL's text (the library is never loaded)."""
+    spec = upd.SPECS["svbonycam"]
+    root = tmp_path / "dl" / "svbonycam.dll.d"
+    root.mkdir(parents=True)
+    (root / "svbonycam.dll").write_bytes(b"MZ\x00\x01 junk 62.33187.20261115\x00 more")
+    perm = upd.read_permission(_write(tmp_path, GOOD.replace("acme, acmebrand", "svbonycam")
+                                      .replace("2.1, 2.2", "all").replace("Acme Optics", "SVBONY")),
+                               "svbonycam")
+    version, out, entry = upd.pack(spec, tmp_path / "dl", perm, "windows-x64")
+    assert version == "62.33187.20261115" and list(entry["platforms"]) == ["windows-x64"]
+    assert entry["tag"] == "svbonycam-62.33187.20261115" and "SVBONYASCOMSetup" in entry["source"]
+    with zipfile.ZipFile(out / entry["platforms"]["windows-x64"]["asset"]) as z:
+        assert sorted(z.namelist()) == ["LICENSE-SVBONYCAM-PERMISSION.txt", "svbonycam.dll"]
+    with pytest.raises(SystemExit, match="no linux-ppc"):
+        upd.packed_platforms(spec, "linux-ppc")
+
+
+def _entry(version: str, plats: list[str], licence: str = "permission") -> dict:
+    return {"version": version, "tag": f"cam-{version}", "licence": licence, "source": f"src-{version}",
+            "platforms": {p: {"asset": f"cam-{version}-{p}.zip", "sha256": p[0] * 64, "size": 1} for p in plats},
+            "permission": {"maker": "Cam", "date": "2026-12-22", "versions": "all", "sha256": "f" * 64}}
+
+
+def test_merge_keeps_other_platforms_with_their_own_version():
+    linux = _entry("60.1", ["linux-x64", "linux-arm64", "linux-armv7"])
+    m = upd.merge_entry(linux, _entry("62.2", ["windows-x64"]))
+    assert m["version"] == "60.1" and m["tag"] == "cam-60.1"  # what most platforms share
+    w = m["platforms"]["windows-x64"]
+    assert (w["version"], w["tag"], w["source"]) == ("62.2", "cam-62.2", "src-62.2")
+    assert "version" not in m["platforms"]["linux-x64"] and list(m["platforms"])[0] == "windows-x64"
+    # packing Linux again (a newer version) keeps Windows as it was
+    again = upd.merge_entry(m, _entry("60.3", ["linux-x64", "linux-arm64", "linux-armv7"]))
+    assert again["version"] == "60.3" and again["platforms"]["windows-x64"]["version"] == "62.2"
+    # all platforms in one version again: no platform carries its own
+    same = upd.merge_entry(again, _entry("62.2", ["linux-x64", "linux-arm64", "linux-armv7"]))
+    assert same["version"] == "62.2" and all(set(a) == {"asset", "sha256", "size"} for a in same["platforms"].values())
+    assert upd.merge_entry(None, linux) == linux
+
+
+def test_store_reads_a_platforms_own_version(monkeypatch):
+    from planetary_imager.hardware import sdk_store
+    m = {"repo": "x/y", "sdks": {"cam": upd.merge_entry(_entry("60.1", ["linux-x64"]), _entry("62.2", ["windows-x64"]))}}
+    [w] = sdk_store.assets(m, "windows-x64")
+    [lx] = sdk_store.assets(m, "linux-x64")
+    assert (w.version, lx.version) == ("62.2", "60.1")
+    assert w.url.endswith("/cam-62.2/cam-62.2-windows-x64.zip") and lx.url.endswith("/cam-60.1/cam-60.1-linux-x64.zip")
+    assert sdk_store.for_platform(m["sdks"]["cam"], "windows-x64")["source"] == "src-62.2"

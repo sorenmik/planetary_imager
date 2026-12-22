@@ -71,6 +71,79 @@
         "sha256": "e8cb20e9e7997a84a6f863c6a916511b5c3dc3f452fbc72da3990bfd54011437"
       }
     },
+    "svbony": {
+      "version": "1.13.5",
+      "tag": "svbony-1.13.5",
+      "licence": "written permission from SVBONY (2026-12-22)",
+      "licence_source": "written permission from SVBONY, 2026-12-22 (kept privately by the maintainer)",
+      "source": "https://www.svbony.com/downloads/software-driver",
+      "platforms": {
+        "windows-x64": {
+          "asset": "svbony-1.13.5-windows-x64.zip",
+          "sha256": "2225132162d478679d4d370a140580ef8695fc31c6bc0211e04bd81b6d6b45a1",
+          "size": 4251829
+        },
+        "linux-x64": {
+          "asset": "svbony-1.13.5-linux-x64.zip",
+          "sha256": "9ac3b876d348e504739c5755eb487c75d51860a23465d673dd9dc39b2bc46e09",
+          "size": 4418742
+        },
+        "linux-arm64": {
+          "asset": "svbony-1.13.5-linux-arm64.zip",
+          "sha256": "265bdbb9f6976e460c4071bf4b9af66d6fe4184a392e77ef1c3d20d122be51d2",
+          "size": 4342264
+        },
+        "linux-armv7": {
+          "asset": "svbony-1.13.5-linux-armv7.zip",
+          "sha256": "00c4d5853ac95cd684820cfe943a6820e93ea919ba43a7a6cf6bc9d0ec783f80",
+          "size": 4307346
+        }
+      },
+      "permission": {
+        "maker": "SVBONY",
+        "date": "2026-12-22",
+        "versions": "all",
+        "sha256": "5a440aaa9719350e6644c687e827de7eac036f9645331f811cd0c33f52385364"
+      }
+    },
+    "svbonycam": {
+      "version": "60.33015.20261024",
+      "tag": "svbonycam-60.33015.20261024",
+      "licence": "written permission from SVBONY (2026-12-22)",
+      "licence_source": "written permission from SVBONY, 2026-12-22 (kept privately by the maintainer)",
+      "source": "https://raw.githubusercontent.com/indilib/indi-3rdparty/1c51c3828a2a5a340a5efa01a7b8bd25e05ad150/libsvbonycam/svbonycam.h#svbonycam.h",
+      "permission": {
+        "maker": "SVBONY",
+        "date": "2026-12-22",
+        "versions": "all",
+        "sha256": "4d9adac51b28971868a82de06ece8f0db12bddcbe7b8330b2b7f80284bbfee0b"
+      },
+      "platforms": {
+        "windows-x64": {
+          "version": "62.33187.20261115",
+          "tag": "svbonycam-62.33187.20261115",
+          "source": "svbonycam.dll from SVBONY's ASCOM driver installer (SVBONYASCOMSetup.exe, https://www.svbony.com/downloads/software-driver)",
+          "asset": "svbonycam-62.33187.20261115-windows-x64.zip",
+          "sha256": "ae27834acfcfaf5d845128340843dbdd1813be466053640810fa059701f4ffd0",
+          "size": 4820187
+        },
+        "linux-x64": {
+          "asset": "svbonycam-60.33015.20261024-linux-x64.zip",
+          "sha256": "2320a2eaec68c5669752661741653067955304abd05a864353df8b3ceaeeed11",
+          "size": 8378732
+        },
+        "linux-arm64": {
+          "asset": "svbonycam-60.33015.20261024-linux-arm64.zip",
+          "sha256": "93d25af4528f6aef881ebf354fd48c9e62c09662cd536f7248415572d08fccc5",
+          "size": 1222887
+        },
+        "linux-armv7": {
+          "asset": "svbonycam-60.33015.20261024-linux-armv7.zip",
+          "sha256": "459751f5a1ff8b1ccd8195411b7462e6fa0b9bd3d3954281f6df720bfa1ccb3c",
+          "size": 1017851
+        }
+      }
+    },
     "toupcam": {
       "version": "60.32549.20260908",
       "tag": "toupcam-60.32549.20260908",

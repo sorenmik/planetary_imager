@@ -84,7 +84,7 @@ BACKENDS: dict[str, Backend] = {b.key: b for b in [
     _touptek("starshootg", "Orion"),
     _touptek("tscam", "TS"),
     _touptek("meadecam", "Meade"),
-    _touptek("svbonycam", "SVBONY", "SVBONY's ToupTek-made cameras (svbonycam library), e.g. the SV605/SV705 line."),
+    _touptek("svbonycam", "SVBONY", "SVBONY's ToupTek-made cameras (svbonycam library), e.g. the SC571CC and SC715C."),
     Backend("ascom", "ASCOM", ".ascom_camera", None, ("win32",),
             "Any camera with an ASCOM driver (Windows). Slower than the makers' own SDKs: single exposures, "
             "no video stream.", native=False),

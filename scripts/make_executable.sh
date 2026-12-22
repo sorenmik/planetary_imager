@@ -189,6 +189,9 @@ for vendor, e in sorted(manifest.get("sdks", {}).items()):
     folder = os.path.join(sdk, vendor, plat)
     if not os.path.isdir(folder):
         continue
+    # a platform may pin its own version, licence and source (see sdk_store.for_platform)
+    e = {**e, **{k: v for k, v in e.get("platforms", {}).get(plat, {}).items()
+                 if k in ("version", "tag", "licence", "licence_source", "source")}}
     parts.append("=" * 78 + f"\n{vendor} SDK {e['version']} - {e['licence']} ({e['source']})\n" + "=" * 78)
     for lic in sorted(glob.glob(os.path.join(folder, "LICENSE*"))):
         parts.append(open(lic, encoding="utf-8", errors="replace").read().strip() + "\n")

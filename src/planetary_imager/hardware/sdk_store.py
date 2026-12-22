@@ -48,6 +48,18 @@ def load_manifest(path: Path = MANIFEST) -> dict:
         return {"repo": "", "sdks": {}}
 
 
+#: what a platform may pin for itself, when its library is another version than the vendor's other platforms'
+#: (SVBONY's svbonycam: Windows from SVBONY's driver, Linux from INDI)
+PER_PLATFORM = ("version", "tag", "licence", "licence_source", "source")
+
+
+def for_platform(sdk: dict, platform: str) -> dict:
+    """A vendor's manifest entry as it applies on `platform`: its own version, release, licence and source if
+    it has them, else the vendor's."""
+    a = sdk.get("platforms", {}).get(platform, {})
+    return {**sdk, **{k: a[k] for k in PER_PLATFORM if k in a}}
+
+
 def assets(manifest: dict | None = None, platform: str | None = None) -> list[Asset]:
     """Every zip of the manifest (only those for `platform`, if given)."""
     m = manifest if manifest is not None else load_manifest()
@@ -57,8 +69,9 @@ def assets(manifest: dict | None = None, platform: str | None = None) -> list[As
         for plat, a in sorted(sdk.get("platforms", {}).items()):
             if platform is not None and plat != platform:
                 continue
-            url = f"https://github.com/{repo}/releases/download/{sdk['tag']}/{a['asset']}"
-            out.append(Asset(vendor, sdk["version"], plat, a["asset"], a["sha256"], int(a["size"]), url))
+            e = for_platform(sdk, plat)
+            url = f"https://github.com/{repo}/releases/download/{e['tag']}/{a['asset']}"
+            out.append(Asset(vendor, e["version"], plat, a["asset"], a["sha256"], int(a["size"]), url))
     return out
 
 
@@ -140,5 +153,5 @@ def licences() -> list[tuple[str, str, Path]]:
         if folder is None or not folder.is_dir():
             continue
         for f in sorted(folder.glob("LICENSE*")):
-            out.append((vendor, sdk["version"], f))
+            out.append((vendor, for_platform(sdk, tag)["version"], f))
     return out

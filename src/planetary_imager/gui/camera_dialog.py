@@ -41,6 +41,11 @@ def kind_of(backend: str) -> str:
     return TOUPTEK if b.module == ".touptek" else b.label
 
 
+
+def _and(items: list[str]) -> str:
+    """Join names as text: A / A and B / A, B and C."""
+    return " and ".join(items) if len(items) < 3 else ", ".join(items[:-1]) + " and " + items[-1]
+
 class CameraDialog(DeviceDialog):
     noun = "camera"
     find_tip = ("Look for connected cameras of every kind, with the settings in this window (a library just "
@@ -87,13 +92,16 @@ class CameraDialog(DeviceDialog):
     def _build_maker(self, name: str, backends: list) -> None:
         from ..hardware import sdk_store
 
-        bundled = set(sdk_store.load_manifest().get("sdks", {}))
+        from ..hardware.native import platform_tag
+
+        # included for this computer's platform (a maker's library may be pinned for some platforms only)
+        bundled = {a.vendor for a in sdk_store.assets(platform=platform_tag() or "")}
         w = QWidget()
         v = QVBoxLayout(w)
         included = [b for b in backends if b.sdk in bundled]
         if name == TOUPTEK:
             text = ("Each brand has its own copy of ToupTek's library. "
-                    + (f"{' and '.join(b.label + chr(39) + 's' for b in included)} come with the app; the others' cannot. "
+                    + (f"{_and([b.label + chr(39) + 's' for b in included])} come with the app; the others' cannot. "
                        if included else "They cannot come with the app. ")
                     + "For another brand, install its capture software (AltairCapture, ToupSky …) or its driver "
                       "package: the app finds the brand's library there. Or choose the library file, e.g. from "

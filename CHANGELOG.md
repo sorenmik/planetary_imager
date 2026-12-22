@@ -11,9 +11,10 @@ into every recording's `.txt` file, and (if allowed on the Setup tab) tells you 
 
 The first release.
 
-- **Cameras**: ZWO ASI, Player One, ToupTek and MallinCam (their libraries come with the app, by the
-  makers' leave), QHYCCD, SVBONY and the other ToupTek-made brands (Altair, Omegon, RisingCam, OGMA,
-  Bresser, Orion, TS, Meade, SVBONY's SV605 line) with the library from the maker's own software, and any other camera through
+- **Cameras**: ZWO ASI, Player One, SVBONY (both its SDKs: SVBCameraSDK, and svbonycam for its ToupTek-made
+  SC571CC / SC715C), ToupTek and MallinCam (their libraries come with the app, by the makers' leave), QHYCCD
+  and the other ToupTek-made brands (Altair, Omegon, RisingCam, OGMA, Bresser, Orion, TS, Meade) with the
+  library from the maker's own software, and any other camera through
   ASCOM, ASCOM Alpaca or INDI (single exposures). **Camera setup** (⚙ next to the camera list) shows
   which library each maker's cameras use and lets you choose one. `--camera-probe` tests a real camera
   (frame rates, 16-bit data, where ROI moves land) and writes a report for an issue.

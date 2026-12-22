@@ -1,5 +1,6 @@
 """ctypes bindings for SVBONY's SVBCameraSDK (SVBCameraSDK.h, 1.x), for the SV105, SV205, SV305, SV405 … cameras.
-(SVBONY's ToupTek-made cameras, the SV605/SV705 line, use the ToupTek driver's svbonycam brand instead.)
+(SVBONY's ToupTek-made cameras, e.g. the SC571CC and SC715C, use the ToupTek driver's svbonycam brand instead;
+the SV605 and SV705 use this SDK.)
 
 Like ZWO's SDK: cameras by index, then by CameraID; the ROI (start included) is set only with the video stopped.
 ``long`` in the header is the platform's long: ``ctypes.c_long``. SVBONY states no terms for passing the SDK on,

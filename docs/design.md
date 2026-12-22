@@ -105,8 +105,8 @@ Simulated camera models, with the scale at 2500 mm as an example:
 * **NumPy + OpenCV** for all image work (debayering, resizing, moments, phase correlation, template
   matching, warping, FFT).
 * **ctypes** bindings of the camera makers' SDK libraries (ZWO, Player One, QHYCCD, SVBONY, ToupTek and the
-  brands it builds for). Those whose licence or written permission allows it (ZWO, Player One, ToupTek,
-  MallinCam) come with the app, fetched by
+  brands it builds for). Those whose licence or written permission allows it (ZWO, Player One, SVBONY,
+  ToupTek, MallinCam) come with the app, fetched by
   version from a release repository rather than kept in git; the others are loaded from the maker's own
   software, or a file chosen in Camera setup ([details](#camera-drivers-and-the-makers-libraries)).
 * **pyserial** for mounts over USB/serial, and plain sockets for mounts over WiFi (TCP, UDP) and for
@@ -325,8 +325,8 @@ Status: ✅ supported · 🔜 planned · — not planned
 | **ZWO ASI** (USB 2 and USB 3 cameras) | ZWO's `ASICamera2` SDK; included (MIT) | ✅ | Video mode (`ASIStartVideoCapture` / `ASIGetVideoData`), ROI moves while streaming (`ASISetStartPos`), 8/16 bit, serial numbers. Gain in 0.1 dB. |
 | **Player One** | `PlayerOneCamera` SDK; **included** (Player One's written permission) | ✅ untested on hardware | Continuous exposure mode (`POAStartExposure(…, false)` / `POAGetImageData`). ROI width a multiple of 4. |
 | **QHYCCD** | `qhyccd` SDK, live mode; **not included** (no licence to pass it on): QHY's own driver package installs it | ✅ untested on hardware | `BeginQHYCCDLive` / `GetQHYCCDLiveFrame` (polled). The ROI moves with the stream stopped. Gain has no stated unit. |
-| **ToupTek family**: ToupTek, Altair, Omegon, MallinCam, RisingCam, OGMA, Bresser, Orion, TS, Meade, SVBONY's SV605 line | the brand's own copy of ToupTek's SDK (`altaircam`, `omegonprocam` …); ToupTek's `toupcam` and MallinCam's `mallincam` **included** (their written permission); the others **not included** (no licence): the brand's capture software installs it | ✅ untested on hardware | One binding for every brand (library name and function prefix per brand). Pull mode with the SDK's event callback, RAW mode, gain in percent, black level as offset, digital binning. |
-| **SVBONY** (SV105, SV205, SV305, SV405 …) | `SVBCameraSDK`; **not included** (no stated terms) | ✅ untested on hardware | ZWO-like video API; the ROI moves with the stream stopped. |
+| **ToupTek family**: ToupTek, Altair, Omegon, MallinCam, RisingCam, OGMA, Bresser, Orion, TS, Meade, SVBONY's ToupTek-made cameras (SC571CC, SC715C) | the brand's own copy of ToupTek's SDK (`altaircam`, `omegonprocam` …); ToupTek's `toupcam`, MallinCam's `mallincam` and SVBONY's `svbonycam` **included** (their written permission); the others **not included** (no licence): the brand's capture software installs it | ✅ untested on hardware | One binding for every brand (library name and function prefix per brand). Pull mode with the SDK's event callback, RAW mode, gain in percent, black level as offset, digital binning. |
+| **SVBONY** (SV105, SV205, SV305, SV405 …) | `SVBCameraSDK`; **included** (SVBONY's written answer; the Windows DLL needs Microsoft's `vcomp140.dll`, which PySide6 brings) | ✅ untested on hardware | ZWO-like video API; the ROI moves with the stream stopped. |
 | **ASCOM** cameras (Windows), **ASCOM Alpaca** (network), **INDI** (any system) | COM, HTTP, INDI XML | ✅ | Fallbacks for any other camera: single exposures one after the other, so a few frames a second at best. Alpaca images as ImageBytes when offered; INDI images as FITS. |
 
 #### Camera drivers and the makers' libraries
@@ -349,8 +349,14 @@ a camera of the same family. 16-bit frames always carry the ADC's bits at the to
 SDKs that send them right-aligned (some ToupTek versions, SVBONY's RAW12).
 
 **Which libraries the app includes.** Only those whose licence clearly allows it, ZWO (MIT), and those
-whose maker has given written permission: Player One, ToupTek (`toupcam`) and MallinCam (`mallincam`), all
-December 2026. They are not kept in git: each version is a release of
+whose maker has given written permission: Player One, SVBONY (`svbony`, and `svbonycam` for its ToupTek-made
+SC571CC / SC715C; the SV605 and SV705 use `svbony`), ToupTek (`toupcam`) and MallinCam (`mallincam`), all
+December 2026. SVBONY emails its SDK's download link, so its download is given to the script by hand
+(`VendorSpec.manual`). svbonycam has no SDK download at all: its Linux builds come from INDI at a pinned commit
+(`url#name` names each file), where SVBONY maintains them under CC BY 3.0, and its Windows library, another
+version, from SVBONY's ASCOM driver installer, unpacked without running it (`VendorSpec.by_hand`, packed with
+`--platform windows-x64`). A platform can therefore pin its own version, release, licence and source in the
+manifest (`sdk_store.for_platform`). They are not kept in git: each version is a release of
 [planetary_imager_sdks](https://github.com/sorenmik/planetary_imager_sdks) with one zip per platform
 (library, licence, udev rules), pinned with its SHA-256 in `sdk/manifest.json`.
 `scripts/fetch_sdks.py` downloads and checks them (the build and `scripts/run.sh` call it);
@@ -362,7 +368,7 @@ in `docs/permissions/`, ignored by git). The script checks the file and refuses 
 cover; every zip gets a short notice made from it instead (`LICENSE-<VENDOR>-PERMISSION.txt`: the maker, the
 date, the versions, any notice the maker asked for; no email text), the release notes name only the maker and
 the date, and the manifest records the maker, date, versions and the file's hash (`permission`).
-QHYCCD, SVBONY and the other ToupTek-made brands have been asked too; OGMA has agreed but publishes no SDK
+QHYCCD and the other ToupTek-made brands have been asked too; OGMA has agreed but publishes no SDK
 download. A ToupTek-made brand's spec is one line (`_touptek_spec`: the same layout as ToupTek's download,
 the version read from the brand's header with `VendorSpec.version_in`, since the file names carry only a
 date).

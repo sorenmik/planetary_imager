@@ -570,7 +570,8 @@ class MainWindow(QMainWindow):
             self.log(f"Cameras found: {names}")
             from ..hardware import sdk_store
 
-            bundled = set(sdk_store.load_manifest().get("sdks", {}))
+            # the makers whose library comes with the app on this platform (not every maker's on every platform)
+            bundled = {a.vendor for a in sdk_store.assets(platform=sdk_store.platform_tag() or "")}
             missing = {k for k, why in res.problems.items()
                        if BACKENDS[k].native and "library" in why and "not found" in why}
             ours = sorted({BACKENDS[k].label for k in missing if BACKENDS[k].sdk in bundled})
