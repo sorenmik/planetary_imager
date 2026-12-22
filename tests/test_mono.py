@@ -307,6 +307,7 @@ def test_stabilizer_on_mono(sky):
     eng = CaptureEngine(cam, st)
     eng.start()
     try:
+        eng.add_tap().frames(3)  # (the simulator's first frames are slow on a slow computer)
         time.sleep(1.0)
         f = eng.latest()
     finally:

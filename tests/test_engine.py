@@ -30,6 +30,7 @@ def test_record_frames(cam, tmp_path):
 def test_record_debayered_seconds(cam, tmp_path):
     eng = CaptureEngine(cam)
     eng.start()
+    eng.add_tap().frames(3)  # (the simulator's first frames are slow on a slow computer)
     eng.start_recording(RecordSpec(out_dir=str(tmp_path), max_frames=None, max_seconds=0.5, debayer=True))
     time.sleep(1.5)
     assert not eng.recording
@@ -45,6 +46,7 @@ def test_stabilizer_crop_keeps_planet_centered(cam, tmp_path):
     st = Stabilizer(StabilizerSettings(crop_enabled=True, margin=64, roi_keeper=True, min_move_interval_s=0))
     eng = CaptureEngine(cam, st)
     eng.start()
+    eng.add_tap().frames(3)  # (the simulator's first frames are slow on a slow computer)
     time.sleep(1.0)
     f = eng.latest()
     eng.stop()

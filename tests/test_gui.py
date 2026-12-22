@@ -237,6 +237,9 @@ def test_adc_arrow_always_and_zero_based_plot(tmp_path):
         w.cam_btn.setChecked(True)
         w.ctx.sky.optics.adc_dispersion = 2.0
         w.tabs.setCurrentWidget(w._scroll[w.adc])
+        t0 = time.time()
+        while w.ctx.engine.frames == 0 and time.time() - t0 < 15:  # the first frame takes a while on a slow computer
+            pump(0.1)
         pump(1.5)
         assert adc_arrows(), "arrow shown on the ADC tab"
         lo, hi = w.adc.plot.getViewBox().viewRange()[1]
