@@ -262,8 +262,8 @@ New here? The **[user guide](docs/user-guide.md)** walks through every tab, star
 
 ```bash
 scripts/make_executable.sh             # PyInstaller build for this OS -> dist/planetary-imager-<ver>-<os>-<arch>.zip|.tar.gz
-scripts/make_release.sh 0.2.0          # set version, test, build, tag v0.2.0, push, GitHub release (needs gh)
-scripts/make_release.sh 0.2.0 --upload-only   # on the other OS: add its build to the same release
+scripts/make_release.sh 0.2.0          # set version, test, tag v0.2.0, push; GitHub builds a draft release
+scripts/make_release.sh 0.2.0 --upload-only   # by hand: build here, add it to the draft (needs gh)
 ```
 
 The version lives in one place, `__version__` in `src/planetary_imager/__init__.py`. From there it
@@ -272,13 +272,26 @@ Windows file properties of `planetary-imager.exe` and the git tag `v<version>`. 
 
 1. Write what is new under `## 0.2.0 — unreleased` in [CHANGELOG.md](CHANGELOG.md) and add a row
    `| 0.2.0 | unreleased | … |` to the [Releases](#releases) table above.
-2. `scripts/make_release.sh 0.2.0`: sets the version, runs the tests, builds, puts today's date in both
-   places, commits, tags `v0.2.0`, pushes and creates the GitHub release with the changelog section as its
-   text. Running copies of the program then find it with their daily update check.
-3. On the other OS: `git checkout v0.2.0 && scripts/make_release.sh 0.2.0 --upload-only`.
+2. `scripts/make_release.sh 0.2.0`: sets the version, runs the tests, puts today's date in both places,
+   commits, tags `v0.2.0` and pushes.
+3. The tag starts [GitHub Actions](https://github.com/sorenmik/planetary_imager/actions), which tests and
+   builds on Windows and Linux and puts both archives in a **draft** release, with the changelog section as
+   its text. Only people with write access to the repository see a draft.
+4. Try both archives from the draft on the
+   [releases page](https://github.com/sorenmik/planetary_imager/releases), then press *Edit* and *Publish
+   release*. Nothing publishes it for you. Running copies of the program then find it with their daily
+   update check.
 
-PyInstaller cannot cross-compile: build the Windows archive on Windows and the Linux one on Linux. The
-included camera libraries (those in the manifest: ZWO) for that platform go into both, with their licences.
+If the draft is no good, delete it and its tag (`git push --delete origin v0.2.0 && git tag -d v0.2.0`), fix
+the problem and run step 2 again. After publishing, fix it in a new version instead.
+
+To try the builds without a release: *Actions → Release → Run workflow*; the archives are at the bottom of
+the run's page for 7 days.
+
+PyInstaller cannot cross-compile, so each archive is built on its own system. The Linux one is built on
+Ubuntu 22.04 and needs a system at least as new (glibc 2.35). Without GitHub Actions: on each system,
+`git checkout v0.2.0 && scripts/make_release.sh 0.2.0 --upload-only`. The included camera libraries (those
+in the manifest: ZWO) for that platform go into both, with their licences.
 
 The screenshots and animations above are made by the program itself, with the simulator:
 `python tools/docs/make_media.py` ([tools/docs](tools/docs/make_media.py)).

@@ -1971,8 +1971,10 @@ flowchart LR
     V["__version__ = &quot;0.2.0&quot;<br/>src/planetary_imager/__init__.py"] --> T[window title, Setup tab, --version]
     V --> S[each recording's .txt: Software=…]
     V --> B["make_executable.sh<br/>planetary-imager-0.2.0-windows-x64.zip<br/>folder of the same name, .exe file properties"]
-    V --> R["make_release.sh 0.2.0<br/>tag v0.2.0, GitHub release<br/>(text: the CHANGELOG.md section)"]
-    R --> U["update.py in running copies:<br/>GET api.github.com/…/releases/latest"]
+    V --> R["make_release.sh 0.2.0<br/>commit, tag v0.2.0, push"]
+    R --> A["GitHub Actions (release.yml)<br/>tests, Windows and Linux builds"]
+    A --> D["draft release, not public<br/>(text: the CHANGELOG.md section)"]
+    D -->|"checked and published by hand"| U["update.py in running copies:<br/>GET api.github.com/…/releases/latest"]
 ```
 
 * **Semantic versions** `major.minor.patch`: a minor version adds features, a patch version only fixes.
@@ -1981,8 +1983,10 @@ flowchart LR
   SmartScreen reputation stay with it across updates. The version is in the archive and folder name
   and in the file properties (`--version-file`, written by `make_executable.sh`).
 * **Release notes are written once**: `## 0.2.0 — unreleased` in `CHANGELOG.md` and a row in the
-  README's Releases table. `make_release.sh` refuses to release without both, puts in the date, and
-  uses the changelog section as the GitHub release text.
+  README's Releases table. `make_release.sh` refuses to release without both and puts in the date;
+  `draft_release.sh` uses the changelog section as the GitHub release text.
+* **A person publishes**: `release.yml` and `draft_release.sh` only make drafts, and refuse to change a
+  release that is already public.
 * **Update check** (`update.py`, Qt-free): `GET https://api.github.com/repos/sorenmik/planetary_imager/
   releases/latest` with a plain `User-Agent`, 5 s timeout, no token (GitHub allows 60 such requests an
   hour per address). Drafts and pre-releases are not offered; versions are compared as numbers, a

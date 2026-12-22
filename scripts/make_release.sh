@@ -1,37 +1,30 @@
 #!/usr/bin/env bash
-# Set a version, build the executable for this OS and publish it as a GitHub release.
+# Set a version, test, tag and push it. GitHub Actions (.github/workflows/release.yml) then builds for Windows and
+# Linux and makes a DRAFT release, which stays private until you publish it by hand on GitHub.
 #
-#   scripts/make_release.sh 0.2.0                 bump to 0.2.0, test, build, tag v0.2.0, push, create release
-#   scripts/make_release.sh 0.2.0 --draft         create the release as a draft
-#   scripts/make_release.sh 0.2.0 --notes FILE    release notes from FILE (default: the "## 0.2.0" section
-#                                           of CHANGELOG.md)
-#   scripts/make_release.sh 0.2.0 --upload-only   only build and attach this OS's archive to the existing
-#                                           v0.2.0 release (run on the second OS, e.g. Linux after Windows)
-#   --skip-tests   do not run pytest first      --yes   do not ask before pushing
+#   scripts/make_release.sh 0.2.0                 bump to 0.2.0, test, commit, tag v0.2.0, push
+#   scripts/make_release.sh 0.2.0 --upload-only   without GitHub Actions: build here and add this OS's archive to
+#                                           the draft v0.2.0 (created if missing); needs the tag checked out
+#   --skip-tests   do not run pytest first      --yes   do not ask before pushing or uploading
 #
 # Before a release: write what is new under "## 0.2.0 — unreleased" in CHANGELOG.md and add a row
 # "| 0.2.0 | unreleased | ... |" to the Releases table in README.md; the script puts in the date.
 #
-# Needs: a clean git working tree, a remote called "origin" on GitHub, and the GitHub CLI (gh)
-# logged in (gh auth login).
+# Needs: a clean git working tree and a remote called "origin" on GitHub; for --upload-only also the GitHub
+# CLI (gh), logged in (gh auth login).
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 
 VERSION=""
-DRAFT=0
-NOTES=""
 UPLOAD_ONLY=0
 SKIP_TESTS=0
 YES=0
 while [ $# -gt 0 ]; do
     case "$1" in
-        --draft) DRAFT=1 ;;
-        --notes) shift; NOTES="${1:-}"; [ -f "$NOTES" ] || die "notes file not found: $NOTES"
-                 NOTES="$(cd "$(dirname "$NOTES")" && pwd)/$(basename "$NOTES")" ;;
         --upload-only) UPLOAD_ONLY=1 ;;
         --skip-tests) SKIP_TESTS=1 ;;
         --yes|-y) YES=1 ;;
-        -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
         -*) die "unknown option: $1" ;;
         *) [ -z "$VERSION" ] || die "version given twice"; VERSION="${1#v}" ;;
     esac
@@ -48,8 +41,6 @@ cd "$REPO_ROOT"
 
 # --- preconditions -------------------------------------------------------------------
 command -v git >/dev/null || die "git not found"
-command -v gh >/dev/null || die "GitHub CLI 'gh' not found - install it from https://cli.github.com and run 'gh auth login'"
-gh auth status >/dev/null 2>&1 || die "gh is not logged in - run 'gh auth login'"
 git rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "not a git repository"
 git remote get-url origin >/dev/null 2>&1 || die "no git remote 'origin' - add one: git remote add origin git@github.com:<you>/<repo>.git"
 git rev-parse HEAD >/dev/null 2>&1 || die "the repository has no commits yet"
@@ -62,15 +53,15 @@ confirm() {
 
 # --- upload-only: attach this platform's build to an existing release ---------------
 if [ $UPLOAD_ONLY = 1 ]; then
-    gh release view "$TAG" >/dev/null 2>&1 || die "release $TAG does not exist yet"
+    command -v gh >/dev/null || die "GitHub CLI 'gh' not found - install it from https://cli.github.com and run 'gh auth login'"
+    gh auth status >/dev/null 2>&1 || die "gh is not logged in - run 'gh auth login'"
     git fetch --tags origin >/dev/null 2>&1 || true
     [ "$(git rev-parse HEAD)" = "$(git rev-parse "$TAG^{commit}" 2>/dev/null)" ] ||
         die "HEAD is not at $TAG - run: git checkout $TAG"
     [ "$(app_version)" = "$VERSION" ] || die "source version $(app_version) != $VERSION"
     ARCHIVE="$("$REPO_ROOT/scripts/make_executable.sh" | tail -n 1)"
-    confirm "Upload $ARCHIVE to release $TAG?"
-    gh release upload "$TAG" "$ARCHIVE" --clobber
-    info "Uploaded $(basename "$ARCHIVE") to $TAG"
+    confirm "Upload $ARCHIVE to the draft release $TAG?"
+    "$REPO_ROOT/scripts/draft_release.sh" "$VERSION" "$ARCHIVE"
     exit 0
 fi
 
@@ -107,34 +98,24 @@ else
     info "Version is already $VERSION"
 fi
 
-# --- test + build ----------------------------------------------------------------------
-ensure_venv "gui,dev,build"
+# --- test ----------------------------------------------------------------------
+ensure_venv "gui,dev"
 PY="$(venv_python)"
 if [ $SKIP_TESTS = 0 ]; then
     info "Running tests"
     "$PY" -m pytest -q || die "tests failed - not releasing"
 fi
-ARCHIVE="$("$REPO_ROOT/scripts/make_executable.sh" | tail -n 1)"
-[ -f "$ARCHIVE" ] || die "build did not produce an archive"
 
-# --- commit, tag, push, release ----------------------------------------------------------
+# --- commit, tag, push ----------------------------------------------------------
 echo
-info "Ready to publish:"
+info "Ready to push:"
 echo "    version : $VERSION  (tag $TAG on branch $BRANCH)"
 echo "    remote  : $(git remote get-url origin)"
-echo "    asset   : $ARCHIVE"
-confirm "Commit the version bump, push $BRANCH + $TAG to origin and create the GitHub release?"
+confirm "Commit the version bump, push $BRANCH + $TAG to origin (GitHub then builds a draft release)?"
 
 TODAY="$(date +%Y-%m-%d)"
 sed -i.bak -E "s/^(## ${VERSION_RE}) — unreleased/\1 — $TODAY/" CHANGELOG.md && rm -f CHANGELOG.md.bak
 sed -i.bak -E "s/^(\| *v?${VERSION_RE} *\|) *unreleased *\|/\1 $TODAY |/" README.md && rm -f README.md.bak
-if [ -z "$NOTES" ]; then  # the release text: this version's section of the changelog
-    mkdir -p dist
-    NOTES="dist/release-notes-$VERSION.md"
-    awk -v v="## $VERSION" 'index($0, v) == 1 && (length($0) == length(v) || substr($0, length(v) + 1, 1) == " ") \
-        { f = 1; next } f && /^## / { exit } f' CHANGELOG.md > "$NOTES"
-    [ -s "$NOTES" ] || die "the CHANGELOG.md section for $VERSION is empty"
-fi
 git add "$INIT" CHANGELOG.md README.md
 git diff --cached --quiet || git commit -q -m "Release $TAG"
 COMMITTED=1
@@ -142,11 +123,6 @@ git tag -a "$TAG" -m "Planetary Imager $VERSION"
 git push origin "$BRANCH"
 git push origin "$TAG"
 
-REL_ARGS=("$TAG" "$ARCHIVE" --title "Planetary Imager $VERSION")
-[ $DRAFT = 1 ] && REL_ARGS+=(--draft)
-REL_ARGS+=(--notes-file "$NOTES")
-gh release create "${REL_ARGS[@]}"
-
-info "Released $TAG: $(gh release view "$TAG" --json url -q .url)"
-OTHER=linux; [ "$(detect_os)" = linux ] && OTHER=windows
-echo "To add the $OTHER build: on a $OTHER machine run  git checkout $TAG && scripts/make_release.sh $VERSION --upload-only"
+info "Pushed $TAG. GitHub now tests and builds it: https://github.com/sorenmik/planetary_imager/actions"
+echo "Then try both files of the draft on https://github.com/sorenmik/planetary_imager/releases and press"
+echo "'Publish release' there. Until you do, only people with write access can see it."

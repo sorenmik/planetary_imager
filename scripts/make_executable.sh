@@ -146,6 +146,12 @@ fi
 info "Smoke test: $EXE --smoke-test"
 QT_QPA_PLATFORM=offscreen "$EXE" --smoke-test || die "frozen executable failed the smoke test (see config/app.log)"
 
+# the smoke tests' log does not belong in the archive
+if [ $ONEFILE = 0 ] && [ -d "dist/$NAME/config" ]; then
+    rm -f "dist/$NAME/config/app.log"
+    rmdir "dist/$NAME/config"
+fi
+
 # --- archive -----------------------------------------------------------------------
 README_TXT="$(mktemp)"
 cat > "$README_TXT" <<EOF
