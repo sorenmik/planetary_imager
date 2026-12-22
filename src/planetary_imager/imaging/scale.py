@@ -31,8 +31,9 @@ from .tracking import Disk
 MIN_RADIUS_PX = 20.0  # a smaller disk: a pixel of the limb is more than the 1-2 % the measurement is for
 NO_LIMB = {"saturn": "Saturn's rings hide its limb: measure on another planet or on the Moon"}
 FRAMES = 30  # disk fits per measurement (the seeing moves and bends the limb from frame to frame)
-SECONDS = 4.0  # ... collected for at most this long (slow frame rates: fewer, but at least MIN_FRAMES)
+SECONDS = 4.0  # ... collected for this long (slow frame rates: fewer, but at least MIN_FRAMES)
 MIN_FRAMES = 5
+SLOW_SECONDS = 20.0  # ... waited for at most this long (a slow computer, or exposures around a second)
 MOON_FRAMES = 3  # Moon close-ups: the scale solved on this many frames
 # the lit fraction of a full disk (a phase below about 4°: all of the outline is limb), and down to which
 # the bright limb's direction is told from the light's centre against the outline's (fit_limb)
@@ -421,11 +422,17 @@ def _spread(values: list[float]) -> tuple[float, float]:
     return med, mad / math.sqrt(len(v)) if len(v) > 1 else 0.0
 
 
-def _frames(grab: Callable, stop: Callable[[], bool], seconds: float, wanted: int):
-    """New frames from grab() (each once), until `wanted`, `seconds` or stop(). The binning must not change."""
+def _frames(grab: Callable, stop: Callable[[], bool], seconds: float, wanted: int,
+            enough: Callable[[], bool] = lambda: True):
+    """New frames from grab() (each once), until `wanted`, `seconds` or stop(). While not enough(), `seconds`
+    stretches to SLOW_SECONDS. The binning must not change."""
+    def in_time() -> bool:
+        t = time.monotonic() - t0
+        return t < seconds or (t < SLOW_SECONDS and not enough())
+
     t0, seq, bin0 = time.monotonic(), None, None
     n = 0
-    while n < wanted and time.monotonic() - t0 < seconds and not stop():
+    while n < wanted and in_time() and not stop():
         f = grab()
         if f is None or f.seq == seq:
             time.sleep(0.01)
@@ -468,7 +475,7 @@ def measure(grab: Callable, bv, scale: float, moon=None, orientation: np.ndarray
     phased = bv.illuminated < FULL
     max_blur = MAX_BLUR_PHASE if phased else MAX_BLUR
     radii, errors = [], []
-    for f in _frames(grab, stop, seconds, FRAMES):
+    for f in _frames(grab, stop, seconds, FRAMES, lambda: len(radii) >= MIN_FRAMES):
         try:
             fit = fit_limb(frame_luma(f.data, f.bayer), bv.illuminated, ratio)
             if fit.blur > max_blur * fit.radius:

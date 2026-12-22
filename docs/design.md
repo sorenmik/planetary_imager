@@ -1450,7 +1450,7 @@ rotation (what is imaged, in UV), not the hidden surface's 243 days. Jupiter at 
 500 ms). The result is a factor: the real focal length over the one set; **Use** sets the Barlow factor
 to the one set times it (the focal length is left as typed).
 
-**On a disk** (a planet, the Sun, the whole Moon): for 30 frames (at most 4 s, at least 5), fit the
+**On a disk** (a planet, the Sun, the whole Moon): for 30 frames (4 s; up to 20 s until there are 5), fit the
 limb's equatorial radius in pixels and compare the median with the body's apparent radius
 (`BodyView.radius_arcsec`). Each frame (`fit_limb`):
 

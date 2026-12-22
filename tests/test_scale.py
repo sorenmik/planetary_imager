@@ -67,6 +67,27 @@ def _camera(key: str, focal: float, error_pct: float, exposure_us: int, when: da
     return sky, cam
 
 
+def test_measure_waits_for_enough_frames_on_a_slow_computer(monkeypatch):
+    """Too few frames in the usual time: it goes on until there are just enough, but not for ever when the
+    camera stalls, and a stop still ends it."""
+    sky, cam = _camera("jupiter", 2500.0, 12.0, 4000)
+    try:
+        grab, bv, sc = lambda: cam.read_frame(5000), sky.body_view(), cam.pixel_scale(2500.0)
+        r = S.measure(grab, bv, sc, seconds=0.0)
+        assert r.frames == S.MIN_FRAMES
+        assert r.factor == pytest.approx(1.12, abs=0.02)
+
+        monkeypatch.setattr(S, "SLOW_SECONDS", 0.3)
+        same = grab()
+        with pytest.raises(S.ScaleError, match="too few frames"):
+            S.measure(lambda: same, bv, sc, seconds=0.0)
+        with pytest.raises(S.ScaleError, match="stopped"):
+            S.measure(lambda: same, bv, sc, seconds=0.0, stop=lambda: True)
+    finally:
+        cam.stop()
+        cam.close()
+
+
 def test_measure_on_the_simulated_camera():
     """Jupiter through a Barlow 12 % stronger than the one set: the measurement finds the real factor."""
     sky, cam = _camera("jupiter", 2500.0, 12.0, 4000)
