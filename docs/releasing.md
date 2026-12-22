@@ -17,9 +17,9 @@ Windows file properties of `planetary-imager.exe` and the git tag `v<version>`. 
 2. `scripts/make_release.sh 0.2.0`: sets the version, runs the tests, puts today's date in both places,
    commits, tags `v0.2.0` and pushes.
 3. The tag starts [GitHub Actions](https://github.com/sorenmik/planetary_imager/actions), which tests and
-   builds on Windows and Linux and puts both archives in a **draft** release, with the changelog section as
+   builds on Windows, Linux x64 and Linux ARM64 and puts the three archives in a **draft** release, with the changelog section as
    its text. Only people with write access to the repository see a draft.
-4. Try both archives from the draft on the
+4. Try the archives from the draft on the
    [releases page](https://github.com/sorenmik/planetary_imager/releases), then press *Edit* and *Publish
    release*. Nothing publishes it for you. Running copies of the program then find it with their daily
    update check.
@@ -30,10 +30,12 @@ the problem and run step 2 again. After publishing, fix it in a new version inst
 To try the builds without a release: *Actions → Release → Run workflow*; the archives are at the bottom of
 the run's page for 7 days.
 
-PyInstaller cannot cross-compile, so each archive is built on its own system. The Linux one is built on
-Ubuntu 22.04 and needs a system at least as new (glibc 2.35). Without GitHub Actions: on each system,
+PyInstaller cannot cross-compile, so each archive is built on its own system. A Linux archive needs
+a system at least as new as the one it was built on: the x64 one is built on Ubuntu 22.04 (glibc 2.35), the
+ARM64 one on Ubuntu 24.04 (glibc 2.39), because current PySide6 packages for ARM need that. The ARM64 one is
+for any 64-bit ARM computer, not only the Raspberry Pi; there is no 32-bit one. Without GitHub Actions: on each system,
 `git checkout v0.2.0 && scripts/make_release.sh 0.2.0 --upload-only`. The included camera libraries (those
-in the manifest: ZWO) for that platform go into both, with their licences.
+in the manifest) for that platform go into each, with their licences.
 
 The README's screenshots and animations are made by the program itself, with the simulator:
 `python tools/docs/make_media.py` ([tools/docs](../tools/docs/make_media.py)).

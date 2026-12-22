@@ -25,6 +25,7 @@ not need Python.
 |---|---|---|
 | **Windows** 10 / 11 | `planetary-imager-<version>-windows-x64.zip` | Right-click the file → *Extract All*, then open `planetary-imager.exe` in the new folder |
 | **Linux** (x64, Ubuntu 22.04 or newer) | `planetary-imager-<version>-linux-x64.tar.gz` | `tar -xzf planetary-imager-*.tar.gz`, then run `./planetary-imager` in the new folder |
+| **Linux on ARM** (64-bit: Raspberry Pi 4 / 5 and similar, with Raspberry Pi OS 13 *Trixie*, Ubuntu 24.04 or newer) | `planetary-imager-<version>-linux-arm64.tar.gz` | The same as Linux above. New, and not yet tried on a real Raspberry Pi |
 
 * Put the folder somewhere you can write to, such as your Documents, not `Program Files`: settings and
   recordings are kept next to the program.
@@ -204,7 +205,7 @@ More: [user guide](docs/user-guide.md#12-simulator) · [how it works](docs/desig
 | **Cameras** | ZWO ASI, Player One, SVBONY (also its ToupTek-made SC571CC / SC715C), ToupTek and MallinCam (their SDKs come with the app) · QHYCCD · the other ToupTek-made cameras (Altair, Omegon, RisingCam, OGMA, Bresser, Orion, TS, Meade …) with the maker's own software installed · any other camera through ASCOM (Windows), ASCOM Alpaca or INDI, at a few frames a second. Only ZWO cameras are tested on hardware so far | |
 | **Mounts** | Built in, nothing to install (USB or WiFi): OnStep / OnStepX · ZWO AM3 / AM5 / AM7 · Sky-Watcher equatorial mounts (EQ3 to EQ8, HEQ5, AZ-EQ5/6, Star Adventurer GTi) · Celestron (NexStar / StarSense hand controller) · iOptron (CEM26 to CEM120, GEM28/45) · Meade LX200 and compatibles. Any other mount: ASCOM (Windows), ASCOM Alpaca (network) or INDI (Linux, or an INDI server elsewhere). **Find my mount** looks for it | Celestron's WiFi (SkyPortal) without ASCOM · Sky-Watcher alt-az mounts without ASCOM / INDI |
 | **Focusers** | focus by hand, with the focus meter | motorised focusers |
-| **Computer** | Windows 10/11 (x64), Linux (x64; the included camera libraries also for ARM64 / ARMv7) | |
+| **Computer** | Windows 10/11 (x64), Linux (x64, and ARM64 such as a Raspberry Pi 4 / 5) | |
 
 More detail (protocols, commands, what a new driver needs): [docs/design.md](docs/design.md#4-hardware-support).
 

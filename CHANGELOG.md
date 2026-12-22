@@ -9,7 +9,7 @@ into every recording's `.txt` file, and (if allowed on the Setup tab) tells you 
 
 ## 0.1.0 — unreleased
 
-The first release.
+The first release. For Windows (x64), Linux (x64) and Linux on ARM64 (Raspberry Pi 4 / 5 and similar).
 
 - **Cameras**: ZWO ASI, Player One, SVBONY (both its SDKs: SVBCameraSDK, and svbonycam for its ToupTek-made
   SC571CC / SC715C), ToupTek and MallinCam (their libraries come with the app, by the makers' leave), QHYCCD

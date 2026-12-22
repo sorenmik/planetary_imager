@@ -124,5 +124,5 @@ git push origin "$BRANCH"
 git push origin "$TAG"
 
 info "Pushed $TAG. GitHub now tests and builds it: https://github.com/sorenmik/planetary_imager/actions"
-echo "Then try both files of the draft on https://github.com/sorenmik/planetary_imager/releases and press"
+echo "Then try the files of the draft on https://github.com/sorenmik/planetary_imager/releases and press"
 echo "'Publish release' there. Until you do, only people with write access can see it."

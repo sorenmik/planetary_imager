@@ -96,7 +96,8 @@ against simulated SDKs and devices only, so trying them on real equipment comes 
 | **Night mode** | A dark red colour scheme for the whole window. | Keeps dark adaptation at the telescope. |
 | **Session log** | A list of tonight's (and earlier) captures with their settings and seeing, that can be browsed and opened. | Shows what was captured and with what settings without opening each `.txt` file. |
 | **Object view** | Labels on the live preview; matching the orientation from the image itself (planets) when lock-on is not calibrated. | Fewer steps before the Object view is turned correctly. |
-| **macOS and Raspberry Pi** | Packaged builds for macOS and for Linux on ARM64 (Raspberry Pi). | The ZWO libraries for ARM are already included. Many people capture from a small computer at the telescope. |
+| **macOS** | A packaged build for macOS. | Many astronomers use a Mac. |
+| **Raspberry Pi** | Try the Linux ARM64 build on a real Raspberry Pi 4 / 5: live view and recording speed, cameras, mounts. | Many people capture from a small computer at the telescope; so far the build is tested only on GitHub's ARM machines. |
 | **Gain advice** | Measure the camera's read noise and gain at each setting and suggest a gain for planetary work. | Choosing the gain is guesswork for many users. |
 | **Hot pixels** | Remove hot pixels from the preview and, if chosen, the recording, without a dark. | Hot pixels show on long-exposure targets such as Uranus, Neptune and the dark side of the Moon. |
 | **GPS timestamps** | Use the time from cameras with GPS (e.g. the QHY174-GPS) in the SER file. | Exact timing for occultations and the events of Jupiter's moons. |

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Build a stand-alone executable with PyInstaller for the current OS (Windows or Linux).
-# PyInstaller cannot cross-compile: run this on Windows for the .exe, on Linux for the Linux build.
+# Build a stand-alone executable with PyInstaller for the current OS (Windows or Linux) and processor (x64 or ARM64).
+# PyInstaller cannot cross-compile: run this on Windows for the .exe, on Linux for the Linux build, on ARM64 Linux for that one.
 #
 #   scripts/make_executable.sh                 one-folder build + archive in dist/
 #   scripts/make_executable.sh --onefile       single-file executable (slower start-up)

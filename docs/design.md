@@ -7,7 +7,7 @@ solver, the Moon mosaic and the work that makes it fast. For how to *use* it, se
 The program is a focused capture tool for lunar and planetary imaging with any telescope: it captures
 SER videos and leaves stacking and processing to AutoStakkert!, WinJUPOS and similar tools. Every
 hardware device has a simulator, so the whole program runs and is tested with no hardware attached.
-It runs on Windows and Linux.
+It runs on Windows (x64) and Linux (x64 and ARM64).
 
 ## Contents
 
@@ -1998,7 +1998,7 @@ flowchart LR
     V --> S[each recording's .txt: Software=…]
     V --> B["make_executable.sh<br/>planetary-imager-0.2.0-windows-x64.zip<br/>folder of the same name, .exe file properties"]
     V --> R["make_release.sh 0.2.0<br/>commit, tag v0.2.0, push"]
-    R --> A["GitHub Actions (release.yml)<br/>tests, Windows and Linux builds"]
+    R --> A["GitHub Actions (release.yml)<br/>tests; Windows, Linux x64 and ARM64 builds"]
     A --> D["draft release, not public<br/>(text: the CHANGELOG.md section)"]
     D -->|"checked and published by hand"| U["update.py in running copies:<br/>GET api.github.com/…/releases/latest"]
 ```

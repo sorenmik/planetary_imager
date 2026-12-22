@@ -1,6 +1,6 @@
-# Windows and Linux builds, tested, as a DRAFT release that a person checks and publishes on GitHub.
+# Windows, Linux x64 and Linux ARM64 builds, tested, as a DRAFT release that a person checks and publishes on GitHub.
 #
-#   push a tag v1.2.3 (scripts/make_release.sh does it)   tests, builds, draft release with both archives
+#   push a tag v1.2.3 (scripts/make_release.sh does it)   tests, builds, draft release with all archives
 #   Actions tab -> Release -> Run workflow                tests and builds only; the archives are on the run's page
 name: Release
 
@@ -28,8 +28,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # the oldest Ubuntu GitHub offers: a Linux build runs on systems with the same or a newer glibc
-        os: [windows-latest, ubuntu-22.04]
+        # a Linux build runs on systems with the same or a newer glibc. x64: the oldest Ubuntu GitHub offers.
+        # ARM64 (Raspberry Pi and others): 24.04, because current PySide6 packages for ARM need glibc 2.39
+        os: [windows-latest, ubuntu-22.04, ubuntu-24.04-arm]
         part: [1, 2, 3, 4]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -59,7 +60,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-22.04]
+        os: [windows-latest, ubuntu-22.04, ubuntu-24.04-arm]  # as in test
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -91,7 +92,7 @@ jobs:
           QT_QPA_PLATFORM=xcb xvfb-run -a "$RUNNER_TEMP"/try/*/planetary-imager --smoke-test
       - uses: actions/upload-artifact@v7
         with:
-          name: planetary-imager-${{ runner.os }}
+          name: planetary-imager-${{ runner.os }}-${{ runner.arch }}
           path: |
             dist/planetary-imager-*.zip
             dist/planetary-imager-*.tar.gz
