@@ -876,6 +876,11 @@ flowchart TB
 Modes: **Once** (converges, then stops; an exposure or gain set by hand stops it too) and **Continuous**
 (preview only, never while recording). The Moon mosaic sets one exposure for all tiles itself (section 14).
 
+**One file, one set of settings** (`CapturePanel.locked`): while a file is recorded, a Moon mosaic runs or
+the best exposure is measured, exposure, gain, the other camera settings, the ROI and the stabilising
+choices are greyed out and refused. Record itself waits while the best exposure is measured, because the
+burst changes the exposure. Between the captures of a timelapse they are free again.
+
 **The simulator's first picture** (`CapturePanel.first_picture`): when it is connected or shows another
 object, the area read goes back to the middle of the sensor and *Once* runs by itself, as the objects differ
 by a factor of thousands. A real camera keeps its settings: the telescope may not point at the object yet,

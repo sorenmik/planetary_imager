@@ -754,9 +754,14 @@ def test_exposure_advice_on_the_simulator(tmp_path):
         pump(0.5)
         cp._advise_clicked()
         assert cp.adv_b.text() == "Stop"
+        # the exposure jumps about now: nothing can be recorded and no setting changed until it is done
+        assert not w.rec_btn.isEnabled() and not cp.exp.isEnabled() and not cp.apply_b.isEnabled()
+        w.sequence.start()
+        assert not w.ctx.sequencer.active and not w.ctx.engine.recording
         pump(60, until=lambda: cp._advising is None and "Measuring" not in cp.adv_label.text())
         if "the camera delivered only" in cp.adv_label.text():  # refused, as it should be: no advice to check
             pytest.skip("this computer is too slow for the burst: " + cp.adv_label.text())
+        assert w.rec_btn.isEnabled() and cp.exp.isEnabled() and cp.apply_b.isEnabled()
         a = cp._advice
         assert a is not None and "Best exposure" in cp.adv_label.text(), cp.adv_label.text()
         assert a.best_exposure_s < 0.02 and a.gain_vs_current > 1.1
@@ -779,6 +784,51 @@ def test_exposure_advice_on_the_simulator(tmp_path):
         # another object: back to Auto (the best exposure depends on the object's brightness)
         cp.set_body("saturn")
         assert not cp.exposure_fixed() and cp.ae_max.isEnabled()
+    finally:
+        w.close()
+
+
+def test_camera_settings_are_locked_while_recording(tmp_path):
+    """Every frame of a SER file has the same settings: while recording, the camera's settings and the ROI are
+    greyed out, and a value that still gets through (typed just before Record) does not reach the camera."""
+    from PySide6.QtWidgets import QApplication
+
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow(Settings(out_dir=str(tmp_path), lookback_s=0, max_seconds=60))
+
+    def pump(sec, until=None):
+        t = time.time()
+        while time.time() - t < sec:
+            app.processEvents()
+            if until is not None and until():
+                return
+            time.sleep(0.01)
+
+    try:
+        w.cam_combo.setCurrentText("Simulator ASI178MC")
+        w.cam_btn.setChecked(True)
+        cp, cam = w.capture, w.ctx.camera
+        pump(10, until=lambda: not cp._ae_once)
+        controls = (cp.exp, cp.gain, cp.offset, cp.bw, cp.wb_r, cp.wb_b, cp.hs, cp.bits, cp.roi_combo, cp.bin,
+                    cp.apply_b, cp.centre_b, cp.crop, cp.margin, cp.keeper, cp.planet_b)
+        usable = [c for c in controls if c.isEnabled()]
+        assert cp.exp in usable and cp.gain in usable and cp.apply_b in usable
+        w.rec_btn.click()
+        pump(5, until=lambda: w.ctx.engine.recording)
+        assert w.ctx.engine.recording and not any(c.isEnabled() for c in controls)
+        exposure, roi = cam.get_control("exposure"), cam.roi
+        cp.exp.setValue(cp.exp.value() * 2)
+        cp.apply_roi()
+        assert cam.get_control("exposure") == exposure and cam.roi == roi
+        assert cp.exp.value() == pytest.approx(exposure / 1000, abs=0.001)  # the box shows the real one
+        w.rec_btn.click()
+        pump(10, until=lambda: not w.ctx.sequencer.active and cp.exp.isEnabled())
+        assert [c for c in controls if c.isEnabled()] == usable
+        cp.exp.setValue(3.0)
+        assert cam.get_control("exposure") == 3000
     finally:
         w.close()
 

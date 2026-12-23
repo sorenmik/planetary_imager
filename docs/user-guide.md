@@ -161,7 +161,8 @@ the old one and copy `config/settings.json` across.
 ## 4. Capture: exposure, region of interest, stabilising
 
 * **Camera**: exposure, gain, offset, white balance, USB bandwidth, bit depth (8 or 16), high-speed mode.
-  A mono camera has no white balance, so that row is hidden.
+  A mono camera has no white balance, so that row is hidden. These settings and the region of interest are
+  greyed out while recording, so every frame of a file is taken with the same ones.
 * **Region of interest (ROI)**: pick a size and binning, then **Apply** (centre of the sensor) or
   **Centre on object**. Smaller regions give higher frame rates.
 * **Auto exposure and advice** (one group):

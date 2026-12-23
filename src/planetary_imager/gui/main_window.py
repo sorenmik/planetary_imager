@@ -1283,6 +1283,16 @@ class MainWindow(QMainWindow):
             self.sequence.stop()
         else:
             self.sequence.start()
+        self.show_recording()
+
+    def show_recording(self) -> None:
+        """The Record button: pressed while recording, greyed out while the best exposure is measured (the
+        exposure jumps about then)."""
+        ctx = self.ctx
+        busy = (ctx.engine is not None and ctx.engine.recording) or \
+            (ctx.sequencer is not None and ctx.sequencer.active)
+        self.rec_btn.setChecked(busy)
+        self.rec_btn.setEnabled(busy or not self.capture.measuring())
 
     def recording_failed(self, why: str, frames: int) -> None:
         """Say so in a window of its own: the message list is easily missed at the telescope."""
@@ -1484,8 +1494,7 @@ class MainWindow(QMainWindow):
                      f"connect it again.{' (' + eng.error + ')' if eng.error else ''}" if eng.silent_s
                      else "The camera sends pictures again")
         rs = eng.record_status()
-        busy = eng.recording or (ctx.sequencer is not None and ctx.sequencer.active)
-        self.rec_btn.setChecked(busy)
+        self.show_recording()
         self.st_rec.setText(f"  ● REC {rs['frames']} f / {rs['elapsed']:.1f} s  queue {rs['queue'] * 100:.0f}%"
                             if rs else "")
         lk = ctx.lock

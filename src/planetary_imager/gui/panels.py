@@ -297,7 +297,7 @@ class CapturePanel(Panel):
         self.bin.addItems(["1"])
         b1 = QPushButton("Apply (centre of sensor)")
         b2 = QPushButton("Centre on object")
-        self.centre_b = b2
+        self.apply_b, self.centre_b = b1, b2
         tip(b1, "Apply the chosen ROI size and binning, centred on the sensor.")
         tip(b2, "Apply the chosen ROI size, centred on the planet currently detected in the image "
                 "(the green + on the live view).")
@@ -605,9 +605,53 @@ class CapturePanel(Panel):
                            "Display only: the saved data is not changed.")
 
     # -- helpers ---------------------------------------------------------------
+    def locked(self) -> str:
+        """Why the camera's settings may not change now, "" when they may. A SER file, a mosaic and the exposure
+        measurement each need the same settings from the first frame to the last."""
+        ctx = self.ctx
+        eng, seq = ctx.engine, ctx.sequencer
+        if (eng is not None and eng.recording) or (seq is not None and seq.active and seq.state == "recording"):
+            return "not while recording (every frame of a file has the same settings)"
+        if ctx.mosaic is not None and ctx.mosaic.active:
+            return "not while the Moon mosaic runs (every tile has the same settings)"
+        if self._advising is not None:
+            return "not while the best exposure is being measured"
+        return ""
+
+    def show_locked(self) -> None:
+        """Grey out what may not change now (see locked())."""
+        free = not self.locked()
+        for w in (self.exp, self.gain, self.offset, self.wb_r, self.wb_b, self.bw, self.hs):
+            w.setEnabled(free and w not in self._missing)
+        for w in (self.bits, self.roi_combo, self.bin, self.apply_b, self.crop, self.margin, self.keeper,
+                  self.planet_b, self.surface_b):
+            w.setEnabled(free)
+        self.centre_b.setEnabled(free and self.object_type() != "surface")
+
+    def _show_camera_values(self) -> None:
+        cam = self.ctx.camera
+        ctr = cam.controls()
+        self._loading = True
+        try:
+            for name, w, scale in (("exposure", self.exp, 1000), ("gain", self.gain, 1), ("offset", self.offset, 1),
+                                   ("wb_r", self.wb_r, 1), ("wb_b", self.wb_b, 1), ("bandwidth", self.bw, 1)):
+                if name in ctr:
+                    w.setValue(cam.get_control(name) / scale)
+            if "high_speed" in ctr:
+                self.hs.setChecked(bool(cam.get_control("high_speed")))
+        finally:
+            self._loading = False
+
+    _missing: tuple = ()  # the settings this camera does not have (always greyed out)
+
     def _set(self, name: str, v: int) -> None:
         cam = self.ctx.camera
         if cam is None or self._loading:
+            return
+        why = self.locked()
+        if why:  # (a key still in the box when the recording started: back to the camera's value)
+            self.win.log(f"{name.replace('_', ' ').capitalize()} not changed: {why}")
+            self._show_camera_values()
             return
         if name in ("exposure", "gain"):
             self._ae_once = False  # (set by hand: Auto once must not change it again)
@@ -628,6 +672,9 @@ class CapturePanel(Panel):
         self._loading = True
         try:
             ctr = cam.controls()
+            self._missing = tuple(w for name, w in (
+                ("exposure", self.exp), ("gain", self.gain), ("offset", self.offset), ("wb_r", self.wb_r),
+                ("wb_b", self.wb_b), ("bandwidth", self.bw), ("high_speed", self.hs)) if name not in ctr)
             # the values saved last session are pushed to the camera; without one, show the camera's own.
             # Gain, offset, white balance and bandwidth only to a camera of the same kind (each maker has its
             # own scale); the exposure is the same everywhere
@@ -639,7 +686,6 @@ class CapturePanel(Panel):
             for name, w, scale in (("exposure", self.exp, 1000), ("gain", self.gain, 1), ("offset", self.offset, 1),
                                    ("wb_r", self.wb_r, 1), ("wb_b", self.wb_b, 1), ("bandwidth", self.bw, 1)):
                 c = ctr.get(name)
-                w.setEnabled(c is not None)
                 if c is None:
                     continue
                 w.setRange(c.min / scale, c.max / scale)
@@ -652,7 +698,6 @@ class CapturePanel(Panel):
                         self.win.log(f"{name}: {e}")
                 w.setValue(cam.get_control(name) / scale)
             self.bw.setSuffix(" %" if ctr.get("bandwidth") and ctr["bandwidth"].unit == "%" else "")
-            self.hs.setEnabled("high_speed" in ctr)
             if "high_speed" in ctr:
                 if s.high_speed is not None and same:
                     try:
@@ -668,6 +713,7 @@ class CapturePanel(Panel):
                 self.bits.setCurrentIndex(1 if cam.bit_depth == 16 else 0)
         finally:
             self._loading = False
+        self.show_locked()
         self._camera_values = True
         if s.roi_size is not None:
             self.apply_roi(keep_position=False)  # last session's ROI size, binning and bit depth, centred
@@ -687,7 +733,7 @@ class CapturePanel(Panel):
             s.exposure_ms = self.exp.value()
             s.gain, s.offset = int(self.gain.value()), int(self.offset.value())
             s.wb_r, s.wb_b, s.bandwidth = int(self.wb_r.value()), int(self.wb_b.value()), int(self.bw.value())
-            if self.hs.isEnabled():
+            if self.hs not in self._missing:
                 s.high_speed = self.hs.isChecked()
         s.bit_depth = 16 if self.bits.currentIndex() == 1 else 8
         if self.applied_roi is not None:
@@ -703,8 +749,8 @@ class CapturePanel(Panel):
         eng = self.ctx.engine
         if eng is None:
             return
-        if eng.recording:
-            return  # controls are locked while recording (see on_tick); never change frame size mid-file
+        if self.locked():
+            return  # (the controls are greyed out then); never change frame size mid-file
         st = eng.stabilizer.s
         st.mode = self.object_type()
         st.crop_enabled = self.crop.isChecked()
@@ -724,7 +770,7 @@ class CapturePanel(Panel):
         surface = kind == "surface"
         changed = surface != self.surface_b.isChecked() or not (self.planet_b.isChecked() or surface)
         (self.surface_b if surface else self.planet_b).setChecked(True)
-        self.centre_b.setEnabled(not surface)
+        self.centre_b.setEnabled(not surface and not self.locked())
         eng = self.ctx.engine
         if eng is not None and eng.recording:
             return  # never change how frames are cropped inside a SER file (the buttons are locked then)
@@ -806,8 +852,8 @@ class CapturePanel(Panel):
         cam, eng = self.ctx.camera, self.ctx.engine
         if cam is None or eng is None:
             return
-        if eng.recording:
-            self.win.log("Stop recording before changing the ROI")
+        if self.locked():
+            self.win.log(f"Region of interest not changed: {self.locked()}")
             return
         b = int(self.bin.currentText() or 1)
         txt = self.roi_combo.currentText()
@@ -892,6 +938,9 @@ class CapturePanel(Panel):
         self._loading = False
 
     # ------------------------------------------------------------------ exposure advice
+    def measuring(self) -> bool:
+        return self._advising is not None
+
     def _advise_clicked(self) -> None:
         if self._advising is not None:
             self._adv_stop.set()
@@ -901,7 +950,7 @@ class CapturePanel(Panel):
         ctx = self.ctx
         eng, cam = ctx.engine, ctx.camera
         why = ("Start the preview first." if eng is None or not eng.running or cam is None
-               else "Not while recording." if eng.recording
+               else "Not while recording." if eng.recording or (ctx.sequencer is not None and ctx.sequencer.active)
                else "Not while the Moon mosaic runs." if ctx.mosaic is not None and ctx.mosaic.active else "")
         if why:
             self.adv_label.setText(why)
@@ -925,6 +974,8 @@ class CapturePanel(Panel):
 
         self._advising = threading.Thread(target=run, name="exposure-advice", daemon=True)
         self._advising.start()
+        self.show_locked()
+        self.win.show_recording()  # (Record waits until it is done)
         self.adv_b.setText("Stop")
         self.adv_fix_b.setVisible(False)
         self.adv_label.setText("Measuring …")
@@ -937,6 +988,8 @@ class CapturePanel(Panel):
             self.adv_label.setText(f"Measuring: {st.get('progress', '')} …")
             return
         self._advising = None
+        self.show_locked()
+        self.win.show_recording()
         self.adv_b.setText("Measure best exposure")
         cam = self.ctx.camera
         if cam is not None and self._camera_values:
@@ -965,9 +1018,8 @@ class CapturePanel(Panel):
         a, cam = self._advice, self.ctx.camera
         if a is None or cam is None:
             return
-        eng = self.ctx.engine
-        if eng is not None and eng.recording:
-            self.win.log("Not while recording: every frame of a SER file has the same settings")
+        if self.locked():
+            self.win.log(f"Exposure not changed: {self.locked()}")
             return
         ctr = cam.controls()
         e = ctr.get("exposure")
@@ -999,7 +1051,7 @@ class CapturePanel(Panel):
         black (Venus and Uranus differ by a factor of thousands). Not with a real camera: the telescope may not
         point at the object yet, and on empty sky Auto ends at the highest gain."""
         eng, cam, scene = self.ctx.engine, self.ctx.camera, self.ctx.settings.sim_scene
-        if self.ctx.sky is None or eng is None or eng.recording or (scene == self._picture_of and not connected):
+        if self.ctx.sky is None or eng is None or self.locked() or (scene == self._picture_of and not connected):
             return
         self._picture_of = scene
         middle = cam.centered_roi(cam.roi.w, cam.roi.h, None, None, cam.roi.bin)
@@ -1090,11 +1142,10 @@ class CapturePanel(Panel):
 
     def on_tick(self) -> None:
         eng = self.ctx.engine
-        recording = eng is not None and eng.recording
-        for w in (self.crop, self.margin, self.planet_b, self.surface_b):  # would change the frames mid-file
-            w.setEnabled(not recording)
-        self.adv_b.setEnabled(not recording or self._advising is not None)
         self._advice_tick()
+        self.show_locked()
+        recording = eng is not None and eng.recording
+        self.adv_b.setEnabled(not recording or self._advising is not None)
         cam = self.ctx.camera
         if cam is not None and "temperature" in cam.controls():
             try:
@@ -1358,6 +1409,12 @@ class SequencePanel(Panel):
         if eng is None or not eng.running:
             self.win.log("Start the preview first")
             return
+        if self.win.capture.measuring():
+            self.win.log("Not recording yet: the best exposure is still being measured (Capture tab)")
+            return
+        if self.ctx.mosaic is not None and self.ctx.mosaic.active:
+            self.win.log("The Moon mosaic is running: it records its tiles by itself")
+            return
         seg = self.segment_seconds()
         if self.split.currentData() == "rotation" and seg is None:
             name = self.win.capture.body.currentText()
@@ -1374,6 +1431,7 @@ class SequencePanel(Panel):
             self.win.log("Recording started")
         except Exception as e:  # noqa: BLE001
             self.win.log(f"Sequence: {e}")
+        self.win.capture.show_locked()
 
     def stop(self) -> None:
         if self.ctx.sequencer:
@@ -3087,8 +3145,11 @@ class MosaicPanel(Panel):
         if ctx.mosaic and ctx.mosaic.active:
             return
         eng, cam = ctx.engine, ctx.camera
-        if eng.recording:
+        if eng.recording or (ctx.sequencer is not None and ctx.sequencer.active):
             self.win.log("Moon mosaic: stop the recording first")
+            return
+        if self.win.capture.measuring():
+            self.win.log("Moon mosaic: wait until the best exposure is measured (Capture tab)")
             return
         if ctx.lock:
             self.win.mount_panel.lock_b.setChecked(False)
