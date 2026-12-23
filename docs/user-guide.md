@@ -563,7 +563,7 @@ Point at any part of the Moon and press **Start mosaic**. The mosaic switches to
 ROI comes back afterwards), calibrates the mount with a few small GoTo moves, plate solves the field to
 find where it starts, places each tile by matching lunar features with the tiles already taken, and
 returns to the Moon's centre at the end. **Stop** ends it at once: the mount stays where it is, and the
-tiles recorded so far are kept. When the Moon is close to the meridian, or will be within half an hour, the mosaic asks
+tiles recorded so far are kept, and **Take the missing tiles** goes on with the others. When the Moon is close to the meridian, or will be within half an hour, the mosaic asks
 before it starts: some mounts turn the telescope over to the other side of the pier there. While it runs, the live video is plate solved about once a
 second: the map shows the camera's field of view (magenta) and the path it has taken.
 
@@ -578,6 +578,12 @@ then start it pointed at the Moon's centre.
 first** (on by default), the mosaic predicts each tile's brightness from the Moon maps lit by
 tonight's Sun (☀ on the map), goes to the brightest tile, runs auto exposure there (Capture tab target
 and limits) and keeps that setting for all tiles, so no tile is over-exposed.
+
+**Clouds**: a tile that is less than half as bright as the tiles around it was taken behind clouds, and counts as
+missing (red on the map). At the end the tab and the Messages list say how many are missing, and the button **Take the
+missing tiles** takes only those, with the same exposure, into the same mosaic: wait until the sky is clear, point at any
+part of the Moon, and press it. Camera, binning, bit depth and image scale must still be the same. What was recorded
+through the clouds is kept too, so such a tile can have two files: use the newer one (`tiles.json` names it).
 
 A preview PNG and `tiles.json` (each tile's planned and measured position, score and file name, and
 the solved path) are saved next to the SER files, to help with stitching (Microsoft ICE, Hugin, …).
@@ -598,7 +604,7 @@ imaged in colour: one recording each through R, G and B. Infrared and methane pa
 very little: raise the exposure and the gain), and the seeing is a little better at longer wavelengths. A
 filter also works on a colour camera: through R only its red pixels get light.
 
-Sliders: focus knob (replaces your hand on the focuser), seeing, **seeing time scale** (how fast the
+Sliders: focus knob (replaces your hand on the focuser), clouds, seeing, **seeing time scale** (how fast the
 seeing changes: about 5 ms under a fast jet stream, 20–50 ms on a calm night; exposures longer than this
 smear the image, so try the exposure advice with it), dispersion and its angle,
 collimation error and angle, drift in RA and Dec (lock-on should cancel it), camera rotation, **real

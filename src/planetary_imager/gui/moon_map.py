@@ -18,6 +18,7 @@ STATUS_STYLE = {
     "chained": (QColor(110, 170, 255), QColor(110, 170, 255, 45)),
     "unverified": (QColor(255, 210, 70), QColor(255, 210, 70, 45)),
     "skipped": (QColor(120, 120, 120), QColor(120, 120, 120, 60)),
+    "missing": (QColor(255, 90, 74), QColor(255, 90, 74, 60)),
 }
 LIT = np.array([205, 200, 192], np.float32)  # RGB of the sunlit surface
 NIGHT = np.array([34, 34, 38], np.float32)

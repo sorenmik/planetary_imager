@@ -72,7 +72,7 @@ The first release. For Windows (x64), Linux (x64) and Linux on ARM64 (Raspberry 
 - **The Moon**: lunar plate solving against NASA maps (they come with the app: no internet needed), live feature names on the video, click a spot to
   centre it (a GoTo for a long way, then guide pulses; the messages say where it is), Go to a feature by name.
 - **Moon mosaics** fitted to the sunlit Moon, with automatic slews and tiles placed by matching lunar
-  features.
+  features. Tiles taken behind clouds are found, and taken again with one button.
 - **Mounts without extra software**: OnStep / OnStepX, ZWO AM3/AM5/AM7, Meade LX200 and compatibles,
   Celestron NexStar hand controllers, Sky-Watcher equatorial mounts (USB, EQDIR cable or WiFi) and
   iOptron (CEM / GEM), over USB or WiFi, on Windows and Linux.

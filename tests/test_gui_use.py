@@ -993,6 +993,53 @@ def test_nothing_else_moves_the_mount_during_a_mosaic(app, window, goto, mosaic,
     assert run.active and not panel.lock_b.isChecked() and panel.cal_b.isEnabled()
 
 
+def test_the_missing_tiles_of_a_mosaic(app, window, goto, with_mount, tmp_path):
+    """Clouds left holes: the tab says how many, and a button takes only those."""
+    from planetary_imager.control.mosaic import GotoCalibration
+
+    ctx, tab = window.ctx, window.mosaic
+    window.tabs.setCurrentWidget(window._scroll[tab])
+    window.capture.out_dir.setText(str(tmp_path))
+    before = ctx.camera.roi
+    assert not tab.retake_b.isVisible()
+    tab.start()
+    run = ctx.mosaic
+    assert run is not None
+    clouds, taken, rois = [1, 3], [], []
+    run._usable_start_exposure = run._calibrate = run._set_exposure = run._start_live = lambda *a: None
+    run._find_start = lambda tap, replan=True: np.zeros(2)
+    run._goto = lambda *a: None
+
+    def do(tap, tile):
+        run.cal, run.exposure = GotoCalibration(np.eye(2)), (3000, 100)
+        taken.append(tile.index)
+        rois.append((ctx.camera.roi.w, ctx.camera.roi.h))
+        tile.status = "missing" if tile.index in clouds else "done"
+
+    run._do_tile = do
+    n = len(run.plan.tiles)
+    assert pump(app, 20, lambda: tab.retake_b.isVisible() and "mosaic finished" in goto.log())
+    assert tab.retake_b.text() == "Take the 2 missing tiles" and n > 4
+    assert f"done: {n}/{n} tiles · 2 missing (clouds?)" in tab.plan.text()
+    assert "mosaic finished, but 2 tiles are missing (clouds?): 2, 4" in goto.log()
+    assert (ctx.camera.roi.w, ctx.camera.roi.h) == (before.w, before.h)
+
+    # another image scale: no
+    taken.clear()
+    f = ctx.settings.barlow
+    ctx.settings.barlow = 2 * f
+    tab.retake_b.click()
+    assert not run.active and "the missing tiles need the same camera" in goto.log()
+    ctx.settings.barlow = f
+    clouds.clear()
+    rois.clear()
+    tab.retake_b.click()
+    assert pump(app, 20, lambda: not run.active and not tab.retake_b.isVisible() and "took" in tab.plan.text())
+    assert taken == [1, 3] and rois == [(run.plan.tile_w, run.plan.tile_h)] * 2
+    assert "done: 2/2 tiles" in tab.plan.text() and "missing" not in tab.plan.text()
+    assert (ctx.camera.roi.w, ctx.camera.roi.h) == (before.w, before.h)
+
+
 def test_go_to_waits_for_the_last_go_to(app, window, goto, with_mount):
     """Pressed twice: the second one took the way from where the first had started."""
     window.ctx.sky.optics.goto_deg_s = 0.05

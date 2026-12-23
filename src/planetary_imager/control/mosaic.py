@@ -32,6 +32,10 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 NO_PICTURES = "no pictures from the camera"
+# a tile less than this bright, against the ones around it, was taken behind clouds (the brightness of overlapping tiles
+# agrees within a few % under a clear sky; half the light is one magnitude: haze, or the Moon getting low, takes less)
+CLOUDED = 0.5
+TAKEN = ("done", "chained", "unverified")  # the states of a tile that is recorded, with a picture that is worth having
 
 
 # --------------------------------------------------------------------------- planning
@@ -42,12 +46,14 @@ class Tile:
     col: int
     x: float  # planned centre, moon px
     y: float
-    status: str = "pending"  # pending | done | chained | unverified | skipped
+    status: str = "pending"  # pending | done | chained | unverified | skipped (night, sky) | missing (behind clouds)
     mx: float | None = None  # measured centre
     my: float | None = None
     score: float | None = None
     file: str | None = None
     rotation_deg: float = 0.0  # how far the field had turned against the first tile (alt-az, meridian flip)
+    # how much light came through, against the first tile (from where the tiles overlap): clouds. None: not known
+    clear: float | None = None
 
 
 @dataclass
@@ -341,8 +347,10 @@ class Canvas:
         px, py = self.to_canvas(cx, cy)
         return int(round(px - w / 2)), int(round(py - h / 2))
 
-    def paste(self, img_ds: np.ndarray, cx: float, cy: float, valid: np.ndarray | None = None) -> None:
-        """valid: 0..1 weight of each pixel (a turned tile has empty corners)."""
+    def paste(self, img_ds: np.ndarray, cx: float, cy: float, valid: np.ndarray | None = None,
+              instead: bool = False) -> None:
+        """valid: 0..1 weight of each pixel (a turned tile has empty corners). instead: take the place of what is
+        there (a tile taken again) rather than be averaged with it."""
         h, w = img_ds.shape
         x0, y0 = self.footprint(cx, cy, w, h)
         yy, xx = np.mgrid[0:h, 0:w]
@@ -355,6 +363,9 @@ class Canvas:
         if cx1 <= cx0 or cy1 <= cy0:
             return
         sl = (slice(cy0 - y0, cy1 - y0), slice(cx0 - x0, cx1 - x0))
+        if instead:
+            self.sum[cy0:cy1, cx0:cx1] *= 1 - feather[sl]
+            self.wt[cy0:cy1, cx0:cx1] *= 1 - feather[sl]
         self.sum[cy0:cy1, cx0:cx1] += img_ds[sl] * feather[sl]
         self.wt[cy0:cy1, cx0:cx1] += feather[sl]
 
@@ -638,6 +649,9 @@ class MosaicRunner:
         self.current = np.zeros(2)  # measured moon-px position of the sensor centre
         self.state = "idle"
         self.current_tile: Tile | None = None
+        self.todo: list[Tile] = []  # the tiles of this run (a retake: those that were missing), and how many of them
+        self.n_done = 0  # it has been to
+        self._t_start = 0.0  # when the mosaic was started (a retake adds to the same mosaic and files)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self.on_update: Callable[[], None] | None = None
@@ -651,6 +665,7 @@ class MosaicRunner:
                                 phase=phase, orientation=self.orientation, limb_margin=s.limb_margin)
         self.canvas = Canvas(self.plan, s.k)  # verified tiles only (registration reference)
         self.canvas_all = Canvas(self.plan, s.k)  # everything captured (preview, chaining)
+        self.canvas_clear = Canvas(self.plan, s.k)  # the same, each tile as bright as under the first tile's sky
 
     # -- control -----------------------------------------------------------------
     @property
@@ -661,6 +676,23 @@ class MosaicRunner:
         self._stop.clear()
         self._thread = threading.Thread(target=self._run, name="mosaic", daemon=True)
         self._thread.start()
+
+    def missing(self) -> list[Tile]:
+        """The tiles that are not there after the run: taken behind clouds, or not reached before it was stopped."""
+        return [t for t in self.plan.tiles if t.status in ("missing", "pending")]
+
+    @property
+    def can_retake(self) -> bool:
+        """There are tiles to take, and the run came far enough to know how."""
+        return not self.active and self.cal is not None and self.exposure is not None and bool(self.missing())
+
+    def retake(self) -> None:
+        """Take the missing tiles: with the plan, the calibration, the exposure and the canvas of the mosaic they
+        belong to. Only where the telescope points now is found out again (it may have moved since)."""
+        if self.can_retake:
+            self._stop.clear()
+            self._thread = threading.Thread(target=self._run, args=(True,), name="mosaic", daemon=True)
+            self._thread.start()
 
     def request_stop(self) -> None:
         """Stop without waiting for it. The mount is sent nowhere any more, not back to the Moon's centre either: who
@@ -758,28 +790,44 @@ class MosaicRunner:
             self._make_plan()  # now with the measured orientation of the sensor
             self._say(f"plan with the measured orientation: {len(self.plan.tiles)} tiles (was {before})")
 
-    def _run(self) -> None:
+    def _run(self, again: bool = False) -> None:
         tap = self.engine.add_tap(32)
         self.state = "running"
-        t_start = time.time()
+        self.n_done, self.todo = 0, self.missing()
+        placed = False  # it knows where on the Moon it is
+        if not again:
+            self._t_start = time.time()
         try:
             try:
                 self.mount.set_tracking_rate(self.s.tracking_rate)
             except Exception:  # noqa: BLE001
                 self._say("could not set tracking rate")
-            self._say(f"plan: {len(self.plan.tiles)} tiles in {self.plan.rows} rows")
-            self._usable_start_exposure(tap)
-            self._calibrate(tap)
-            self.current = self._find_start(tap)
-            self._start_live()
-            self._set_exposure(tap)
-            for tile in self.plan.tiles:
+            if again:
+                self._say(f"taking the missing tiles: {self._names(self.todo)}")
+                self._same_settings()
+                if self.solve is not None:  # (else it is where the run left it, as far as anyone knows)
+                    self.current = self._find_start(tap, replan=False)
+                placed = True
+                self._start_live()
+            else:
+                self._say(f"plan: {len(self.plan.tiles)} tiles in {self.plan.rows} rows")
+                self._usable_start_exposure(tap)
+                self._calibrate(tap)
+                self.current = self._find_start(tap)
+                placed = True
+                self._start_live()
+                self._set_exposure(tap)
+                self.todo = list(self.plan.tiles)  # (the plan may have been made again)
+            for tile in self.todo:
                 self._check_stop()
                 self.current_tile = tile
                 self._do_tile(tap, tile)
+                self.n_done += 1
                 self._notify()
             self.state = "done"
-            self._say("mosaic complete")
+            holes = self.missing()
+            self._say(f"mosaic finished, but {len(holes)} {'tile is' if len(holes) == 1 else 'tiles are'} missing "
+                      f"(clouds?): {self._names(holes)}" if holes else "mosaic complete")
         except _Stopped:
             self.state = "stopped"
             self._say("mosaic stopped")
@@ -789,7 +837,7 @@ class MosaicRunner:
             self._say(f"mosaic error: {e}")
         finally:
             self.engine.remove_tap(tap)
-            if not self._stop.is_set():
+            if placed and not self._stop.is_set():
                 self._return_to_centre()
             if self.s.tracking_rate_after != self.s.tracking_rate:
                 try:
@@ -798,8 +846,24 @@ class MosaicRunner:
                     self._say(f"could not set the tracking rate back to {self.s.tracking_rate_after}")
             if self.live is not None:
                 self.live.stop()
-            self._save(t_start)
+            self._save(self._t_start)
             self._notify()
+
+    @staticmethod
+    def _names(tiles: list[Tile]) -> str:
+        """The tiles by their numbers on the map."""
+        return ", ".join(str(t.index + 1) for t in tiles)
+
+    def _same_settings(self) -> None:
+        """Exposure and gain as for the other tiles."""
+        cam, roi = self.engine.camera, self.engine.camera.roi
+        if (roi.w, roi.h) != (self.plan.tile_w, self.plan.tile_h):
+            raise MosaicError(f"the picture is {roi.w}x{roi.h} px now, the mosaic's tiles are "
+                              f"{self.plan.tile_w}x{self.plan.tile_h}")
+        cam.set_control("exposure", self.exposure[0])
+        cam.set_control("gain", self.exposure[1])
+        if self.on_exposure is not None:
+            self.on_exposure(*self.exposure)
 
     def _sky_to_map(self) -> np.ndarray:
         """Sky (east, north) arcsec -> map px (full-sensor px, the orientation of the calibration)."""
@@ -808,7 +872,8 @@ class MosaicRunner:
 
     def _solve_ds(self, img: np.ndarray, quiet: bool):
         """Plate solve a downsampled (s.k) frame: its MoonFrame, or None."""
-        px_to_sky = np.linalg.inv(self._sky_to_map()) / self.s.k  # ds px -> sky arcsec
+        turn = self._turn_back()  # (alt-az, or after a meridian flip: the solver looks for the Moon as it lies now)
+        px_to_sky = np.linalg.inv(self._sky_to_map()) @ (np.eye(2) if turn is None else turn) / self.s.k  # -> arcsec
         return self.solve(img, px_to_sky, quiet)
 
     def _turn_back(self) -> np.ndarray | None:
@@ -840,11 +905,12 @@ class MosaicRunner:
             self.track.append((t, float(pts[0, 0]), float(pts[0, 1])))
         return pts[0]
 
-    def _find_start(self, tap: FrameTap) -> np.ndarray:
+    def _find_start(self, tap: FrameTap, replan: bool = True) -> np.ndarray:
         """Where the field is on the Moon (moon px of the sensor centre), by plate solving it. Every tile is
         placed relative to this (the tiles are matched to each other, not to the Moon), so a wrong start would
         shift the whole mosaic: when it cannot be solved the mosaic stops rather than guess. The solve also
-        measures the image scale; if that is off the one the optics give, the plan is made again with it."""
+        measures the image scale; if that is off the one the optics give, the plan is made again with it (replan; not
+        for a retake, which keeps the plan)."""
         if self.solve is None:  # (no Moon maps: the user was told to start at the Moon's centre)
             self._say("no plate solver: assuming the mosaic starts at the Moon's centre")
             return -self._drift  # (but for what the GoTos of the calibration left)
@@ -869,7 +935,7 @@ class MosaicRunner:
                                "Image scale → Measure), or start from a part of the Moon with more detail")
         given = self.scale / self.s.k  # arcsec per downsampled px, as the solve was given it
         factor = math.sqrt(abs(np.linalg.det(frame.px_to_sky))) / given
-        if abs(factor - 1) > 0.004:
+        if abs(factor - 1) > 0.004 and replan:
             self.scale *= factor
             before = len(self.plan.tiles)
             self._make_plan()
@@ -1047,20 +1113,64 @@ class MosaicRunner:
             measured, status = target.copy(), "unverified"
         self.current = measured
         tile.mx, tile.my = float(measured[0]), float(measured[1])
+        again = tile.status == "missing"
+        level = float(np.percentile(img, 99.5))
+        clear = 1.0 if first_tile else self._clearness(tile, img, valid, level)
         # skip tiles that show nothing at all (sky, night side). Only a safety net: the plan already leaves
         # out the night side, and lit ground near the terminator is dim (low Sun) but worth capturing
-        if not first_tile and float(np.percentile(img, 99.5)) < 0.04 * self._canvas_level():
-            tile.status = "skipped"
-            self._say(f"tile r{tile.row}c{tile.col}: dark, skipped")
+        if not first_tile and level < 0.04 * self._canvas_level():
+            clouds = self._clouded(clear)
+            tile.status = "missing" if clouds else "skipped"
+            self._say(f"tile r{tile.row}c{tile.col}: dark, "
+                      + ("though the tiles around it are not (clouds?): missing" if clouds else "skipped"))
             return
-        self._record(tile)
+        during = self._record(tile, level)
         tile.rotation_deg = round(self.rotation_deg, 2)
+        # clouds that came or went while it was recorded: what counts is what most of the recording had
+        tile.clear = round(clear * during, 3) if clear is not None else None
+        if self._clouded(tile.clear):
+            tile.status = "missing"
+            self._say(f"tile {tile.index + 1}/{len(self.plan.tiles)} r{tile.row}c{tile.col}: only "
+                      f"{100 * tile.clear / self._clear_sky():.0f} % as bright as the others (clouds?): missing")
+            return
         if status == "done":  # only verified positions become reference for later tiles
-            self.canvas.paste(img, measured[0], measured[1], valid)
-        self.canvas_all.paste(img, measured[0], measured[1], valid)
+            self.canvas.paste(img, measured[0], measured[1], valid, again)
+        self.canvas_all.paste(img, measured[0], measured[1], valid, again)
+        self.canvas_clear.paste(img / (clear or self._clear_sky()), measured[0], measured[1], valid, again)
         tile.status = status
         self._say(f"tile {tile.index + 1}/{len(self.plan.tiles)} r{tile.row}c{tile.col} {tile.status}"
                   f" (score {tile.score:.2f})")
+        for t in self.plan.tiles:  # the first ones, when the clouds were there from the start and have gone
+            if t.status in TAKEN and self._clouded(t.clear):
+                t.status = "missing"
+                self._say(f"tile {t.index + 1} is much dimmer than the tiles since (clouds?): missing")
+
+    # -- clouds --------------------------------------------------------------------------
+    def _clearness(self, tile: Tile, img: np.ndarray, valid: np.ndarray | None, level: float) -> float | None:
+        """How much light comes through now, against the first tile (1: the same sky). From the lit ground that the
+        tile shares with the ones it overlaps: the same ground, so it is as bright. None: nothing to tell it by."""
+        h, w = img.shape
+        ref, on = self.canvas_clear.region(*self.canvas_clear.footprint(tile.mx, tile.my, w, h), w, h)
+        if (on > 0).any():
+            top = float(np.percentile(self.canvas_clear.image()[self.canvas_clear.wt > 0.2], 99))
+            lit = (on > 0) & (surface_mask(ref, top, margin=3) > 0)
+            if valid is not None:
+                lit &= valid > 0.99
+            if lit.sum() >= 200:
+                return float(np.median(img[lit]) / np.median(ref[lit]))
+        # beside a missing tile, and no other: the clouds are probably still there, unless it is as bright as the others
+        near = [t for t in self.plan.tiles if t is not tile and t.status == "missing"
+                and abs(t.x - tile.x) < self.plan.tile_w and abs(t.y - tile.y) < self.plan.tile_h]
+        return level / self._canvas_level() * self._clear_sky() if near else None
+
+    def _clear_sky(self) -> float:
+        """How much light comes through a clear sky, against the first tile: as in the clearest tiles so far. The third
+        of seven or more, the second of four to six: one wrong measurement must not make clouds of all the others."""
+        c = sorted((t.clear for t in self.plan.tiles if t.status in TAKEN and t.clear is not None), reverse=True)
+        return c[min(2, (len(c) - 1) // 3)] if c else 1.0
+
+    def _clouded(self, clear: float | None) -> bool:
+        return clear is not None and clear < CLOUDED * self._clear_sky()
 
     def _derotate(self, img: np.ndarray) -> tuple[np.ndarray, np.ndarray | None]:
         """Turn a (downsampled) tile back to the orientation of the calibration, about its centre, if the
@@ -1088,9 +1198,11 @@ class MosaicRunner:
         valid = self.canvas.wt > 0.2
         return float(np.percentile(self.canvas.image()[valid], 99)) if valid.any() else 1.0
 
-    def _record(self, tile: Tile) -> None:
+    def _record(self, tile: Tile, level: float = 0.0) -> float:
+        """Record the tile. Returns how bright it was meanwhile, against `level` just before (the median: 0.1 when
+        clouds came early on, 1 when they only passed)."""
         if not (self.s.frames_per_tile or self.s.seconds_per_tile):
-            return
+            return 1.0
         done = threading.Event()
         res = {}
         base = self.s.record_template or RecordSpec()
@@ -1099,10 +1211,16 @@ class MosaicRunner:
                        debayer=self.s.debayer,
                        extra={**base.extra, "MosaicTile": f"{tile.index + 1}/{len(self.plan.tiles)}"})
         self.engine.start_recording(spec, on_done=lambda r: (res.setdefault("r", r), done.set()))
+        levels, next_look = [], time.monotonic() + 1.0
         while not done.wait(0.2):
             if self._stop.is_set():
                 self.engine.stop_recording(wait=True)
                 raise _Stopped()
+            if level > 0 and time.monotonic() >= next_look:
+                levels.append(self._level_now())
+                next_look = time.monotonic() + 1.0
+        if level > 0:
+            levels.append(self._level_now())
         r = res.get("r")
         if r is not None and r.error:
             if not r.frames:  # (no such folder, a full disk: the next tile would fail as well)
@@ -1111,6 +1229,11 @@ class MosaicRunner:
         if r is not None and r.path is not None:
             tile.file = str(r.path)
             self.out_path = r.path.parent
+        return float(np.median(levels)) / level if levels else 1.0
+
+    def _level_now(self) -> float:
+        f = self.engine.latest()
+        return float(np.percentile(downsample(f, self.s.k), 99.5)) if f is not None else 0.0
 
     def _save(self, t_start: float) -> None:
         d = self.out_path or Path(self.s.out_dir)

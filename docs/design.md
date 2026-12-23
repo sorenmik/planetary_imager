@@ -751,6 +751,7 @@ flowchart TB
   red light, and a seeing factor (FWHM about λ^-0.2). The scenes have no infrared, so IR (685 nm long-pass)
   and CH4 (889 nm) pass a dimmer copy of the red. The camera's own sensor is unchanged: through R, a colour
   camera's green and blue pixels stay dark. A simulated filter wheel will set it.
+* **Clouds** (`Optics.clouds_pct`, the Simulator tab) take away that share of all light.
 * **Noise**: shot and read noise are drawn as one Gaussian with their summed variance, taken as a stretch
   of a bank of normal values drawn once, starting at a random place each time (drawing 6 million values
   per frame took ~40 ms). Every pixel gets its own value in every frame and stacks average down as
@@ -1525,8 +1526,10 @@ flowchart TB
     OK -- yes --> ERR{"error > 40 % of the overlap?"}
     ERR -- yes --> COR["correct with a small GoTo<br/>(≤ 2 times; confirmed by re-measuring)"] --> AV
     ERR -- no --> REC
+    REC --> CL{"less than half as bright<br/>as the other tiles?"}
+    CL -- yes --> MISS["clouds: tile 'missing',<br/>not on the canvas"] --> T
     DR --> REC["record the tile (N frames / T s)<br/>…-Moon-r{row}c{col}.ser"]
-    REC --> PASTE["paste onto the canvas at the measured position"]
+    CL -- no --> PASTE["paste onto the canvas at the measured position"]
     PASTE --> T
 ```
 
@@ -1555,6 +1558,18 @@ flowchart TB
 * `tiles.json` records each tile's planned and measured position, its score, status and file name, and
   the plate-solved path (`solved_track`), which comes only from plate solves, independent of the
   mosaic's own registration, so it checks it.
+* **Clouds** (`_clearness`): a tile and the ones it overlaps show the same ground, so it must be equally bright there.
+  The median ratio on the lit ground of the overlap is how much light came through against the first tile (`Tile.clear`,
+  in `tiles.json`); a third canvas (`canvas_clear`) holds the tiles at the first one's brightness, so slow changes add up
+  rather than hide. Under a clear sky the simulated tiles agree within 2 % (one, placed by dead reckoning, 10 %), so the
+  limit is wide: below `CLOUDED` (half) of the clearest tiles it is `missing`. The brightness is also followed while
+  the tile is recorded (once a second, the median counts). Beside missing tiles only, its brightest ground is compared
+  with the canvas instead. The first tiles are judged again after each new one: clouds may have been there from the start.
+  Neither the phase nor the Moon maps are needed, and night ground beside night ground is never taken for clouds.
+* **A retake** (`MosaicRunner.retake`) runs the same loop over the missing tiles (and those a stopped run did not reach)
+  with the plan, GoTo calibration, exposure and canvases of the run; only where the telescope points is solved again,
+  with the picture as it lies now (the solver is told how far the field has turned: 180° after a meridian flip).
+  A tile taken again takes its place on the canvas instead of being averaged with a dim one.
 * When it is done (or has failed) the mount returns to the Moon's centre. When it is stopped, with any of the Stop
   buttons, the mount stops where it is, also in the middle of a GoTo.
 
@@ -2138,7 +2153,7 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
 | Sequence | `SequencePanel` (`sequence.py`) | frames, seconds, repeats, interval; the longest capture before rotation smears detail, with a quiet warning |
 | Mount | `MountPanel` (`mount.py`) | mount type, site, GoTo speed; manual N/S/E/W and rates; tracking rate and Tracking on; RA/Dec, sky angle and site read in the background; lock-on: calibrate, hold at, gain, deadband, Lock, error plot |
 | Moon | `MoonPanel` (`moon.py`) | labels on/off, density, outlines, lit side only, grid; what to label; find a feature, Go to; solve status |
-| Moon mosaic | `MosaicPanel` (`mosaic.py`) | diameter, overlap, past the limb, skip night side, frames/seconds per tile, exposure on the brightest tile; plan; Start/Stop; Moon map; log |
+| Moon mosaic | `MosaicPanel` (`mosaic.py`) | diameter, overlap, past the limb, skip night side, frames/seconds per tile, exposure on the brightest tile; plan; Start/Stop; Take the missing tiles; Moon map; log |
 | Focus | `FocusPanel` (`focus.py`) | metric, % of best, sharpness plot |
 | ADC | `AdcPanel` (`adc.py`) | dispersion readout, trend, plot, always show arrow |
 | Collimation | `CollimationPanel` (`collimation.py`) | method, readout, advice, target, history plot, auto exposure, learn screws |
@@ -2253,7 +2268,7 @@ keeps them away from the real `config/settings.json`):
 | `test_third_party_notices.py` | the download's licence notices, from PyInstaller's lists of a small build: each package once with its texts, Qt with the LGPL and its third-party notices, Microsoft's runtime; the build stops on a file from an unknown place, a package without a licence text and Qt's GPL-only parts |
 | `test_check_windows_dlls.py` | the Windows build runs without Microsoft's runtime installed: a camera library gets the runtime file it needs next to it; a file that is neither in the build nor part of Windows is found, even if this computer has it |
 | `test_gui_layout.py` | every form on the main window's tabs and on each page of the setup windows: the labelled fields start at one x and each label is level with its field |
-| `test_control.py`, `test_field.py` | calibration recovers the camera angle, the loop holds a drifting target; surface lock and click to centre; mosaic planning, night side, past the limb, brightest tile, the GoTo calibration (every move measured, a row of tiles does not spoil it), a full simulated run; field rotation and flips, and a mount that does not tell its pier side |
+| `test_control.py`, `test_field.py` | calibration recovers the camera angle, the loop holds a drifting target; surface lock and click to centre; mosaic planning, night side, past the limb, brightest tile, the GoTo calibration (every move measured, a row of tiles does not spoil it), a full simulated run, tiles behind clouds found and taken again; field rotation and flips, and a mount that does not tell its pier side |
 | `test_lunar.py` | ephemeris against Meeus, places on the Moon against JPL Horizons, round trips, feature names and outlines, grid, names following a small noisy image; solver (known, turned, blind, refused, near), on simulated cameras, the tracker; the mosaic finding its start |
 | `test_exposure_advice.py` | the detail measure free of noise bias (mono and Bayer), the pixel pairs and band, the planet's box; blur curves of synthetic bursts in slow and fast seeing; shorter advice for a bright target, longer for a faint one; the exposures named as equally good; a camera too slow, no detail; the noise model |
 | `test_stack_meter.py` | the frame log's values (sharpness, position) and rows, a recording writing it; the meter's estimate, its window before recording and all samples while recording; its text (frames needed, the rotation limit, reached, no detail) |

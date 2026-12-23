@@ -121,10 +121,17 @@ class Optics:
     goto_deg_s: float = 2.0
     goto_accel_deg_s2: float = 0.5
     filter: str = "None"  # the filter in front of the camera (a key of FILTERS)
+    clouds_pct: float = 0.0  # how much of the light clouds take away (0: a clear sky)
 
     @property
     def filt(self) -> SimFilter:
         return FILTERS.get(self.filter, FILTERS["None"])
+
+    @property
+    def through(self) -> tuple[float, float, float]:
+        """How much of the scene's blue, green and red light reaches the camera: what clouds and filter let through."""
+        clear = 1.0 - min(100.0, max(0.0, self.clouds_pct)) / 100.0
+        return tuple(clear * t for t in self.filt.bgr)
 
 
 def fast_blur(img: np.ndarray, sigma: float) -> np.ndarray:
@@ -518,7 +525,7 @@ class SimSky:
     def _mono(self, planes) -> np.ndarray:
         """What a mono sensor collects of the three colours, through the filter in front of it."""
         e = np.zeros(planes[0].shape, np.float32)
-        for plane, qe, trans in zip(planes, QE_MONO, self.optics.filt.bgr):
+        for plane, qe, trans in zip(planes, QE_MONO, self.optics.through):
             if qe * trans > 0:
                 cv2.scaleAdd(plane, float(qe * trans), e, dst=e)
         return e
@@ -548,7 +555,7 @@ class SimSky:
         the box the object covers; the sky around it is ready-made noise. The blur must be SITE_MIN_SIGMA or
         more, or the coarser grid would show."""
         s = _SensorSettings.of(info, exposure_us, gain, offset, bit_depth)
-        trans = self.optics.filt.bgr
+        trans = self.optics.through
         out = np.empty((roi.h, roi.w), s.dtype)
         qw, qh = roi.w // 2, roi.h // 2
         x0, x1, y0, y1 = 0, qw, 0, qh
@@ -707,7 +714,7 @@ class SimSky:
         frame."""
         s = _SensorSettings.of(info, exposure_us, gain, offset, bit_depth)
         out = np.empty((roi.h, roi.w), s.dtype)
-        trans = self.optics.filt.bgr
+        trans = self.optics.through
         if not info.bayer:
             self._to_adu(cv2.multiply(planes[0], float(scale * s.exp_s)), 1.0, out, s)
             return out

@@ -187,7 +187,8 @@ On a clear night with a planet or the Moon up:
 * **Moon labels**: Capture → Follow *Surface*, Moon tab → labels. The plate solve succeeds, and the
   names sit on the right craters at the edges of the field too.
 * **Moon mosaic**: plan and run a small mosaic (4–6 tiles). Every tile is recorded, `tiles.json` and the
-  preview PNG are saved, and the tiles stitch (Microsoft ICE, Hugin).
+  preview PNG are saved, and the tiles stitch (Microsoft ICE, Hugin). On a night with some clouds: are the tiles behind
+  them marked as missing, and no others? Does **Take the missing tiles** fill the holes?
 * **Sequence**: a repeated recording (3 × 60 s every 2 minutes). The file names load in WinJUPOS.
 * **Object view**: after lock-on is calibrated, the Object view is turned and mirrored like the live
   view.

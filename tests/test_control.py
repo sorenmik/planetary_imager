@@ -260,8 +260,9 @@ def test_mosaic_runs_and_registers(tmp_path):
         run = MosaicRunner(eng, mount, cam.pixel_scale(sky.optics.focal_mm), s, log_cb=logs.append)
         run.start()
         run._thread.join(timeout=300)
-        assert run.state == "done", logs[-5:]
+        assert run.state == "done" and "mosaic complete" in logs, logs[-5:]
         tiles = run.plan.tiles
+        assert all(t.clear is None or 0.8 < t.clear < 1.25 for t in tiles), [t.clear for t in tiles]  # no clouds
         done = [t for t in tiles if t.status == "done"]
         assert len(done) >= 0.75 * len(tiles), logs
         # verify measured positions against the simulator truth is implicit: residual after registration
@@ -299,6 +300,99 @@ def test_mosaic_skips_the_night_side(tmp_path):
         assert len([t for t in tiles if t.file]) >= len(tiles) - 1, logs  # dim terminator tiles are recorded too
         # terminator tiles have little lit texture to match on: some are placed by dead reckoning
         assert len([t for t in tiles if t.status in ("done", "chained")]) >= 0.5 * len(tiles), logs
+    finally:
+        eng.stop()
+
+
+@pytest.mark.parametrize("clouds, holes", [
+    ({2: "while it is recorded", 4: 100, "rest": 30}, [2, 4]), ({0: 80}, [0]), ({0: 0, 1: 0, 2: 0, "rest": 90}, None)],
+    ids=["some", "at the start", "from the fourth on"])
+def test_mosaic_takes_the_tiles_behind_clouds_again(tmp_path, clouds, holes):
+    """It said "mosaic complete" with holes in it. (Haze over all of them makes no holes.)"""
+    sky, mount, cam, eng = _rig("moon")
+    sky.optics.focal_mm = 1700.0  # not many tiles
+    sky.optics.drift_ra = sky.optics.drift_dec = sky.optics.pe_amplitude = 0.0
+    sky.optics.goto_deg_s, sky.optics.goto_accel_deg_s2 = 10.0, 20.0
+    cam.set_roi(cam.full_roi(2))
+    try:
+        logs, taken = [], []
+        s = MosaicSettings(frames_per_tile=2, settle_s=0.1, preview_frames=2, out_dir=str(tmp_path))
+        run = MosaicRunner(eng, mount, cam.pixel_scale(1700.0), s, log_cb=logs.append)
+        do, record = run._do_tile, run._record
+
+        def tile(tap, t):
+            c = clouds.get(t.index, clouds.get("rest", 0))
+            sky.optics.clouds_pct = 0 if isinstance(c, str) else c
+            taken.append(t.index)
+            do(tap, t)
+
+        def recorded(t, *level):
+            if clouds.get(t.index) == "while it is recorded":
+                sky.optics.clouds_pct = 85
+                time.sleep(0.3)
+            return record(t, *level)
+
+        run._do_tile, run._record = tile, recorded
+        assert not run.can_retake
+        run.start()
+        run._thread.join(timeout=300)
+        assert run.state == "done", logs[-5:]
+        n = len(run.plan.tiles)
+        if holes is None:
+            holes = list(range(3, n))
+        assert n > 5 and [t.index for t in run.missing()] == holes, [(t.index, t.status, t.clear) for t in run.plan.tiles]
+        assert next(m for m in logs if m.startswith("mosaic ")) == (
+                        f"mosaic finished, but {len(holes)} {'tiles are' if len(holes) > 1 else 'tile is'} missing (clouds?): "
+                        + ", ".join(str(i + 1) for i in holes))
+        # the clouds are gone (the haze is not)
+        clouds = {"rest": 30} if clouds.get("rest") == 30 else {}
+        taken.clear()
+        logs.clear()
+        cam.set_control("exposure", 9000)
+        prefix = run.files_prefix
+        assert run.can_retake
+        run.retake()
+        run._thread.join(timeout=300)
+        assert run.state == "done" and "mosaic complete" in logs, logs[-5:]
+        assert taken == holes and not run.missing() and not run.can_retake
+        assert (run.n_done, len(run.todo)) == (len(holes), len(holes))
+        assert cam.get_control("exposure") == run.exposure[0]  # as for the other tiles
+        assert run.files_prefix == prefix  # one mosaic, one list of tiles
+        assert all(t.file for t in run.plan.tiles if t.status != "skipped")
+        # and in the picture nothing is left of the dim ones: each place is as bright as under the clearest sky
+        on = (run.canvas_all.wt > 0.2) & (run.canvas_clear.image() > 0.3 * run._canvas_level() / run._clear_sky())
+        ratio = run.canvas_all.image()[on] / run.canvas_clear.image()[on] / run._clear_sky()
+        assert np.percentile(ratio, 2) > 0.85 and np.percentile(ratio, 98) < 1.1
+    finally:
+        eng.stop()
+
+
+def test_a_stopped_mosaic_goes_on_where_it_was(tmp_path):
+    sky, mount, cam, eng = _rig("moon")
+    sky.optics.focal_mm = 1700.0
+    sky.optics.drift_ra = sky.optics.drift_dec = sky.optics.pe_amplitude = 0.0
+    sky.optics.goto_deg_s, sky.optics.goto_accel_deg_s2 = 10.0, 20.0
+    cam.set_roi(cam.full_roi(2))
+    try:
+        logs = []
+        s = MosaicSettings(frames_per_tile=2, settle_s=0.1, preview_frames=2, out_dir=str(tmp_path))
+        run = MosaicRunner(eng, mount, cam.pixel_scale(1700.0), s, log_cb=logs.append)
+        run.on_update = lambda: run.n_done == 3 and run.request_stop()
+        run.start()
+        run._thread.join(timeout=300)
+        n = len(run.plan.tiles)
+        assert run.state == "stopped" and len(run.missing()) == n - 3 and run.can_retake
+        run.on_update = None
+        cam.set_roi(Roi(0, 0, 640, 480, 2))  # not the picture the other tiles have
+        run.retake()
+        run._thread.join(timeout=300)
+        assert run.state == "error" and "the picture is 640x480 px now" in logs[-1] and run.can_retake
+        cam.set_roi(cam.full_roi(2))
+        run.retake()
+        run._thread.join(timeout=300)
+        assert run.state == "done" and not run.missing(), logs[-5:]
+        assert len(list(tmp_path.rglob("*.ser"))) == len([t for t in run.plan.tiles if t.file])
+        assert len(list(tmp_path.rglob("*tiles.json"))) == 1
     finally:
         eng.stop()
 

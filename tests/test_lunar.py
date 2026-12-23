@@ -424,6 +424,7 @@ def test_mosaic_finds_where_it_starts(tmp_path, err_pct):
     import time
 
     from planetary_imager.capture.engine import CaptureEngine
+    from planetary_imager.control.field import SkyAngle
     from planetary_imager.control.mosaic import MosaicRunner, MosaicSettings
     from planetary_imager.hardware.camera import Roi
     from planetary_imager.hardware.sim.camera import SimCamera
@@ -454,7 +455,8 @@ def test_mosaic_finds_where_it_starts(tmp_path, err_pct):
         time.sleep(1.0)
         scale = cam.pixel_scale(2500.0)
         run = MosaicRunner(eng, mount, scale, MosaicSettings(frames_per_tile=None, out_dir=str(tmp_path)),
-                           solve=lambda img, m, quiet: solve(img, sky.moon_view(), maps.get(), m).frame)
+                           solve=lambda img, m, quiet: solve(img, sky.moon_view(), maps.get(), m).frame,
+                           sky=SkyAngle(mount, "eq", max_age_s=0.0))
         run._calibrate(tap)
         tiles = len(run.plan.tiles)
         off = run._find_start(tap)
@@ -483,6 +485,12 @@ def test_mosaic_finds_where_it_starts(tmp_path, err_pct):
         truth2 = (np.array([cam.info.max_width, cam.info.max_height]) / 2 - sky.object_sensor_pos(cam.info)) / 2
         assert math.hypot(*(np.array(run.track[-1][1:]) - truth2)) < 20
         assert math.hypot(*(truth2 - truth)) > 100  # it really moved
+        # turned over on the pier (before a retake of missing tiles): the picture is upside down, the place the same
+        sky.flip()
+        time.sleep(0.5)
+        off = run._find_start(tap, replan=False)
+        truth3 = (np.array([cam.info.max_width, cam.info.max_height]) / 2 - sky.object_sensor_pos(cam.info)) / 2
+        assert math.hypot(*(off + truth3)) < 20  # (as the camera was at the calibration: 180° from now)
         # where it starts cannot be solved: it stops, rather than assume the Moon's centre (every tile is
         # placed relative to the start, so a wrong start shifts the whole mosaic)
         run.solve = lambda img, m, quiet: None
@@ -533,10 +541,10 @@ def test_mosaic_sets_the_exposure_on_the_brightest_tile(tmp_path):
         levels = {}
         record = run._record
 
-        def measured(tile):  # each tile's level, at the exposure it is recorded with
+        def measured(tile, *level):  # each tile's level, at the exposure it is recorded with
             f = eng.latest()
             levels[tile.index] = (measure_level(f.data, f.bit_depth), f.exposure_us, f.gain)
-            record(tile)
+            return record(tile, *level)
 
         run._record = measured
         run.start()

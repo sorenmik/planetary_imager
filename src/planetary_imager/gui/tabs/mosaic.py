@@ -64,6 +64,9 @@ class MosaicPanel(Panel):
         row.addWidget(self.start_b)
         row.addWidget(self.stop_b)
         lay.addLayout(row)
+        self.retake_b = QPushButton("")  # only there when tiles are missing after a run
+        self.retake_b.hide()
+        lay.addWidget(self.retake_b)
         self.map = MoonMapView()
         lay.addWidget(self.map, 1)
         self.logbox = QPlainTextEdit()
@@ -72,6 +75,7 @@ class MosaicPanel(Panel):
         lay.addWidget(self.logbox)
         self.start_b.clicked.connect(self.start)
         self.stop_b.clicked.connect(self.stop)
+        self.retake_b.clicked.connect(self.retake)
         for w in (self.diam, self.overlap, self.limb_margin, self.frames, self.seconds):
             w.valueChanged.connect(self.update_plan)
         for w in (self.diam_auto, self.skip_night, self.expose_brightest):
@@ -79,6 +83,7 @@ class MosaicPanel(Panel):
         self.diam_auto.toggled.connect(lambda on: self.diam.setEnabled(not on))
         self.diam.setEnabled(not s.moon_diam_auto)
         self._dirty = False
+        self._made_with: tuple = ()  # what the running (or last) mosaic needs to be the same for a retake
         self._restore: tuple | None = None  # (ROI, bit depth, crop, follow, output) to put back after the run
         self._save_map_pending = False
         self._error = False
@@ -117,9 +122,13 @@ class MosaicPanel(Panel):
                           "per tile.")
         tip(self.stop_b, "Stop the mosaic. The mount stops where it is and goes on tracking. Tiles recorded so far are "
                          "kept.")
+        tip(self.retake_b, "Take only the tiles that are missing (red on the map): those behind clouds, much dimmer than "
+                           "the tiles around them, and those that were not reached before a Stop. With the same "
+                           "exposure and settings, into the same mosaic. Point at any part of the Moon first.\n"
+                           "A dim recording of such a tile is kept too: use the newer file.")
         tip(self.map, "Tonight's Moon as the camera will see it, with the planned tiles in capture order.\n"
                       "Orange: planned. Green: placed by feature matching. Blue: placed via a neighbour. "
-                      "Yellow: position not verified. Grey: skipped (dark). "
+                      "Yellow: position not verified. Grey: skipped (dark). Red: missing (clouds). "
                       "Teal: where neighbouring tiles overlap. ☀: the tile predicted to be the brightest.\n"
                       "The captured mosaic is drawn in as the tiles come in.\n"
                       "Magenta: the camera's field of view, plate solved from the live video against a map of "
@@ -266,39 +275,36 @@ class MosaicPanel(Panel):
     def _log(self, msg: str) -> None:
         def show() -> None:
             self.logbox.appendPlainText(msg)
-            if msg.startswith("mosaic error"):
+            if msg.startswith(("mosaic error", "mosaic finished, but")):
                 self.win.log(msg)
-                self._error = True
+                self._error = msg.startswith("mosaic error")
         self.win.bridge.post(show)
 
     # ------------------------------------------------------------------ run
-    def start(self) -> None:
-        from ...control.mosaic import MosaicRunner
-
+    def _may_start(self) -> bool:
+        """Whether a mosaic (or a retake) can start now; the Messages list says why not."""
         ctx = self.ctx
         if ctx.mount is None or ctx.engine is None or not ctx.engine.running:
             self.win.log("Moon mosaic: needs a connected mount and a running preview")
-            return
+            return False
         if ctx.mosaic and ctx.mosaic.active:
-            return
-        eng, cam = ctx.engine, ctx.camera
-        if eng.recording or (ctx.sequencer is not None and ctx.sequencer.active):
+            return False
+        if ctx.engine.recording or (ctx.sequencer is not None and ctx.sequencer.active):
             self.win.log("Moon mosaic: stop the recording first")
-            return
+            return False
         if self.win.capture.measuring():
             self.win.log("Moon mosaic: wait until the best exposure is measured (Capture tab)")
-            return
-        if not self.win.mount_panel.free_for("Moon mosaic"):
-            return
-        if (not self.win.may_move_near_sun("The Moon mosaic")
-                or not self.win.may_move_at_meridian("The Moon mosaic", "Or start it when the Moon is well past the "
-                                                     "meridian, and the telescope on the other side.", MOSAIC_TAKES_H)):
-            return
+            return False
+        return (self.win.mount_panel.free_for("Moon mosaic") and self.win.may_move_near_sun("The Moon mosaic")
+                and self.win.may_move_at_meridian("The Moon mosaic", "Or start it when the Moon is well past the "
+                                                  "meridian, and the telescope on the other side.", MOSAIC_TAKES_H))
+
+    def _take_over(self) -> bool:
+        """The mount and the camera are the mosaic's now: lock-on lets go, and the camera gives its full sensor."""
+        eng, cam = self.ctx.engine, self.ctx.camera
         self.win.mount_panel.let_go()
         if self.win.capture.body_key() == "moon":
             self.win.mount_panel.tell_position()
-        phase = self._phase()
-        orient, _ = self._orientation_guess()
         # the full sensor, without software stabilising or ROI following (they would move the tiles)
         st = eng.stabilizer.s
         bd = 16 if self.win.capture.bits.currentIndex() == 1 else 8
@@ -312,7 +318,32 @@ class MosaicPanel(Panel):
             except Exception as e:  # noqa: BLE001
                 self.win.log(f"Moon mosaic: could not switch to the full sensor: {e}")
                 self._restore_camera()
-                return
+                return False
+        return True
+
+    def _setup_now(self) -> tuple:
+        """The equipment and settings that all tiles of a mosaic must share."""
+        ctx = self.ctx
+        full = self._full_roi()
+        return (ctx.engine, ctx.mount, full.w, full.h, full.bin, self.win.capture.bits.currentIndex(),
+                round(ctx.camera.pixel_scale(ctx.settings.effective_focal_mm), 4))
+
+    def _begin(self) -> None:
+        self._error = False
+        self._t_start = time.monotonic()
+        self._dirty = True
+
+    def start(self) -> None:
+        from ...control.mosaic import MosaicRunner
+
+        if not self._may_start():
+            return
+        ctx = self.ctx
+        eng, cam = ctx.engine, ctx.camera
+        phase = self._phase()
+        orient, _ = self._orientation_guess()
+        if not self._take_over():
+            return
         ms = self._settings(phase, orient)
         from ...lunar import maps
 
@@ -329,12 +360,29 @@ class MosaicPanel(Panel):
         run.on_update = lambda: setattr(self, "_dirty", True)
         run.on_exposure = lambda e, g: self.win.bridge.post(lambda: self.win.capture.show_exposure(e, g))
         ctx.mosaic = run
+        self._made_with = self._setup_now()
         self.logbox.clear()
-        self._error = False
-        self._t_start = time.monotonic()
         self.win.log(f"Moon mosaic started: {len(run.plan.tiles)} tiles")
         run.start()
-        self._dirty = True
+        self._begin()
+
+    def retake(self) -> None:
+        """Take the tiles that are missing in the last mosaic."""
+        run = self.ctx.mosaic
+        if run is None or not run.can_retake or not self._may_start():
+            return
+        if self._setup_now() != self._made_with:
+            self.win.log("Moon mosaic: the missing tiles need the same camera, binning, bit depth and image scale as the "
+                         "other tiles. Set them back, or start a new mosaic")
+            return
+        if not self._take_over():
+            return
+        now = self._settings(run.s.phase, run.orientation)  # (what may have changed without harm)
+        run.s = replace(run.s, record_template=now.record_template, tracking_rate_after=now.tracking_rate_after)
+        n = len(run.missing())
+        self.win.log(f"Moon mosaic: taking {n} missing tile{'s' if n > 1 else ''}")
+        run.retake()
+        self._begin()
 
     def _solve(self, img, px_to_sky, quiet: bool = False):
         """Lunar plate solve (runs in the mosaic thread, or quietly in the live solver's)."""
@@ -382,6 +430,7 @@ class MosaicPanel(Panel):
         from ..moon_map import fmt_duration, mosaic_rect
 
         run = self.ctx.mosaic
+        self._show_retake(run)
         if run is None or run.state == "idle":
             # the frame rate (and the Moon) change slowly; a new plan is 0.25 s of work, so only while it shows
             if self.isVisible() and time.monotonic() - self._last_estimate > 5:
@@ -407,11 +456,13 @@ class MosaicPanel(Panel):
         c = run.canvas_all
         if (c.wt > 0).any():
             self.map.set_mosaic(c.to_uint8(), c.wt > 0.2, mosaic_rect(c))
-        done = sum(1 for t in tiles if t.status in ("done", "chained", "unverified", "skipped"))
-        txt = f"{run.state}: {done}/{len(tiles)} tiles"
+        done, holes = run.n_done, len(run.missing())
+        txt = f"{run.state}: {done}/{len(run.todo)} tiles"
+        if not run.active and run.state == "done" and holes:
+            txt += f" · {holes} missing (clouds?)"
         if run.active and done:
             per = (time.monotonic() - self._t_start) / done
-            txt += f" · ≈ {fmt_duration(per * (len(tiles) - done))} left"
+            txt += f" · ≈ {fmt_duration(per * (len(run.todo) - done))} left"
         elif not run.active:
             txt += f" · took {fmt_duration(time.monotonic() - self._t_start)}"
         if live and fov is not None:
@@ -426,6 +477,14 @@ class MosaicPanel(Panel):
         if self._save_map_pending and not run.active:
             self._save_map_pending = False
             self._save_map(run)
+
+    def _show_retake(self, run) -> None:
+        there = (run is not None and run.state != "idle" and run.can_retake
+                 and self._made_with[:2] == (self.ctx.engine, self.ctx.mount))
+        if there:
+            n = len(run.missing())
+            self.retake_b.setText(f"Take the {n} missing tiles" if n > 1 else "Take the missing tile")
+        self.retake_b.setVisible(there)
 
     def _save_map(self, run) -> None:
         """The planner map as it looks at the end of the run (tiles, their status, the captured preview, the

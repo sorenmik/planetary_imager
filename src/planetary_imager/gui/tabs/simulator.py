@@ -26,6 +26,8 @@ class SimulatorPanel(Panel):
         "seeing_tau_s": "How fast the seeing changes, in milliseconds: about 5 ms under a fast jet stream, 20–50 "
                         "ms on a calm night. Exposures longer than this smear the image (the image moves during "
                         "them) and dilute the lucky moments. Try the exposure advice on the Capture tab.",
+        "clouds_pct": "How much of the light clouds take away. Pull it up while a Moon mosaic runs: the tiles taken "
+                      "behind clouds are missing at the end, and the mosaic offers to take them again.",
         "adc_dispersion": "Simulated atmospheric dispersion (blue-red separation). Practise with the ADC tab.",
         "adc_angle_deg": "Direction of the simulated dispersion in the image.",
         "collimation_error": "Simulated miscollimation (coma). 0 = perfectly collimated. "
@@ -92,6 +94,7 @@ class SimulatorPanel(Panel):
         f = QFormLayout(g)
         self._slider(f, "seeing_fwhm", "Seeing FWHM (\")", 3, 50, 10)
         self._slider(f, "seeing_tau_s", "Seeing time scale (ms)", 2, 100, 1000)
+        self._slider(f, "clouds_pct", "Clouds (%)", 0, 100, 1)
         self._slider(f, "adc_dispersion", "Dispersion B−R (\")", 0, 50, 10)
         self._slider(f, "adc_angle_deg", "Dispersion angle (°)", 0, 359, 1)
         lay.addWidget(g)
