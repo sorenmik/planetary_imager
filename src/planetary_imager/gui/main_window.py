@@ -103,6 +103,20 @@ class UpdateBar(QFrame):
         QDesktopServices.openUrl(QUrl(self.win.ctx.settings.update_latest_url or update.RELEASES_PAGE))
 
 
+def ask_solar_filter(parent) -> bool:
+    box = QMessageBox(QMessageBox.Icon.Warning, "The Sun", "Is the solar filter on?", parent=parent)
+    box.setInformativeText(
+        "The Sun may only be imaged through a certified solar filter over the front of the telescope, or with a "
+        "telescope or wedge made for the Sun. Cover or remove the finder too.\n\nWithout it the sunlight destroys the "
+        "camera, and blinds anybody who looks through the telescope.")
+    yes = box.addButton("Yes, the filter is on", QMessageBox.ButtonRole.AcceptRole)
+    no = box.addButton("No", QMessageBox.ButtonRole.RejectRole)
+    box.setDefaultButton(no)
+    box.setEscapeButton(no)
+    box.exec()
+    return box.clickedButton() is yes
+
+
 class DetachedPanel(QWidget):
     """A side tab shown in its own window. Closing the window puts the tab back."""
 
@@ -720,6 +734,11 @@ class MainWindow(QMainWindow):
         from ..hardware.cameras import registry
 
         ref = self._cam_refs.get(self.cam_combo.currentData())
+        if (ref is not None and ref.backend != "sim" and self.capture.body_key() == "sun"
+                and not self.solar_filter_fitted(connecting=True)):
+            self.log("Camera not connected: fit the solar filter first, or pick another object.")
+            self.cam_btn.setChecked(False)
+            return
         try:
             if ref is None:
                 raise RuntimeError("choose a camera")
@@ -763,6 +782,16 @@ class MainWindow(QMainWindow):
             p.on_connected()
         self.capture.first_picture(connected=True)  # (the simulator only: a real camera keeps the values saved)
         self.preview_btn.setChecked(True)
+
+    _solar_filter = False  # confirmed in this session
+
+    def solar_filter_fitted(self, connecting: bool = False) -> bool:
+        """Before a real camera shows the Sun: ask, once each session, whether the telescope has its solar filter.
+        Without a camera there is nothing to show yet (it is asked when one is connected)."""
+        if self._solar_filter or (not connecting and (self.ctx.camera is None or self.ctx.sky is not None)):
+            return True
+        self._solar_filter = ask_solar_filter(self)
+        return self._solar_filter
 
     def _disconnect_mount_if_sim(self) -> None:
         if self.mount_btn.isChecked() and self._mount_selection()[0] == "Simulator":

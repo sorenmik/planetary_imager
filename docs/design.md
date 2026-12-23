@@ -1945,6 +1945,9 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
   facts, ⇋ mirror (orientation set by hand), – fold. It is drawn in a thread every 2 s.
 * **Detachable tabs**: double-click a tab, right-click → Detach, or ⇱: the panel moves into its own
   window and keeps receiving frames; closing the window puts it back in its place.
+* **The Sun** (`MainWindow.solar_filter_fitted`): with a real camera, the first time in a session that the Sun is
+  picked, or a camera is connected while it is the object, a question about the solar filter comes first. *No*
+  keeps the previous object, or leaves the camera unconnected. The simulator never asks.
 * **Update bar** (above the live view, `UpdateBar`): shown when a newer version is out; hidden while
   recording or running a mosaic. *What's new / download* opens the release page; *Skip this version*;
   ✕ hides it until the next start.
@@ -2029,6 +2032,7 @@ keeps them away from the real `config/settings.json`):
 | `test_weather.py` | Open-Meteo's answer (the fastest level, missing values, refused answers), the hour now and the calmest, the rule of thumb, the position rounded in the request, the Object view's row; the main window asking only when turned on, once, and dropping the forecast when turned off |
 | `test_clock.py` | SNTP against a local fake server: a clock slow, fast and right; refused answers (not synchronised, wrong mode, another request's reply, short); the corrected times in a recording; the main window's warning and correction |
 | `test_report.py` | errors nobody caught reach the log and, once, the message list; a crash is noticed at the next start; the report: last messages and errors, no user name, site or observer; GitHub's address with the text |
+| `test_sun_safety.py` | the solar filter question: once each session, when the Sun is picked or typed with a real camera and before one is connected; never in the simulator; Enter and Escape mean no |
 | `test_update.py` | version order, GitHub's answers (release, pre-release, none, errors), the update bar (shown, skipped, hidden while recording, offline), the version in a recording's `.txt` |
 | `test_bodies.py` | planets and the Sun against JPL Horizons (position, size, central meridian, tilt, axis angle), Galilean and Saturn's moons against Horizons, moon events, the rotation limit against Tanga's rule, the Great Red Spot's transit and its online sources (saved answers), the Object view's orientation and rotation arrow, the simulator's planet and Sun scenes |
 | `test_scale.py` | the limb of rendered planets (full, gibbous, crescent, nearly full), the scale measured on the simulated camera with a wrong Barlow, what cannot be measured (Saturn, over-exposed, blurred, cut by the frame, no frames), the Moon close-up scale search |

@@ -798,6 +798,14 @@ class CapturePanel(Panel):
         name = self.target.text().strip().lower()
         b = by_name(name)
         if b is not None and b.key != self.body_key():
+            if b.key == "sun":
+                self.target.blockSignals(True)  # (the question takes the focus: that ends the editing once more)
+                fitted = self.win.solar_filter_fitted()
+                self.target.blockSignals(False)
+                if not fitted:
+                    was = self.ctx.settings.target_body
+                    self.target.setText(BODIES[was].name if was else "Target")
+                    return
             self.set_body(b.key, fill_name=False)
             return
         kind = "surface" if any(w in name for w in SURFACE_WORDS) else "planet"
@@ -810,6 +818,9 @@ class CapturePanel(Panel):
         return self.body.currentData() or ""
 
     def _body_picked(self) -> None:
+        if self.body_key() == "sun" and not self.win.solar_filter_fitted():
+            self.body.setCurrentIndex(max(0, self.body.findData(self.ctx.settings.target_body or "")))
+            return
         self.set_body(self.body_key())
 
     def set_body(self, key: str, announce: bool = True, fill_name: bool = True, follow_sim: bool = True) -> None:

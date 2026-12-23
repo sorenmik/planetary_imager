@@ -261,7 +261,9 @@ it **as it looks now**, turned and mirrored the way your camera shows it:
   cap for the season, Venus' and Mercury's phase. The Moon is drawn from NASA's maps (libration, phase).
   The Sun is today's white-light image from NASA's Solar Dynamics Observatory, turned to the Sun's
   rotation since it was taken, with NOAA's numbers on the sunspot groups (downloaded at most once an
-  hour, and kept: offline you see the last one, or a plain disk). Always use a proper solar filter.
+  hour, and kept: offline you see the last one, or a plain disk). Always use a proper solar filter: before a
+  real camera shows the Sun, the program asks once each session whether it is on. With *No* the camera is not
+  connected, or the previous object stays.
 * the **rotation axis** (dashed, **N** at the north pole) and an **arrow** along the equator: the way
   the planet turns, so the way features move across the disk;
 * **N** and **E** on the sky in the corner, and the moons' names (an arrow at the edge points to a moon
