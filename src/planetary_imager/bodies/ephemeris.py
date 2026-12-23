@@ -18,6 +18,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from typing import Callable
 
 import numpy as np
 
@@ -25,6 +26,7 @@ from ..lunar.ephemeris import DELTA_T_S, Site, gmst_hours, julian_day
 from .catalog import AU_KM, BODIES, JUPITER_SYSTEM_I, JUPITER_SYSTEM_II, Body
 
 C_KM_S = 299_792.458
+SIDEREAL_RATE = 1.00273790935  # sidereal hours per hour
 EPS_J2000 = math.radians(23.43928)
 
 # JPL table 1: a (au), e, I (deg), L (deg), long. perihelion (deg), long. node (deg), and their rates per century
@@ -312,23 +314,30 @@ def _moon(when: datetime, site: Site | None) -> BodyView:
 class Horizon:
     altitude: float  # degrees, now (no refraction)
     azimuth: float  # degrees from north through east
-    transit: datetime  # the nearest meridian crossing (UTC)
+    transit: datetime  # the nearest meridian crossing (UTC): the object is highest there
     transit_altitude: float
     up: bool  # above the horizon now
 
 
-def horizon(ra: float, dec: float, when: datetime, site: Site) -> Horizon:
-    """Altitude and azimuth now, and the nearest time the object crosses the meridian (south for the north)."""
-    jd = julian_day(when)
-    lst = (gmst_hours(jd) + site.longitude / 15.0) % 24.0
-    ha = math.radians(((lst - ra / 15.0 + 12.0) % 24.0 - 12.0) * 15.0)
+def horizon(ra: float, dec: float, when: datetime, site: Site,
+            place: Callable[[datetime], tuple[float, float]] | None = None) -> Horizon:
+    """Altitude and azimuth now, and the nearest time the object crosses the meridian (south for the north).
+
+    place(time) -> (ra, dec): for an object that moves among the stars. The Moon moves by half a degree an hour, so
+    from where it is now its meridian crossing would come out up to half an hour wrong, and its altitude there 3°."""
+    ha = math.radians(_hour_angle(ra, when, site) * 15.0)
     phi, d = math.radians(site.latitude), math.radians(dec)
     sa = math.sin(phi) * math.sin(d) + math.cos(phi) * math.cos(d) * math.cos(ha)
     alt = math.degrees(math.asin(max(-1.0, min(1.0, sa))))
     az = math.degrees(math.atan2(-math.cos(d) * math.sin(ha),
                                  math.sin(d) * math.cos(phi) - math.cos(d) * math.sin(phi) * math.cos(ha))) % 360.0
-    hours = math.degrees(ha) / 15.0  # the hour angle: hours since the transit (sidereal)
-    transit = when - timedelta(hours=hours / 1.00273790935)
-    t_alt = 90.0 - abs(site.latitude - dec)
-    return Horizon(alt, az, transit, t_alt, alt > 0)
+    transit = when - timedelta(hours=math.degrees(ha) / 15.0 / SIDEREAL_RATE)
+    for _ in range(3 if place is not None else 0):  # (each round leaves 4 % of the Moon's error: under a second)
+        ra, dec = place(transit)
+        transit -= timedelta(hours=_hour_angle(ra, transit, site) / SIDEREAL_RATE)
+    return Horizon(alt, az, transit, 90.0 - abs(site.latitude - dec), alt > 0)
 
+
+def _hour_angle(ra: float, when: datetime, site: Site) -> float:
+    """Sidereal hours since the object crossed the meridian (-12 to 12)."""
+    return (gmst_hours(julian_day(when)) + (site.longitude - ra) / 15.0 + 12.0) % 24.0 - 12.0

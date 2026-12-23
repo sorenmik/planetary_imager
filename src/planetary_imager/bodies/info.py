@@ -145,7 +145,14 @@ def info_lines(bv: BodyView, ctx: InfoContext) -> list[tuple[str, str]]:
         side = "evening" if _east_of_sun(bv) else "morning"
         rows.append(("From the Sun", f"{bv.elongation:.0f}° ({side} sky)" if bv.elongation < 170 else
                      f"{bv.elongation:.0f}° (opposite the Sun)"))
-    hz = horizon(bv.ra, bv.dec, bv.when, ctx.site)
+    place = None
+    if key == "moon":  # (the planets and the Sun move too little to matter: 4 minutes at most, for Mercury)
+        from ..lunar.ephemeris import moon_view
+
+        def place(t: datetime) -> tuple[float, float]:
+            v = moon_view(t, ctx.site)
+            return v.ra, v.dec
+    hz = horizon(bv.ra, bv.dec, bv.when, ctx.site, place)
     now = f"{hz.altitude:.0f}° up now" if hz.up else f"below the horizon now ({hz.altitude:.0f}°)"
     if hz.transit_altitude > 0:
         best = f"highest {hz.transit_altitude:.0f}° at {local_hm(hz.transit)}"

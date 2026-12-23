@@ -1453,6 +1453,9 @@ facts. The same renderer draws the simulator's planets.
   planets, east for Venus, Uranus, the Sun (Carrington) and the Moon), the north pole's position angle,
   phase and the bright limb. Jupiter's Systems I and II follow from their rates. Checked against JPL
   Horizons (`tests/test_bodies.py`): central meridian within 0.1°, axis angle within 0.03°.
+* **Highest at** (`horizon`): the hour angle now gives the nearest meridian crossing. The Moon moves half a degree
+  an hour meanwhile, so for it the crossing is worked out again from its place at that time, three times over:
+  within a minute of JPL Horizons (without this up to half an hour and 3° of altitude off).
 * **Moons** (`moons.py`): the Galilean moons from Meeus ch. 44 (about 1″; the orbits' small tilts are
   left out), Saturn's six large moons, Uranus' four and Triton from Kepler orbits with precessing node
   and pericentre, fitted to JPL Horizons vectors over 2022–2034 (`scripts/fit_satellite_orbits.py`,
@@ -2082,7 +2085,7 @@ keeps them away from the real `config/settings.json`):
 | `test_start_view.py` | the start screen: the simulator with one press; the camera plugged in, none, several |
 | `test_sun_safety.py` | the solar filter question: once each session, when the Sun is picked or typed with a real camera and before one is connected; never in the simulator; Enter and Escape mean no |
 | `test_update.py` | version order, GitHub's answers (release, pre-release, none, errors), the update bar (shown, skipped, hidden while recording, offline), the version in a recording's `.txt` |
-| `test_bodies.py` | planets and the Sun against JPL Horizons (position, size, central meridian, tilt, axis angle), Galilean and Saturn's moons against Horizons, moon events, the rotation limit against Tanga's rule, the Great Red Spot's transit and its online sources (saved answers), the Object view's orientation and rotation arrow, the simulator's planet and Sun scenes |
+| `test_bodies.py` | planets and the Sun against JPL Horizons (position, size, central meridian, tilt, axis angle), when the Moon is highest, Galilean and Saturn's moons against Horizons, moon events, the rotation limit against Tanga's rule, the Great Red Spot's transit and its online sources (saved answers), the Object view's orientation and rotation arrow, the simulator's planet and Sun scenes |
 | `test_scale.py` | the limb of rendered planets (full, gibbous, crescent, nearly full), the scale measured on the simulated camera with a wrong Barlow, what cannot be measured (Saturn, over-exposed, blurred, cut by the frame, no frames), the Moon close-up scale search |
 | `test_start.py` | the program on any computer: started on the Moon without its maps, folders with letters like ø (maps, today's Sun, mosaic files, the theme's icons), decimals typed with a point or a comma in any language; a minimised window and a hidden tab do no work |
 | `test_gui_use.py` | the window in use: a well exposed first picture of every simulated object, in the middle of the sensor; where a recording was saved, a recording that fails reported and not repeated for ever, the mouse wheel scrolling a tab without changing a value, *Go to* with a name as typed; the ■ button during a GoTo and a calibration, the mount stopped on disconnect and on closing, an unplugged camera |

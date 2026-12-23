@@ -79,6 +79,24 @@ def test_saturn_moons_match_horizons(t):
         assert math.hypot(got[name][0] - x, got[name][1] - y) < 0.6, (name, got[name], (x, y))
 
 
+# when the Moon crosses the meridian of Greenwich (UTC, to the minute) and its altitude there (JPL Horizons)
+MOON_TRANSITS = [(datetime(2027, 3, 1, 6, 50, tzinfo=timezone.utc), 9.927),
+                 (datetime(2027, 3, 8, 12, 12, tzinfo=timezone.utc), 35.700),
+                 (datetime(2027, 3, 15, 18, 9, tzinfo=timezone.utc), 65.693),
+                 (datetime(2027, 3, 24, 1, 16, tzinfo=timezone.utc), 24.090)]
+
+
+@pytest.mark.parametrize("transit, altitude", MOON_TRANSITS)
+@pytest.mark.parametrize("hours", [-11, -4, 0, 9])
+def test_moon_is_highest_when_jpl_says(transit, altitude, hours):
+    """Asked hours before or after: the Moon moves meanwhile (it was up to half an hour and 3 degrees wrong)."""
+    when, site = transit + timedelta(hours=hours), Site(51.5, 0.0)
+    rows = dict(info.info_lines(view("moon", when, site), info.InfoContext(site, 200.0)))
+    at = {info.local_hm(transit + timedelta(minutes=m)) for m in (-1, 0, 1)}
+    text = rows["Altitude"].split("; ")[1]
+    assert text.startswith(f"highest {altitude:.0f}°") and text.split(" at ")[1] in at, (text, at)
+
+
 def test_moon_events_come_in_pairs():
     """Io's transit over 48 h: it starts, and ends about 2 to 2.5 hours later."""
     ev = moons.events(T1, 48.0, step_min=4.0)
