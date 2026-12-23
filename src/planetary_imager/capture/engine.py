@@ -64,6 +64,9 @@ class RecordResult:
     segments: list = field(default_factory=list)  # every file of a capture cut into segments, in order
 
 
+# one wait for the next frame: a new image size, Record or Disconnect waits this long at most, not for the end of a
+# long exposure (which goes on)
+READ_WAIT_MS = 100
 SILENT_AFTER_S = 3.0  # no frame for this long: say so (later for long exposures or a slow camera, see _check_silence)
 RENAME_WAITS_S = (0.2, 0.5, 1.0, 2.0)  # a virus scanner or a sync program may hold a new file for a moment
 STALLED_AFTER_S = 10.0  # ... and for this long: the recording ends, so that its file is finished
@@ -543,7 +546,7 @@ class CaptureEngine:
                 self.stabilizer.reset()
                 self.seeing.clear()
             try:
-                f = self.camera.read_frame(timeout_ms=500)
+                f = self.camera.read_frame(timeout_ms=READ_WAIT_MS)
             except Exception as e:  # noqa: BLE001
                 if str(e) != self.error:  # (once, not 5 times a second while the camera is unplugged)
                     log.exception("read_frame")

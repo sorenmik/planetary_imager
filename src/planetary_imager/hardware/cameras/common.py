@@ -54,7 +54,7 @@ class PullVideoCamera(Camera):
         raise NotImplementedError
 
     def _sdk_read(self, buf: np.ndarray, wait_ms: int) -> bool:
-        """Fill buf with the next frame; False when none came in wait_ms."""
+        """Fill buf with the next frame; False when none came in wait_ms (the exposure goes on: asked again)."""
         raise NotImplementedError
 
     def _sdk_dropped(self) -> int:
@@ -158,8 +158,7 @@ class PullVideoCamera(Camera):
             r, bd = self._roi, self._bit_depth
             exp, gain = self._cache.get("exposure", 0), self._cache.get("gain", 0)
         buf = np.empty(r.w * r.h * (2 if bd == 16 else 1), np.uint8)
-        wait = int(max(timeout_ms, exp / 1000 * 2 + 500))
-        if not self._sdk_read(buf, wait):
+        if not self._sdk_read(buf, timeout_ms):
             return None
         data = buf.view("<u2" if bd == 16 else np.uint8).reshape(r.h, r.w)
         self._seq += 1

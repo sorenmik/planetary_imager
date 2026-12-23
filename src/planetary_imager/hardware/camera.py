@@ -241,7 +241,8 @@ class Camera(ABC):
         return self._running
 
     @abstractmethod
-    def read_frame(self, timeout_ms: int = 1000) -> Frame | None: ...
+    def read_frame(self, timeout_ms: int = 1000) -> Frame | None:
+        """The next frame; None when there is none within timeout_ms. A long exposure goes on meanwhile: ask again."""
 
     def dropped_frames(self) -> int:
         return 0
