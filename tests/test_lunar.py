@@ -56,6 +56,47 @@ def test_sky_and_selenographic_round_trip():
     assert e[2] < 0 < e[0] and e[1] > 0
 
 
+# where places on the Moon stood on the sky, seen from Greenwich on 18 March 2026, 19:12 UTC: (latitude, longitude) ->
+# RA and Dec (JPL Horizons, apparent), and those of the Moon's centre
+JPL_CENTRE = (354.138426898, -1.475084188)
+JPL_PLACES = {(0.0, 45.0): (353.945362666, -1.548105430), (30.0, -45.0): (354.222070764, -1.293914376),
+              (-43.3, -11.2): (354.220990831, -1.633420191), (0.0, 0.0): (354.110497682, -1.479487066),
+              (20.0, 70.0): (353.879695056, -1.479461561)}
+
+
+def test_places_are_where_jpl_sees_them():
+    """The Moon is near: its middle looks larger than its edge. Drawn as if from far away, names between the two
+    were up to 2.5" off."""
+    v = E.moon_view(datetime(2026, 3, 18, 19, 12, tzinfo=timezone.utc), E.Site(51.5, 0.0))
+    fr = MoonFrame(v, np.eye(2), (0.0, 0.0))  # px = arcsec east and north
+    ra0, d0 = (math.radians(a) for a in JPL_CENTRE)
+    off = []
+    for (lat, lon), place in JPL_PLACES.items():
+        ra, d = (math.radians(a) for a in place)
+        den = math.sin(d0) * math.sin(d) + math.cos(d0) * math.cos(d) * math.cos(ra - ra0)
+        e = math.cos(d) * math.sin(ra - ra0) / den
+        n = (math.cos(d0) * math.sin(d) - math.sin(d0) * math.cos(d) * math.cos(ra - ra0)) / den
+        x, y, front = fr.px_of_selen(lat, lon)
+        assert front
+        off.append((float(x) - math.degrees(e) * 3600, float(y) - math.degrees(n) * 3600))
+    assert max(math.hypot(*o) for o in off) < 0.5
+    # what they have in common (the Moon's place in the picture) comes from the plate solve: the rest is smaller still
+    assert max(math.dist(o, np.mean(off, axis=0)) for o in off) < 0.25
+
+
+def test_the_limb_is_the_edge_of_what_we_see():
+    v = _view()
+    r, k = v.radius_arcsec, v.nearness
+    a = np.radians(np.arange(0, 360, 15))
+    fr = MoonFrame(v, np.eye(2), (0.0, 0.0))
+    for f, on_disk in ((0.9999, True), (1.0001, False)):
+        lat, lon, on = fr.selen_of(f * r * np.cos(a), f * r * np.sin(a))
+        assert (on == on_disk).all()
+    lat, lon, _ = fr.selen_of(0.9999 * r * np.cos(a), 0.9999 * r * np.sin(a))
+    s = E.body_to_sky(E.selen_vector(lat, lon), v.l, v.b, v.p)
+    assert np.allclose(s[..., 2], k, atol=0.015)  # (a quarter of a degree in front of the edge of the half globe)
+
+
 def test_feature_names():
     f = features.load()
     assert len(f) > 9000

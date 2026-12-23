@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from .ephemeris import MoonView, body_to_sky, selen_vector, sky_to_body
+from .ephemeris import MoonView, body_to_sky, far_to_near, selen_vector, sky_to_body
 
 
 @dataclass(frozen=True)
@@ -28,15 +28,16 @@ class MoonFrame:
     def selen_of(self, x, y) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """(lat, lon, on the disk) of image pixels."""
         e, n = self.sky_of(x, y)
-        r = self.view.radius_arcsec
-        return sky_to_body(e / r, n / r, self.view.l, self.view.b, self.view.p)
+        v = self.view
+        return sky_to_body(e / v.radius_arcsec, n / v.radius_arcsec, v.l, v.b, v.p, v.nearness)
 
     def px_of_selen(self, lat, lon) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """(x, y, faces us) of selenographic positions."""
         s = body_to_sky(selen_vector(lat, lon), self.view.l, self.view.b, self.view.p)
+        e, n, front = far_to_near(s[..., 0], s[..., 1], s[..., 2], self.view.nearness)
         r = self.view.radius_arcsec
-        x, y = self.px_of_sky(s[..., 0] * r, s[..., 1] * r)
-        return x, y, s[..., 2] > 0
+        x, y = self.px_of_sky(e * r, n * r)
+        return x, y, front
 
     @property
     def arcsec_per_px(self) -> float:

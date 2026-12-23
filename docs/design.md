@@ -1218,6 +1218,9 @@ mirroring from the mount calibration), so the search is small.
   craters show their sunlit and shaded walls but not the shadow they throw).
 * **MoonFrame** (`frame.py`): the result of a solve: image px ↔ sky offset ↔ selenographic latitude /
   longitude, plus `shifted()` to follow the image between solves.
+* **Perspective** (`near_to_far`, `far_to_near`; in the rendering and in MoonFrame): the middle of the disk is up to
+  1738 km nearer than the Moon's centre and looks larger than the limb. Seen as if from infinitely far away, places
+  between the two came out up to 2.5″ off. Five places against JPL Horizons: within 0.5″, and 0.25″ of each other.
 
 ### Plate solver
 
@@ -2078,7 +2081,7 @@ keeps them away from the real `config/settings.json`):
 | `test_check_windows_dlls.py` | the Windows build runs without Microsoft's runtime installed: a camera library gets the runtime file it needs next to it; a file that is neither in the build nor part of Windows is found, even if this computer has it |
 | `test_gui_layout.py` | every form on the main window's tabs and on each page of the setup windows: the labelled fields start at one x and each label is level with its field |
 | `test_control.py`, `test_field.py` | calibration recovers the camera angle, the loop holds a drifting target; surface lock and click to centre; mosaic planning, night side, past the limb, brightest tile, a full simulated run; field rotation and flips |
-| `test_lunar.py` | ephemeris against Meeus, round trips, feature names and outlines, grid; solver (known, turned, blind, refused, near), on simulated cameras, the tracker; the mosaic finding its start |
+| `test_lunar.py` | ephemeris against Meeus, places on the Moon against JPL Horizons, round trips, feature names and outlines, grid; solver (known, turned, blind, refused, near), on simulated cameras, the tracker; the mosaic finding its start |
 | `test_exposure_advice.py` | the detail measure free of noise bias (mono and Bayer), the pixel pairs and band, the planet's box; blur curves of synthetic bursts in slow and fast seeing; shorter advice for a bright target, longer for a faint one; the exposures named as equally good; a camera too slow, no detail; the noise model |
 | `test_stack_meter.py` | the frame log's values (sharpness, position) and rows, a recording writing it; the meter's estimate, its window before recording and all samples while recording; its text (frames needed, the rotation limit, reached, no detail) |
 | `test_seeing.py` | motion and seeing as inverses (r0 for 1.5″ on 254 mm), a reading through mount drift with its time scale, none without data, scale or after a jump; long exposures corrected or flagged; the simulator's seeing read back through the engine; the look-back buffer starting a file before Record without a gap or a repeated frame, or after the last change of exposure or gain, and its memory cap |

@@ -30,6 +30,10 @@ def shade(view: MoonView, maps: LunarMaps, east: np.ndarray, north: np.ndarray) 
     r2 = xp * xp + yp * yp
     on = r2 < 1.0
     zp = np.sqrt(np.maximum(f(1.0) - r2, f(0.0)))
+    # ephemeris.near_to_far (its c is 1 here: 17 m at most)
+    near = f(view.nearness)
+    s = f(1.0) - near * zp
+    xp, yp, zp = xp * s, yp * s, zp + near * r2
     xr = zp * cb - yp * sb  # toward the meridian facing the observer
     uz = np.clip(yp * cb + zp * sb, f(-1.0), f(1.0))  # (ux, uy, uz): the surface point, body frame
     ux = xr * cl - xp * sl

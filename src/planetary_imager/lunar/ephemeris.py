@@ -203,6 +203,11 @@ class MoonView:
     def km_per_arcsec(self) -> float:
         return self.distance_km / 206264.806
 
+    @property
+    def nearness(self) -> float:
+        """The Moon's radius over its distance (~1/221): how much nearer than its centre the point facing us is."""
+        return MOON_RADIUS_KM / self.distance_km
+
     def observer_vector(self) -> np.ndarray:
         """Unit vector to the observer in the Moon's body frame (x: 0°/0°, y: 90° E, z: north pole)."""
         return selen_vector(self.b, self.l)
@@ -332,21 +337,39 @@ def body_to_sky(v: np.ndarray, l: float, b: float, p: float) -> np.ndarray:
     return np.stack([east, north, zp], axis=-1)
 
 
-def sky_to_body(east: np.ndarray, north: np.ndarray, l: float, b: float, p: float
+def sky_to_body(east: np.ndarray, north: np.ndarray, l: float, b: float, p: float, k: float = 0.0
                 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Sky offsets (in units of the Moon's radius) -> selenographic (lat, lon) in degrees and a mask of
-    points on the disk."""
+    points on the disk. k: MoonView.nearness (0: seen from infinitely far away)."""
     pr, lr, br = math.radians(p), math.radians(l), math.radians(b)
     cp, sp = math.cos(pr), math.sin(pr)
     xp = -east * cp + north * sp
     yp = east * sp + north * cp
-    r2 = xp * xp + yp * yp
-    on = r2 < 1.0
-    zp = np.sqrt(np.clip(1.0 - r2, 0.0, None))
+    on = xp * xp + yp * yp < 1.0
+    xp, yp, zp = near_to_far(xp, yp, k)
     lat = np.degrees(np.arcsin(np.clip(yp * math.cos(br) + zp * math.sin(br), -1, 1)))
     lon = np.degrees(lr + np.arctan2(xp, zp * math.cos(br) - yp * math.sin(br)))
     lon = (lon + 180.0) % 360.0 - 180.0
     return lat, lon, on
+
+
+# The Moon is near enough that what lies in the middle of the disk, up to 1738 km nearer than its centre, looks
+# larger than what lies at the limb: seen as if from infinitely far away, places in between are up to 2.5" off.
+# x, y: offsets from the Moon's centre on the sky in units of its apparent radius (so 1 at the limb); X, Y, Z: the
+# point of the surface in units of the Moon's radius, Z toward the observer. k: MoonView.nearness.
+def near_to_far(x: np.ndarray, y: np.ndarray, k: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(X, Y, Z) of what is seen at (x, y) on the disk (outside it: nothing that means anything)."""
+    q2 = x * x + y * y
+    w = np.sqrt(np.maximum(1.0 - q2, 0.0))  # where the line of sight meets the globe, from its closest point
+    c = np.sqrt(np.maximum(1.0 - k * k * q2, 0.0))  # (its angle to the line to the centre: 0.99999 at least)
+    f = c - k * w
+    return x * f, y * f, w * c + k * q2
+
+
+def far_to_near(x: np.ndarray, y: np.ndarray, z: np.ndarray, k: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(x, y) on the sky of the surface point (X, Y, Z), and whether it faces us: near_to_far() the other way."""
+    f = 1.0 / np.sqrt((1.0 - k * z) ** 2 + k * k * (x * x + y * y))
+    return x * f, y * f, z > k
 
 
 def view_with_lighting(view: MoonView, illuminated: float, bright_limb_pa: float) -> MoonView:
