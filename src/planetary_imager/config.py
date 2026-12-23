@@ -118,6 +118,7 @@ class Settings:
     onstep_tcp_port: int = 9999
     guide_rate: float = 0.5
     camera_choice: str = "sim:ASI178MC"  # the camera's key (hardware.cameras.registry.CameraRef.key)
+    camera_model: str = ""  # ... and its model: some cameras tell their serial number only once they are open
     sdk_paths: dict = field(default_factory=dict)  # per maker (SDK key): another copy of its library to use
     camera_params: dict = field(default_factory=dict)  # per kind of camera: its own settings (INDI server ...)
     camera_scan_skip: list = field(default_factory=list)  # kinds of camera not looked for (registry keys)

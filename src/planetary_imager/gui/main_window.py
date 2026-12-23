@@ -406,7 +406,8 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(self, "Hardware mode", "No camera found (is it plugged in, and is the maker's "
                                     "driver installed?). Pick a camera manually.")
                 return
-            self.cam_combo.setCurrentIndex(real[0])
+            if self.cam_combo.currentIndex() not in real:  # (else it is the one used the last time)
+                self.cam_combo.setCurrentIndex(real[0])
             self.cam_btn.setChecked(True)
             self.log(f"Hardware mode: mount preselected as '{self.mount_combo.currentText()}' — "
                      "check it (⟳ looks for mounts, ⚙ sets one up), then press Connect mount.")
@@ -435,6 +436,8 @@ class MainWindow(QMainWindow):
         self._fill_cameras(announce=True)
 
     def _connect_found_camera(self) -> None:
+        from ..hardware.cameras import registry
+
         if self.ctx.camera is not None:
             return
         found = [r for r in self._last_scan if r.backend != "sim"]
@@ -442,7 +445,8 @@ class MainWindow(QMainWindow):
             self.start_view.say("No camera found. Is it plugged in, and is the maker's driver installed? Then try again.",
                                 setup=True)
             return
-        mine = [r for r in found if r.matches(self.ctx.settings.camera_choice)]  # (the one used the last time)
+        s = self.ctx.settings
+        mine = registry.remembered(found, s.camera_choice, s.camera_model)  # (the one used the last time)
         if len(found) > 1 and len(mine) != 1:
             self.start_view.say(f"{len(found)} cameras found: choose yours in the list at the top, then press Connect "
                                 "camera.")
@@ -603,6 +607,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ devices
     _scanning = False
     _last_scan: list = []  # the real cameras the last scan found
+    _cam_wanted = ""  # the key of the camera used the last time, until a scan finds it or another one is picked
 
     def _fill_cameras(self, announce: bool = False) -> None:
         """The simulated cameras at once, then the real ones from a scan in the background (some makers' SDKs
@@ -610,9 +615,9 @@ class MainWindow(QMainWindow):
         from ..hardware.cameras import registry
 
         s = self.ctx.settings
-        cur = self.cam_combo.currentData() or s.camera_choice
+        cur = self._cam_wanted or self.cam_combo.currentData() or s.camera_choice
         sims = registry.scan(s, ["sim"]).cameras
-        self._set_camera_items(sims, cur)
+        self._set_camera_items(sims, cur)  # (a real camera is not among them: it stays wanted)
         self._scan_token += 1
         token = self._scan_token
         self._scanning = True
@@ -637,7 +642,8 @@ class MainWindow(QMainWindow):
             return
         self._scanning = False
         self._last_scan = res.cameras
-        self._set_camera_items(sims + res.cameras, self.cam_combo.currentData() or self.ctx.settings.camera_choice)
+        self._set_camera_items(sims + res.cameras, self._cam_wanted or self.cam_combo.currentData()
+                               or self.ctx.settings.camera_choice)
         log.info("cameras found: %s; not available: %s", [c.key for c in res.cameras], res.problems)
         if announce:
             from ..hardware.cameras.registry import BACKENDS, label
@@ -677,14 +683,25 @@ class MainWindow(QMainWindow):
             self._cam_refs[key] = r
             self.cam_combo.addItem(text, key)
         self.cam_combo.addItem("Other camera…", OTHER)
-        idx = self.cam_combo.findData(cur)
-        if idx < 0:  # by model: older settings, or the camera's serial is not known before it is opened
-            idx = next((i for i in range(self.cam_combo.count())
-                        if (r := self._cam_refs.get(self.cam_combo.itemData(i))) is not None and r.matches(cur)), -1)
+        idx = self._camera_item(cur)
         if idx >= 0:
             self.cam_combo.setCurrentIndex(idx)
+        self._cam_wanted = "" if idx >= 0 else cur
         self._cam_index = self.cam_combo.currentIndex()
         self.cam_combo.blockSignals(False)
+
+    def _camera_item(self, key: str) -> int:
+        """Where the camera saved as `key` is in the list (-1: it is not there)."""
+        from ..hardware.cameras import registry
+
+        idx = self.cam_combo.findData(key)
+        if idx < 0:  # by model: older settings, or the camera's serial is not known before it is opened
+            s = self.ctx.settings
+            mine = registry.remembered(list(self._cam_refs.values()), key,
+                                       s.camera_model if key == s.camera_choice else "")
+            idx = next((i for i in range(self.cam_combo.count())
+                        if self._cam_refs.get(self.cam_combo.itemData(i)) in mine), -1)
+        return idx
 
     def _camera_selected(self, index: int) -> None:
         if self.cam_combo.itemData(index) == OTHER:  # not a camera: Camera setup, and the list stays as it was
@@ -694,6 +711,7 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, self.camera_setup)
             return
         self._cam_index = index
+        self._cam_wanted = ""
 
     # ------------------------------------------------------------------ problems
     def report_problem(self) -> None:
@@ -751,18 +769,16 @@ class MainWindow(QMainWindow):
             s.save()
             chosen = d.chosen()
             if chosen:
-                s.camera_choice = chosen
+                s.camera_choice, s.camera_model = chosen, ""
                 self._after_scan.append(lambda: self.select_camera(chosen))
             self._fill_cameras(announce=True)
 
     def select_camera(self, key: str) -> bool:
         """Pick a camera in the list by its key (False: not in the list)."""
-        idx = self.cam_combo.findData(key)
-        if idx < 0:
-            idx = next((i for i in range(self.cam_combo.count())
-                        if (r := self._cam_refs.get(self.cam_combo.itemData(i))) is not None and r.matches(key)), -1)
+        idx = self._camera_item(key)
         if idx >= 0:
             self.cam_combo.setCurrentIndex(idx)
+            self._cam_wanted = ""
         return idx >= 0
 
     def toggle_camera(self, on: bool) -> None:
@@ -787,6 +803,7 @@ class MainWindow(QMainWindow):
             return
         from ..hardware.cameras import registry
 
+        self._cam_wanted = ""  # (a scan still running keeps the camera that is in use now)
         ref = self._cam_refs.get(self.cam_combo.currentData())
         if (ref is not None and ref.backend != "sim" and self.capture.body_key() == "sun"
                 and not self.solar_filter_fitted(connecting=True)):
@@ -823,7 +840,7 @@ class MainWindow(QMainWindow):
             ref = replace(ref, serial=cam.info.serial)
         if ref.matches(ctx.settings.guide_cal_camera):  # the lock-on calibration was made with this camera
             ctx.settings.guide_cal_camera = ref.key
-        ctx.settings.camera_choice = ref.key
+        ctx.settings.camera_choice, ctx.settings.camera_model = ref.key, ref.model
         self.apply_sensor(announce=False)
         self.cam_btn.setText("Disconnect camera")
         overridden = cam.info.bayer != cam.reported_bayer

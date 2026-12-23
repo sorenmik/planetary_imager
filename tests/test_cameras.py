@@ -371,6 +371,10 @@ def test_refs_and_keys():
     b = CameraRef("zwo", "0", "ASI462MC", serial="12AB")
     assert a.key == "zwo:ASI462MC" and b.key == "zwo:12AB"
     assert b.matches("zwo:12AB") and b.matches("zwo:ASI462MC") and not b.matches("qhy:ASI462MC")
+    # saved by the serial number, which this scan does not tell: found by the model; the very one goes first
+    assert registry.remembered([a], "zwo:12AB") == [] and registry.remembered([a], "zwo:12AB", "ASI462MC") == [a]
+    assert registry.remembered([a, b], "zwo:12AB", "ASI462MC") == [b]
+    assert registry.remembered([a], "zwo:99", "ASI678MC") == registry.remembered([a], "qhy:99", "ASI462MC") == []
     assert registry.label(b) == "ZWO ASI462MC"
     assert registry.label(CameraRef("sim", "ASI178MC", "ASI178MC")) == "Simulator ASI178MC"
 

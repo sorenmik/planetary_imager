@@ -1,6 +1,7 @@
 """The start screen: the simulator with one press, or the camera that is plugged in."""
 import os
 import time
+from dataclasses import replace
 
 import pytest
 
@@ -33,17 +34,26 @@ def make(app, tmp_path, monkeypatch):
             res.cameras = list(plugged)
         return res
 
-    monkeypatch.setattr(registry, "scan", scan)
-    monkeypatch.setattr(registry, "open_camera", lambda ref, s, sky:
-                        SimCamera(SimSky("jupiter")) if ref.backend == "zwo" else real_open(ref, s, sky))
+    def open_camera(ref, s, sky):
+        if ref.backend != "zwo":
+            return real_open(ref, s, sky)
+        cam = SimCamera(SimSky("jupiter"))
+        cam.info = replace(cam.info, serial="1f2e" + ref.id)  # (ZWO: known only now, not in the scan)
+        return cam
 
-    def window(*cameras, **settings):
-        w = MainWindow(Settings(out_dir=str(tmp_path), **settings))
+    monkeypatch.setattr(registry, "scan", scan)
+    monkeypatch.setattr(registry, "open_camera", open_camera)
+
+    def window(*cameras, before=(), settings=None, **kw):
+        """cameras: plugged in after the start; before: already there. settings: the ones of an earlier window."""
+        plugged[:] = [registry.CameraRef("zwo", str(i), m) for i, m in enumerate(before)]
+        w = MainWindow(settings or Settings(out_dir=str(tmp_path), **kw))
         windows.append(w)
         w.resize(2200, 1000)  # (the tests have a wide font)
         w.show()
         pump(app, 5, lambda: not w._scanning)
-        plugged[:] = [registry.CameraRef("zwo", str(i), m) for i, m in enumerate(cameras)]  # (plugged in after the start)
+        if cameras:
+            plugged[:] = [registry.CameraRef("zwo", str(i), m) for i, m in enumerate(cameras)]
         return w
 
     yield window
@@ -88,6 +98,26 @@ def test_the_only_camera_is_connected(app, make):
     w.start_view.camera_b.click()
     assert pump(app, 5, lambda: w.ctx.camera is not None)
     assert w.cam_combo.currentData() == "zwo:ASI120MM" and w.ctx.sky is None and not w.start_view.isVisible()
+
+
+def test_the_camera_used_the_last_time_is_chosen_after_a_restart(app, make):
+    """ZWO's scan tells no serial number: the camera saved by its serial was never found again, and the list
+    went back to the simulator."""
+    w = make(before=["ASI120MM", "ASI462MC"])
+    assert w.select_camera("zwo:ASI462MC")
+    w.cam_btn.setChecked(True)
+    s = w.ctx.settings
+    assert (s.camera_choice, s.camera_model) == ("zwo:1f2e1", "ASI462MC")
+    w.close()
+    again = make(before=["ASI120MM", "ASI462MC"], settings=s)
+    assert again.cam_combo.currentData() == "zwo:ASI462MC" and again.ctx.camera is None
+    again.start_view.camera_b.click()  # two cameras, and it knows which
+    assert pump(app, 5, lambda: again.ctx.camera is not None)
+    assert s.camera_choice == "zwo:1f2e1"
+    again.close()
+    other = make(before=["ASI120MM"], settings=s)  # it is not plugged in: not taken for the other one
+    assert other.cam_combo.currentData().startswith("sim:") and other._cam_wanted == "zwo:1f2e1"
+    assert other.select_camera("sim:ASI120MC") and not other._cam_wanted  # another one picked: no longer waited for
 
 
 def test_with_several_cameras_the_last_one_used_or_a_choice(app, make):

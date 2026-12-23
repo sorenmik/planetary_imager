@@ -337,7 +337,10 @@ against simulated devices; what has been tried on real equipment is listed in
 Every kind of camera is a **backend** in `cameras/registry.py`: a module with `scan()` (the cameras that can
 be opened now) and `open_camera()`. The toolbar's list scans every backend at once in threads, so a slow or
 missing SDK only affects its own cameras; a backend's trouble (no library, no server) is reported, never
-fatal. A camera is remembered by `backend:serial` (or `backend:model` when it has no serial).
+fatal. A camera is remembered by `backend:serial` (or `backend:model` when it has no serial), with its model next to it
+(`camera_choice`, `camera_model`): ZWO's and ToupTek's scans name the model only, the serial number is known once
+the camera is open. `registry.remembered` finds it again: the very one if its serial is known, else its model. The
+list shows it as soon as the scan at the start finds it; until then, a simulated camera stands there.
 
 Two base classes do the common work. `PullVideoCamera` is for SDKs that hand over the next video frame
 when asked (ZWO, Player One, SVBONY, QHY, ToupTek): a driver maps a handful of `_sdk_*` calls (open,

@@ -9,7 +9,8 @@ A backend is a module with two functions:
 Modules are imported only when used, so a missing SDK or a driver error affects only its own backend.
 
 Settings: ``camera_choice`` is the chosen camera's key (``CameraRef.key``: backend and serial number, or the
-model when the camera has no serial), ``sdk_paths[vendor]`` another copy of a maker's library to use,
+model when the camera has no serial) and ``camera_model`` its model (some makers tell the serial number only
+once the camera is open: ``remembered``), ``sdk_paths[vendor]`` another copy of a maker's library to use,
 ``camera_params[backend]`` a backend's own settings (the INDI server's address ...).
 """
 from __future__ import annotations
@@ -43,6 +44,16 @@ class CameraRef:
     def matches(self, key: str) -> bool:
         """Is this the camera saved as `key`? (Also by model: older settings, a camera without a serial.)"""
         return key in (self.key, f"{self.backend}:{self.model}")
+
+
+def remembered(refs: list[CameraRef], key: str, model: str = "") -> list[CameraRef]:
+    """The cameras of a scan that can be the one saved as `key`, a camera of this `model`: the very one if its
+    serial number is known, else those of its model (ZWO's and ToupTek's scans give no serial number)."""
+    exact = [r for r in refs if r.key == key]
+    if exact:
+        return exact
+    backend = key.partition(":")[0]
+    return [r for r in refs if r.matches(key) or (model and (r.backend, r.model) == (backend, model))]
 
 
 @dataclass(frozen=True)
