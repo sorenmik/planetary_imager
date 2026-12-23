@@ -16,6 +16,7 @@ from .mount import Mount, MountError, PulseTimer, check_direction
 from .transport import SerialTransport, TcpTransport, Transport
 
 log = logging.getLogger(__name__)
+ENCODING = "latin-1"  # every byte is a character: Meade's handsets send more than ASCII (_DEC_RE, the bars of ':D#')
 
 
 # --------------------------------------------------------------------------- formatting
@@ -45,7 +46,8 @@ def format_dec_low(d: float) -> str:
 
 
 _RA_RE = re.compile(r"^(\d+):(\d+)(?::(\d+(?:\.\d+)?)|\.(\d))$")
-_DEC_RE = re.compile(r"^([+-]?)(\d+)[*:\xdf°](\d+)(?:[:'](\d+(?:\.\d+)?))?$")  # also latitude / longitude
+#: also latitude / longitude. The byte 0xDF is Meade's degree sign (it looks like one on the handset's display)
+_DEC_RE = re.compile(r"^([+-]?)(\d+)[*:\xdf°](\d+)(?:[:'](\d+(?:\.\d+)?))?$")
 
 
 def parse_ra(s: str) -> float:
@@ -117,14 +119,14 @@ class Lx200Mount(Mount):
                 c = self._t.read(1, timeout)
                 if not c:
                     raise MountError(f"the mount does not answer (no reply to {cmd})")
-                return c.decode("ascii", "replace")
-            return self._t.read_until(b"#", timeout).decode("ascii", "replace")[:-1]
+                return c.decode(ENCODING)
+            return self._t.read_until(b"#", timeout).decode(ENCODING)[:-1]
 
     def _rest(self, timeout: float = 0.5) -> str:
         """The rest of a reply up to '#' (after a first character that said 'error'), or '' if none comes."""
         with self._lock:
             try:
-                return self._t.read_until(b"#", timeout).decode("ascii", "replace")[:-1] if self._t else ""
+                return self._t.read_until(b"#", timeout).decode(ENCODING)[:-1] if self._t else ""
             except MountError:
                 return ""
 

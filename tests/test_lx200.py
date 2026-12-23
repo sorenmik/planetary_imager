@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from planetary_imager.hardware.lx200 import MeadeMount, ZwoAmMount, format_dec_low, format_ra_low, parse_ra
+from planetary_imager.hardware.lx200 import MeadeMount, ZwoAmMount, format_dec_low, format_ra_low, parse_dec, parse_ra
 from planetary_imager.hardware.mount import MountError
 from planetary_imager.hardware.sim.mount import SimMount
 from planetary_imager.hardware.sim.onstep_server import FakeLx200Server
@@ -96,6 +96,28 @@ def test_meade_low_precision_switched(meade):
     assert m.high_precision
     assert m.get_alignment() == ("altaz" if sim.sky.mount_type == "altaz" else "eq")
     assert m.get_pier_side() is None
+
+
+def test_meade_handsets_send_a_degree_sign_of_their_own(meade):
+    """The byte 0xDF, which is no ASCII: it was thrown away, and no position could be read."""
+    m, sim, _ = meade
+    assert "\xdf" in m.command(":GD#", "hash") and "*" not in m.command(":Gt#", "hash")
+    ra, dec = m.get_radec()
+    tra, tdec = sim.true_radec()
+    assert abs(ra - tra) * 54000 < 16 and abs(dec - tdec) * 3600 < 2
+    assert m.get_latitude() == pytest.approx(sim.sky.latitude, abs=0.01)
+    assert m.get_longitude() == pytest.approx(sim.sky.longitude, abs=0.01)
+    assert not m.is_slewing()
+    m.goto_offset(0.0, 1800.0)
+    assert m.is_slewing()  # (bars, no ASCII either)
+    m.wait_idle(timeout=10)
+    assert (sim.true_radec()[1] - tdec) * 3600 == pytest.approx(1800, abs=3)
+
+
+@pytest.mark.parametrize("text, deg", [("+21\xdf04", 21 + 4 / 60), ("-05\xdf30'36", -5.51), ("+21*04:30", 21.075),
+                                       ("-100\xdf15", -100.25), ("+08\xdf00:00", 8.0)])
+def test_the_ways_a_dec_is_written(text, deg):
+    assert parse_dec(text + "#") == pytest.approx(deg)
 
 
 def test_meade_pulse_is_a_timed_move(meade):

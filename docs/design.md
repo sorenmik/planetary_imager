@@ -526,7 +526,7 @@ Rules every driver keeps:
 | Purpose | Command | Reply | Dialects |
 |---|---|---|---|
 | Identify | `:GVP#` | `On-Step#` / `OnStepX#`, `AM5#`, `Autostar#` … | Meade first sends ACK (`0x06` → `A` alt-az, `P` polar, `L` land) |
-| Read RA / Dec | `:GR#`, `:GD#` | `HH:MM:SS#`, `sDD*MM:SS#` (low precision `HH:MM.T#`, `sDD*MM#` before `:U#`) | |
+| Read RA / Dec | `:GR#`, `:GD#` | `HH:MM:SS#`, `sDD*MM:SS#` (low precision `HH:MM.T#`, `sDD*MM#` before `:U#`) | Meade's handsets send the byte `0xDF` for `*` (their display's degree sign) and `'` before the seconds, so replies are read as Latin-1 |
 | Set target | `:SrHH:MM:SS#`, `:SdsDD*MM:SS#` | `1` / `0` (ZWO: `e<n>#`) | |
 | GoTo | `:MS#` | `0` = OK; else a code (OnStep), `e<n>#` (ZWO), `1<message>#` (Meade) | |
 | Slewing? | `:D#` (`:GU#` on ZWO: no `N` while slewing; `:Gps#` 2 = parked) | `#` when idle | |

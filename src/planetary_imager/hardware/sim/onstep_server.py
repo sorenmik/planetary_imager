@@ -7,7 +7,7 @@ import logging
 import socket
 import threading
 
-from ..lx200 import format_dec, format_dec_low, format_ra, format_ra_low, parse_dec, parse_ra
+from ..lx200 import ENCODING, format_dec, format_dec_low, format_ra, format_ra_low, parse_dec, parse_ra
 from .mount import SimMount
 
 log = logging.getLogger(__name__)
@@ -72,7 +72,7 @@ class FakeLx200Server:
                         break
                     if reply is not None:
                         try:
-                            conn.sendall(reply.encode("ascii"))
+                            conn.sendall(reply.encode(ENCODING))
                         except OSError:
                             return
 
@@ -81,7 +81,11 @@ class FakeLx200Server:
         return (format_ra(h) if self._high_precision else format_ra_low(h)) + "#"
 
     def _dec(self, d: float) -> str:
-        return (format_dec(d) if self._high_precision else format_dec_low(d)) + "#"
+        return self._degrees(format_dec(d) if self._high_precision else format_dec_low(d)) + "#"
+
+    def _degrees(self, text: str) -> str:
+        """A real Meade handset sends its display's degree sign, the byte 0xDF, and ' before the seconds."""
+        return text.replace("*", "\xdf").replace(":", "'") if self.dialect == "meade" else text
 
     def handle(self, cmd: str) -> str | None:
         m = self.mount
@@ -110,11 +114,11 @@ class FakeLx200Server:
             if cmd == "Gt":  # low precision, as OnStep answers: sDD*MM
                 lat = m.get_latitude()
                 a = int(round(abs(lat) * 60))
-                return f"{'-' if lat < 0 else '+'}{a // 60:02d}*{a % 60:02d}#"
+                return self._degrees(f"{'-' if lat < 0 else '+'}{a // 60:02d}*{a % 60:02d}#")
             if cmd == "Gg":  # LX200: west positive, sDDD*MM
                 lon = -m.get_longitude()
                 a = int(round(abs(lon) * 60))
-                return f"{'-' if lon < 0 else '+'}{a // 60:03d}*{a % 60:02d}#"
+                return self._degrees(f"{'-' if lon < 0 else '+'}{a // 60:03d}*{a % 60:02d}#")
             if cmd == "Gm" and not meade:
                 return (m.get_pier_side() or "N") + "#"
             if cmd.startswith("Sr"):
@@ -128,8 +132,9 @@ class FakeLx200Server:
                     return "1Object Below Horizon#"
                 m.goto(*self._target)
                 return "0"
-            if cmd == "D":
-                return ("\x7f#" if m.is_slewing() else "#")
+            if cmd == "D":  # (a classic LX200: a bar of 0xFF characters, and spaces when it has arrived)
+                bar, none = ("\xff" * 8, " " * 8) if meade else ("\x7f", "")
+                return (bar if m.is_slewing() else none) + "#"
             if cmd.startswith("Mg") and len(cmd) > 3 and not meade:
                 if z and not m.tracking:  # ZWO: guide commands only while tracking
                     return None
