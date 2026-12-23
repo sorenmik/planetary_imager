@@ -3,11 +3,13 @@ import threading
 import time
 from datetime import datetime, timezone
 
+import numpy as np
 import pytest
 
 from planetary_imager.capture import engine as engine_module
 from planetary_imager.capture.engine import CaptureEngine, RecordSpec
-from planetary_imager.control.guiding import CalibrationError, DiskSource, calibrate
+from planetary_imager.control.guiding import (LET_GO_AFTER, Calibration, CalibrationError, DiskSource, LockOn,
+                                              LockSettings, calibrate)
 from planetary_imager.control.mosaic import MosaicRunner, MosaicSettings
 from planetary_imager.hardware.camera import CameraError, Roi
 from planetary_imager.hardware.lx200 import MeadeMount, ZwoAmMount
@@ -161,6 +163,60 @@ def test_calibration_can_be_stopped():
         m.halt()
         t.join(5)
         assert result == ["stopped"] and len(pulses) == 1
+    finally:
+        eng.stop()
+
+
+def _corrections_until_it_lets_go(moves, noise, steps, start=(4.0, 2.0)):
+    """The loop without a camera: `moves` is what a correction does to the picture (the identity: what was asked)."""
+    lock = LockOn(None, None, Calibration(np.eye(2)), None, (0, 0))
+    rng, at = np.random.default_rng(3), np.array(start)
+    for n in range(steps):
+        e = at + rng.normal(0, noise, 2)
+        if np.hypot(*e) < lock.s.deadband_px:
+            lock._tries.clear()
+            continue
+        if lock._not_helping(e):
+            return n, float(np.hypot(*at))
+        u = np.clip(lock.s.kp * e, -95, 95)
+        lock._tries.append((e, u))
+        at = at - moves @ u
+    return None
+
+
+@pytest.mark.parametrize("moves", [-np.eye(2), np.diag([1.0, -1.0]), np.array([[0.0, -1.0], [1.0, 0.0]])],
+                         ids=["the other side of the pier", "Dec reversed", "camera turned"])
+def test_lock_on_lets_go_with_a_wrong_calibration(moves):
+    n, far = _corrections_until_it_lets_go(moves, 1.0, 60)
+    assert LET_GO_AFTER <= n <= 12 and far < 150
+
+
+def test_lock_on_is_not_fooled_by_poor_seeing():
+    """Errors that grow five times in a row come by chance too: about every ten minutes here."""
+    turned = np.array([[0.94, -0.34], [0.34, 0.94]])  # (a calibration 20 degrees off still works)
+    for moves in (np.eye(2), turned):
+        assert _corrections_until_it_lets_go(moves, 8.0, 10000) is None
+
+
+def test_lock_on_lets_go_before_the_object_is_gone():
+    sky, m, cam, eng = _rig("jupiter", Roi(548, 340, 2000, 1400))
+    pulses = []
+    pulse = m.pulse_guide
+    m.pulse_guide = lambda d, ms: (pulses.append((d, ms)), pulse(d, ms))
+    try:
+        a = cam.pixel_scale(sky.optics.focal_mm)
+        px_per_ms = 0.5 * 15.041 / a / 1000
+        right = np.linalg.solve(sky.sensor_to_sky_matrix(cam.info), -np.eye(2))
+        right = right / np.hypot(*right) * px_per_ms
+        lock = LockOn(eng, m, Calibration(-right), DiskSource(), (cam.info.max_width / 2 + 15, cam.info.max_height / 2),
+                      LockSettings(interval_s=0.1))
+        lock.start()
+        lock._thread.join(40)
+        assert not lock.active and lock.state == "let go" and "Calibrate again" in lock.why
+        assert len(lock.history) <= 12 and np.hypot(*lock.error_px) < 400
+        n = len(pulses)
+        time.sleep(0.5)
+        assert len(pulses) == n and _still(m)
     finally:
         eng.stop()
 

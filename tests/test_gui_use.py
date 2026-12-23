@@ -2,6 +2,7 @@
 import os
 import time
 
+import numpy as np
 import pytest
 
 pytest.importorskip("PySide6")
@@ -149,6 +150,20 @@ def test_stop_button_stops_a_calibration(app, window, with_mount):
     assert pump(app, 10, lambda: window.mount_panel.cal_b.isEnabled())
     assert len(pulses) == 1 and window.ctx.calibration is None
     assert "Calibration failed: stopped" in window.logbox.toPlainText()
+
+
+def test_lock_on_that_lets_go_is_told(app, window, with_mount):
+    from planetary_imager.control.guiding import Calibration
+
+    window.ctx.calibration = Calibration(np.eye(2) * 0.04)
+    p = window.mount_panel
+    p.lock_b.setChecked(True)
+    lock = window.ctx.lock
+    lock._not_helping = lambda e: True
+    lock.target = lock.target + 50
+    assert pump(app, 20, lambda: window.ctx.lock is None)
+    assert not p.lock_b.isChecked() and p.lock_b.text() == "Lock" and "let go" in p.err.text()
+    assert window.logbox.toPlainText().count("Lock-on let go: 5 corrections in a row did not help") == 1
 
 
 @pytest.mark.parametrize("how", ["close", "disconnect"])

@@ -212,6 +212,11 @@ def calibrate(mount: Mount, tap: FrameTap, src: PositionSource, step_ms: int = 1
 
 
 # --------------------------------------------------------------------------- lock-on loop
+LET_GO_AFTER = 5  # corrections in a row that did not help (see LockOn._not_helping)
+LET_GO_WHY = (f"{LET_GO_AFTER} corrections in a row did not help, the error only grew. Calibrate again: the telescope "
+              "may have changed sides of the pier, or the camera was turned. Or the mount is not tracking")
+
+
 @dataclass
 class LockSettings:
     interval_s: float = 1.0
@@ -234,7 +239,9 @@ class LockOn:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._integral = np.zeros(2)
-        self.state = "idle"
+        self._tries: list[tuple[np.ndarray, np.ndarray]] = []  # (error, how far it was corrected) since the last lock
+        self.state = "idle"  # idle | correcting | locked | centred | lost | let go | error
+        self.why = ""  # why it ended by itself (let go, error)
         self.error_px: np.ndarray | None = None
         self.history: list[tuple[float, float, float]] = []  # (t, ex, ey): the averaged errors acted on
         # every frame's own error (t = exposure start), also while a correction pulse moves the field:
@@ -249,6 +256,7 @@ class LockOn:
 
     def start(self) -> None:
         self._stop.clear()
+        self._tries.clear()
         self._thread = threading.Thread(target=self._run, name="lock-on", daemon=True)
         self._thread.start()
 
@@ -274,6 +282,23 @@ class LockOn:
         self.fast.append((f.exposure_start, float(e[0]), float(e[1])))
         if len(self.fast) > 30000:
             del self.fast[:-20000]
+
+    def _not_helping(self, e: np.ndarray) -> bool:
+        """Whether the corrections push the object away (e: the error now). With a calibration from the other side of
+        the pier, or a camera that was turned since, each one makes the error bigger, until the object is gone.
+
+        Errors that grow a few times in a row are not enough to tell: in poor seeing that happens several times an
+        hour. So the picture must also not have moved the way it was pushed (sum: 1 when it did all of it, 0 when it
+        did nothing, -1 when it went the opposite way)."""
+        t = self._tries[-LET_GO_AFTER:]
+        errors = [a for a, _ in t] + [e]
+        size = [float(np.hypot(*a)) for a in errors]
+        if (len(t) < LET_GO_AFTER or any(b <= a for a, b in zip(size, size[1:]))
+                or size[-1] - size[0] <= 3 * self.s.deadband_px):
+            return False
+        pushed = sum(float(u @ u) for _, u in t)
+        came = sum(float((a - b) @ u) for a, b, (_, u) in zip(errors, errors[1:], t))
+        return came < 0.3 * pushed
 
     def _watch(self, tap: FrameTap, seconds: float) -> None:
         """Wait `seconds` (a pulse is running) while still measuring every frame for the live plot."""
@@ -312,10 +337,15 @@ class LockOn:
                 del self.history[:-600]
                 if np.hypot(*e) < self.s.deadband_px:
                     self.state = "locked"
+                    self._tries.clear()
                     if self.s.once:
                         self.state = "centred"
                         break
                     continue
+                if self._not_helping(e):
+                    self.state, self.why = "let go", LET_GO_WHY
+                    log.warning("lock-on let go; errors: %s px", [np.round(a).tolist() for a, _ in self._tries[-9:]])
+                    break
                 self.state = "correcting"
                 self._integral = np.clip(self._integral + e, -50, 50)
                 u = self.s.kp * e + self.s.ki * self._integral
@@ -324,6 +354,8 @@ class LockOn:
                 ms_ra = float(np.clip(ms_ra, -self.s.max_pulse_ms, self.s.max_pulse_ms))
                 ms_dec = float(np.clip(ms_dec, -self.s.max_pulse_ms, self.s.max_pulse_ms))
                 self.last_pulses = (ms_ra, ms_dec)
+                self._tries.append((e, cal.J @ (ms_ra, ms_dec)))
+                del self._tries[:-30]
                 if self._stop.is_set():
                     break
                 if abs(ms_ra) >= 10:
@@ -332,8 +364,8 @@ class LockOn:
                     self.mount.pulse_guide("N" if ms_dec > 0 else "S", int(abs(ms_dec)))
                 self._watch(tap, max(abs(ms_ra), abs(ms_dec)) / 1000 + 0.05)  # (the pulse runs meanwhile)
                 self.mount.wait_idle(timeout=30)
-        except Exception:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
             log.exception("lock-on")
-            self.state = "error"
+            self.state, self.why = "error", str(e) or type(e).__name__
         finally:
             self.engine.remove_tap(tap)

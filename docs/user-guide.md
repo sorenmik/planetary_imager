@@ -454,7 +454,8 @@ rather than continuous Auto.
 3. Press **Lock** (it turns solid orange while on, with its state beside it). *Hold at* chooses the
    sensor centre or where the object is now; *Gain* is how much of the error each correction takes
    away, and errors smaller than the *Deadband* are left alone (seeing). The graph shows the error of
-   every frame.
+   every frame. If five corrections in a row only make the error bigger, lock-on **lets go** and says so:
+   calibrate again.
 
 What is tracked follows Capture → Follow: the planet's disk, or (Surface) the whole field.
 
@@ -700,7 +701,7 @@ the complete log, `app.log`.
 | "Refused a relative GoTo" / "the picture moved … of what the mount was told" | The mount's clutches are tight, and focal length, Barlow and pixel size are right (Setup tab); then calibrate again. |
 | A file named `.recording-….ser.part` | A recording that was cut short (the program or the computer stopped), or that another program held open. Rename it to end in `.ser`: the frames can be read, but may lack their times. |
 | Frames dropped while recording | The disk is too slow: watch the queue % in the status bar; use a smaller ROI or 8 bit. |
-| Lock-on drifts away after turning the camera | Calibrate again (the calibration is in pixels). |
+| "Lock-on let go" | The corrections pushed the object away. Calibrate again: the camera was turned, or the telescope is on the other side of the pier. And check that the mount is tracking. |
 | The Object view is turned or mirrored wrong | Calibrate lock-on (Mount tab); without it, drag the picture to match and use ⇋ (or set it on the Setup tab). |
 | The Object view's Sun is a plain disk | Today's image needs the internet once; the messages say if the download failed. |
 | The Great Red Spot is in the wrong place | Setup tab: press **Update now**, or type a recent longitude from JUPOS, the BAA or ALPO. The online values are partly extrapolated, so they can be a few degrees off (each degree is about 1⅔ minutes of transit time). |

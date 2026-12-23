@@ -2374,8 +2374,15 @@ class MountPanel(Panel):
         self._update_field()
         c = self._centring
         if c is not None and not c.active:
-            self.win.log("Clicked spot centred" if c.state == "centred" else f"Centring stopped ({c.state})")
+            self.win.log("Clicked spot centred" if c.state == "centred" else
+                         f"⚠ Centring stopped: {c.why}" if c.why else f"Centring stopped ({c.state})")
             self._centring = None
+        lk = self.ctx.lock
+        if lk is not None and not lk.active and lk.why:  # it ended by itself
+            what = "let go" if lk.state == "let go" else "stopped"
+            self.win.log(f"⚠ Lock-on {what}: {lk.why}")
+            self.lock_b.setChecked(False)
+            self.err.setText(f"{what} (see the messages)")
         if self._reaiming:
             lock = self.ctx.lock
             if self._centring is None and (lock is None or lock.state == "locked"):  # the spot has arrived
