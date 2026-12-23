@@ -180,7 +180,8 @@ On a clear night with a planet or the Moon up:
 * **Image scale**: Setup → Image scale → **Measure** on a planet's disk or the Moon. The Barlow factor
   it finds is plausible and repeats within about 1 %.
 * **Focus**: the focus meter's curve peaks where the image looks sharpest.
-* **ADC** (colour camera): the arrow points along the vertical and shrinks as the ADC is adjusted.
+* **ADC** (colour camera): the arrow points along the vertical and shrinks as the ADC is adjusted. On Mars
+  and Venus: is the picture free of colour fringes when the reading is at its lowest (within about 0.1–0.2″)?
 * **Collimation**: the donut on a defocused star; learning the screws, if the telescope has them.
 * **Moon labels**: Capture → Follow *Surface*, Moon tab → labels. The plate solve succeeds, and the
   names sit on the right craters at the edges of the field too.

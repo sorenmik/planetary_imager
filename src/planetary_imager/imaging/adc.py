@@ -1,4 +1,4 @@
-"""ADC helper: measures residual atmospheric dispersion as the blue-minus-red centroid vector."""
+"""ADC helper: measures residual atmospheric dispersion, how far the blue picture of the planet is from the red one."""
 from __future__ import annotations
 
 import math
@@ -13,7 +13,7 @@ from .tracking import find_disk
 
 @dataclass
 class AdcResult:
-    dx: float  # B - R centroid, frame px (smoothed)
+    dx: float  # B - R, frame px (smoothed)
     dy: float
     raw_dx: float
     raw_dy: float
@@ -38,8 +38,86 @@ def _ranks(img: np.ndarray, *fractions: float) -> list[float]:
     return [float(v[i]) for i in idx]
 
 
+MIN_OUTLINE_PX = 10  # a smaller disk (or a star) has no outline to speak of, and no polar cap either: its centroid
+
+
+def outline_shift(bgr: np.ndarray, start: tuple[float, float]) -> tuple[float, float] | None:
+    """How far the planet's outline is shifted between red and blue (B - R, px), from the first guess `start`.
+
+    The centroids are pulled by whatever is not equally bright in both colours: Mars' polar cap, and the terminator of
+    Venus, Mars and Mercury (0.2-0.3″). The limb is a sharp edge at the same place in every colour. So: across the
+    outline, find the steepest fall in both colours; the shift that explains the differences all round is the answer.
+    Where the fall is not steep (the terminator) or does not fit the rest, it counts less or not at all."""
+    half = 2 if max(bgr.shape[:2]) > 500 else 1  # a large disk has pixels to spare
+    chans = []
+    for ch in (0, 2):
+        c = cv2.extractChannel(bgr, ch)
+        if half > 1:
+            c = cv2.resize(c, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+        c = cv2.GaussianBlur(c.astype(np.float32), (0, 0), 1.0)
+        lo, hi = _ranks(c, 0.05, 0.995)
+        if hi <= lo:
+            return None
+        chans.append((c - lo) / (hi - lo))
+    blue, red = chans
+    h, w = red.shape
+    first = np.array(start, float) / half
+    shift = first
+    moved = cv2.warpAffine(blue, np.float32([[1, 0, -shift[0]], [0, 1, -shift[1]]]), (w, h),
+                           borderMode=cv2.BORDER_REPLICATE)
+    lum = (moved + red) / 2
+    mask = cv2.compare(lum, 0.35, cv2.CMP_GT)
+    size = math.sqrt(cv2.countNonZero(mask))
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    if size < MIN_OUTLINE_PX or not contours:
+        return None
+    pts = max(contours, key=len)[:, 0, :]
+    pts = pts[np.linspace(0, len(pts) - 1, min(len(pts), 360)).astype(int)]
+    # the direction outwards at each point of the outline
+    lum = cv2.GaussianBlur(lum, (0, 0), max(1.0, size / 25))
+    n = -np.stack([cv2.Sobel(lum, cv2.CV_32F, *d, ksize=5)[pts[:, 1], pts[:, 0]] for d in ((1, 0), (0, 1))], axis=1)
+    n /= np.hypot(n[:, 0], n[:, 1])[:, None] + 1e-9
+    reach = max(4.0, min(14.0, size / 4))  # px on both sides of the outline
+    along = np.arange(-reach, reach + 0.01, 0.5, dtype=np.float32)
+    mx, my = (pts[:, i:i + 1] + n[:, i:i + 1] * along for i in (0, 1))
+    k = max(3, len(pts) // 60) | 1  # neighbours on the outline averaged, against the noise
+
+    def edge(img: np.ndarray, d: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Where the brightness falls most steeply across the outline (px), and how good an edge that is (0..1)."""
+        p = cv2.remap(img, (mx + d[0]).astype(np.float32), (my + d[1]).astype(np.float32), cv2.INTER_LINEAR,
+                      borderMode=cv2.BORDER_REPLICATE)
+        p = cv2.blur(np.vstack([p[-k:], p, p[:k]]), (1, k))[k:-k]
+        fall, at = np.maximum(p[:, :-2] - p[:, 2:], 0), along[1:-1]
+        j = np.argmax(fall, axis=1)
+        top = fall[np.arange(len(fall)), j]
+        w = np.maximum(fall - top[:, None] / 2, 0) * (np.abs(at - at[j][:, None]) <= reach / 2)
+        e = (w * at).sum(axis=1) / (w.sum(axis=1) + 1e-9)
+        steep = top / (p.max(axis=1) - p.min(axis=1) + 1e-6)
+        steep = steep / (np.percentile(steep, 90) + 1e-9)
+        return e, np.where((np.abs(e) < 0.8 * reach) & (top > np.percentile(top, 90) / 4), steep, 0)
+
+    er, good_r = edge(red, np.zeros(2))
+    a = np.column_stack([n, np.ones(len(n))])
+    for _ in range(3):
+        eb, good_b = edge(blue, shift)
+        good = np.minimum(np.minimum(good_b, good_r), 1)
+        w0 = w = np.where(good > 0.6, good, 0) ** 2
+        if np.count_nonzero(w0) < 8:
+            return None
+        # blue - red across the outline = shift · outwards + a little more all round (limb darkening, seeing)
+        for _ in range(4):
+            aw = a * w[:, None]
+            x = np.linalg.solve(a.T @ aw + np.diag([1e-3, 1e-3, 1.0]) * w.sum(), aw.T @ (eb - er))
+            off = np.abs(eb - er - a @ x)
+            w = w0 * np.clip(1 - (off / (5 * (np.median(off[w0 > 0]) + 0.02))) ** 2, 0, 1) ** 2
+        shift = shift + x[:2]
+    if math.dist(shift, first) > max(4.0, size / 4):  # (it has found something else)
+        return None
+    return float(shift[0]) * half, float(shift[1]) * half
+
+
 def dispersion_vector(raw: np.ndarray, bayer: str | None) -> tuple[float, float, tuple[float, float]] | None:
-    """Single-frame (dx, dy) = centroid_B - centroid_R in frame pixels."""
+    """Single-frame (dx, dy) = blue - red in frame pixels, by the outline, or the centroids of a very small object."""
     fh, fw = raw.shape[:2]
     if min(fh, fw) < 2:
         return None
@@ -63,8 +141,11 @@ def dispersion_vector(raw: np.ndarray, bayer: str | None) -> tuple[float, float,
     mx, my, mw, mh = cv2.boundingRect(mask)
     if mw == 0:
         return None
-    # the colours are needed inside the mask only: demosaic just its box (at full resolution, so that blue
-    # and red are measured on the same pixels)
+    # the colours are needed inside the mask only, and a little around it for the outline: demosaic just this box (at full
+    # resolution, so that blue and red are measured on the same pixels)
+    right, bottom = min(mask.shape[1], mx + mw + 4), min(mask.shape[0], my + mh + 4)
+    mx, my = max(0, mx - 4), max(0, my - 4)
+    mw, mh = right - mx, bottom - my
     x0, y0 = x0 + 2 * mx, y0 + 2 * my
     bgr = debayer(sub[2 * my:2 * (my + mh), 2 * mx:2 * (mx + mw)], bayer)
     mask = cv2.resize(mask[my:my + mh, mx:mx + mw], (2 * mw, 2 * mh), interpolation=cv2.INTER_NEAREST)
@@ -77,7 +158,8 @@ def dispersion_vector(raw: np.ndarray, bayer: str | None) -> tuple[float, float,
             return None
         cents.append((mo["m10"] / mo["m00"], mo["m01"] / mo["m00"]))
     (bx, by), (rx, ry) = cents
-    return bx - rx, by - ry, (x0 + (bx + rx) / 2, y0 + (by + ry) / 2)
+    dx, dy = outline_shift(bgr, (bx - rx, by - ry)) or (bx - rx, by - ry)
+    return dx, dy, (x0 + (bx + rx) / 2, y0 + (by + ry) / 2)
 
 
 class AdcAssistant:

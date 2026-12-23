@@ -1133,8 +1133,22 @@ How the measurement stays at 1–5 ms per frame even on a full 6 Mpx frame: [sec
 
 * The planet is found on a small copy of the frame, a mask is made from the 2×2 means around it, and only
   the mask's box is demosaiced. Then each of the B and R channels' background-subtracted centroids is
-  taken inside the mask. The result is the **dispersion vector d = c_B − c_R** in pixels, with an
-  exponential moving average to suppress seeing.
+  taken inside the mask: d = c_B − c_R is the first guess.
+* **The outline decides** (`outline_shift`). The centroids are pulled by whatever is not equally bright in both
+  colours: Mars' polar cap, and the terminator of Venus and Mars. The limb is a sharp edge at the same place in
+  every colour. Across up to 360 points of the outline, the place of the steepest fall is found in blue and in red. The
+  shift d that explains the differences all round (difference = d · outward direction + a constant for limb darkening) is
+  fitted three times, each from the last. Edges that are not steep (the terminator) or do not fit count less or not
+  at all. An object under 10 px (a star) keeps the centroids.
+
+  | Error with a perfect ADC, simulated, seeing 1″ and 2.5″ | centroids | outline |
+  |---|---|---|
+  | Mars, 9″ and 14″, polar cap | 0.22–0.31″ | 0.08–0.14″ |
+  | Mars, 5.5″, phase | 0.02–0.12″ | 0.12″ |
+  | Venus, four phases | 0.07–0.21″ | 0.03–0.10″ |
+  | Jupiter, Saturn | 0.02–0.06″ | 0.00–0.02″ |
+
+* The result is the **dispersion vector** in pixels, with an exponential moving average to suppress seeing.
 * The display shows an arrow on the live view (scaled ×20) starting at the planet's centre, its length
   in pixels and arcseconds, its angle, the trend (getting better or worse) and the minimum reached so far.
 * Procedure for an ADC: (1) with the prisms at zero, turn the whole ADC so the arrow lines up with the
@@ -1915,6 +1929,7 @@ flowchart LR
     B --> M["2×2 means of the box → threshold → mask"]
     M --> D["demosaic only the mask's box<br/>(full resolution, so B and R share pixels)"]
     D --> C["B and R moments inside the mask,<br/>whole-number arithmetic"]
+    C --> O["steepest fall across the outline in B and R<br/>(≤ 360 points, half size above 500 px)"]
 ```
 
 60–100 ms → 2–5 ms on a full frame in the app (1.5–3.5 ms in the [benchmarks](#benchmarks)): the planet's box is a few percent of the frame, and nothing outside

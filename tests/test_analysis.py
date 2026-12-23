@@ -1,9 +1,13 @@
 import math
+from datetime import datetime
 
 import numpy as np
 import pytest
 
-from planetary_imager.imaging.adc import AdcAssistant
+from planetary_imager.hardware.camera import Roi
+from planetary_imager.hardware.sim.camera import SimCamera
+from planetary_imager.hardware.sim.sky import SimSky
+from planetary_imager.imaging.adc import AdcAssistant, dispersion_vector, outline_shift
 from planetary_imager.imaging.autoexpose import AutoExposure, measure_level
 from planetary_imager.imaging.collimation import LimbAnalyzer, analyze_donut, analyze_star
 from planetary_imager.imaging.debayer import bin2_luma
@@ -39,6 +43,47 @@ def test_adc_vector(cam):
     for _ in range(15):
         r = a.update(cam.read_frame().data, "RGGB")
     assert r.magnitude < 0.25 * expected
+
+
+@pytest.mark.parametrize("planet, when, was", [("mars", "2026-12-20", 0.31), ("mars", "2027-02-19", 0.22),
+                                              ("venus", "2026-12-20", 0.21), ("jupiter", "2026-12-20", 0.04)])
+def test_adc_vector_is_not_pulled_by_a_polar_cap_or_a_phase(planet, when, was):
+    """With a perfect ADC the reading must be 0. The centroids gave `was` arcsec: Mars' polar cap is brighter in blue,
+    and the terminator is not at the same place in blue and in red."""
+    sky = SimSky(planet, seed=3)
+    sky.set_time(datetime.fromisoformat(when + "T21:00+00:00"))
+    o = sky.optics
+    o.focus_pos, o.seeing_fwhm = o.best_focus, 1.5
+    c = SimCamera(sky, realtime=False)
+    c.open()
+    c.set_control("exposure", {"mars": 6000, "venus": 1800, "jupiter": 3200}[planet])
+    c.set_control("gain", 200)
+    c.start()
+    c.set_roi(Roi(1548 - 320, 1040 - 240, 640, 480))
+    scale = c.pixel_scale(o.focal_mm)
+
+    def reading():
+        v = [dispersion_vector(f.data, f.bayer)[:2] for f in (c.read_frame() for _ in range(8))]
+        return np.mean(v, axis=0) * scale
+
+    try:
+        o.adc_dispersion = 0.0
+        assert math.hypot(*reading()) < (0.03 if planet == "jupiter" else 0.17)
+        o.adc_dispersion, o.adc_angle_deg = 1.0, 30.0
+        assert math.dist(reading(), (math.cos(math.radians(30)), 0.5)) < (0.05 if planet == "jupiter" else 0.17)
+    finally:
+        c.close()
+
+
+def test_adc_vector_of_a_star_and_of_nothing(cam):
+    """Too small for an outline: its centroid, as before."""
+    img = np.zeros((200, 200, 3), np.float32)
+    yy, xx = np.mgrid[:200, :200]
+    for ch, x in ((0, 101.5), (1, 100.75), (2, 100.0)):
+        img[..., ch] = 200 * np.exp(-((xx - x) ** 2 + (yy - 90) ** 2) / (2 * 2.0 ** 2))
+    dx, dy, _ = dispersion_vector(img.astype(np.uint8), None)
+    assert dx == pytest.approx(1.5, abs=0.1) and dy == pytest.approx(0, abs=0.1)
+    assert outline_shift(np.zeros((40, 40, 3), np.uint8), (0.0, 0.0)) is None
 
 
 def test_autoexposure_converges(cam):

@@ -419,6 +419,10 @@ from red.
 
 *Always show arrow in preview* keeps measuring while other tabs are open.
 
+The shift is measured on the planet's outline, so Mars' polar cap and the phase of Venus do not count. On Jupiter and
+Saturn the reading is good to a few hundredths of an arcsecond, on Mars, Venus and Mercury to about 0.1–0.2″. When the arrow
+is that short, judge the last bit by the colour fringes in the picture.
+
 The ADC helper compares the blue and the red image, so it needs a colour camera; with a mono camera the tab
 says so. Through a single filter (R, G, B, IR) the dispersion is small, and set once with a colour camera,
 the ADC can stay as it is.

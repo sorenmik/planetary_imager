@@ -48,7 +48,9 @@ class AdcPanel(Panel):
         lay.addLayout(row)
         howto = QLabel("1) Prisms at zero: rotate the whole ADC until the arrow is parallel to the horizon's vertical "
                      "(level lever horizontal).\n2) Spread the prisms until the arrow is as short as possible. "
-                     "Blue is pulled toward the zenith, so the arrow points 'up' in the sky when under-corrected.")
+                     "Blue is pulled toward the zenith, so the arrow points 'up' in the sky when under-corrected.\n"
+                     "Measured on the planet's outline. On Mars, Venus and Mercury it is good to about 0.1–0.2″: when the "
+                     "arrow is that short, judge the last bit by the colour fringes in the picture.")
         howto.setWordWrap(True)
         lay.addWidget(howto)
         self.adc = AdcAssistant()
@@ -56,7 +58,8 @@ class AdcPanel(Panel):
         self.result = None
         self._update_plot()
         tip(self.big, "Measured atmospheric dispersion: how far the blue image is shifted from the red one, "
-                      "in pixels and arcseconds. Adjust the ADC to make it as small as possible.")
+                      "in pixels and arcseconds. Measured on the planet's outline, so that a polar cap or the phase "
+                      "does not count. Adjust the ADC to make it as small as possible.")
         tip(self.info, "Direction of the blue→red shift in the image, whether it is getting better, "
                        "and the best value so far.")
         tip(self.plot, "Dispersion over time: watch it drop while you adjust the ADC.\n"
