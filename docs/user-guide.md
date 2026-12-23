@@ -490,8 +490,10 @@ keep the speed set on the mount.
 
 **Manual**: the N/S/E/W buttons move the mount while held down, at the chosen rate. **■** stops everything:
 a GoTo, button moves, lock-on, a calibration and a mosaic. The mount stays where it is and goes on tracking
-(*Disconnect mount* and closing the program stop it in the same way). **Tracking** sets the
-tracking rate (sidereal, lunar, solar), and **Tracking on** starts or stops tracking; it shows the
+(*Disconnect mount* and closing the program stop it in the same way). **Tracking** is the
+tracking rate (sidereal, lunar, solar). It follows the object you pick at the top left: solar for the Sun, lunar for
+the Moon, sidereal for everything else; the messages say so, and you can choose another one afterwards.
+(A Celestron mount in alt-az mode takes the rate only from its hand controller.) And **Tracking on** starts or stops tracking; it shows the
 mount's own state and is greyed out when the mount cannot tell. Through ASCOM the buttons' east/west (or
 north/south) can be swapped on some drivers, because ASCOM leaves the direction to the driver; lock-on
 and click-to-centre are not affected (the calibration measures the directions).

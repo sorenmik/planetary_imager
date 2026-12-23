@@ -87,6 +87,10 @@ def test_tracking_and_move(cel):
     m.set_tracking(True)
     assert sim.tracking is True
     m.set_tracking_rate("lunar")
+    was, m._track_mode = m._track_mode, 1  # alt-az: a rate on one axis would be wrong
+    with pytest.raises(MountError, match="on the hand controller"):
+        m.set_tracking_rate("solar")
+    m._track_mode = was
     assert any(c[:1] == b"P" and c[3] in (6, 7) and c[4:6] == b"\xff\xfd" for c in srv.log)
     _, d0 = sim.true_radec()
     m.move("S", "find")

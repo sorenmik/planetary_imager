@@ -154,6 +154,7 @@ planetary-imager --camera-probe <kind> --probe-report probe-<model>.txt
 | Lock-on | **Lock** holds a planet (Planet) or the Moon's surface (Surface) for 15 minutes or more. Note the error graph's size and any steps. |
 | Click to centre | On the Moon, a click on a crater brings it to the centre of the image. |
 | Pier side | The side shown matches the telescope (German equatorial mounts; Sky-Watcher and Meade report none). |
+| Tracking rate | Pick the Sun (with the filter on), the Moon and a planet in turn: the messages say solar, lunar and sidereal, the mount's own display or driver shows the same, and tracking goes on. |
 | Close to the meridian | From 6 minutes before the Moon is highest: **Go to** on the Moon tab and **Start mosaic** (half an hour before) ask first. Does your mount turn the telescope over at such a GoTo? |
 | Meridian flip | After a flip (the mount's own, or by GoTo across the meridian), lock-on and the Moon labels keep working without a new calibration (OnStep, and Celestron's hand controller). Other mounts: at the first flip a running lock lets go and asks for a calibration, and the messages then say whether north and south change places on this mount: note it. The next flip needs none. |
 | Alt-az | The Mount tab's type set to *Alt-az*: lock-on keeps working for an hour while the field turns. |

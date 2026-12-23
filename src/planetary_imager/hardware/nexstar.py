@@ -258,6 +258,9 @@ class CelestronMount(Mount):
             self.passthrough(axis, 36, bytes([0]))
 
     def set_tracking_rate(self, rate: str) -> None:
+        if self._track_mode == 1:  # alt-az: both axes turn, at speeds that only the hand controller works out
+            raise MountError(f"set the {rate} rate on the hand controller (Menu → Tracking → Rate): in alt-az mode it "
+                             "cannot be set from here")
         code = TRACK_RATE_CODE[rate]
         msg = 7 if (self._lat or 0.0) < 0 else 6  # EQ south / EQ north
         self.passthrough(AXIS_RA, msg, bytes([code >> 8, code & 0xFF]))

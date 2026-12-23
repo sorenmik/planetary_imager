@@ -1261,6 +1261,14 @@ flowchart LR
   (`MainWindow.may_move_at_meridian`), the mosaic also when the Moon gets there within half an hour. "Go on" counts for
   that object and side of the pier, for three hours.
 
+### Tracking rate
+
+`MountPanel.rate_for_object`: the object picked sets the mount's rate, solar for the Sun (it drifts by 2.5″ a minute at
+the sidereal rate), lunar for the Moon, sidereal for the others. Once for each object, so a rate chosen by hand
+stays, and also when the mount is connected after the object was picked. When that would be the sidereal rate, a mount just
+connected is left as it is. Not during a mosaic, which sets the lunar rate and puts the old one back. Celestron mounts in
+alt-az mode refuse it (`nexstar.py`): the command sets one axis to a fixed speed, and there both axes turn.
+
 ### Mount type: field rotation and meridian flips
 
 `control/field.py`. A calibration is a snapshot of where the sky's east and north point on the sensor.

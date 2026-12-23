@@ -1296,6 +1296,7 @@ class MainWindow(QMainWindow):
             sun_data.source().refresh(self.log_threadsafe)  # today's image and sunspots (at most hourly)
         self.sequence._hint()
         self.collimation.object_changed()
+        self.mount_panel.rate_for_object()
         self.object_view_changed()
 
     def object_view_changed(self) -> None:

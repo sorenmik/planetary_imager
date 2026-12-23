@@ -20,6 +20,8 @@ from ..widgets import Panel, _pair_grid, _spin, box_plot, style, tip
 
 NO_ANSWER_S = 5.0  # a mount silent for so long, and asked three times or more, has lost its cable or its power
 
+OBJECT_RATE = {"sun": "solar", "moon": "lunar"}  # the tracking rate of an object; the others: sidereal
+
 
 class _CompactPlot(pg.PlotWidget):
     """A plot that asks for less height than pyqtgraph's 483 px. The tab's scroll area sizes the page from the
@@ -130,6 +132,8 @@ class MountPanel(Panel):
         self.track = QComboBox()
         self.track.addItems(["sidereal", "lunar", "solar"])
         self.track.currentTextChanged.connect(self._track)
+        self._rate_for: str | None = None  # the object the rate was last set for
+        self.rate_for_object()  # (the object of the last session)
         tip(self.track, "Tracking rate of the mount: sidereal for stars and planets, lunar for the Moon, "
                         "solar for the Sun.")
         grid.addWidget(tip(QLabel("Tracking"), "Tracking rate of the mount."), 1, 3)
@@ -323,13 +327,38 @@ class MountPanel(Panel):
             threading.Thread(target=finish, name="mount-stop", daemon=True).start()
         self.win.log("Mount stopped")
 
-    def _track(self, rate: str) -> None:
+    def _track(self, rate: str) -> bool:
         m = self.ctx.mount
         if m:
             try:
                 m.set_tracking_rate(rate)
             except Exception as e:  # noqa: BLE001
                 self.win.log(f"tracking: {e}")
+                return False
+        return True
+
+    def rate_for_object(self) -> None:
+        """Another object was picked: the Sun and the Moon move against the stars, so they have their own tracking rates
+        (the Sun drifts by 2.5″ a minute at the sidereal rate, the Moon by its own width an hour). Once for each
+        object: a rate chosen by hand afterwards stays."""
+        key = self.win.capture.body_key()
+        mosaic = self.ctx.mosaic
+        if key == self._rate_for or mosaic is not None and mosaic.active:  # (a mosaic sets its own)
+            return
+        self._rate_for = key
+        rate = OBJECT_RATE.get(key, "sidereal")
+        if rate == self.track.currentText():
+            return
+        self.track.blockSignals(True)
+        self.track.setCurrentText(rate)
+        self.track.blockSignals(False)
+        self._send_object_rate()
+
+    def _send_object_rate(self) -> None:
+        rate = self.track.currentText()
+        if self.ctx.mount is not None and self._track(rate):
+            self.win.log(f"The mount tracks at the {rate} rate now, for {self.win.capture.body.currentText()}"
+                         if self.win.capture.body_key() else f"The mount tracks at the {rate} rate now")
 
     def _tracking_clicked(self, on: bool) -> None:
         m = self._mount()
@@ -352,6 +381,8 @@ class MountPanel(Panel):
             self.track_on.setChecked(False)
             self.pos_label.setText("not connected")
             return
+        if self.track.currentText() != "sidereal":  # (the usual one: the mount's own setting is left as it is)
+            self._send_object_rate()
         try:
             t = m.get_tracking()
         except Exception:  # noqa: BLE001

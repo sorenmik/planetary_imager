@@ -794,9 +794,9 @@ def test_stop_during_the_goto_of_a_click(app, window, moon, with_mount):
     _stop_button(window).click()
     assert not with_mount.is_slewing()
     assert pump(app, 10, lambda: moon.panel._centring is None)
-    at = with_mount.true_radec()
+    at = window.ctx.sky.pointing()  # from the Moon: the mount follows it
     pump(app, 1.0)
-    assert with_mount.true_radec() == pytest.approx(at, abs=1e-5)
+    assert np.hypot(*(window.ctx.sky.pointing() - at)) < 1.0
 
 
 def test_near_the_meridian_a_click_uses_pulses(app, window, moon, monkeypatch):
@@ -831,6 +831,45 @@ def test_near_the_meridian_a_click_uses_pulses(app, window, moon, monkeypatch):
     assert "Slowly, with small corrections: a GoTo this close to the meridian" in moon.log()
     assert pump(app, 40, lambda: "Clicked spot centred" in moon.log())
     assert moon.gotos == [] and moon.off(*spot) < 3
+
+
+def test_the_tracking_rate_follows_the_object(app, window, with_mount):
+    """The Sun was tracked at the rate of the stars: it drifted away by 2.5" a minute."""
+    panel, sent = window.mount_panel, []
+    rate = with_mount.set_tracking_rate
+    with_mount.set_tracking_rate = lambda r: (sent.append(r), rate(r))
+    log = window.logbox.toPlainText
+    window.capture.set_body("jupiter")
+    sent.clear()
+    window._solar_filter = True
+    window.capture.set_body("sun")
+    assert sent == ["solar"] and panel.track.currentText() == "solar"
+    assert "The mount tracks at the solar rate now, for Sun" in log()
+    window.capture.set_body("moon")
+    assert sent == ["solar", "lunar"]
+    panel.track.setCurrentText("sidereal")  # by hand: it stays, also when the same object is picked again
+    window.capture.set_body("moon")
+    assert sent == ["solar", "lunar", "sidereal"] and panel.track.currentText() == "sidereal"
+    window.capture.set_body("sun")
+    window.capture.set_body("mars")
+    assert sent[-2:] == ["solar", "sidereal"]
+    sent.clear()
+    window.capture.set_body("saturn")
+    assert sent == []
+
+    # picked before the mount is connected; and a mount that has only one rate says so
+    window.capture.set_body("sun")
+    sent.clear()
+    panel.mount_connected(with_mount)
+    assert sent == ["solar"]
+
+    def cannot(r):
+        raise RuntimeError("only one rate")
+
+    with_mount.set_tracking_rate = cannot
+    window.capture.set_body("moon")
+    assert "tracking: only one rate" in log() and "lunar rate now" in log().split("solar rate now")[1]
+    assert log().count("lunar rate now") == 1
 
 
 @pytest.mark.parametrize("what", ["Go to", "The Moon mosaic"])
@@ -1005,8 +1044,8 @@ def test_stop_ends_a_go_to(app, window, goto, with_mount, when):
         assert goto.sent == [] and pump(app, 5, lambda: goto.sent)
         pump(app, 0.2)
     assert not with_mount.is_slewing()
-    n, at = len(goto.sent), with_mount.true_radec()
+    n, at = len(goto.sent), window.ctx.sky.pointing()  # from the Moon: the mount follows it
     pump(app, 4)
-    assert len(goto.sent) == n and with_mount.true_radec() == pytest.approx(at, abs=1e-5)
+    assert len(goto.sent) == n and np.hypot(*(window.ctx.sky.pointing() - at)) < 1.0
     assert ("Moon: stopped on the way to Plato" in goto.log()) == (when != "arrived")
     assert ("Moon: at Plato" in goto.log()) == (when == "arrived")
