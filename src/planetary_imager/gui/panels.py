@@ -2023,8 +2023,8 @@ class MountPanel(Panel):
                 lk.request_stop()
                 movers.append(lk.stop)
         if mosaic is not None and mosaic.active:
-            mosaic.request_stop(return_to_centre=False)
-            movers.append(lambda: mosaic.stop(return_to_centre=False))
+            mosaic.request_stop()
+            movers.append(mosaic.stop)
         errors = [m.halt()]
 
         def finish() -> None:
@@ -3085,7 +3085,8 @@ class MosaicPanel(Panel):
         tip(self.start_b, "Switch to the full sensor, calibrate the mount with small GoTo moves, then visit "
                           "every tile, place it precisely by matching lunar features, and record one SER file "
                           "per tile.")
-        tip(self.stop_b, "Stop the mosaic. Tiles recorded so far are kept.")
+        tip(self.stop_b, "Stop the mosaic. The mount stops where it is and goes on tracking. Tiles recorded so far are "
+                         "kept.")
         tip(self.map, "Tonight's Moon as the camera will see it, with the planned tiles in capture order.\n"
                       "Orange: planned. Green: placed by feature matching. Blue: placed via a neighbour. "
                       "Yellow: position not verified. Grey: skipped (dark). "
@@ -3318,8 +3319,9 @@ class MosaicPanel(Panel):
         return sol.frame if sol.ok else None
 
     def stop(self) -> None:
-        if self.ctx.mosaic:
-            threading.Thread(target=self.ctx.mosaic.stop, daemon=True).start()
+        """Stop, and the mount stays where it is, as with ■ on the Mount tab: also in the middle of a GoTo."""
+        if self.ctx.mosaic is not None and self.ctx.mosaic.active:
+            self.win.mount_panel.stop_everything()
 
     def _restore_camera(self) -> None:
         """Put the ROI and the stabiliser back as they were before the mosaic."""

@@ -1445,7 +1445,8 @@ flowchart TB
 * `tiles.json` records each tile's planned and measured position, its score, status and file name, and
   the plate-solved path (`solved_track`), which comes only from plate solves, independent of the
   mosaic's own registration, so it checks it.
-* At the end (done, stopped or failed) the mount returns to the Moon's centre.
+* When it is done (or has failed) the mount returns to the Moon's centre. When it is stopped, with any of the Stop
+  buttons, the mount stops where it is, also in the middle of a GoTo.
 
 ### Registration on lunar features
 
@@ -2075,7 +2076,7 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
   tells lock-on, centring, a calibration and the mosaic to send nothing more (`request_stop`), halts the mount
   (`Mount.halt`: `abort` for a GoTo, `stop` for button moves, both always tried), waits for them outside the
   window's thread, and halts once more for a move one of them had just begun. Most mounts finish a move by
-  themselves after the link is closed. A mosaic stopped this way does not point back at the Moon's centre.
+  themselves after the link is closed. The Moon mosaic tab's own Stop does the same.
 * **A relative GoTo of more than 5° is refused** (`mount.MAX_OFFSET_DEG`; the Moon is half a degree wide): it can
   only come from a wrong calibration. The mosaic also checks that the picture moved about as far as the mount
   was told to (a slipping clutch, a wrong focal length) before it plans any GoTo from it.

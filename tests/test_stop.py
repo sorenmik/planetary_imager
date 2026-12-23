@@ -227,6 +227,7 @@ def _mosaic(m, eng, cam, sky, tmp_path, logs):
 
 
 def test_mosaic_stopped_without_going_back(tmp_path):
+    """However it is stopped: it used to drive back to the Moon's centre with the Mosaic tab's own Stop."""
     sky, m, cam, eng = _rig("moon", Roi(0, 0, 1548, 1040, 2))
     gotos, logs = [], []
     goto = m.goto
@@ -239,10 +240,10 @@ def test_mosaic_stopped_without_going_back(tmp_path):
             time.sleep(0.02)
         assert run.active, logs
         assert m._track_rate == "lunar"
-        run.request_stop(return_to_centre=False)
+        run.request_stop()
         m.halt()
         n = len(gotos)
-        run.stop(return_to_centre=False)
+        run.stop()
         assert run.state == "stopped" and len(gotos) <= n + 1 and not any("centre" in x for x in logs[-2:])
         assert not run.active
         assert m._track_rate == "sidereal"  # (back to the Mount tab's: a planet would drift away at the Moon's)

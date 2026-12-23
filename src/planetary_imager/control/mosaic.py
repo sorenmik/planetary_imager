@@ -636,7 +636,6 @@ class MosaicRunner:
         self.state = "idle"
         self.current_tile: Tile | None = None
         self._stop = threading.Event()
-        self._return = True  # point back at the Moon's centre at the end
         self._thread: threading.Thread | None = None
         self.on_update: Callable[[], None] | None = None
         self.out_path: Path | None = None
@@ -657,17 +656,16 @@ class MosaicRunner:
 
     def start(self) -> None:
         self._stop.clear()
-        self._return = True
         self._thread = threading.Thread(target=self._run, name="mosaic", daemon=True)
         self._thread.start()
 
-    def request_stop(self, return_to_centre: bool = True) -> None:
-        """Stop without waiting for it. return_to_centre=False: leave the mount where it is (the user stopped it)."""
-        self._return = self._return and return_to_centre
+    def request_stop(self) -> None:
+        """Stop without waiting for it. The mount is sent nowhere any more, not back to the Moon's centre either: who
+        stops it wants it to stand still. (A GoTo that is under way goes on: stop the mount too.)"""
         self._stop.set()
 
-    def stop(self, return_to_centre: bool = True) -> None:
-        self.request_stop(return_to_centre)
+    def stop(self) -> None:
+        self.request_stop()
         self.engine.stop_recording(wait=True)
         if self._thread:
             self._thread.join(timeout=30)
@@ -788,7 +786,7 @@ class MosaicRunner:
             self._say(f"mosaic error: {e}")
         finally:
             self.engine.remove_tap(tap)
-            if self._return:
+            if not self._stop.is_set():
                 self._return_to_centre()
             if self.s.tracking_rate_after != self.s.tracking_rate:
                 try:
@@ -912,7 +910,7 @@ class MosaicRunner:
             self.mount.goto_offset(dra, ddec)
             time.sleep(0.2)
             self.mount.wait_idle(timeout=120)
-            if not self._return:  # (stopped on the way)
+            if self._stop.is_set():  # (on the way)
                 return
             self.current = np.zeros(2)
             self._say("back at the Moon's centre")

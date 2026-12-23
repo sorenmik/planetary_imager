@@ -139,6 +139,31 @@ def test_stop_button_stops_a_goto(app, window, with_mount):
     assert m.true_radec()[1] == pytest.approx(at, abs=1e-4) and at < dec + 2
 
 
+@pytest.mark.parametrize("button", ["Mosaic tab", "toolbar"])
+def test_mosaic_stop_leaves_the_mount_where_it_is(app, window, with_mount, button):
+    """Also in the middle of a GoTo, as the Mount tab's button does."""
+    from planetary_imager.control.mosaic import MosaicRunner, MosaicSettings
+
+    m, ctx = with_mount, window.ctx
+    run = ctx.mosaic = MosaicRunner(ctx.engine, m, 1.0, MosaicSettings(), log_cb=lambda x: None)
+
+    def one_long_goto(tap):
+        run._goto(0, 4 * 3600)
+
+    run._usable_start_exposure = one_long_goto
+    run._save = lambda t: None
+    dec = m.true_radec()[1]
+    run.start()
+    assert pump(app, 10, m.is_slewing)
+    pump(app, 0.3)
+    (window.mosaic.stop_b if button == "Mosaic tab" else window.rec_btn).click()
+    assert not m.is_slewing()
+    at = m.true_radec()[1]
+    assert pump(app, 10, lambda: not run.active) and run.state == "stopped"
+    pump(app, 0.3)
+    assert m.true_radec()[1] == pytest.approx(at, abs=1e-4) and at < dec + 2
+
+
 def test_stop_button_stops_a_calibration(app, window, with_mount):
     m = with_mount
     pulses = []

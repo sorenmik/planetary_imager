@@ -533,7 +533,8 @@ and the plan line says how many frames, files, gigabytes and minutes the mosaic 
 Point at any part of the Moon and press **Start mosaic**. The mosaic switches to the full sensor (your
 ROI comes back afterwards), calibrates the mount with a few small GoTo moves, plate solves the field to
 find where it starts, places each tile by matching lunar features with the tiles already taken, and
-returns to the Moon's centre at the end. While it runs, the live video is plate solved about once a
+returns to the Moon's centre at the end. **Stop** ends it at once: the mount stays where it is, and the
+tiles recorded so far are kept. While it runs, the live video is plate solved about once a
 second: the map shows the camera's field of view (magenta) and the path it has taken.
 
 Every tile is placed relative to where the mosaic starts, so that start has to be right. If the field
