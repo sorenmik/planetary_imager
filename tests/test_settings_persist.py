@@ -78,6 +78,18 @@ def test_another_folder_can_be_chosen(tmp_path):
         assert d["settings"] == tmp_path / "stick" / "config" / "settings.json"
 
 
+@pytest.mark.parametrize("saved, auto, frames", [
+    ({"max_frames": 3000, "max_seconds": 0.0}, True, 0),  # the old default, never touched
+    ({"max_frames": 5000, "max_seconds": 0.0}, False, 5000), ({"max_frames": 3000, "max_seconds": 90.0}, False, 3000),
+    ({"max_frames": 3000, "max_seconds": 0.0, "seconds_auto": False}, False, 3000), ({}, True, 0)])
+def test_a_length_that_was_chosen_stays(tmp_path, saved, auto, frames):
+    """The default length of a capture comes from the rotation limit now."""
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps(saved), encoding="utf-8")
+    s = Settings.load(path)
+    assert (s.seconds_auto, s.max_frames, s.max_seconds) == (auto, frames, saved.get("max_seconds", 0.0))
+
+
 def test_window_settings_round_trip(qapp_or_skip):
     from planetary_imager.control.guiding import Calibration
     from planetary_imager.gui.main_window import MainWindow

@@ -16,6 +16,12 @@ from .. import theme
 from ..widgets import Panel, _spin, box_plot, style, tip
 
 
+# the length of a capture when it follows the rotation limit: at most this much (Uranus and Neptune would allow an hour
+# or more), and this for what has no limit (the Moon, a star, no object picked)
+LONGEST_AUTO_S = 300
+NO_LIMIT_S = 60
+
+
 def fmt_duration_s(s: float) -> str:
     from ...bodies.info import fmt_duration
 
@@ -37,10 +43,14 @@ class SequencePanel(Panel):
         self.frames.setSpecialValueText("off")
         self.seconds = _spin(0, 3600, s.max_seconds, 10, 1, " s")
         self.seconds.setSpecialValueText("off")
+        self.seconds_auto = QCheckBox("As long as the rotation allows")
+        self.seconds_auto.setChecked(s.seconds_auto)
+        self._following = False  # the duration is being set from the limit (not typed)
         self.lookback = _spin(0, 30, s.lookback_s, 1, 0, " s")
         self.lookback.setSpecialValueText("off")
         f.addRow("Frames", self.frames)
         f.addRow("Duration", self.seconds)
+        f.addRow("", self.seconds_auto)
         f.addRow("Look back", self.lookback)
         lay.addWidget(g)
         self.lookback.valueChanged.connect(self._lookback_changed)
@@ -140,11 +150,17 @@ class SequencePanel(Panel):
         lay.addWidget(self.hint)
         lay.addStretch(1)
         self.frames.valueChanged.connect(self._hint)
-        self.seconds.valueChanged.connect(self._hint)
+        self.seconds.valueChanged.connect(self._seconds_changed)
+        self.seconds_auto.toggled.connect(lambda _: self.follow_limit())
         tip(self.frames, "Stop each capture after this many frames. 'off' = no frame limit. With both limits off, "
                          "Record runs until you press Stop.")
         tip(self.seconds, "Stop each capture after this many seconds. 'off' = no time limit.\n"
-                          "Stay within the planet's rotation limit (shown in orange below).")
+                          "Stay within the planet's rotation limit (shown below).")
+        tip(self.seconds_auto, "Set the duration from the picked object: the longest capture before its rotation smears "
+                               f"detail (shown below), at most {LONGEST_AUTO_S // 60} minutes. {NO_LIMIT_S} s for the "
+                               "Moon, a star and anything else without a limit.\n"
+                               "Typing a duration turns this off. When a capture is cut into files (above) it has no "
+                               "limit: it runs until you press Stop.")
         tip(self.repeat, "Number of captures. 1 = a single capture.\n"
                          "More, or 'until stopped', repeats the capture for a timelapse.")
         tip(self.interval, "Time from the start of one capture to the start of the next.\n"
@@ -159,10 +175,42 @@ class SequencePanel(Panel):
         self._results_seen = 0
         self._meter_state = ""
         self.split_s.setEnabled(self.split.currentData() == "fixed")
+        self.seconds.blockSignals(True)  # (the hint needs the whole window, which is still being made)
+        self.follow_limit()
+        self.seconds.blockSignals(False)
 
     def _split_changed(self) -> None:
         self.split_s.setEnabled(self.split.currentData() == "fixed")
+        self.follow_limit()
         self._hint()
+
+    def _seconds_changed(self) -> None:
+        if not self._following:  # typed: that is the length wanted
+            self.seconds_auto.setChecked(False)
+        self._hint()
+
+    def auto_seconds(self) -> float:
+        """The length of a capture from the object's rotation limit (s; 0: until stopped, for one that is cut)."""
+        if self.split.currentData() != "off":
+            return 0.0
+        lim = self.rotation_limit()
+        if lim is None:
+            return float(NO_LIMIT_S)
+        lim = min(lim, LONGEST_AUTO_S)
+        return float(max(10, math.floor(lim) if lim < 30 else 5 * math.floor(lim / 5)))
+
+    def follow_limit(self) -> None:
+        """Set the duration from the rotation limit, when that is wanted (never during a recording)."""
+        seq = self.ctx.sequencer
+        if not self.seconds_auto.isChecked() or (seq is not None and seq.active):
+            return
+        s = self.auto_seconds()
+        if s != self.seconds.value():
+            self._following = True
+            try:
+                self.seconds.setValue(s)
+            finally:
+                self._following = False
 
     def rotation_limit(self) -> float | None:
         """The longest capture before the picked object's rotation smears detail (s), or None."""
@@ -246,6 +294,7 @@ class SequencePanel(Panel):
         if self.ctx.mosaic is not None and self.ctx.mosaic.active:
             self.win.log("The Moon mosaic is running: it records its tiles by itself")
             return
+        self.follow_limit()
         seg = self.segment_seconds()
         if self.split.currentData() == "rotation" and seg is None:
             name = self.win.capture.body.currentText()
@@ -300,6 +349,7 @@ class SequencePanel(Panel):
                 + (f" of {seconds:g}" if seconds else "") + " s")
 
     def on_tick(self) -> None:
+        self.follow_limit()  # (it changes slowly with the distance, at once with the telescope and the image scale)
         self.show_plan()
         seq = self.ctx.sequencer
         if seq is None:

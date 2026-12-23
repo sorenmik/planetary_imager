@@ -1685,6 +1685,12 @@ rotation (what is imaged, in UV), not the hidden surface's 243 days. Jupiter at 
 2 minutes. The Sequence tab and the Object view warn, quietly, when the planned capture is longer
 (`info.capture_warning`); nothing is blocked, since derotation in WinJUPOS allows several times longer.
 
+The limit is also the default length of a capture (`SequencePanel.follow_limit`, *As long as the rotation allows*):
+rounded down to 5 s, at most `LONGEST_AUTO_S` (5 min: Uranus and Neptune allow far more, and the files get
+large), and `NO_LIMIT_S` (1 min) without a limit. It is set again when the object, the telescope or the image scale
+changes, not while something records. A duration typed by hand turns it off. A capture that is cut into files has no
+length then: the files keep to the limit. Settings with the old default (3000 frames) are taken as "nothing chosen".
+
 ### Measuring the image scale
 
 `imaging/scale.py`, started by the Setup tab's **Measure** (in a thread; the tab polls its state every

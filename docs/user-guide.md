@@ -316,10 +316,14 @@ in about 4 days, while the planet below takes 243). The Moon keeps its face to u
 
 ## 5. Sequence: recording
 
-Set a number of frames and/or a duration (whichever comes first ends the capture), and optionally
+A capture is **as long as the rotation allows**: with a planet or the Sun picked as the object, the duration is set to
+the longest capture before the rotation smears detail (5 minutes at most), and to 1 minute for the Moon, a star
+or no object. Type another duration to choose it yourself, tick the box to go back.
+
+You can also set a number of frames (whichever comes first ends the capture), and
 repeat every N minutes for a timelapse (measured start to start). With both set to *off*, a capture runs until
 you stop it. The line below the settings says what **● Record** in the toolbar will do with them: *stops by itself
-after 3000 frames (about 30 s)*. While recording the button is **■ Stop**; what is recorded so far is kept.
+after 1 min 55 s*. While recording the button is **■ Stop**; what is recorded so far is kept.
 
 Files are saved as `<Target>/YYYY-MM-DD/YYYY-MM-DD-HHMM_T-<Target>.ser`, where the time is the
 **midpoint** of the capture in UTC and T is tenths of a minute: WinJUPOS reads it directly. Each file
@@ -343,8 +347,8 @@ and adds a short orange warning when the frames or seconds set here take longer.
   Moon, which has no rotation limit, each capture stays one file.
 * *Cut every …*: the same with a length you choose.
 
-Frames and Duration then count the whole capture. With both set to *off* it runs until you
-press ■ Stop, so you never have to restart the recording between files.
+Frames and Duration then count the whole capture. With both *off* (as set when the duration follows the rotation) it
+runs until you press ■ Stop, so you never have to restart the recording between files.
 
 **Look back** (10 s by default) starts each recording that many seconds *before* you press Record: when
 the air steadies and you reach for the button, the steady moment is already in the file. The frames are

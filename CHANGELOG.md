@@ -31,6 +31,8 @@ The first release. For Windows (x64), Linux (x64) and Linux on ARM64 (Raspberry 
   software it is built with; the licence texts, also of every library in the download, on its second tab.
 - **Capture**: SER recording (raw Bayer or debayered), WinJUPOS file names, region of
   interest and binning, sequences (N frames or T seconds, repeated every X minutes).
+- **Captures as long as the planet allows**: the length is set from the planet's rotation limit, unless you
+  choose your own.
 - **Captures cut at the rotation limit**: one recording without a break, saved as files no longer
   than the planet's rotation limit (or a length you choose), ready for WinJUPOS derotation; no frame is
   lost between files.

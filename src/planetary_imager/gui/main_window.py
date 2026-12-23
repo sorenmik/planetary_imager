@@ -1294,6 +1294,7 @@ class MainWindow(QMainWindow):
             from ..bodies import sun_data
 
             sun_data.source().refresh(self.log_threadsafe)  # today's image and sunspots (at most hourly)
+        self.sequence.follow_limit()
         self.sequence._hint()
         self.collimation.object_changed()
         self.mount_panel.rate_for_object()
@@ -1832,6 +1833,7 @@ class MainWindow(QMainWindow):
             self.mount_panel.store_settings(s)
             s.max_frames = int(self.sequence.frames.value())
             s.max_seconds = self.sequence.seconds.value()
+            s.seconds_auto = self.sequence.seconds_auto.isChecked()
             s.repeat_count = int(self.sequence.repeat.value())
             s.interval_s = self.sequence.interval.value() * 60
             s.split_mode = self.sequence.split.currentData()

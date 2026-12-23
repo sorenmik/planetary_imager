@@ -106,6 +106,61 @@ def test_the_image_size_shown_first_is_the_cameras(app, window):
     assert cp.roi_combo.currentText() == "Full"
 
 
+def test_a_new_window_has_no_errors(app, tmp_path, monkeypatch):
+    """An error in what a signal calls stops nothing: Qt only prints it (and the user is told of a fault)."""
+    import sys
+
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.main_window import MainWindow
+
+    errors = []
+    monkeypatch.setattr(sys, "excepthook", lambda t, e, tb: errors.append(repr(e)))
+    for body in ("jupiter", "moon", ""):
+        w = MainWindow(Settings(out_dir=str(tmp_path / "out"), target_body=body))
+        w.show()
+        pump(app, 0.3)
+        w.close()
+    assert errors == []
+
+
+def test_a_capture_is_as_long_as_the_rotation_allows(app, window):
+    """It stopped after 3000 frames, about 30 s, although Jupiter allows two minutes."""
+    seq, cp = window.sequence, window.capture
+    cp.set_body("jupiter")
+    limit = seq.rotation_limit()
+    assert seq.seconds_auto.isChecked() and seq.frames.value() == 0
+    assert limit - 5 <= seq.seconds.value() <= limit and "until its rotation" in seq.hint.text()
+    assert "span" not in seq.hint.text()  # (no warning)
+    assert seq.plan_text().startswith("stops by itself after ")
+    window.ctx.settings.aperture_mm /= 2  # coarser detail: twice as long
+    seq.on_tick()
+    assert 1.9 * limit < seq.rotation_limit() < 300 and 0 <= seq.rotation_limit() - seq.seconds.value() < 5
+    for body, seconds in (("neptune", 300), ("moon", 60), ("", 60)):
+        cp.set_body(body)
+        assert seq.seconds.value() == seconds, body
+    # cut into files there is nothing to keep to: until Stop
+    seq.split.setCurrentIndex(seq.split.findData("rotation"))
+    assert seq.plan_text() == "runs until you press Stop"
+    seq.split.setCurrentIndex(seq.split.findData("off"))
+    assert seq.seconds.value() == 60
+    # not while it records
+    seq.start()
+    assert pump(app, 10, lambda: window.ctx.engine.recording)
+    cp.target.setText("Jupiter")
+    cp._target_edited()
+    seq.on_tick()
+    assert seq.seconds.value() == 60
+    window.ctx.sequencer.stop()
+    seq.on_tick()
+    assert seq.seconds.value() != 60
+    # a length typed by hand stays
+    seq.seconds.setValue(42)
+    assert not seq.seconds_auto.isChecked()
+    cp.set_body("moon")
+    seq.on_tick()
+    assert seq.seconds.value() == 42
+
+
 def test_focus_is_green_only_after_moving_through_it(app, window, monkeypatch):
     """It showed a green 100 % before the focuser was touched, and after a change of the exposure (a shorter one alone
     raises the sharpness)."""

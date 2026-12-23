@@ -132,8 +132,9 @@ class Settings:
     sim_scene: str = "jupiter"
     sim_filter: str = "None"  # the filter in front of the simulated camera (hardware.sim.sky.FILTERS)
     debayer_on_save: bool = False
-    max_frames: int = 3000
+    max_frames: int = 0
     max_seconds: float = 0.0
+    seconds_auto: bool = True  # each capture is as long as the object's rotation allows (max_seconds follows it)
     lookback_s: float = 10.0  # start each recording this many seconds back (engine's buffer, at most 512 MB)
     repeat_count: int = 1
     interval_s: float = 0.0
@@ -252,6 +253,10 @@ class Settings:
             for k, v in data.items():
                 if k in names:
                     setattr(s, k, v)
+            if "seconds_auto" not in data and "max_frames" in data:  # before there was a length from the rotation limit
+                s.seconds_auto = (s.max_frames, s.max_seconds) == (3000, 0)  # (the old default: nothing was chosen)
+                if s.seconds_auto:
+                    s.max_frames = 0
         except FileNotFoundError:
             pass
         except Exception as e:  # noqa: BLE001
