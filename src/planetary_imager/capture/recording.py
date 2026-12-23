@@ -88,7 +88,7 @@ class Recording:
         self._start = 0.0  # the first frame of the whole recording
         self._written = 0
         self._late: str | None = None  # what went wrong with a file finished on the way
-        self._dropped_before = 0  # self.dropped when the current file began
+        self._dropped_told = 0  # how many of self.dropped the files have in their counts
         self._camera_count = 0  # the camera's own count of lost frames, when last asked
         self._camera_lost = 0  # ... and how many of them were lost in this recording
 
@@ -168,9 +168,10 @@ class Recording:
 
     def _finish_segment(self, file: RecordingFile) -> None:
         """The recording goes on in a new file."""
-        self.saved.append(file.finish(self._lost(), None, len(self.saved) + 1))
+        self._count_lost(file)
+        self.saved.append(file.finish(segment=len(self.saved) + 1))
         self._late = self._late or self.saved[-1].error  # (told at the end: the frames go on meanwhile)
-        self._file, self._dropped_before = None, self.dropped
+        self._file = None
 
     def _finish_last(self, file: RecordingFile, err: str | None) -> tuple[RecordResult | None, str | None]:
         """(the last file, or None when not one frame could be written: that leaves nothing behind; the error)."""
@@ -178,22 +179,23 @@ class Recording:
             if not file.frames:
                 file.abort()
                 return None, err
-            part = file.finish(self._lost(), err, len(self.saved) + 1 if self.spec.segment_s else None)
+            self._count_lost(file)
+            part = file.finish(err, len(self.saved) + 1 if self.spec.segment_s else None)
         except Exception as e:  # noqa: BLE001 (a recording that cannot be finished must still end)
             log.exception("closing the recording")
             err = err or str(e)
             if not file.frames:
                 return None, err
-            part = RecordResult(file.path, file.frames, self.dropped - self._dropped_before, file.last - file.first, 0.0,
-                                error=err)
+            part = RecordResult(file.path, file.frames, file.lost, file.last - file.first, 0.0, error=err)
         return part, err or part.error
 
-    def _lost(self) -> int:
-        """Frames lost while the current file was recorded: the write queue was full, or the camera says so."""
-        count = self.camera.dropped_frames()
+    def _count_lost(self, file: RecordingFile) -> None:
+        """Give the file the frames lost since this was last called: the write queue was full, or the camera says so.
+        (Those lost while a file is closed belong to the next one: its frames wait in the queue.)"""
+        dropped, count = self.dropped, self.camera.dropped_frames()
         lost = max(0, count - self._camera_count)  # (less: the camera was restarted and counts from 0 again)
-        self._camera_count, self._camera_lost = count, self._camera_lost + lost
-        return self.dropped - self._dropped_before + lost
+        file.lost += dropped - self._dropped_told + lost
+        self._dropped_told, self._camera_count, self._camera_lost = dropped, count, self._camera_lost + lost
 
     def _summary(self, last: RecordResult | None, err: str | None) -> RecordResult:
         """The whole recording; last: its last file, if it could be finished."""
@@ -215,6 +217,7 @@ class RecordingFile:
         recording's first frame, which chooses the folder."""
         self.spec, self.camera = spec, camera
         self.frames = 0
+        self.lost = 0  # frames that should have been in it (Recording._count_lost)
         self.first = self.last = ts
         self.settings = {"Exposure_ms": f.exposure_us / 1000, "Gain": f.gain,
                          "ROI": f"{f.roi.x},{f.roi.y},{f.roi.w}x{f.roi.h} bin{f.roi.bin}",
@@ -252,9 +255,9 @@ class RecordingFile:
         if self._log is not None:
             self._log.abort()
 
-    def finish(self, dropped: int, err: str | None = None, segment: int | None = None) -> RecordResult:
+    def finish(self, err: str | None = None, segment: int | None = None) -> RecordResult:
         """Close it and give it its WinJUPOS name (from its own mid time), with the frame log and the .txt file beside
-        it. dropped: frames lost meanwhile; err: why the recording broke off; segment: its number in the capture."""
+        it. err: why the recording broke off; segment: its number in the capture."""
         try:
             self._ser.close()
         except OSError as e:  # (a full disk: the frames are there, only their times are missing)
@@ -263,9 +266,9 @@ class RecordingFile:
         problem = self._rename()
         err = err or problem
         self._finish_log()
-        self._write_txt(self._info(dropped, segment), quiet=err is not None)
+        self._write_txt(self._info(segment), quiet=err is not None)
         dur = max(1e-6, self.last - self.first)
-        return RecordResult(self.path, self.frames, dropped, dur, _fps(self.frames, dur), error=err)
+        return RecordResult(self.path, self.frames, self.lost, dur, _fps(self.frames, dur), error=err)
 
     def _rename(self) -> str | None:
         """What went wrong, if the file must keep its first name."""
@@ -293,10 +296,10 @@ class RecordingFile:
             self._log.abort()
             self._log = None
 
-    def _info(self, dropped: int, segment: int | None) -> dict:
+    def _info(self, segment: int | None) -> dict:
         """The .txt file's lines."""
         spec, dur = self.spec, max(1e-6, self.last - self.first)
-        info = {"Camera": self.camera.info.name, "Target": spec.target, "Frames": self.frames, "Dropped": dropped,
+        info = {"Camera": self.camera.info.name, "Target": spec.target, "Frames": self.frames, "Dropped": self.lost,
                 "Duration_s": f"{dur:.2f}", "FPS": f"{_fps(self.frames, dur):.2f}" if self.frames > 1 else "0",
                 "Start_UTC": _iso(self.first), "Mid_UTC": _iso((self.first + self.last) / 2), "End_UTC": _iso(self.last),
                 **self.settings, "BitDepth": self._ser.bit_depth, "Telescope": spec.telescope,

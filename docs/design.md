@@ -1038,8 +1038,8 @@ thread marks the first frame at or past `segment_s` after the current file's fir
 travels with that frame through the write queue (a frame dropped because the queue is full passes it on
 to the next one), and the writer closes the file just before it. So the cut happens in the order the
 frames were taken and none is lost or repeated. Each file gets its own name (its mid time), its own
-`.txt` (`Segment`, `SegmentLength_s`, its own frames and dropped frames) and lands in the folder of the
-capture's start date. `RecordResult.segments` lists the files; N and T count the whole capture, and a
+`.txt` (`Segment`, `SegmentLength_s`, its own frames and dropped frames, with those dropped while the file before it was
+being closed) and lands in the folder of the capture's start date. `RecordResult.segments` lists the files; N and T count the whole capture, and a
 cut capture may run without either. *Cut at the rotation limit* uses `bodies.info.rotation_limit_s`
 when the capture starts, rounded down to a whole second (at least 10 s).
 

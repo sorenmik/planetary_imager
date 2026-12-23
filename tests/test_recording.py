@@ -1,5 +1,6 @@
 """The pieces of a recording (capture.recording) by themselves: which frames it takes, and what one file leaves behind.
 No camera, engine or waiting is needed; test_engine.py and test_recording_ends.py test the whole."""
+import threading
 from types import SimpleNamespace
 
 import numpy as np
@@ -96,7 +97,8 @@ def _file(tmp_path, camera=None, bayer="RGGB", dtype=np.uint8, **kw):
 def test_a_finished_file(tmp_path):
     file = _file(tmp_path, tag="R", telescope="C8", extra={"Seeing": "good"}, time_correction_s=-0.25, segment_s=60)
     assert file.path.name == ".recording-1766520000.ser.part" and file.path.exists()
-    r = file.finish(dropped=3, segment=2)
+    file.lost = 3
+    r = file.finish(segment=2)
     assert r.path == tmp_path / "Jupiter" / "2025-12-23" / "2025-12-23-2000_0-Jupiter-R.ser"
     assert (r.frames, r.dropped, r.duration_s, r.fps, r.error) == (3, 3, 2.0, 1.0, None)
     assert sorted(p.suffix for p in r.path.parent.iterdir()) == [".csv", ".ser", ".txt"]
@@ -112,7 +114,7 @@ def test_a_finished_file(tmp_path):
 
 
 def test_a_mono_file_of_16_bits_without_frame_log(tmp_path):
-    r = _file(tmp_path, bayer=None, dtype=np.uint16, frame_log=False).finish(0)
+    r = _file(tmp_path, bayer=None, dtype=np.uint16, frame_log=False).finish()
     txt = _txt(r.path)
     assert (txt["Sensor"], txt["Bayer"], txt["BitDepth"]) == ("mono", "-", "16") and "FrameLog" not in txt
     assert not r.path.with_suffix(".csv").exists()
@@ -140,6 +142,28 @@ def test_a_recording_cut_into_files(tmp_path):
     r = rec.write()
     assert r.error is None and r.frames == 10 and [s.frames for s in rec.saved] == [4, 4, 2]
     assert r.segments == [s.path for s in rec.saved] and r.path == r.segments[-1] and r.duration_s == pytest.approx(2.7)
+
+
+def test_frames_lost_while_a_file_is_closed_are_counted(tmp_path, monkeypatch):
+    """A virus scanner can hold the finished file for seconds. What the full queue and the camera lost meanwhile was
+    in the total, but in no file's .txt."""
+    camera = Camera()
+    rec = _recording(_spec(tmp_path, segment_s=1.0), camera, times=(0, 0.5, 1.0), frame_bytes=BIG)
+    rename = RecordingFile._rename
+
+    def slow(self):
+        if not rec.saved and not rec.stopping:
+            for i in range(20):  # (8 of them fit in the queue)
+                rec.take(frame(1.01 + i / 100))
+            camera.lost = 5
+            threading.Thread(target=rec.end).start()  # (it waits for room in the queue)
+        return rename(self)
+
+    monkeypatch.setattr(RecordingFile, "_rename", slow)
+    r = rec.write()
+    assert [s.frames for s in rec.saved] == [2, 9] and r.dropped == 12 + 5
+    assert [s.dropped for s in rec.saved] == [0, 17]
+    assert [_txt(p)["Dropped"] for p in r.segments] == ["0", "17"]
 
 
 @pytest.mark.parametrize("step", ["_rename", "_info", "write"])
