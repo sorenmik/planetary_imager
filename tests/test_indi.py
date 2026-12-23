@@ -57,6 +57,45 @@ def test_goto(ind):
     assert abs(tra - (ra + 0.02)) * 54000 < 20 and abs(tdec - (dec + 0.3)) * 3600 < 2
 
 
+def test_a_position_report_on_its_way_does_not_end_a_goto(ind):
+    """The driver reports "here I am, Ok" several times a second. One sent just before the GoTo came in was taken for its
+    end: the mosaic then recorded while the telescope still moved."""
+    m, sim, srv = ind
+    time.sleep(0.2)
+    srv.goto_delay_s = 0.4
+    ra, dec = m.get_radec()
+    m.goto(ra, dec + 0.3)
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < 0.4:  # reports with "Ok" come in all this time
+        assert m.is_slewing()
+        time.sleep(0.02)
+    m.wait_idle(timeout=10)
+    assert abs(sim.true_radec()[1] - (dec + 0.3)) * 3600 < 2
+
+
+@pytest.mark.parametrize("refuse", ["once", "stays"])
+def test_a_refused_goto_says_why(ind, refuse, monkeypatch):
+    m, sim, srv = ind
+    monkeypatch.setattr(indi, "GOTO_ANSWER_S", 0.5)
+    srv.refuse_goto = refuse
+    ra, dec = m.get_radec()
+    for _ in range(2):  # (the second time, the "Alert" of the first may still be there)
+        m.goto(ra, dec + 0.3)
+        with pytest.raises(MountError, match="GoTo failed: below the horizon"):
+            m.wait_idle(timeout=10)
+
+
+def test_a_goto_ends_with_a_driver_that_never_says_busy(ind, monkeypatch):
+    m, sim, srv = ind
+    monkeypatch.setattr(indi, "GOTO_ANSWER_S", 0.5)
+    monkeypatch.setattr(sim, "is_slewing", lambda: False)
+    ra, dec = m.get_radec()
+    m.goto(ra, dec + 0.01)
+    assert m.is_slewing()
+    time.sleep(0.7)
+    assert not m.is_slewing()
+
+
 def test_pulse_tracking_moves(ind):
     m, sim, srv = ind
     _, d0 = sim.true_radec()

@@ -22,6 +22,9 @@ class FakeIndiServer:
         self.mount = mount
         self.device = device
         self.fail_connect = fail_connect
+        self.goto_delay_s = 0.0  # a GoTo reaches the driver this late (position reports are on their way meanwhile)
+        self.refuse_goto = ""  # "once": the refusal is followed by the usual reports, "stays": they say "Alert" too
+        self._refused = False
         self.connected = False
         self.log: list[str] = []
         self._slew = 4
@@ -91,7 +94,7 @@ class FakeIndiServer:
 
     def _coords(self, verb: str = "set") -> str:
         ra, dec = self.mount.get_radec()
-        state = "Busy" if self.mount.is_slewing() else "Ok"
+        state = "Alert" if self._refused else "Busy" if self.mount.is_slewing() else "Ok"
         # sexagesimal, as some drivers send them
         return self._vec("Number", verb, "EQUATORIAL_EOD_COORD", [("RA", format_ra(ra)),
                                                                    ("DEC", format_dec(dec).replace("*", ":"))],
@@ -218,6 +221,14 @@ class FakeIndiServer:
             return
         if tag == "newNumberVector":
             if name == "EQUATORIAL_EOD_COORD":
+                if self.goto_delay_s:
+                    self._stop.wait(self.goto_delay_s)  # (_tick goes on reporting the position, with "Ok")
+                if self.refuse_goto:
+                    self._refused = self.refuse_goto == "stays"
+                    ra, dec = m.get_radec()
+                    self._send(self._vec("Number", "set", name, [("RA", ra), ("DEC", dec)], state="Alert",
+                                         message="below the horizon"))
+                    return
                 m.goto(float(vals["RA"]), float(vals["DEC"]))
                 self._send(self._coords())
                 return

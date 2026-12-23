@@ -645,7 +645,10 @@ stream), kept per device and property; numbers may be sexagesimal. The mount is 
 `TELESCOPE_ABORT_MOTION`, `TELESCOPE_TIMED_GUIDE_NS/WE`, `TELESCOPE_MOTION_NS/WE`,
 `TELESCOPE_SLEW_RATE` (by position: drivers name their rates differently), `TELESCOPE_TRACK_MODE`,
 `TELESCOPE_TRACK_STATE`, `TELESCOPE_PIER_SIDE`, `GEOGRAPHIC_COORD` (longitude 0..360 east), `TIME_LST`,
-`GUIDE_RATE`. For a server on this computer the app starts `indiserver -p 7624 <driver>` and stops it on
+`GUIDE_RATE`. A **GoTo** ends when the driver no longer says `Busy`. Drivers report the position all the time, with the
+state in it, so a report that was on its way when the GoTo was sent says `Ok`: it counts only after the driver has said
+`Busy` once (or not for `GOTO_ANSWER_S`), else the GoTo seemed to have ended before it began.
+For a server on this computer the app starts `indiserver -p 7624 <driver>` and stops it on
 disconnect; the driver list comes from INDI's XML files in `/usr/share/indi`. Install hints per
 distribution come from `/etc/os-release` (`pkexec apt-get install indi-bin` on Debian-like systems).
 

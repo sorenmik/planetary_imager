@@ -93,6 +93,8 @@ class Prop:
     values: dict[str, object] = field(default_factory=dict)
     ranges: dict[str, tuple[float, float, float]] = field(default_factory=dict)  # numbers: (min, max, step)
     seq: int = 0  # how many times the server has sent it (a new image is a new BLOB)
+    busy_at: float = 0.0  # when the server last said Busy (time.monotonic), not when we wrote to it
+    alert_at: float = 0.0  # and Alert
 
 
 class IndiClient:
@@ -178,6 +180,10 @@ class IndiClient:
                     self.props[key] = p
                 if el.get("state"):
                     p.state = el.get("state")
+                    if p.state == "Busy":
+                        p.busy_at = time.monotonic()
+                    elif p.state == "Alert":
+                        p.alert_at = time.monotonic()
                 p.seq += 1
                 for child in el:
                     ename = child.get("name", "")
@@ -403,6 +409,9 @@ def install_hint(os_release: dict[str, str] | None = None, platform: str | None 
 
 
 # --------------------------------------------------------------------------- the mount
+GOTO_ANSWER_S = 5.0  # a driver says "Busy" when it starts a GoTo; one that has not by now does not say it
+
+
 class IndiMount(Mount):
     name = "INDI"
 
@@ -418,6 +427,8 @@ class IndiMount(Mount):
         self._server: IndiServer | None = None
         self._pulses = PulseTimer()
         self._goto_at = 0.0
+        self._goto_heard = True  # the driver has answered the last GoTo
+        self._was_alert = False
 
     # -- plumbing -------------------------------------------------------------------
     def _client(self) -> IndiClient:
@@ -564,14 +575,24 @@ class IndiMount(Mount):
         c = self._client()
         if c.prop(self.device, "ON_COORD_SET") is not None:
             self._switch("ON_COORD_SET", "TRACK")
+        p = c.prop(self.device, "EQUATORIAL_EOD_COORD")
+        self._was_alert = p is not None and p.state == "Alert"
+        self._goto_at, self._goto_heard = time.monotonic(), False
         c.set_number(self.device, "EQUATORIAL_EOD_COORD", {"RA": ra_h % 24.0, "DEC": max(-90.0, min(90.0, dec_deg))})
-        self._goto_at = time.monotonic()
 
     def is_slewing(self) -> bool:
         p = self._p("EQUATORIAL_EOD_COORD")
         if p is None:
             return False
-        if p.state == "Alert" and time.monotonic() - self._goto_at < 60:
+        if not self._goto_heard:
+            # the driver reports its position all the time: a report that was on its way when the GoTo was sent says "Ok"
+            # (or "Alert" from the GoTo before), and that is not the end of this one
+            if not (p.busy_at >= self._goto_at or time.monotonic() - self._goto_at > GOTO_ANSWER_S
+                    or p.alert_at >= self._goto_at and not self._was_alert):
+                return True
+            self._goto_heard = True
+        # (a refusal is said once: the next position report says "Ok" again)
+        if (p.state == "Alert" or p.alert_at >= self._goto_at) and time.monotonic() - self._goto_at < 60:
             self._goto_at = 0.0
             why = self._client().last_message(self.device)
             raise MountError("GoTo failed" + (f": {why}" if why else ""))
@@ -579,6 +600,7 @@ class IndiMount(Mount):
 
     def abort(self) -> None:
         self._pulses.cancel()
+        self._goto_heard, self._goto_at = True, 0.0  # (nothing more to wait for)
         if self._p("TELESCOPE_ABORT_MOTION") is not None:
             self._switch("TELESCOPE_ABORT_MOTION", "ABORT")
 
