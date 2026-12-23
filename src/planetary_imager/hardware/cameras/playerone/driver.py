@@ -52,7 +52,7 @@ class PlayerOneCamera(PullVideoCamera):
             k = 10 if name == "temperature" else 1  # °C -> 0.1 °C, the shared unit
             lo, hi, d = (sdk.value_of(v, t) * k for v in (a.minValue, a.maxValue, a.defaultValue))
             self._types[name] = t
-            caps[name] = ControlRange(name, int(lo), int(hi), int(d), bool(a.isWritable), bool(a.isSupportAuto),
+            caps[name] = ControlRange(name, int(lo), int(hi), int(d), bool(a.isWritable),
                                       text(a.szDescription), _UNITS.get(name, ""))
         for name in ("exposure", "gain", "wb_r", "wb_b"):  # no auto: setting a value turns its auto off
             if name in caps and caps[name].writable:

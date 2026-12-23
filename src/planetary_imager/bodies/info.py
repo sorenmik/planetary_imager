@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 
 from ..lunar.ephemeris import Site
 from .catalog import JUPITER_SYSTEM_II
@@ -236,7 +236,3 @@ def _east_of_sun(bv: BodyView) -> bool:
 
     sun = body_view("sun", bv.when)
     return math.sin(math.radians(bv.ra - sun.ra)) > 0
-
-
-def utc_now() -> datetime:
-    return datetime.now(timezone.utc)

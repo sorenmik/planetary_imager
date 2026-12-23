@@ -69,11 +69,6 @@ class LunarMaps:
 
 _lock = threading.Lock()
 _maps: LunarMaps | None = None
-_status = "not loaded"
-
-
-def status() -> str:
-    return _status
 
 
 def cache_path() -> Path:
@@ -98,18 +93,16 @@ def loaded() -> bool:
 
 def get() -> LunarMaps | None:
     """The maps, loaded on first use; None while there are none yet."""
-    global _maps, _status
+    global _maps
     if _maps is not None:
         return _maps
     with _lock:
         for p in _files() if _maps is None else ():
             try:
                 _maps = _load(p)
-                _status = "ready"
                 break
             except Exception as e:  # noqa: BLE001
                 log.exception("loading the Moon maps")
-                _status = f"could not load the Moon maps: {e}"
                 if isinstance(e, (zipfile.BadZipFile, KeyError, ValueError, EOFError, zlib.error)):
                     # damaged: it would fail at every start. Without it they are downloaded again
                     _damaged.add(p)
@@ -124,7 +117,6 @@ def get() -> LunarMaps | None:
 
 def ensure(progress: Callable[[str], None] | None = None) -> LunarMaps | None:
     """Download and build the cache if needed (blocking; run it in a thread), then load the maps."""
-    global _status
     say = progress or (lambda m: log.info(m))
     if get() is not None:
         return _maps
@@ -135,10 +127,8 @@ def ensure(progress: Callable[[str], None] | None = None) -> LunarMaps | None:
         for name in (ALBEDO_FILE, DEM_FILE):
             dst = raw / name
             if not dst.exists():
-                _status = f"downloading {name}"
                 say(f"Moon maps: downloading {name} from NASA (once)…")
                 _download(SVS + name, dst, say)
-        _status = "building the cache"
         say("Moon maps: preparing the near side…")
         build_cache(raw / ALBEDO_FILE, raw / DEM_FILE, cache_path())
         for name in (ALBEDO_FILE, DEM_FILE):
@@ -146,8 +136,7 @@ def ensure(progress: Callable[[str], None] | None = None) -> LunarMaps | None:
         say("Moon maps ready")
     except Exception as e:  # noqa: BLE001
         log.exception("Moon maps")
-        _status = f"Moon maps failed: {e}"
-        say(_status + ". Pick the Moon (top left) to try again")
+        say(f"Moon maps failed: {e}. Pick the Moon (top left) to try again")
         return None
     return get()
 

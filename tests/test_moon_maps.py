@@ -39,7 +39,6 @@ def nasa(tmp_path, monkeypatch):
     monkeypatch.setattr(maps, "BUNDLED", tmp_path / "program" / maps.CACHE_NAME)
     monkeypatch.setattr(maps, "_damaged", set())
     monkeypatch.setattr(maps, "_maps", None)
-    monkeypatch.setattr(maps, "_status", "not loaded")
     n = Nasa()
     monkeypatch.setattr(maps.urllib.request, "urlopen", n)
     return n

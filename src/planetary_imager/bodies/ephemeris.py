@@ -137,7 +137,6 @@ class BodyView:
     ra: float  # degrees, equator of date
     dec: float
     distance_au: float
-    sun_distance_au: float
     light_time_s: float
     radius_arcsec: float  # equatorial
     pole_pa: float  # position angle of the north pole, degrees from celestial north through east
@@ -277,7 +276,7 @@ def view(key: str, when: datetime | None = None, site: Site | None = None) -> Bo
     elif key == "sun":
         extras["l0"], extras["b0"], extras["p"] = lon, lat_g, pa
     mag = _magnitude(key, r_sun if r_sun > 0 else 1.0, dist, phase, lat_c)
-    return BodyView(body, when, ra, dec, dist, r_sun, lt, radius, pa, lat_g, lat_c, lon, slat_g, slon, phase,
+    return BodyView(body, when, ra, dec, dist, lt, radius, pa, lat_g, lat_c, lon, slat_g, slon, phase,
                     (1 + cos_i) / 2, limb, elong, mag, dlon * 24.0, to_sky, s_b, extras)
 
 
@@ -297,13 +296,12 @@ def _moon(when: datetime, site: Site | None) -> BodyView:
     to_sky = body_to_sky(np.eye(3), v.l, v.b, v.p).T  # columns: images of the body axes
     s_b = v.sun_vector()
     dist_au = v.distance_km / AU_KM
-    earth = heliocentric("earth", julian_day(when) + DELTA_T_S / 86400.0)
     v2 = moon_view(when + timedelta(hours=1), site)
     dl = (v2.l - v.l + 180.0) % 360.0 - 180.0
     # elongation from the phase: the Sun is far, so elongation ~ 180 - phase angle
     elong = 180.0 - v.phase_angle
     mag = -12.73 + 0.026 * v.phase_angle + 4e-9 * v.phase_angle ** 4  # Allen
-    return BodyView(BODIES["moon"], when, v.ra, v.dec, dist_au, float(np.linalg.norm(earth)), dist_au * AU_KM / C_KM_S,
+    return BodyView(BODIES["moon"], when, v.ra, v.dec, dist_au, dist_au * AU_KM / C_KM_S,
                     v.radius_arcsec, v.p % 360.0, v.b, v.b, v.l % 360.0, v.sun_b, v.sun_l % 360.0, v.phase_angle,
                     v.illuminated, v.bright_limb_pa, elong, mag, dl * 24.0, to_sky, s_b,
                     {"waxing": v.waxing, "libration_l": v.l, "libration_b": v.b, "moon_view": v})

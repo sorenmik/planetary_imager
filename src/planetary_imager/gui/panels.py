@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import QDateTime, QEvent, QLocale, QObject, QSize, Qt, QTimer, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QIcon, QImage, QPixmap
+from PySide6.QtGui import QColor, QDesktopServices, QIcon
 from PySide6.QtWidgets import (
     QAbstractSpinBox, QButtonGroup, QCheckBox, QComboBox, QDateTimeEdit, QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
     QLineEdit, QPlainTextEdit, QPushButton, QSlider, QSpinBox, QStyle, QVBoxLayout, QWidget,
@@ -1358,7 +1358,6 @@ class SequencePanel(Panel):
                        "The limit is how long a feature at the centre of the disk takes to move by the finest "
                        "detail the telescope resolves (Dawes' limit, or one pixel if that is coarser); the user "
                        "guide shows how it is worked out. Pick the object at the top left.")
-        self._hint_key: tuple | None = None
         self._segments_logged = 0
         self._results_seen = 0
         self._meter_state = ""

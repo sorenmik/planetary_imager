@@ -58,7 +58,7 @@ class QhyCamera(PullVideoCamera):
                 k = 10 if name == "temperature" else 1
                 v = s.get(self.h, cid) * k
                 caps[name] = ControlRange(name, int(lo * k), int(hi * k), int(min(max(v, lo * k), hi * k)),
-                                          name != "temperature", False, _DESCRIPTIONS.get(name, name.capitalize()),
+                                          name != "temperature", _DESCRIPTIONS.get(name, name.capitalize()),
                                           {"exposure": "µs", "temperature": "0.1 °C"}.get(name, ""))
             if "exposure" not in caps or "gain" not in caps:
                 raise CameraError(f"{self.model}: no exposure or gain control")

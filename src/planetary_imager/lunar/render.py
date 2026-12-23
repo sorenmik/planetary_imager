@@ -11,7 +11,7 @@ import math
 import cv2
 import numpy as np
 
-from .ephemeris import MoonView, selen_vector
+from .ephemeris import MoonView
 from .maps import LON_MAX, LunarMaps
 
 
@@ -90,16 +90,6 @@ def render(view: MoonView, maps: LunarMaps, px_to_sky: np.ndarray, centre: tuple
         ys = (np.arange(ya, yb, dtype=np.float32) - np.float32(centre[1]))[:, None]
         out[ya:yb, x0:x1] = shade(view, maps, m[0, 0] * xs + m[0, 1] * ys, m[1, 0] * xs + m[1, 1] * ys)
     return out
-
-
-def lit_fraction_check(view: MoonView) -> float:
-    """Lit fraction of the disk implied by the view's Sun (for tests)."""
-    return (1 + float(selen_vector(view.sun_b, view.sun_l) @ view.observer_vector())) / 2
-
-
-def scale_for(view: MoonView, km_per_px: float) -> float:
-    """Arcsec per pixel for a given ground resolution at the disk centre."""
-    return km_per_px / view.km_per_arcsec
 
 
 def north_up(arcsec_per_px: float, mirror: bool = False) -> np.ndarray:

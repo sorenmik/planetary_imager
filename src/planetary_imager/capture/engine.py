@@ -59,7 +59,6 @@ class RecordResult:
     dropped: int
     duration_s: float
     fps: float
-    aborted: bool = False
     error: str | None = None
     segments: list = field(default_factory=list)  # every file of a capture cut into segments, in order
 
@@ -146,7 +145,6 @@ class CaptureEngine:
         self.fps = 0.0
         self.frames = 0
         self._last_frame_t: float | None = None
-        self.on_record_done: list[Callable[[RecordResult], None]] = []
         self.last_result: RecordResult | None = None
         self.error: str | None = None  # why the camera's last read failed
         self.silent_s = 0.0  # no frame for this long although one was due (0: all is well)
@@ -437,7 +435,7 @@ class CaptureEngine:
             res = RecordResult(part.path, total, rec.dropped + rec.camera_lost, dur,
                                (total - 1) / dur if total > 1 else 0.0, error=err, segments=files)
         else:
-            res = RecordResult(None, total, rec.dropped + rec.camera_lost, 0.0, 0.0, aborted=True, error=err,
+            res = RecordResult(None, total, rec.dropped + rec.camera_lost, 0.0, 0.0, error=err,
                                segments=[r.path for r in rec.saved])
         rec.result = res
         self.last_result = res
@@ -445,9 +443,9 @@ class CaptureEngine:
             if self._rec is rec:
                 self._rec = None
         rec.done.set()
-        for cb in ([rec.on_done] if rec.on_done else []) + list(self.on_record_done):
+        if rec.on_done:
             try:
-                cb(res)
+                rec.on_done(res)
             except Exception:  # noqa: BLE001
                 log.exception("record callback")
 

@@ -224,7 +224,6 @@ class LiveView(QWidget):
         self.show_legend = True
         self.mark_clipped = True  # stripes over over-exposed areas
         self.has_clipped = False  # the shown frame has some
-        self._target_rect = QRectF()
         self.empty_text = ""  # shown while there is no image
 
     def clear(self) -> None:

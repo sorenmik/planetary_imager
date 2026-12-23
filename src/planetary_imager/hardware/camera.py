@@ -11,8 +11,6 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 
 BAYER_PATTERNS = ("RGGB", "BGGR", "GRBG", "GBRG")
-#: what a sensor can be set to when its driver reports it wrongly (Camera.override_sensor); "" = as reported
-SENSOR_KINDS = ("", "mono", *BAYER_PATTERNS)
 
 
 def sensor_text(bayer: str | None) -> str:
@@ -71,7 +69,6 @@ class ControlRange:
     max: int
     default: int
     writable: bool = True
-    auto_supported: bool = False
     description: str = ""
     unit: str = ""
 
@@ -134,10 +131,6 @@ class Frame:
     def exposure_start(self) -> float:
         """Estimated UTC start of the exposure (timestamp is taken at frame delivery)."""
         return self.timestamp - self.exposure_us * 1e-6
-
-    @property
-    def is_rgb(self) -> bool:
-        return self.data.ndim == 3
 
 
 class CameraError(RuntimeError):

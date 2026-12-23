@@ -24,7 +24,6 @@ SELECTION = "#7a4510"  # selected text / list entries: white on deep orange (bla
 RECORDING = "#c62828"  # Record button while recording
 
 BG_QCOLOR = QColor(BG)
-ORANGE_QCOLOR = QColor(ORANGE)
 
 _ICONS = (Path(__file__).resolve().parent / "icons").as_posix()
 

@@ -5,7 +5,6 @@ import logging
 import threading
 import time
 from dataclasses import dataclass, replace
-from typing import Callable
 
 from .engine import CaptureEngine, RecordResult, RecordSpec
 
@@ -28,7 +27,6 @@ class Sequencer:
         self.index = 0
         self.next_start: float | None = None
         self.results: list[RecordResult] = []
-        self.on_change: Callable[[], None] | None = None
 
     @property
     def active(self) -> bool:
@@ -49,15 +47,7 @@ class Sequencer:
         self.engine.stop_recording(wait=True)
         if self._thread:
             self._thread.join(timeout=10)
-        self._set("idle")
-
-    def _set(self, state: str) -> None:
-        self.state = state
-        if self.on_change:
-            try:
-                self.on_change()
-            except Exception:  # noqa: BLE001
-                pass
+        self.state = "idle"
 
     def _run(self, spec: SequenceSpec) -> None:
         try:
@@ -68,7 +58,7 @@ class Sequencer:
                 total = spec.repeat_count or "∞"
                 tag = spec.record.tag
                 rs = replace(spec.record, extra={**spec.record.extra, "Sequence": f"{self.index}/{total}"}, tag=tag)
-                self._set("recording")
+                self.state = "recording"
                 self.engine.start_recording(rs, on_done=lambda r: (self.results.append(r), done.set()))
                 while not done.wait(0.1):
                     if self._stop.is_set():
@@ -80,13 +70,13 @@ class Sequencer:
                     break
                 if spec.interval_s:
                     self.next_start = t_start + spec.interval_s
-                    self._set("waiting")
+                    self.state = "waiting"
                     while time.monotonic() < self.next_start:
                         if self._stop.wait(min(0.2, max(0.0, self.next_start - time.monotonic()))):
                             return
         except Exception as e:  # noqa: BLE001
             log.exception("sequencer")
-            self.results.append(RecordResult(None, 0, 0, 0.0, 0.0, aborted=True, error=str(e)))
+            self.results.append(RecordResult(None, 0, 0, 0.0, 0.0, error=str(e)))
         finally:
             self.next_start = None
-            self._set("idle")
+            self.state = "idle"

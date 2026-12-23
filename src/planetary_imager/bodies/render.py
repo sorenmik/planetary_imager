@@ -10,7 +10,6 @@ the Sun today's SDO image (sun_data.py), re-projected for the Sun's rotation sin
 from __future__ import annotations
 
 import math
-from datetime import datetime
 
 import cv2
 import numpy as np
@@ -277,7 +276,3 @@ def sky_of_body(bv: BodyView, lat: float, lon: float) -> np.ndarray:
     lo = math.radians(lon)
     r = 1.0 / math.sqrt(math.cos(lc) ** 2 + (math.sin(lc) / q) ** 2)  # the ellipsoid's radius there
     return bv.to_sky @ (r * np.array([math.cos(lc) * math.cos(lo), math.cos(lc) * math.sin(lo), math.sin(lc)]))
-
-
-def when_text(t: datetime) -> str:
-    return t.strftime("%Y-%m-%d %H:%M UTC")

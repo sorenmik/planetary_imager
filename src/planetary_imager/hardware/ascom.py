@@ -32,7 +32,6 @@ log = logging.getLogger(__name__)
 PLATFORM_RELEASES_API = "https://api.github.com/repos/ASCOMInitiative/ASCOMPlatform/releases/latest"
 PLATFORM_PAGE = "https://ascom-standards.org/Downloads/Index.htm"
 DRIVERS_PAGE = "https://ascom-standards.org/Downloads/ScopeDrivers.htm"
-SIMULATOR_PROG_ID = "ASCOM.Simulator.Telescope"
 
 
 def available() -> bool:

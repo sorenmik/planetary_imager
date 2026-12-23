@@ -75,8 +75,8 @@ class SvbonyCamera(PullVideoCamera):
                 if name is None:
                     continue
                 caps[name] = ControlRange(name, int(c.MinValue), int(c.MaxValue), int(c.DefaultValue),
-                                          bool(c.IsWritable) and name != "temperature", bool(c.IsAutoSupported),
-                                          text(c.Description), _UNITS.get(name, ""))
+                                          bool(c.IsWritable) and name != "temperature", text(c.Description),
+                                          _UNITS.get(name, ""))
             for name in ("exposure", "gain"):  # no auto: setting a value turns its auto off
                 if name in caps:
                     s.set_control(self.id, _CONTROLS[name], s.get_control(self.id, _CONTROLS[name]))

@@ -12,9 +12,8 @@ SIDEREAL_ARCSEC_PER_S = 15.041
 MAX_OFFSET_DEG = 5.0  # a relative GoTo never needs more (the Moon is 0.5° wide): a bigger one is a wrong calibration
 SLEW_SPEEDS = (50, 75, 100, 150, 200)  # GoTo speed choices, % of the mount's GoTo rate (OnStep's presets)
 TRACK_RATES = ("sidereal", "lunar", "solar")
-MOVE_RATES = ("guide", "center", "find", "slew")  # the manual N/S/E/W buttons, slowest first
-#: the manual move rates as multiples of the sidereal rate, for mounts that take a number ("guide" is the
-#: mount's guide rate)
+#: the manual N/S/E/W buttons' move rates as multiples of the sidereal rate, for mounts that take a number
+#: ("guide" is the mount's guide rate)
 MOVE_RATE_X = {"center": 8.0, "find": 24.0, "slew": 240.0}
 
 
