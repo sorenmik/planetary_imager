@@ -253,7 +253,8 @@ src/planetary_imager/
     collimation.py        donut, in-focus star, planet limb, screw model
     moon.py               Moon phase, sky orientation, lit mask
   capture/
-    engine.py             CaptureEngine: acquisition, recording, taps, stabiliser hook
+    engine.py             CaptureEngine: acquisition, taps, stabiliser hook, look-back, start and stop of a recording
+    recording.py          Recording: its queue, limits and writer thread; RecordingFile: one SER file with .csv and .txt
     stabilizer.py         software crop + hardware ROI recentring (planet / surface)
     sequencer.py          N frames / T seconds, repeats
     naming.py             WinJUPOS-style file names + sidecar text file
@@ -1019,6 +1020,11 @@ stateDiagram-v2
 `SequenceSpec(target, max_frames|None, max_seconds|None, repeat_count (0 = ∞), interval_s|None)`. If
 both N and T are set, whichever is reached first ends the capture. The interval is measured **start to
 start**, so timelapse frames are evenly spaced.
+
+**The code** is in `capture/recording.py`. `Recording` has the queue between the two threads: `take` (acquisition
+thread) queues a frame, marks a cut and ends the recording at its limit; `write` (writer thread) saves the frames until
+then and returns the result. `RecordingFile` is one file from its `.part` name to its WinJUPOS name, frame log and `.txt`
+file. Neither needs the engine or a running camera, so each step has its own test (`test_recording.py`).
 
 **A recording always ends** with a `RecordResult`. An error in the writer thread stops the recording,
 empties the queue and ends up in `RecordResult.error`, together with the frames saved until then; if not one
@@ -2137,6 +2143,7 @@ keeps them away from the real `config/settings.json`):
 | `test_ser.py`, `test_bayer.py` | SER round trip and header layout, a file read while it is written, a full disk; Bayer pattern for odd ROI positions, debayer channel order, preview conversion against a plain NumPy version |
 | `test_analysis.py`, `test_tracking.py`, `test_moon.py` | focus metric peaks at best focus, auto exposure converges (also on a star on the whole sensor, among hot pixels), ADC vector matches the injected dispersion; disk finding, small copies and their exact scales, every blurred frame of a surface followed, a reference from another exposure dropped; Moon phase |
 | `test_collimation.py` | donut offset, brightness cross-check, limb hint; learning the screws through the GUI and following the advice |
+| `test_recording.py` | the pieces of a recording without a camera or an engine: limits, cuts and a full queue; one file's name, contents and clean-up; an error at any step |
 | `test_recording_ends.py` | a recording ends with a readable file and a reason: a full disk, a file held by another program, a refused ROI move; what waiting frames keep in memory |
 | `test_engine.py`, `test_settings_persist.py` | capture engine, recording, sequencer, a capture cut into files (none lost between them, until stopped); settings saved and restored, and taken over from an older version; the downloaded program keeps nothing in its own folder |
 | `test_onstep.py`, `test_lx200.py` | OnStep, ZWO AM and Meade drivers ↔ the fake LX200 server in each dialect (parsing, low precision, GoTo, pulses in pieces or as timed moves, tracking, site, pier side, errors) |

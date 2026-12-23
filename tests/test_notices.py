@@ -75,11 +75,12 @@ def test_damaged_settings(told):
 
 def test_frame_log_that_cannot_be_saved(told, cam, tmp_path, monkeypatch):
     from planetary_imager.capture import engine
+    from planetary_imager.capture.frame_log import FrameLog
 
     def refuse(self, final=None):
         raise PermissionError(13, "Permission denied")
 
-    monkeypatch.setattr(engine.FrameLog, "close", refuse)
+    monkeypatch.setattr(FrameLog, "close", refuse)
     eng = engine.CaptureEngine(cam)
     eng.start()
     try:
@@ -96,13 +97,13 @@ def test_frame_log_that_cannot_be_saved(told, cam, tmp_path, monkeypatch):
 def test_a_good_recording_is_not_called_failed(told, cam, tmp_path, monkeypatch, what):
     from pathlib import Path
 
-    from planetary_imager.capture import engine
+    from planetary_imager.capture import engine, recording
 
     if what == "the .txt file":
         def refuse(path, info):
             raise PermissionError(13, "Permission denied")
 
-        monkeypatch.setattr(engine, "write_sidecar", refuse)
+        monkeypatch.setattr(recording, "write_sidecar", refuse)
     else:
         for name in ("replace", "unlink"):
             real = getattr(Path, name)

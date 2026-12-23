@@ -1,0 +1,160 @@
+"""The pieces of a recording (capture.recording) by themselves: which frames it takes, and what one file leaves behind.
+No camera, engine or waiting is needed; test_engine.py and test_recording_ends.py test the whole."""
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from planetary_imager.capture import recording
+from planetary_imager.capture.recording import Recording, RecordingFile, RecordSpec
+from planetary_imager.hardware.camera import Frame, Roi
+from planetary_imager.imaging.ser import SerReader
+
+T0 = 1766520000.0  # 2025-12-23 20:00:00 UTC
+BIG = 10**9  # bytes of a frame: the queue then holds 8
+
+
+class Camera:
+    """What a recording asks of a camera."""
+    lost = 0
+
+    def __init__(self, bayer="RGGB"):
+        self.info = SimpleNamespace(name="Test camera", bayer=bayer)
+
+    def dropped_frames(self):
+        return self.lost
+
+    def get_control(self, name):
+        return {"offset": 8, "wb_r": 52}[name]
+
+
+def frame(t, bayer="RGGB", dtype=np.uint8):
+    return Frame(np.full((40, 60), 90, dtype), Roi(8, 4, 60, 40, 1), bayer, T0 + t, 0, 5000, 120)
+
+
+def _spec(tmp_path, **kw):
+    return RecordSpec(**{"out_dir": str(tmp_path), "max_frames": None, **kw})
+
+
+def _txt(path):
+    return dict(line.split("=", 1) for line in path.with_suffix(".txt").read_text(encoding="utf-8").splitlines())
+
+
+def _recording(spec, camera=None, times=(), frame_bytes=1):
+    rec = Recording(spec, camera or Camera(), frame_bytes)
+    rec.begin()
+    for t in times:
+        rec.take(frame(t))
+    return rec
+
+
+# ------------------------------------------------------------------ which frames it takes
+def _queued(rec):
+    """(seconds, starts a new file) of the frames in the queue, and None for the end."""
+    items = [rec.q.get_nowait() for _ in range(rec.q.qsize())]
+    return [None if i is None else (round(i[0].timestamp - T0, 3), i[1]) for i in items]
+
+
+def test_takes_frames_between_begin_and_its_limit(tmp_path):
+    rec = Recording(_spec(tmp_path, max_frames=2), Camera(), 1)
+    rec.take(frame(0))  # (not begun)
+    rec.begin()
+    for t in (1, 2, 3):
+        rec.take(frame(t))
+    assert _queued(rec) == [(1, False), (2, False), None] and rec.stopping
+    rec = _recording(_spec(tmp_path, max_seconds=1.0), times=(0, 0.6, 1.0, 1.4))
+    assert _queued(rec) == [(0, False), (0.6, False), (1.0, False), None]
+
+
+def test_ends_once_and_keeps_the_first_reason(tmp_path):
+    rec = _recording(_spec(tmp_path), times=(0,))
+    rec.end("the camera is gone")
+    rec.end()
+    rec.end("something else")
+    assert _queued(rec) == [(0, False), None] and rec.why == "the camera is gone"
+
+
+def test_a_cut_is_marked_on_the_next_frame_that_gets_in(tmp_path):
+    rec = _recording(_spec(tmp_path, segment_s=1.0), times=(0, 0.5, 1.1, 1.9, 2.1))
+    assert _queued(rec) == [(0, False), (0.5, False), (1.1, True), (1.9, False), (2.1, True)]
+    rec = _recording(_spec(tmp_path, segment_s=1.0), times=[i / 10 for i in range(11)], frame_bytes=BIG)
+    assert rec.dropped == 3 and len(_queued(rec)) == 8  # (the cut at 1.0 was one of them)
+    rec.take(frame(1.1))
+    assert _queued(rec) == [(1.1, True)]
+
+
+# ------------------------------------------------------------------ one file
+def _file(tmp_path, camera=None, bayer="RGGB", dtype=np.uint8, **kw):
+    f = frame(0, bayer, dtype)
+    file = RecordingFile(_spec(tmp_path, **kw), camera or Camera(bayer), f, f.data, f.timestamp, f.timestamp)
+    for t in (0, 0.5, 2.0):
+        f = frame(t, bayer, dtype)
+        file.write(f, f.data, f.timestamp)
+    return file
+
+
+def test_a_finished_file(tmp_path):
+    file = _file(tmp_path, tag="R", telescope="C8", extra={"Seeing": "good"}, time_correction_s=-0.25, segment_s=60)
+    assert file.path.name == ".recording-1766520000.ser.part" and file.path.exists()
+    r = file.finish(dropped=3, segment=2)
+    assert r.path == tmp_path / "Jupiter" / "2025-12-23" / "2025-12-23-2000_0-Jupiter-R.ser"
+    assert (r.frames, r.dropped, r.duration_s, r.fps, r.error) == (3, 3, 2.0, 1.0, None)
+    assert sorted(p.suffix for p in r.path.parent.iterdir()) == [".csv", ".ser", ".txt"]
+    with SerReader(r.path) as s:
+        assert len(s) == 3 and s.color == "RGGB" and s.instrument == "Test camera"
+        assert [round(t - T0, 3) for t in s.timestamps] == [0, 0.5, 2.0]
+    txt = _txt(r.path)
+    assert txt["Frames"] == "3" and txt["Dropped"] == "3" and txt["Mid_UTC"] == "2025-12-23T20:00:01.000+00:00"
+    assert txt["ROI"] == "8,4,60x40 bin1" and txt["Exposure_ms"] == "5.0" and txt["Sensor"] == "colour"
+    assert txt["Segment"] == "2" and txt["SegmentLength_s"] == "60" and txt["TimeCorrection_s"] == "-0.250"
+    assert txt["Seeing"] == "good" and txt["FrameLog"] == r.path.with_suffix(".csv").name
+    assert txt["offset"] == "8" and "bandwidth" not in txt  # (this camera has none)
+
+
+def test_a_mono_file_of_16_bits_without_frame_log(tmp_path):
+    r = _file(tmp_path, bayer=None, dtype=np.uint16, frame_log=False).finish(0)
+    txt = _txt(r.path)
+    assert (txt["Sensor"], txt["Bayer"], txt["BitDepth"]) == ("mono", "-", "16") and "FrameLog" not in txt
+    assert not r.path.with_suffix(".csv").exists()
+
+
+def test_an_aborted_file_leaves_nothing(tmp_path):
+    _file(tmp_path).abort()
+    assert not [p for p in tmp_path.rglob("*") if p.is_file()]
+
+
+def test_a_file_whose_frame_log_cannot_be_opened_leaves_nothing(tmp_path, monkeypatch):
+    def full(*a):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(recording, "FrameLog", full)
+    with pytest.raises(OSError, match="No space"):
+        _file(tmp_path)
+    assert not [p for p in tmp_path.rglob("*") if p.is_file()]
+
+
+# ------------------------------------------------------------------ the whole
+def test_a_recording_cut_into_files(tmp_path):
+    rec = _recording(_spec(tmp_path, segment_s=1.0), times=[i * 0.3 for i in range(10)])
+    rec.end()
+    r = rec.write()
+    assert r.error is None and r.frames == 10 and [s.frames for s in rec.saved] == [4, 4, 2]
+    assert r.segments == [s.path for s in rec.saved] and r.path == r.segments[-1] and r.duration_s == pytest.approx(2.7)
+
+
+@pytest.mark.parametrize("step", ["_rename", "_info", "write"])
+def test_it_ends_with_a_result_whatever_goes_wrong(tmp_path, monkeypatch, step):
+    real = RecordingFile.write
+
+    def broken(self, *a, **kw):
+        if step == "write" and self.frames < 2:
+            return real(self, *a, **kw)
+        raise RuntimeError("broken")
+
+    monkeypatch.setattr(RecordingFile, step, broken)
+    rec = _recording(_spec(tmp_path), times=(0, 1, 2, 3))
+    rec.end()
+    r = rec.write()
+    assert r.error == "broken" and r.frames == (2 if step == "write" else 4) and r.path.exists()
+    rec.take(frame(4))
+    assert rec.q.empty()  # (nobody would take it out again)

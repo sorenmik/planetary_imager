@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from planetary_imager.capture import engine as engine_module
+from planetary_imager.capture import engine as engine_module, recording
 from planetary_imager.capture.engine import CaptureEngine, RecordSpec
 from planetary_imager.capture.stabilizer import Stabilizer, StabilizerSettings
 from planetary_imager.hardware.camera import Frame, Roi
@@ -88,7 +88,7 @@ def test_disk_full_from_the_start_leaves_no_files(eng, tmp_path, monkeypatch):
 @pytest.mark.parametrize("held, segment_s", [(2, None), (99, None), (99, 0.3)])
 def test_new_file_held_by_another_program(eng, tmp_path, monkeypatch, held, segment_s):
     """A virus scanner or a sync program has the new file open: try again, then keep it under its first name."""
-    monkeypatch.setattr(engine_module, "RENAME_WAITS_S", (0.02, 0.02, 0.02))
+    monkeypatch.setattr(recording, "RENAME_WAITS_S", (0.02, 0.02, 0.02))
     rename, tries = Path.rename, []
 
     def busy(self, target):
@@ -117,7 +117,7 @@ def test_new_file_held_by_another_program(eng, tmp_path, monkeypatch, held, segm
 
 def test_file_left_behind_from_the_same_second(eng, tmp_path, monkeypatch):
     """Its name is taken: the frame log must not be written into the new video file."""
-    monkeypatch.setattr(engine_module, "unique", lambda p: p.with_name(p.stem + "_1" + p.suffix))
+    monkeypatch.setattr(recording, "unique", lambda p: p.with_name(p.stem + "_1" + p.suffix))
     eng.start_recording(_spec(tmp_path, max_frames=5, frame_log=True))
     r = _wait(eng)
     assert r.error is None and r.frames == 5
