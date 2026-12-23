@@ -47,18 +47,61 @@ class ExposureLevel:
     clipped: float  # fraction of object pixels saturated
 
 
+MIN_BRIGHT_SHARE = 2.5e-4  # of the frame: fewer bright pixels than this are not "the object" of a full frame
+SMALL_OBJECT_PX = 20_000  # an object of fewer pixels: lone hot pixels would count, so they are left out
+
+
 def measure_level(data: np.ndarray, bit_depth: int) -> ExposureLevel:
+    """How bright the object is: the 99.5 % level of its pixels, and the share of them that is clipped.
+
+    Every pixel counts (a histogram is cheap): a star or Uranus is a few hundred of the millions of pixels of
+    a whole sensor, and missing it reads as "too dark", which burns it out. On dark sky the object is what
+    stands out from the sky and its noise. When it fills the frame (the Moon, the Sun) it is the brighter part
+    of the frame, or all of it when nothing stands out.
+    """
     maxv = full_scale(bit_depth)
-    v = data.ravel()
-    if v.size > 400_000:
-        v = v[:: v.size // 200_000]
-    med = float(np.median(v))
-    bright = v[v > med * 1.5 + 0.02 * maxv]
-    if bright.size < 50:
-        bright = v
-    p = float(np.percentile(bright, 99.5))
-    clipped = float((bright >= CLIP_LEVEL * maxv).sum()) / max(1, bright.size)
-    return ExposureLevel(p / maxv, clipped)
+    img = data.reshape(data.shape[0], -1)  # (a colour frame: its values side by side)
+    bins = 256 if bit_depth == 8 else 4096
+    width = (maxv + 1) / bins  # pixel values per bin
+    total = np.cumsum(cv2.calcHist([img], [0], None, [bins], [0, maxv + 1]), dtype=np.float64)
+    n = total[-1]
+
+    def rank(q: float, first: int = 0) -> float:
+        """The pixel value at share q of the pixels in the bins from `first` on."""
+        below = total[first - 1] if first else 0.0
+        return min(bins - 1, int(np.searchsorted(total, below + q * (n - below)))) * width
+
+    med, p84 = rank(0.5), rank(0.84)
+    thr = med * 1.5 + 0.02 * maxv
+    dark_sky = med < 0.1 * maxv and p84 < thr
+    if dark_sky:  # p84 - med is the noise of the sky: at 5 times that no sky is left, even in millions of pixels
+        thr = max(thr, med + 5 * (p84 - med))
+    first = min(bins - 1, int(thr / width) + 1)
+    count = n - total[first - 1]
+    if dark_sky and count < SMALL_OBJECT_PX:
+        obj = _compact(img, first * width, data.shape[2] if data.ndim == 3 else 1) if count else np.empty(0)
+        if obj.size >= 4:
+            return ExposureLevel(float(np.percentile(obj, 99.5)) / maxv,
+                                 np.count_nonzero(obj >= CLIP_LEVEL * maxv) / obj.size)
+        count = 0  # (hot pixels only)
+    if count < max(50.0, MIN_BRIGHT_SHARE * n):
+        first, count = 0, n
+    clip = math.ceil(CLIP_LEVEL * maxv / width)
+    return ExposureLevel(rank(0.995, first) / maxv, float(n - total[clip - 1]) / count)
+
+
+def _compact(img: np.ndarray, thr: float, channels: int) -> np.ndarray:
+    """The pixels at or above thr that have others like them close by: not the lone hot pixels of the sensor."""
+    mask = cv2.compare(img, math.ceil(thr), cv2.CMP_GE)
+    x, y = cv2.findNonZero(mask).reshape(-1, 2).T
+    near = np.zeros(x.size, np.int32)  # how many in 5x5 px, itself included
+    for dy in range(-2, 3):
+        row = y + dy
+        for dx in range(-2 * channels, 2 * channels + 1, channels):
+            col = x + dx
+            inside = (row >= 0) & (row < mask.shape[0]) & (col >= 0) & (col < mask.shape[1])
+            near[inside] += mask[row[inside], col[inside]] > 0
+    return img[y, x][near >= 3]
 
 
 class AutoExposure:

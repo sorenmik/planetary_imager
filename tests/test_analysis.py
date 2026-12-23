@@ -1,6 +1,7 @@
 import math
 
 import numpy as np
+import pytest
 
 from planetary_imager.imaging.adc import AdcAssistant
 from planetary_imager.imaging.autoexpose import AutoExposure, measure_level
@@ -56,6 +57,51 @@ def test_autoexposure_converges(cam):
     assert ae.converged
     assert 0.6 < lv.level < 0.9
     assert cam.get_control("exposure") <= ae.s.max_exposure_us
+
+
+@pytest.mark.parametrize("scene", ["uranus", "star"])
+def test_autoexposure_of_a_small_object_on_the_whole_sensor(sky, cam, scene):
+    """A few hundred of six million pixels: they were missed, and Auto went to the highest gain (burnt out)."""
+    from planetary_imager.imaging.autoexpose import count_clipped
+
+    sky.set_scene(scene)
+    sky.optics.focus_pos = sky.optics.best_focus
+    cam.set_roi(cam.centered_roi(cam.info.max_width, cam.info.max_height))
+    cam.set_control("exposure", 1000)
+    cam.set_control("gain", 0)
+    ae = AutoExposure()
+    for _ in range(30):
+        f = cam.read_frame()
+        ch = ae.step(f.data, f.bit_depth, f.exposure_us, f.gain)
+        if ch is None:
+            break
+        cam.set_control("exposure", ch[0])
+        cam.set_control("gain", ch[1])
+    assert ae.converged and ae.limited is None and cam.get_control("gain") < 350
+    assert count_clipped(f.data, f.bit_depth) < 5
+
+
+@pytest.mark.parametrize("dtype,full,bits", [(np.uint8, 255, 8), (np.uint16, 65535, 16)])
+def test_level_is_the_objects(dtype, full, bits):
+    """The level of what is on the dark sky: whatever its size, and not of the sky or of lone hot pixels."""
+    rng = np.random.default_rng(1)
+    sky = np.clip(rng.normal(0.02, 0.008, (1500, 2000)) * full, 0, full)
+    sky.ravel()[rng.integers(0, sky.size, 200)] = full  # hot pixels
+    yy, xx = np.mgrid[:1500, :2000]
+    dist = np.hypot(yy - 700, xx - 900)
+    assert measure_level(sky.astype(dtype), bits).level < 0.1  # nothing there: too dark
+    for radius in (2, 5, 40, 300):
+        lv = measure_level(np.where(dist < radius, 0.6 * full, sky).astype(dtype), bits)
+        assert abs(lv.level - 0.6) < 0.02 and lv.clipped < 0.002, radius
+    burnt = np.where(dist < 5, full, sky).astype(dtype)
+    assert measure_level(burnt, bits).clipped > 0.9
+    colour = np.repeat(np.where(dist < 5, 0.6 * full, sky).astype(dtype)[:, :, None], 3, axis=2)
+    assert abs(measure_level(colour, bits).level - 0.6) < 0.02
+    # the Moon fills the frame: its own level, not that of a few bright grains
+    moon = np.clip(rng.normal(0.5, 0.02, (1500, 2000)) * full, 0, full)
+    moon[100:104, 100:104] = full
+    lv = measure_level(moon.astype(dtype), bits)
+    assert 0.5 < lv.level < 0.6 and lv.clipped < 0.002
 
 
 def test_donut_recovers_collimation(sky, cam):

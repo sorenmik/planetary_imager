@@ -1155,7 +1155,7 @@ class CapturePanel(Panel):
         else:
             hist = np.bincount(sub >> 9, minlength=128)[:128]
         self.hist_curve.setData(np.log10(hist + 1))
-        lv = measure_level(sub, f.bit_depth)
+        lv = measure_level(d, f.bit_depth)
         n = count_clipped(d, f.bit_depth)
         if n:
             share = f" ({lv.clipped * 100:.2f}% of the object)" if lv.clipped >= 0.0001 else ""

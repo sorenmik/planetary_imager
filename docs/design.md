@@ -875,6 +875,12 @@ flowchart TB
     G1 & E2 --> W["damp (factor^0.7), apply,<br/>skip 2 frames, repeat"]
 ```
 
+**The level is the object's** (`measure_level`), from a histogram of every pixel: a star or Uranus is a few
+hundred of the six million pixels of a whole sensor, and a sample of the frame would miss it, read "too dark"
+and go to the highest gain. On dark sky the object is what is brighter than the sky plus five times its noise;
+of fewer than 20 000 such pixels, the ones without neighbours are hot pixels and do not count. When the
+object fills the frame (the Moon, the Sun) it is the brighter part of it. 2–7 ms for a whole sensor.
+
 Modes: **Once** (converges, then stops; an exposure or gain set by hand stops it too) and **Continuous**
 (preview only, never while recording). The Moon mosaic sets one exposure for all tiles itself (section 14).
 
@@ -2021,7 +2027,7 @@ keeps them away from the real `config/settings.json`):
 | File | Covers |
 |---|---|
 | `test_ser.py`, `test_bayer.py` | SER round trip and header layout, a file read while it is written, a full disk; Bayer pattern for odd ROI positions, debayer channel order, preview conversion against a plain NumPy version |
-| `test_analysis.py`, `test_tracking.py`, `test_moon.py` | focus metric peaks at best focus, auto exposure converges, ADC vector matches the injected dispersion; disk finding, small copies and their exact scales, every blurred frame of a surface followed, a reference from another exposure dropped; Moon phase |
+| `test_analysis.py`, `test_tracking.py`, `test_moon.py` | focus metric peaks at best focus, auto exposure converges (also on a star on the whole sensor, among hot pixels), ADC vector matches the injected dispersion; disk finding, small copies and their exact scales, every blurred frame of a surface followed, a reference from another exposure dropped; Moon phase |
 | `test_collimation.py` | donut offset, brightness cross-check, limb hint; learning the screws through the GUI and following the advice |
 | `test_recording_ends.py` | a recording ends with a readable file and a reason: a full disk, a file held by another program, a refused ROI move; what waiting frames keep in memory |
 | `test_engine.py`, `test_settings_persist.py` | capture engine, recording, sequencer, a capture cut into files (none lost between them, until stopped); settings saved and restored, and taken over from an older version; the downloaded program keeps nothing in its own folder |
