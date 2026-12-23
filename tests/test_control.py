@@ -64,6 +64,20 @@ def _rig(scene="jupiter", roi=None):
     return sky, mount, cam, eng
 
 
+def _held(lock, px=10.0, seconds=4.0, timeout=60.0):
+    """Whether a running lock comes within px of its target and stays there for this long (its drift alone must be
+    more than that). How long it takes depends on the computer: a busy one makes fewer corrections in the same time."""
+    errors, t0 = [], time.time()
+    while time.time() - t0 < timeout:
+        time.sleep(0.2)
+        errors = [(t, math.hypot(ex, ey)) for t, ex, ey in list(lock.history)]
+        off = max((t for t, e in errors if e >= px), default=t0)
+        if errors and errors[-1][0] - off > seconds:
+            return True
+    print(f"not held within {px:.0f} px:", [round(e) for _, e in errors])
+    return False
+
+
 def test_calibration_and_lock():
     sky, mount, cam, eng = _rig(roi=Roi(1048, 640, 1000, 800))
     tap = eng.add_tap(32)
@@ -80,17 +94,7 @@ def test_calibration_and_lock():
         target = (cam.info.max_width / 2, cam.info.max_height / 2)
         lock = LockOn(eng, mount, cal, DiskSource(), target, LockSettings(interval_s=0.5))
         lock.start()
-        # it must come within 10 px and stay there for 4 s (the drift alone would carry the object 36 px in that time).
-        # How long that takes depends on the computer: a busy one makes fewer corrections in the same time
-        errors, t0 = [], time.time()
-        while time.time() - t0 < 60:
-            time.sleep(0.2)
-            errors = [(t, math.hypot(ex, ey)) for t, ex, ey in list(lock.history)]
-            off = max((t for t, e in errors if e >= 10), default=t0)
-            if errors and errors[-1][0] - off > 4:
-                break
-        else:
-            pytest.fail(f"not held within 10 px: {[round(e) for _, e in errors]}")
+        assert _held(lock)  # (the drift alone would carry the object 36 px in 4 s)
         lock.stop()
     finally:
         eng.stop()
@@ -128,9 +132,8 @@ def test_surface_lock_holds_the_field_and_centres_a_clicked_spot():
         target = average_position(tap, src)
         lock = LockOn(eng, mount, cal, src, target, LockSettings(interval_s=0.5))
         lock.start()
-        time.sleep(8)
+        assert _held(lock)
         lock.stop()
-        assert math.dist(average_position(tap, src), target) < 10  # (measured after the lock let go: drift)
         # click a spot 120 px off: it is brought to the target, then the mount lets go
         p = average_position(tap, src)
         src.aim(p[0] + 120, p[1] - 80)
@@ -138,7 +141,8 @@ def test_surface_lock_holds_the_field_and_centres_a_clicked_spot():
         once.start()
         once._thread.join(timeout=60)
         assert once.state == "centred"
-        assert math.dist(average_position(tap, src), target) < 10
+        # one frame from now: averaging several takes a slow computer seconds, and the field slides on meanwhile
+        assert math.dist(src.position(eng.latest()), target) < 10
     finally:
         eng.stop()
 
