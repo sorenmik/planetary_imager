@@ -37,8 +37,9 @@ def test_model_home_is_the_pole():
     assert dec == pytest.approx(90.0) and pier == "W"
 
 
-def _make(**kw):
+def _make(latitude=56.0, pier="E", **kw):
     sky = SimSky("jupiter")
+    sky.latitude, sky.pier_side = latitude, pier
     sim = SimMount(sky, goto_error_arcsec=0)
     srv = FakeSynScanServer(sim, goto_deg_s=8.0, **kw).start()
     m = SkyWatcherMount.udp(srv.host, srv.port, latitude=sky.latitude, longitude=sky.longitude,
@@ -97,10 +98,53 @@ def test_goto_offset(sw):
     assert abs((tra3 - tra2 + 12) % 24 - 12) * 54000 < 1.0  # tracking again
 
 
+SIDES = [(56.0, "E"), (56.0, "W"), (-33.0, "E"), (-33.0, "W")]
+
+
+@pytest.mark.parametrize("latitude, pier", SIDES)
+def test_the_buttons_and_pulses_go_where_they_say(latitude, pier):
+    """On both sides of the pier, and of the equator: north is up in Dec, east is up in RA. (N and S were the wrong way
+    round on one side.)"""
+    m, sim, srv = _make(latitude, pier)
+
+    def moved(start, end=None, wait=0.25):
+        ra, dec = sim.true_radec()
+        start()
+        time.sleep(wait)
+        if end is not None:
+            end()
+        ra2, dec2 = sim.true_radec()
+        return ((ra2 - ra + 12) % 24 - 12) * 54000, (dec2 - dec) * 3600
+
+    try:
+        for d, axis, sign in (("N", 1, 1), ("S", 1, -1), ("E", 0, 1), ("W", 0, -1)):
+            by = moved(lambda: m.move(d, "center"), lambda: m.stop(d))
+            assert by[axis] * sign > 15 and abs(by[1 - axis]) < 1, (d, by)  # (8x sidereal: 30" in 0.25 s)
+            by = moved(lambda: m.pulse_guide(d, 200), wait=0.4)
+            assert by[axis] * sign > 0.7 and abs(by[1 - axis]) < 0.5, (d, by)  # (1.5")
+    finally:
+        m.disconnect()
+        srv.close()
+
+
+@pytest.mark.parametrize("latitude", [56.0, -33.0])
+def test_north_is_the_same_all_around_the_pole(latitude):
+    """The side is read from the Dec axis; a mount just switched on stands on the border between the two."""
+    m, sim, srv = _make(latitude, initialised=False)
+    ax, up = srv.axes[2], srv.cpr / 360.0 * (1 if latitude > 0 else -1)  # (seen from the south it is mirrored)
+    home = HOME + srv.cpr / 4
+    try:
+        for off, north in ((0, 1), (2, 1), (-2, 1), (9, 1), (-60, 1), (9, 1), (60, -1), (9, -1), (-9, -1), (-30, 1)):
+            ax.pos = home + off * up
+            assert m._north() == north, off
+    finally:
+        m.disconnect()
+        srv.close()
+
+
 @pytest.mark.parametrize("direction", ["N", "S", "E", "W"])
-def test_pulses_follow_the_model(sw, direction):
-    """A pulse moves the model coordinates the way the EQMOD convention says (N: Dec counts up; W: faster RA)."""
-    m, sim, srv = sw
+def test_how_long_a_pulse_is(sw, direction):
+    m, sim, srv = sw  # (on the east side of the pier: north counts down)
     s0 = (srv.axes[1].pos, srv.axes[2].pos)
     m.pulse_guide(direction, 400)
     assert m.is_pulse_guiding()
@@ -111,7 +155,7 @@ def test_pulses_follow_the_model(sw, direction):
     d_dec = srv.axes[2].pos - s0[1]
     want = 0.5 * rate * 0.4
     if direction in "NS":
-        assert d_dec == pytest.approx(want if direction == "N" else -want, rel=0.25)
+        assert d_dec == pytest.approx(-want if direction == "N" else want, rel=0.25)
     else:
         assert d_ra == pytest.approx(want if direction == "W" else -want, rel=0.25)
     assert srv.axes[1].running and srv.axes[1].tracking_mode and not srv.axes[2].running

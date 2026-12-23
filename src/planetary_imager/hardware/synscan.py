@@ -10,8 +10,9 @@ model: right after power-on the mount is in its home position (counterweight dow
 the RA axis is at 0x800000 and the Dec axis at 0x800000 + a quarter turn. When the controller has not been set up
 yet, connecting sets it up that way (as EQMOD does). A controller set up by other software may count from
 another start: then the RA/Dec shown are off by a constant, but every move is still right, because the app only
-moves relative to where the mount points. The pier side is not reported (it is not known reliably): after a
-meridian flip done with another program, calibrate the lock-on again.
+moves relative to where the mount points. Which way the Dec motor turns for north changes with the pier side, and that
+comes from the model too (``_north``). The pier side is not reported (it is not known reliably): after a meridian flip
+done with another program, calibrate the lock-on again.
 
 Equatorial mounts only: the alt-az ones (AZ-GTi in alt-az mode, Virtuoso, SynScan alt-az) are refused, with a
 hint to use ASCOM or INDI.
@@ -41,6 +42,7 @@ ERRORS = {0: "unknown command", 1: "command length error", 2: "motor not stopped
 MODELS = {0x00: "EQ6", 0x01: "HEQ5", 0x02: "EQ5", 0x03: "EQ3", 0x04: "EQ8", 0x05: "AZ-EQ6", 0x06: "AZ-EQ5",
           0x0A: "Star Adventurer", 0x0C: "Star Adventurer GTi", 0x20: "EQ8-R", 0x22: "AZ-EQ6", 0x23: "EQ6-R"}
 BAUDS = (9600, 115200)
+NEAR_POLE_DEG = 80.0  # beyond this Dec the side of the pier is not taken from the model (see _north)
 
 
 def enc24(v: int) -> str:
@@ -112,6 +114,7 @@ class _Status:
 
 class SkyWatcherMount(Mount):
     name = "Sky-Watcher"
+    dec_follows_sky = True  # (_north)
 
     def __init__(self, transport_factory, guide_rate: float = 0.5, latitude: float = 56.0,
                  longitude: float = 10.0, lst=None) -> None:
@@ -130,6 +133,7 @@ class SkyWatcherMount(Mount):
         self.high_ratio = [1, 1]
         self._track_x = TRACK_X["sidereal"]
         self._tracking = True
+        self._dec_up = 0  # +1 / -1: see _north (0: not looked yet)
         self._goto_thread: threading.Thread | None = None
         self._abort = threading.Event()
 
@@ -197,9 +201,14 @@ class SkyWatcherMount(Mount):
             p *= self.high_ratio[axis - 1]
         return max(1, min(0xFFFFFF, int(round(p))))
 
-    def _dir(self, positive: bool) -> str:
-        """'0' forward / '1' backward: north and west are 'forward' in the northern hemisphere."""
-        return "0" if positive != self.south else "1"
+    def _north(self) -> int:
+        """+1 when the Dec motor counts up towards north, -1 when it counts down: with the telescope on the east side of
+        the pier it hangs the other way round. Close to the pole the last answer holds: there it changes, and a mount
+        that was just switched on stands exactly on the border."""
+        _, dec, pier = model_radec(HOME, self._position(2), self.cpr[0], self.cpr[1], 0.0, self.south)
+        if not self._dec_up or abs(dec) < NEAR_POLE_DEG:
+            self._dec_up = 1 if pier == "W" else -1
+        return self._dec_up
 
     def _stop_wait(self, axis: int, timeout: float = 20.0) -> None:
         self.command("K", axis)
@@ -210,13 +219,13 @@ class SkyWatcherMount(Mount):
             time.sleep(0.05)
 
     def _run(self, axis: int, rate_x: float) -> None:
-        """Run `axis` at a signed rate (x sidereal; + is north / west in the north), or stop it at 0."""
+        """Run `axis` at a signed rate (x sidereal), or stop it at 0. RA: + is west. Dec: + counts up (see _north)."""
         with self._lock:
             if abs(rate_x) < 1e-6:
                 self.command("K", axis)
                 return
             fast = abs(rate_x) > LOWSPEED_MAX
-            d = self._dir(rate_x > 0)
+            d = "0" if (rate_x > 0) != (axis == 1 and self.south) else "1"  # '0' counts up; west counts down in the south
             st = self._status(axis)
             if st.running:
                 same = st.tracking_mode and not st.fast and not fast and st.ccw == (d == "1")
@@ -321,7 +330,7 @@ class SkyWatcherMount(Mount):
             self._run(1, base + g if d == "W" else base - g)
             self._pulses.start("ra", ms, self._track)
         else:
-            self._run(2, g if d == "N" else -g)
+            self._run(2, (g if d == "N" else -g) * self._north())
             self._pulses.start("dec", ms, lambda: self.command("K", 2))
 
     def is_pulse_guiding(self) -> bool:
@@ -459,7 +468,7 @@ class SkyWatcherMount(Mount):
             base = self._track_x if self._tracking else 0.0
             self._run(1, base + x if d == "W" else base - x)
         else:
-            self._run(2, x if d == "N" else -x)
+            self._run(2, (x if d == "N" else -x) * self._north())
 
     def stop(self, direction: str | None = None) -> None:
         axes = (1, 2) if direction is None else ((1,) if check_direction(direction) in "EW" else (2,))

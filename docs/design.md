@@ -583,13 +583,15 @@ CR; reply `=` + data + CR or `!` + error code. Numbers are hex, **least signific
   sidereal tracking. RA = hour-angle model + local sidereal time (from the Mount tab's longitude); Dec and
   the side come from the Dec axis angle. Other software may count from another start: then the absolute
   RA/Dec are off, but every move is right, since the app only moves relatively. **No pier side** is
-  reported, so pulses (whose Dec direction turns over at a flip, as in EQMOD) and the calibration stay
-  consistent; after a flip made elsewhere, calibrate again (the app asks for it when the object has crossed the
-  meridian since the calibration).
+  reported, as it is not known reliably; after a flip made elsewhere, calibrate again (the app asks for it when the
+  object has crossed the meridian since the calibration).
+* **North and south** (`_north`): the Dec motor turns the other way for north when the telescope is on the east side of
+  the pier. The side comes from the model, so the buttons and the pulses go north on both sides, as the GoTos do. Within
+  10° of the pole the last answer holds: the side changes there, and a mount just switched on stands on the border.
 * **Speeds**: step period = sidereal day × timer frequency / counts per turn / rate; above 128× sidereal
   the high-speed mode, × the high-speed ratio.
 * **Pulses**: RA by changing the tracking period on the fly (1 ± guide rate), Dec by a slow move stopped
-  after the pulse; the southern hemisphere turns both round.
+  after the pulse; the southern hemisphere turns RA round.
 * **GoTo**: in axis steps from the model's slopes, low-speed below 640 s of sidereal motion (INDI's rule),
   then up to two short legs to make up for the sky that moved on; tracking resumes after it. A
   background thread runs the legs; `is_slewing()` is true while it runs.
