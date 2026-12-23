@@ -276,13 +276,13 @@ def test_lock_on_that_lets_go_is_told(app, window, with_mount):
 
 
 def test_a_mount_that_stops_answering_is_told_once(app, window, with_mount, monkeypatch):
-    from planetary_imager.gui import panels
+    from planetary_imager.gui.tabs import mount as mount_tab
     from planetary_imager.hardware.mount import MountError
 
     def silent():
         raise MountError("no reply")
 
-    monkeypatch.setattr(panels, "NO_ANSWER_S", 0.8)
+    monkeypatch.setattr(mount_tab, "NO_ANSWER_S", 0.8)
     m, box = with_mount, window.logbox
     read = m.get_radec
     m.get_radec = silent
@@ -642,7 +642,7 @@ def test_the_messages_of_a_click_say_where(app, window, moon, with_mount, monkey
     """The place on the Moon when it is solved, how far, and where the mount says it is on arrival."""
     from types import SimpleNamespace
 
-    from planetary_imager.gui.panels import fmt_radec
+    from planetary_imager.gui.tabs.mount import fmt_radec
     from planetary_imager.lunar.frame import MoonFrame
 
     assert fmt_radec(5.2008333, -4.0694444) == "RA 05h 12m 03s, Dec -04° 04′ 10″"

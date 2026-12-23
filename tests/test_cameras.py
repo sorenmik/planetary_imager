@@ -414,7 +414,7 @@ def test_legacy_settings_are_migrated():
 
 
 def test_values_tried_on_the_simulator_are_not_for_a_real_camera():
-    from planetary_imager.gui.panels import controls_family
+    from planetary_imager.gui.tabs.capture import controls_family
 
     assert controls_family("sim:ASI178MC") != controls_family("zwo:ASI120MM") == controls_family("")
     assert controls_family("altaircam:X") == controls_family("toupcam:Y")

@@ -24,10 +24,16 @@ from . import theme
 from .live_view import LiveView, Overlays
 from .object_view import ObjectView, manual_px_to_sky
 from .start_view import StartView
-from .panels import (
-    AdcPanel, CapturePanel, CollimationPanel, FocusPanel, MoonPanel, MosaicPanel, MountPanel, SequencePanel,
-    SetupPanel, SimulatorPanel,
-)
+from .tabs.adc import AdcPanel
+from .tabs.capture import CapturePanel
+from .tabs.collimation import CollimationPanel
+from .tabs.focus import FocusPanel
+from .tabs.moon import MoonPanel
+from .tabs.mosaic import MosaicPanel
+from .tabs.mount import MountPanel
+from .tabs.sequence import SequencePanel
+from .tabs.setup import SetupPanel
+from .tabs.simulator import SimulatorPanel
 from .widgets import copy_tips_to_labels, style, tip, wheel_scrolls_only
 
 log = logging.getLogger(__name__)

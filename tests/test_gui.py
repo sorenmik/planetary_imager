@@ -265,7 +265,7 @@ def test_setup_tab_sets_the_image_scale(tmp_path):
 
     from planetary_imager.config import Settings
     from planetary_imager.gui.main_window import MainWindow
-    from planetary_imager.gui.panels import telescope_text
+    from planetary_imager.gui.tabs.capture import telescope_text
     from planetary_imager.hardware.sim.camera import SimCamera
     from planetary_imager.hardware.sim.sky import SimSky
 

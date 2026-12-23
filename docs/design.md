@@ -284,8 +284,10 @@ src/planetary_imager/
     grs_online.py         the Great Red Spot's longitude and drift: IMCCE JGRS, else Sky & Telescope
     info.py               the facts and the rotation limit
     data/satellites.json  fitted orbits (scripts/fit_satellite_orbits.py, from JPL Horizons)
-  gui/                    PySide6: main window, panels (tabs), live view, Object view, Moon map, collimation
-                          target, theme
+  gui/                    PySide6: main window, live view, Object view, Moon map, collimation target, setup
+                          windows, theme
+    widgets.py            what the tabs and the other windows share: tooltips, number boxes, graphs, Panel
+    tabs/                 the tabs beside the live view, one file each: capture.py, mount.py, moon.py ...
 tools/
   perf/                   result + speed check for optimisation work (section 17)
   docs/make_media.py      the README's screenshots and animations, made with the simulator
@@ -2037,21 +2039,21 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
   (`Settings.view_zoom`).
 * **Messages** below the live view; **status bar**: frame rate, size, frames, dropped; recording
   progress and write-queue fill; lock-on state.
-* **Tabs** (right), each a `Panel` in `gui/panels.py`. What they share with each other and with the other windows
+* **Tabs** (right), each a `Panel` in its own file in `gui/tabs/`. What they share with each other and with the other windows
   (tooltips, number boxes, graphs, `Panel` itself) is in `gui/widgets.py`:
 
 | Tab | Panel | Holds |
 |---|---|---|
-| Capture | `CapturePanel` | display (stretch, gamma, legend, Object view) and histogram; camera controls; ROI, binning, stabilise, crop margin, move ROI; auto exposure; Object (Generic, Sun, Moon, planets) with Planet/Surface, target, output folder, raw/debayered |
-| Sequence | `SequencePanel` | frames, seconds, repeats, interval; the longest capture before rotation smears detail, with a quiet warning |
-| Mount | `MountPanel` | mount type, site, GoTo speed; manual N/S/E/W and rates; tracking rate and Tracking on; RA/Dec, sky angle and site read in the background; lock-on: calibrate, hold at, gain, deadband, Lock, error plot |
-| Moon | `MoonPanel` | labels on/off, density, outlines, lit side only, grid; what to label; find a feature, Go to; solve status |
-| Moon mosaic | `MosaicPanel` | diameter, overlap, past the limb, skip night side, frames/seconds per tile, exposure on the brightest tile; plan; Start/Stop; Moon map; log |
-| Focus | `FocusPanel` | metric, % of best, sharpness plot |
-| ADC | `AdcPanel` | dispersion readout, trend, plot, always show arrow |
-| Collimation | `CollimationPanel` | method, readout, advice, target, history plot, auto exposure, learn screws |
-| Setup | `SetupPanel` | telescope name, aperture, focal length, Barlow; camera and pixel size; simulated Custom sensor; image scale and sampling; camera orientation for the Object view (north angle, mirrored); the Great Red Spot's longitude and drift (updated from IMCCE / Sky & Telescope once a day); program version and the update check |
-| Simulator | `SimulatorPanel` | scene, date and time, mount state and meridian flip, sliders, collimation screws |
+| Capture | `CapturePanel` (`capture.py`) | display (stretch, gamma, legend, Object view) and histogram; camera controls; ROI, binning, stabilise, crop margin, move ROI; auto exposure; Object (Generic, Sun, Moon, planets) with Planet/Surface, target, output folder, raw/debayered |
+| Sequence | `SequencePanel` (`sequence.py`) | frames, seconds, repeats, interval; the longest capture before rotation smears detail, with a quiet warning |
+| Mount | `MountPanel` (`mount.py`) | mount type, site, GoTo speed; manual N/S/E/W and rates; tracking rate and Tracking on; RA/Dec, sky angle and site read in the background; lock-on: calibrate, hold at, gain, deadband, Lock, error plot |
+| Moon | `MoonPanel` (`moon.py`) | labels on/off, density, outlines, lit side only, grid; what to label; find a feature, Go to; solve status |
+| Moon mosaic | `MosaicPanel` (`mosaic.py`) | diameter, overlap, past the limb, skip night side, frames/seconds per tile, exposure on the brightest tile; plan; Start/Stop; Moon map; log |
+| Focus | `FocusPanel` (`focus.py`) | metric, % of best, sharpness plot |
+| ADC | `AdcPanel` (`adc.py`) | dispersion readout, trend, plot, always show arrow |
+| Collimation | `CollimationPanel` (`collimation.py`) | method, readout, advice, target, history plot, auto exposure, learn screws |
+| Setup | `SetupPanel` (`setup.py`) | telescope name, aperture, focal length, Barlow; camera and pixel size; simulated Custom sensor; image scale and sampling; camera orientation for the Object view (north angle, mirrored); the Great Red Spot's longitude and drift (updated from IMCCE / Sky & Telescope once a day); program version and the update check |
+| Simulator | `SimulatorPanel` (`simulator.py`) | scene, date and time, mount state and meridian flip, sliders, collimation screws |
 
 * **Object view** (`gui/object_view.py`, a child widget of the live view in its top right corner): the
   picked body as it looks now, turned like the image, with its axis, rotation arrow and facts; ⓘ all the
