@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import collections
+import itertools
 import logging
 import queue
 import threading
@@ -256,11 +257,10 @@ class CaptureEngine:
         self._clear_lookback()
         rec.open = True
         if rec.spec.lookback_s > 0 and lb:
-            since = lb[-1].timestamp - rec.spec.lookback_s
-            shape = lb[-1].data.shape
-            for f in lb:  # (frames from before a change of the image size are left out)
-                if f.timestamp >= since and f.data.shape == shape:
-                    self._enqueue(f)
+            since, now = lb[-1].timestamp - rec.spec.lookback_s, _taken_with(lb[-1])
+            keep = list(itertools.takewhile(lambda f: f.timestamp >= since and _taken_with(f) == now, reversed(lb)))
+            for f in reversed(keep):  # (back to the last change of image size, exposure or gain, no further)
+                self._enqueue(f)
 
     @staticmethod
     def _frame_bytes(f: Frame) -> int:
@@ -494,6 +494,11 @@ class CaptureEngine:
                 fut.set_result(fn(*args, **kw))
             except Exception as e:  # noqa: BLE001
                 fut.set_exception(e)
+
+
+def _taken_with(f: Frame) -> tuple:
+    """What must stay the same within one file."""
+    return f.data.shape, f.data.dtype, f.bayer, f.exposure_us, f.gain
 
 
 def _iso(t: float) -> str:

@@ -61,7 +61,9 @@ mounts' WiFi, Alpaca and INDI, so it runs only when you press it). **⚙**, or t
   Simulator. Any tab can be opened in its own window: double-click the tab, right-click → *Detach*, or
   the ⇱ button at the end of the tab bar. That way you can keep the Focus graph or the Simulator in
   view while working in another tab. Close the window to put the tab back.
-* **Messages** (below the live view): connections, saved files, warnings.
+  The mouse wheel scrolls a tab; it changes a number, list or slider only after you click into it.
+* **Messages** (below the live view): connections, where each recording was saved, warnings. A recording that
+  fails (no such folder, a full disk) also opens a small window.
 * **Status bar**: frame rate, image size, frames received and dropped; while recording, the frames,
   seconds and how full the write buffer is; the lock-on state.
 * **ⓘ** (right end of the toolbar): the About window: the version, the licence, and the credits: the
@@ -327,7 +329,8 @@ press ■ Stop, so you never have to restart the recording between files.
 **Look back** (10 s by default) starts each recording that many seconds *before* you press Record: when
 the air steadies and you reach for the button, the steady moment is already in the file. The frames are
 kept in memory while you are not recording, at most 512 MB (with large frames at a high frame rate that is
-fewer seconds). Frames and Duration count these seconds too, so a capture still keeps within the rotation
+fewer seconds). If you changed the exposure, the gain or the image size meanwhile, the file starts at that
+change. Frames and Duration count these seconds too, so a capture still keeps within the rotation
 limit. Set it to *off* to keep nothing.
 
 **Frame log (.csv) beside each file** (on by default): one row per frame, in the order of the SER file,

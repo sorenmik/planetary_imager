@@ -12,10 +12,10 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import QDateTime, QSize, Qt, QTimer, QUrl
+from PySide6.QtCore import QDateTime, QEvent, QObject, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
-    QButtonGroup, QCheckBox, QComboBox, QDateTimeEdit, QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
+    QAbstractSpinBox, QButtonGroup, QCheckBox, QComboBox, QDateTimeEdit, QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
     QLineEdit, QPlainTextEdit, QPushButton, QSlider, QSpinBox, QStyle, QVBoxLayout, QWidget,
 )
 
@@ -54,6 +54,25 @@ def style(w, name: str, css: str):
     w.setObjectName(name)
     w.setStyleSheet(f"#{name} {{ {css} }}")
     return w
+
+
+class _WheelScrolls(QObject):
+    def eventFilter(self, w, e) -> bool:  # noqa: N802
+        if e.type() == QEvent.Type.Wheel and not w.hasFocus():
+            e.ignore()  # (Qt then gives it to the scroll area around the tab)
+            return True
+        return False
+
+
+_wheel_scrolls = _WheelScrolls()
+
+
+def wheel_scrolls_only(root: QWidget) -> None:
+    """Scrolling a tab must not change the number, list or slider that happens to pass under the pointer (the exposure,
+    in the middle of a recording): the wheel changes one only after a click into it."""
+    for w in root.findChildren(QAbstractSpinBox) + root.findChildren(QComboBox) + root.findChildren(QSlider):
+        w.setFocusPolicy(Qt.FocusPolicy.StrongFocus)  # (Qt's default gives it the focus by the wheel itself)
+        w.installEventFilter(_wheel_scrolls)
 
 
 def copy_tips_to_labels(root: QWidget) -> None:
@@ -747,6 +766,8 @@ class CapturePanel(Panel):
                 self.win.log("⚠ The Sun: only with a certified solar filter over the front of the telescope "
                              "(and the finder covered). Never look through the eyepiece without one.")
         self.win.body_changed(key, sync_sim=follow_sim)
+        if self.ctx.engine is not None:
+            self.ctx.engine.seeing.clear()
 
     def _browse(self) -> None:
         d = QFileDialog.getExistingDirectory(self, "Output folder", str(resolve_out_dir(self.out_dir.text())))
@@ -1332,11 +1353,17 @@ class SequencePanel(Panel):
         for r in saved[self._segments_logged:]:  # a cut capture: each file as it is saved
             self.win.log(f"Saved {r.path.name} ({r.frames} frames, {fmt_duration_s(r.duration_s)})")
         self._segments_logged = len(saved) if st else 0
-        if len(seq.results) > self._results_seen:
-            self._results_seen = len(seq.results)
-            r = seq.results[-1]
-            if len(r.segments) > 1 and r.path is not None:
+        new = seq.results[self._results_seen:]
+        self._results_seen += len(new)
+        for r in new:
+            if r.error:
+                self.win.log(f"⚠ The recording failed after {r.frames} frames: {r.error}")
+                self.win.recording_failed(r.error, r.frames)
+            elif len(r.segments) > 1 and r.path is not None:
                 self.win.log(f"Saved {r.path.name}: the capture was cut into {len(r.segments)} files")
+            elif r.path is not None:
+                self.win.log(f"Saved {r.path} ({r.frames} frames, {fmt_duration_s(r.duration_s)}, "
+                             f"{r.dropped} dropped)")
         if seq.results:
             r = seq.results[-1]
             name = r.path.name if r.path else "–"
@@ -2658,10 +2685,13 @@ class MoonPanel(Panel):
         calibration); the labels solve again once the field is still."""
         from ..hardware.mount import SIDEREAL_ARCSEC_PER_S
 
+        typed = self.find.text().strip()
+        if typed and (self.target is None or self.target.name != typed):
+            self._find(typed)  # (typed without pressing Enter)
         t, m, cam = self.target, self.ctx.mount, self.ctx.camera
         fr = self.tracker.frame if self.tracker is not None else None
         if t is None:
-            self.win.log("Moon: find a feature first")
+            self.win.log(f"Moon: no feature called “{typed}”" if typed else "Moon: find a feature first")
             return
         if m is None or self.ctx.calibration is None:
             self.win.log("Moon: Go to needs a connected mount and the Mount tab calibration")

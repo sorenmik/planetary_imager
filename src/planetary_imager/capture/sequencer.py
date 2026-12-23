@@ -75,6 +75,8 @@ class Sequencer:
                     if self._stop.is_set():
                         self.engine.stop_recording(wait=True)
                         return
+                if self.results[-1].error and not self.results[-1].frames:
+                    break  # nothing could be saved (no such folder, a full disk): the next would fail as well
                 if spec.repeat_count and self.index >= spec.repeat_count:
                     break
                 if spec.interval_s:
@@ -83,8 +85,9 @@ class Sequencer:
                     while time.monotonic() < self.next_start:
                         if self._stop.wait(min(0.2, max(0.0, self.next_start - time.monotonic()))):
                             return
-        except Exception:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
             log.exception("sequencer")
+            self.results.append(RecordResult(None, 0, 0, 0.0, 0.0, aborted=True, error=str(e)))
         finally:
             self.next_start = None
             self._set("idle")

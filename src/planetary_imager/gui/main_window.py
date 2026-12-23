@@ -26,7 +26,7 @@ from .object_view import ObjectView, manual_px_to_sky
 from .panels import (
     AdcPanel, CapturePanel, CollimationPanel, FocusPanel, MoonPanel, MosaicPanel, MountPanel, SequencePanel,
     SetupPanel, SimulatorPanel,
-    copy_tips_to_labels, style, tip,
+    copy_tips_to_labels, style, tip, wheel_scrolls_only,
 )
 
 log = logging.getLogger(__name__)
@@ -168,6 +168,7 @@ class MainWindow(QMainWindow):
         self.mount_btn = QPushButton("Connect mount")
         self.mount_btn.setCheckable(True)
         self._mount_connecting = None  # the connect running in the background (a token), None when none
+        self._failed_box: QMessageBox | None = None  # see recording_failed
         self.preview_btn = QPushButton("▶ Preview")
         self.preview_btn.setCheckable(True)
         self.rec_btn = QPushButton("● Record")
@@ -256,6 +257,7 @@ class MainWindow(QMainWindow):
             self.tabs.setTabToolTip(i, p.tab_tip + "\nDouble-click or right-click to open it in its own window.")
             copy_tips_to_labels(p)
             theme.caps_group_titles(p)
+            wheel_scrolls_only(p)
         # detaching tabs: double-click a tab, right-click → Detach, or the ⇱ button at the end of the tab bar
         bar = self.tabs.tabBar()
         bar.tabBarDoubleClicked.connect(lambda i: self.detach_panel(self._panel_at(i)))
@@ -1278,6 +1280,16 @@ class MainWindow(QMainWindow):
             self.sequence.stop()
         else:
             self.sequence.start()
+
+    def recording_failed(self, why: str, frames: int) -> None:
+        """Say so in a window of its own: the message list is easily missed at the telescope."""
+        if self._failed_box is not None:
+            self._failed_box.close()  # (one at a time, the newest)
+        what = f"The recording broke off after {frames} frames" if frames else "Nothing was recorded"
+        self._failed_box = box = QMessageBox(
+            QMessageBox.Icon.Warning, "Recording", f"{what}:\n{why}\n\nCheck the output folder on the Capture tab and "
+            "the free disk space.", QMessageBox.StandardButton.Ok, self)
+        box.open()  # (not exec: the live view goes on)
 
     def _clicked(self, x: float, y: float) -> None:
         self.mount_panel.picked(x, y)  # Surface: bring the spot to the centre

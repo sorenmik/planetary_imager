@@ -176,3 +176,36 @@ def test_lookback_memory_is_capped(cam, monkeypatch):
         assert 0 < size <= 2_000_000
     finally:
         eng.stop()
+
+
+@pytest.mark.parametrize("control, value", [("exposure", 8000), ("gain", 100)])
+def test_lookback_leaves_out_frames_with_older_settings(cam, tmp_path, control, value):
+    """The exposure or gain was changed a moment before Record: the file starts at the change."""
+    import time
+
+    from planetary_imager.capture.engine import CaptureEngine
+
+    eng = CaptureEngine(cam)
+    eng.lookback_s = 5.0
+    kept = []
+    enqueue = eng._enqueue
+
+    def seen(f):
+        if eng.recording:
+            kept.append((f.exposure_us, f.gain))
+        enqueue(f)
+
+    eng._enqueue = seen
+    eng.start()
+    try:
+        eng.add_tap().frames(3)
+        time.sleep(0.6)
+        cam.set_control(control, value)
+        t_change = time.time()
+        time.sleep(0.6)
+        t_press, ts, res = _record(eng, tmp_path, 5.0)
+    finally:
+        eng.stop()
+    assert len(set(kept)) == 1 and value in kept[0]
+    assert ts[0] >= t_change - 0.05 and t_press - ts[0] > 0.3  # (but the frames since the change are in it)
+    assert f"{cam.get_control('exposure') / 1000}" in res.path.with_suffix(".txt").read_text()
