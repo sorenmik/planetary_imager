@@ -97,15 +97,19 @@ if [ "$OS" = windows ] && [ $CONSOLE = 0 ]; then
     ARGS+=(--windowed)
 fi
 
+BUILD_PATH="$PATH"
 if [ "$OS" = windows ]; then
-    # Python's own DLLs (OpenSSL above all) first: PyInstaller takes a DLL from the first PATH folder that has one,
-    # and other programs put older copies on PATH (HP One Agent's OpenSSL 3.3 broke HTTPS in a build)
-    PYDLLS="$("$PY" -c 'import os, sys; print(os.path.join(sys.base_prefix, "DLLs"))')"
-    PATH="$(cygpath -u "$PYDLLS" 2>/dev/null || echo "$PYDLLS"):$PATH"
+    # PyInstaller takes a DLL from the first PATH folder that has one, and other programs put their own copies on
+    # PATH: a build got OpenSSL from HP One Agent (and lost HTTPS), another from a MySQL server. So it only sees
+    # Python's folders and Windows' own. (Without an OpenSSL there, Qt uses Windows'; our downloads use Python's.)
+    BUILD_PATH="$("$PY" -c 'import os, sys
+win = os.environ["SYSTEMROOT"]
+sys.stdout.write(";".join([os.path.join(sys.base_prefix, "DLLs"), sys.base_prefix, os.path.join(win, "System32"), win]))')"
+    BUILD_PATH="$(cygpath -u -p "$BUILD_PATH")"
 fi
 # offscreen: PyInstaller imports pyqtgraph's examples to list its modules, and one opens a Qt application, which
 # aborts on a Linux machine without a screen (GitHub's)
-QT_QPA_PLATFORM=offscreen "$PY" -m PyInstaller "${ARGS[@]}" packaging/entry.py
+PATH="$BUILD_PATH" QT_QPA_PLATFORM=offscreen "$PY" -m PyInstaller "${ARGS[@]}" packaging/entry.py
 
 # --- locate the result -------------------------------------------------------------
 if [ $ONEFILE = 1 ]; then
