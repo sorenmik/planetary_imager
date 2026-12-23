@@ -789,7 +789,11 @@ class MainWindow(QMainWindow):
             if ctx.engine:
                 ctx.engine.stop()
             if ctx.camera:
-                ctx.camera.close()
+                try:
+                    ctx.camera.close()
+                except Exception as e:  # noqa: BLE001 (unplugged, or it no longer answers: let go of it all the same)
+                    log.exception("closing the camera")
+                    self.log(f"Camera: {e}")
             ctx.camera = ctx.engine = ctx.sequencer = None
             ctx.sky = None
             self.cam_btn.setText("Connect camera")

@@ -7,6 +7,7 @@ import ctypes
 import logging
 import threading
 import time
+from contextlib import contextmanager
 
 import numpy as np
 
@@ -15,11 +16,17 @@ from ..camera import Camera, CameraError, ControlRange, Frame, FrameQueue, Roi, 
 log = logging.getLogger(__name__)
 
 
+READ_SLICE_MS = 100  # the SDK is asked for a frame for this long at a time: stop and close wait no longer
+STOP_WAIT_S = 2.0  # a read that has not ended by then: the SDK hangs
+
+
 class PullVideoCamera(Camera):
     """A camera whose SDK hands over the next frame when asked (with a timeout)."""
 
     def __init__(self) -> None:
         super().__init__()
+        self._read_lock = threading.RLock()  # held during a read; taken before _lock, never after it
+        self._read_break: list[None] = []  # an entry for each call that waits for the read to end
         self._caps: dict[str, ControlRange] = {}
         self._cache: dict[str, int] = {}  # exposure and gain as last set (for the frames' metadata)
         self._seq = 0
@@ -63,9 +70,26 @@ class PullVideoCamera(Camera):
     #: start the stream again after a live ROI move is refused (some SDKs need a stop for any move)
     live_move = True
 
+    @contextmanager
+    def _between_reads(self):
+        """Inside, no other thread is reading a frame. The SDKs' streams must not be stopped, nor their cameras
+        closed, in the middle of a read: that can take the program down. A read going on is told to end."""
+        self._read_break.append(None)
+        try:
+            free = self._read_lock.acquire(timeout=STOP_WAIT_S)
+        finally:
+            self._read_break.pop()
+        if not free:
+            raise CameraError(f"{self.info.name} does not answer: it is left as it is. Unplug it, and start the "
+                              "program again if that does not help")
+        try:
+            yield
+        finally:
+            self._read_lock.release()
+
     # -- the Camera API ------------------------------------------------------------------------
     def open(self) -> None:
-        with self._lock:
+        with self._between_reads(), self._lock:
             self._caps = self._sdk_open()
             self._open = True
             for name in ("exposure", "gain"):
@@ -74,7 +98,7 @@ class PullVideoCamera(Camera):
             self.set_roi(self.centered_roi(640, 480), 8)
 
     def close(self) -> None:
-        with self._lock:
+        with self._between_reads(), self._lock:
             if self._running:
                 self.stop()
             if self._open:
@@ -101,7 +125,7 @@ class PullVideoCamera(Camera):
 
     def set_roi(self, roi: Roi, bit_depth: int = 8) -> Roi:
         roi = self.normalize_roi(roi)
-        with self._lock:
+        with self._between_reads(), self._lock:
             was = self._running
             if was:
                 self.stop()
@@ -115,7 +139,7 @@ class PullVideoCamera(Camera):
 
     def move_roi(self, x: int, y: int) -> Roi:
         new = self.normalize_roi(self._roi.moved(x, y))
-        with self._lock:
+        with self._between_reads(), self._lock:
             moved = False
             if self.live_move or not self._running:
                 try:
@@ -134,12 +158,12 @@ class PullVideoCamera(Camera):
             return new
 
     def start(self) -> None:
-        with self._lock:
+        with self._between_reads(), self._lock:
             self._sdk_start()
             self._running = True
 
     def stop(self) -> None:
-        with self._lock:
+        with self._between_reads(), self._lock:
             if self._running:
                 self._sdk_stop()
             self._running = False
@@ -151,15 +175,20 @@ class PullVideoCamera(Camera):
             return 0
 
     def read_frame(self, timeout_ms: int = 1000) -> Frame | None:
-        if not self._running:
-            time.sleep(0.01)
+        if not self._running or self._read_break:
+            time.sleep(0.01)  # (also lets the call that waits have its turn)
             return None
-        with self._lock:
-            r, bd = self._roi, self._bit_depth
-            exp, gain = self._cache.get("exposure", 0), self._cache.get("gain", 0)
-        buf = np.empty(r.w * r.h * (2 if bd == 16 else 1), np.uint8)
-        if not self._sdk_read(buf, timeout_ms):
-            return None
+        end = time.monotonic() + timeout_ms / 1000
+        with self._read_lock:
+            if not self._running:
+                return None
+            with self._lock:
+                r, bd = self._roi, self._bit_depth
+                exp, gain = self._cache.get("exposure", 0), self._cache.get("gain", 0)
+            buf = np.empty(r.w * r.h * (2 if bd == 16 else 1), np.uint8)
+            while not self._sdk_read(buf, max(1, min(READ_SLICE_MS, round((end - time.monotonic()) * 1000)))):
+                if self._read_break or time.monotonic() >= end:
+                    return None
         data = buf.view("<u2" if bd == 16 else np.uint8).reshape(r.h, r.w)
         self._seq += 1
         return Frame(data, r, shift_bayer(self.info.bayer, r.x * r.bin, r.y * r.bin), time.time(), self._seq, exp,
@@ -251,7 +280,9 @@ class ExposureLoopCamera(Camera):
 
     def start(self) -> None:
         with self._lock:
-            if self._thread is not None:
+            if self._thread is not None and self._thread.is_alive():
+                if self._stop_event.is_set():
+                    raise CameraError(f"{self.info.name} is still busy with the last exposure")
                 return
             self._stop_event.clear()
             self._queue.clear()
@@ -262,10 +293,12 @@ class ExposureLoopCamera(Camera):
     def stop(self) -> None:
         t = self._thread
         self._stop_event.set()
+        self._running = False
         if t is not None:
             t.join(10.0)
+            if t.is_alive():  # in the middle of a call to the driver: the camera is not closed under it
+                raise CameraError(f"{self.info.name} does not answer: it is left as it is")
         self._thread = None
-        self._running = False
 
     def dropped_frames(self) -> int:
         return self._queue.dropped

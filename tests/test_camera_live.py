@@ -1,6 +1,7 @@
 """A camera whose frames take as long as their exposure (the other stand-ins answer at once): what waits for it, and
 what a frame was taken with."""
 import ctypes
+import threading
 import time
 from types import SimpleNamespace
 
@@ -8,7 +9,8 @@ import numpy as np
 import pytest
 
 from planetary_imager.capture.engine import CaptureEngine
-from planetary_imager.hardware.camera import Roi
+from planetary_imager.hardware.camera import CameraError, Roi
+from planetary_imager.hardware.cameras import common
 from planetary_imager.hardware.cameras.zwo.driver import ZwoCamera
 from planetary_imager.hardware.sim.fake_sdks import FakeAsiSdk
 
@@ -95,6 +97,72 @@ def test_a_long_exposure_does_not_hold_the_window(live):
     c.engine.set_roi(Roi(400, 200, 320, 240))
     assert time.monotonic() - t < 1.0
     assert c.camera.roi == Roi(400, 200, 320, 240)
+
+
+def test_disconnecting_waits_for_the_read_to_end(live):
+    """At 7 s exposure the camera was closed in the middle of a read, after 5 s of waiting."""
+    c = live(7000)
+    time.sleep(0.2)
+    t = time.monotonic()
+    c.engine.stop()
+    c.camera.close()
+    assert time.monotonic() - t < 1.0
+    assert c.sdk.touched_while_reading == [] and not c.sdk.opened
+
+
+@pytest.mark.parametrize("call", ["stop", "close", "set_roi", "refused move_roi"])
+def test_no_call_stops_the_stream_during_a_read(call):
+    """Whatever thread asks for it: the read is told to end, and the call waits for that."""
+    sdk = LiveAsiSdk()
+    cam = ZwoCamera(0, asi=sdk)
+    cam.open()
+    cam.set_control("exposure", 5_000_000)
+    cam.start()
+    got = []
+    reader = threading.Thread(target=lambda: got.append(cam.read_frame(5000)))
+    reader.start()
+    time.sleep(0.15)
+    assert sdk.reading
+    t = time.monotonic()
+    if call == "set_roi":
+        cam.set_roi(Roi(0, 0, 320, 240))
+    elif call == "refused move_roi":
+        sdk.refuse_live_move = True
+        cam.move_roi(100, 100)
+    else:
+        getattr(cam, call)()
+    assert time.monotonic() - t < 1.0 and sdk.touched_while_reading == []
+    reader.join(2.0)
+    assert got == [None]
+    cam.close()
+
+
+def test_a_camera_that_hangs_is_not_closed_under_its_read(monkeypatch):
+    """Its library does not come back from a read (a bad cable): Disconnect says so instead of closing it."""
+    monkeypatch.setattr(common, "STOP_WAIT_S", 0.3)
+    sdk = LiveAsiSdk()
+    cam = ZwoCamera(0, asi=sdk)
+    cam.open()
+    cam.start()
+    back = threading.Event()
+
+    def hang(cam_id, buf, size, wait_ms):
+        sdk.reading = True
+        back.wait(20)
+        sdk.reading = False
+        return sdk.asi.ERR_TIMEOUT
+
+    sdk.get_video_data = hang
+    reader = threading.Thread(target=lambda: cam.read_frame(100))
+    reader.start()
+    time.sleep(0.1)
+    with pytest.raises(CameraError, match="does not answer"):
+        cam.close()
+    assert sdk.opened and sdk.touched_while_reading == []
+    back.set()
+    reader.join(2.0)
+    cam.close()  # it came back: now it closes
+    assert not sdk.opened and sdk.touched_while_reading == []
 
 
 def test_long_exposures_still_arrive(live):
