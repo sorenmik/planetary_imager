@@ -2077,8 +2077,9 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
 * Nothing that can wait on a mount runs on the GUI thread: connecting, reading the position for the Mount
   tab, Find my mount, the ASCOM download. A connect the user gave up on (closed the window, pressed
   again) is closed when it finishes.
-* Background threads never touch widgets: they hand results to the GUI through a Qt signal
-  (`Bridge.call`) or through state the GUI reads on its timers.
+* Background threads never touch widgets: they hand results to the GUI through `Bridge.post` (a Qt signal) or
+  through state the GUI reads on its timers. A closed window stops its timers and drops what threads still
+  send; a mount that has just been connected for it is let go of.
 * Stopping always happens in this order: controllers, then recording (the file is closed cleanly), then
   the stream, then the camera. Each step runs even when the one before failed.
 * **The mount stops first.** `MountPanel.stop_everything` (the ■ button, *Disconnect*, closing the program)

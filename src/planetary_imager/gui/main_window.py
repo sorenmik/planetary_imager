@@ -63,8 +63,20 @@ class AppContext:
 
 
 class Bridge(QObject):
-    log = Signal(str)
+    """Hands work from background threads to the window's own thread. A thread can outlive the window (the camera
+    scan, a download): what it sends then is dropped."""
     call = Signal(object)
+    closed = False  # the window has closed
+
+    def post(self, fn) -> bool:
+        """Run fn() on the window's thread, soon. False: the window has closed, fn will not run."""
+        if self.closed:
+            return False
+        try:
+            self.call.emit(fn)
+        except RuntimeError:  # Qt has deleted it: the program is ending
+            return False
+        return True
 
 
 class UpdateBar(QFrame):
@@ -167,7 +179,6 @@ class MainWindow(QMainWindow):
         self.resize(1500, 950)
         self.ctx = AppContext(settings)
         self.bridge = Bridge()
-        self.bridge.log.connect(self.log)
         self.bridge.call.connect(lambda fn: fn())
 
         # toolbar ---------------------------------------------------------------
@@ -388,7 +399,7 @@ class MainWindow(QMainWindow):
         self.slow.timeout.connect(self._slow_tick)
         self.slow.start(500)
         self.log("Ready. Start with one of the two buttons, or choose a camera at the top and press Connect camera.")
-        report.on_error = lambda what: self.bridge.call.emit(lambda: self._internal_error(what))
+        report.on_error = lambda what: self.bridge.post(lambda: self._internal_error(what))
         if report.crashed_last_time():
             self.log("⚠ The program stopped unexpectedly the last time. Please report it: \"Report a problem\", at the "
                      "bottom right (the cause is filled in).")
@@ -487,7 +498,7 @@ class MainWindow(QMainWindow):
                 rel, err = update.latest_release(), None
             except Exception as e:  # noqa: BLE001  (offline, GitHub down, a proxy ...)
                 rel, err = None, e
-            self.bridge.call.emit(lambda: self._update_answer(rel, err, manual))
+            self.bridge.post(lambda: self._update_answer(rel, err, manual))
 
         self.setup.show_update_state("asking GitHub …")
         self._update_thread = threading.Thread(target=run, name="update-check", daemon=True)
@@ -562,7 +573,7 @@ class MainWindow(QMainWindow):
                 res, err = clock.check(), None
             except Exception as e:  # noqa: BLE001  (offline, UDP blocked by a firewall ...)
                 res, err = None, e
-            self.bridge.call.emit(lambda: self._clock_answer(res, err, manual))
+            self.bridge.post(lambda: self._clock_answer(res, err, manual))
 
         self.setup.show_clock_state("asking an internet time server …")
         self._clock_thread = threading.Thread(target=run, name="clock-check", daemon=True)
@@ -618,7 +629,7 @@ class MainWindow(QMainWindow):
         messages.info("%s", msg)
 
     def log_threadsafe(self, msg: str) -> None:
-        self.bridge.log.emit(msg)
+        self.bridge.post(lambda: self.log(msg))
 
     # ------------------------------------------------------------------ devices
     _scanning = False
@@ -649,7 +660,7 @@ class MainWindow(QMainWindow):
         def run() -> None:
             res = registry.scan(s, others)
             res.cameras = kept + res.cameras
-            self.bridge.call.emit(lambda: self._scan_done(token, sims, res, announce))
+            self.bridge.post(lambda: self._scan_done(token, sims, res, announce))
 
         threading.Thread(target=run, daemon=True, name="camera-scan").start()
 
@@ -1034,7 +1045,7 @@ class MainWindow(QMainWindow):
             except Exception:  # noqa: BLE001
                 log.exception("find my mount")
                 res = []
-            self.bridge.call.emit(lambda: self._mounts_found(res))
+            self.bridge.post(lambda: self._mounts_found(res))
 
         threading.Thread(target=run, daemon=True, name="find-mounts").start()
 
@@ -1101,7 +1112,11 @@ class MainWindow(QMainWindow):
                 err = None
             except Exception as e:  # noqa: BLE001
                 err = e
-            self.bridge.call.emit(lambda: self._mount_connect_done(token, kind, p, m, srv, err))
+            if not self.bridge.post(lambda: self._mount_connect_done(token, kind, p, m, srv, err)) and err is None:
+                try:
+                    m.disconnect()  # the window has closed meanwhile
+                except Exception:  # noqa: BLE001
+                    log.exception("closing")
 
         threading.Thread(target=run, daemon=True, name="mount-connect").start()
 
@@ -1292,7 +1307,7 @@ class MainWindow(QMainWindow):
                 fc, err = weather.fetch(lat, lon), None
             except Exception as e:  # noqa: BLE001
                 fc, err = None, e
-            self.bridge.call.emit(lambda: self._jet_answer(fc, err, manual))
+            self.bridge.post(lambda: self._jet_answer(fc, err, manual))
 
         self.setup.show_jet_state("asking …")
         self._jet_thread = threading.Thread(target=run, name="jet-forecast", daemon=True)
@@ -1335,7 +1350,7 @@ class MainWindow(QMainWindow):
                 val, err = grs_online.fetch(), None
             except Exception as e:  # noqa: BLE001
                 val, err = None, e
-            self.bridge.call.emit(lambda: self._grs_answer(val, err, manual))
+            self.bridge.post(lambda: self._grs_answer(val, err, manual))
 
         self.setup.show_grs_state("asking …")
         self._grs_thread = threading.Thread(target=run, name="grs-update", daemon=True)
@@ -1742,6 +1757,8 @@ class MainWindow(QMainWindow):
     def closeEvent(self, e) -> None:  # noqa: N802
         ctx = self.ctx
         report.on_error = None
+        self.timer.stop()
+        self.slow.stop()
         self._mount_connecting = None  # a connect still running lets go of the mount when it finishes
         # the mount first, and each step on its own: one that fails must not leave the mount moving or a file open
         steps = [lambda: self.mount_panel.stop_everything(wait=True), self.moon._stop_tracker]
@@ -1756,6 +1773,7 @@ class MainWindow(QMainWindow):
                 step()
             except Exception:  # noqa: BLE001
                 log.exception("closing")
+        self.bridge.closed = True
         super().closeEvent(e)
 
     def save_settings(self) -> None:

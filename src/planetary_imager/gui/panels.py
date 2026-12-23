@@ -2034,7 +2034,7 @@ class MountPanel(Panel):
             if movers:
                 errors.append(m.halt())  # (a move that one of them had just begun)
             if lock is not None:
-                self.win.bridge.call.emit(lambda: self.ctx.lock is lock and self.lock_b.setChecked(False))
+                self.win.bridge.post(lambda: self.ctx.lock is lock and self.lock_b.setChecked(False))
             err = next((e for e in errors if e is not None), None)
             if err is not None:
                 self.win.log_threadsafe(f"⚠ The mount did not confirm the stop: {err}. If it still moves, switch off "
@@ -2286,15 +2286,15 @@ class MountPanel(Panel):
             try:
                 cal = calibrate(m, tap, src, log_cb=self.win.log_threadsafe, sky=self.ctx.sky_angle, stop=stop)
                 self.ctx.calibration = cal
-                self.win.bridge.call.emit(lambda: (self._show_cal(cal), self._store_cal(cal)))
+                self.win.bridge.post(lambda: (self._show_cal(cal), self._store_cal(cal)))
             except Exception as e:  # noqa: BLE001
                 self.win.log_threadsafe(f"Calibration failed: {e}")
-                self.win.bridge.call.emit(lambda: self.cal_info.setText("failed"))
+                self.win.bridge.post(lambda: self.cal_info.setText("failed"))
             finally:
                 eng.remove_tap(tap)
                 if surface:
                     eng.stabilizer.pause(False)
-                self.win.bridge.call.emit(lambda: self.cal_b.setEnabled(True))
+                self.win.bridge.post(lambda: self.cal_b.setEnabled(True))
 
         threading.Thread(target=run, daemon=True).start()
 
@@ -3003,7 +3003,7 @@ class MoonPanel(Panel):
                     eng.stabilizer.pause(False)  # (and hold the field seen now)
             if self.tracker is not None:
                 self.tracker.t_solved = 0.0  # solve the new field now
-            self.win.bridge.call.emit(lambda: self.win.log(msg))
+            self.win.bridge.post(lambda: self.win.log(msg))
 
         threading.Thread(target=run, name="moon-goto", daemon=True).start()
         self.win.log(f"Moon: moving to {t.name} ({np.hypot(*(fr.px_to_sky @ d)) / 60:.0f}′)")
@@ -3263,7 +3263,7 @@ class MosaicPanel(Panel):
             if msg.startswith("mosaic error"):
                 self.win.log(msg)
                 self._error = True
-        self.win.bridge.call.emit(show)
+        self.win.bridge.post(show)
 
     # ------------------------------------------------------------------ run
     def start(self) -> None:
@@ -3316,7 +3316,7 @@ class MosaicPanel(Panel):
             self._restore_camera()
             return
         run.on_update = lambda: setattr(self, "_dirty", True)
-        run.on_exposure = lambda e, g: self.win.bridge.call.emit(lambda: self.win.capture.show_exposure(e, g))
+        run.on_exposure = lambda e, g: self.win.bridge.post(lambda: self.win.capture.show_exposure(e, g))
         ctx.mosaic = run
         self.logbox.clear()
         self._error = False

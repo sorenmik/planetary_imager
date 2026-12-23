@@ -414,7 +414,7 @@ class ObjectView(QFrame):
             self.canvas.state = state
             self.canvas.update()
 
-        _post(self.win, done)
+        self.win.bridge.post(done)
 
     @staticmethod
     def _moon_maps(bv):
@@ -446,7 +446,7 @@ class ObjectView(QFrame):
                 self._events, self._events_from, self._events_busy = ev, bv.when, False
                 self._facts_from(self._bv)
 
-            _post(self.win, done)
+            self.win.bridge.post(done)
 
         threading.Thread(target=run, name="moon-events", daemon=True).start()
 
@@ -473,14 +473,6 @@ class ObjectView(QFrame):
         self.warn.setText(w or "")
         self.warn.setVisible(bool(w) and not self.collapsed)
         self._place()
-
-
-def _post(win, fn) -> None:
-    """Run fn on the GUI thread (unless the window has closed meanwhile)."""
-    try:
-        win.bridge.call.emit(fn)
-    except RuntimeError:
-        pass
 
 
 # --------------------------------------------------------------------------- the picture (any thread)

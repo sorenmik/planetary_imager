@@ -52,6 +52,24 @@ def make_window(app, tmp_path):
     pump(app, 0.1)
 
 
+def test_a_closed_window_does_nothing_more(make_window, app):
+    """No timers, and what a background thread still sends (a camera scan that took long) is dropped, also when
+    Qt has already deleted the receiver at the end of the program."""
+    import shiboken6
+
+    ran = []
+    w = make_window()
+    assert w.bridge.post(lambda: ran.append("open")) and pump(app, 5, lambda: ran == ["open"])
+    w.close()
+    assert not w.timer.isActive() and not w.slow.isActive()
+    assert not w.bridge.post(lambda: ran.append("closed"))
+    w.bridge.closed = False
+    shiboken6.delete(w.bridge)
+    assert not w.bridge.post(lambda: ran.append("deleted"))
+    pump(app, 0.1)
+    assert ran == ["open"]
+
+
 def test_starts_on_the_moon_without_its_maps(make_window, monkeypatch):
     """The last object was the Moon and the maps are not there (a new copy of the program): the message about the
     download comes while the window is still being built."""

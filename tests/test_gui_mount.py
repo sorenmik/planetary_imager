@@ -143,6 +143,36 @@ def test_failed_connect_says_why(app, tmp_path, monkeypatch):
         w.close()
 
 
+def test_mount_connected_after_the_window_closed_is_let_go(app, tmp_path, monkeypatch):
+    """A slow mount answers when the window has already closed: nobody else would disconnect it."""
+    import threading
+
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.main_window import MainWindow
+    from planetary_imager.hardware import connections
+
+    class SlowMount:
+        let_go = threading.Event()
+
+        def disconnect(self):
+            self.let_go.set()
+
+    answers = threading.Event()
+    monkeypatch.setattr(connections, "make_mount", lambda *a, **k: (SlowMount(), None))
+    monkeypatch.setattr(connections, "connect", lambda m, srv: answers.wait(10))
+    monkeypatch.setattr(MainWindow, "read_mount_site", lambda self, m: None)
+    w = MainWindow(Settings(out_dir=str(tmp_path)))
+    try:
+        w.choose_mount("Alpaca")
+        w.mount_btn.setChecked(True)
+        assert w.mount_btn.text() == "Connecting…"
+    finally:
+        w.close()
+    assert not SlowMount.let_go.is_set()
+    answers.set()
+    assert SlowMount.let_go.wait(10)
+
+
 @pytest.mark.parametrize("protocol", ["Sky-Watcher", "INDI"])
 def test_simulator_protocols_from_the_toolbar(app, tmp_path, protocol):
     from planetary_imager.config import Settings
