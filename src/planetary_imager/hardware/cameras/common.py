@@ -21,10 +21,17 @@ STOP_WAIT_S = 2.0  # a read that has not ended by then: the SDK hangs
 
 
 class PullVideoCamera(Camera):
-    """A camera whose SDK hands over the next frame when asked (with a timeout)."""
+    """A camera whose SDK hands over the next frame when asked (with a timeout).
+
+    The SDKs do not say what a frame was taken with. After a change, the frame being exposed and those waiting in the
+    SDK and in the camera still have the old settings: the next ``settle_frames`` are marked as unsure
+    (``Frame.roi_sure``, ``exposure_sure``). ``--camera-probe`` counts how many it really are."""
+
+    settle_frames = 4
 
     def __init__(self) -> None:
         super().__init__()
+        self._roi_from = self._setting_from = 0  # the frames after this one (their seq) are sure again
         self._read_lock = threading.RLock()  # held during a read; taken before _lock, never after it
         self._read_break: list[None] = []  # an entry for each call that waits for the read to end
         self._caps: dict[str, ControlRange] = {}
@@ -121,6 +128,8 @@ class PullVideoCamera(Camera):
         v = c.clamp(value)
         with self._lock:
             self._sdk_set(name, v)
+            if self._running and name in ("exposure", "gain") and v != self._cache.get(name):
+                self._setting_from = self._seq + self.settle_frames
             self._cache[name] = v
 
     def set_roi(self, roi: Roi, bit_depth: int = 8) -> Roi:
@@ -154,12 +163,15 @@ class PullVideoCamera(Camera):
                 self._sdk_start_pos(new.x, new.y)
                 if was:
                     self.start()
+            elif self._running and new != self._roi:
+                self._roi_from = self._seq + self.settle_frames
             self._roi = new
             return new
 
     def start(self) -> None:
         with self._between_reads(), self._lock:
             self._sdk_start()
+            self._roi_from = self._setting_from = self._seq  # (nothing is on its way)
             self._running = True
 
     def stop(self) -> None:
@@ -185,14 +197,16 @@ class PullVideoCamera(Camera):
             with self._lock:
                 r, bd = self._roi, self._bit_depth
                 exp, gain = self._cache.get("exposure", 0), self._cache.get("gain", 0)
+                roi_from, setting_from = self._roi_from, self._setting_from
             buf = np.empty(r.w * r.h * (2 if bd == 16 else 1), np.uint8)
             while not self._sdk_read(buf, max(1, min(READ_SLICE_MS, round((end - time.monotonic()) * 1000)))):
                 if self._read_break or time.monotonic() >= end:
                     return None
         data = buf.view("<u2" if bd == 16 else np.uint8).reshape(r.h, r.w)
         self._seq += 1
+        # (a change during the read is not in the label, nor in the frame: that one had begun)
         return Frame(data, r, shift_bayer(self.info.bayer, r.x * r.bin, r.y * r.bin), time.time(), self._seq, exp,
-                     gain, bd)
+                     gain, bd, roi_sure=self._seq > roi_from, exposure_sure=self._seq > setting_from)
 
 
 class ExposureLoopCamera(Camera):

@@ -440,6 +440,16 @@ planet's position and the shared small copy, section 17).
 asks again every 100 ms (`READ_WAIT_MS`). What needs the acquire thread (a new ROI, Record, Disconnect) waits
 that long at most, whatever the exposure.
 
+**Frames on their way**: the makers' SDKs do not say which ROI and exposure a frame was taken with, and after a
+change the frame being exposed and those waiting in the camera still have the old ones. `PullVideoCamera` labels
+frames with the settings of the moment and marks the first 4 (`settle_frames`) after a change as unsure
+(`Frame.roi_sure`, `Frame.exposure_sure`). The live view shows them. The ROI keeper, lock-on, the seeing reading and
+the Moon tracker leave out frames with an unsure ROI; auto exposure, the exposure advice, the look-back and
+recordings those with an unsure exposure; the mosaic both. Exposure and gain are locked while recording, and an ROI
+move marks only the place, so a recording loses nothing once it runs. 4 is a guess on the safe side:
+`--camera-probe` counts them on a real camera (*Delay*). Cameras that take single exposures, and the simulator,
+know every frame's settings.
+
 **No call under a read**: stopping an SDK's stream or closing its camera while another thread is inside its
 "next frame" call can take the program down. `PullVideoCamera` holds `_read_lock` during a read; `stop`, `close`,
 `set_roi` and `move_roi` tell a read to end and wait for it. When the SDK does not come back within 2 s
@@ -2050,7 +2060,7 @@ keeps them away from the real `config/settings.json`):
 | `test_onstep.py`, `test_lx200.py` | OnStep, ZWO AM and Meade drivers ↔ the fake LX200 server in each dialect (parsing, low precision, GoTo, pulses in pieces or as timed moves, tracking, site, pier side, errors) |
 | `test_nexstar.py`, `test_ioptron.py`, `test_synscan.py` | Celestron, iOptron, Sky-Watcher ↔ their fake devices: identify, coordinates, GoTo, pulses in each sky direction (and the fallbacks for old firmware), tracking, moves; Sky-Watcher's model (round trip, home, south), a fresh controller, alt-az refused |
 | `test_cameras.py`, `camera_contract.py` | the same contract on every camera driver (simulator; ZWO, Player One, QHY, SVBONY and ToupTek against fake SDKs; ASCOM, Alpaca and INDI against fake devices): controls, gain in dB, ROI rules, 8/16 bit, Bayer phase after moves; 16-bit alignment, disconnects, the registry and scan, settings migration, the library search order, the SDK store (hash check, unsafe paths), FITS and ImageBytes |
-| `test_camera_live.py` | a stand-in ZWO camera whose frames take as long as their exposure: the window is not held up by a long exposure, and no call stops or closes the camera during a read |
+| `test_camera_live.py` | a stand-in ZWO camera whose frames take as long as their exposure: the window is not held up by a long exposure, no call stops or closes the camera during a read, and frames from before a change of the ROI or exposure are not measured or saved as taken after it |
 | `test_sim_sky.py` | the simulator's quick drawing, one Bayer site at a time, against the full one (planets, moons, 8 and 16 bit, an empty frame) |
 | `test_mono.py` | mono cameras: the simulated mono sensor and filters, the contract on every driver with a mono sensor, the sensor override, mono recording (ColorID 0, *debayered* ignored), the mono preview, and finding, following, exposing, focusing, the image scale and the Moon solver (through IR) on mono frames |
 | `test_native_sdks.py` (`-m all_cameras`) | each binding against the maker's real library, where it is installed |

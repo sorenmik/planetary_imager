@@ -86,7 +86,8 @@ class Stabilizer:
             if setting != self._ref_setting and not r >= SURFACE_GOOD_RESPONSE:
                 self._ref = None  # another exposure (the old one was perhaps burnt out): only a solid match counts
         if self._ref is None or self._ref.shape != small.shape:
-            self._ref, self._ref_setting, self._last_good = small, setting, now
+            self._ref, self._last_good = small, now
+            self._ref_setting = setting if frame.exposure_sure else None  # (None: only a solid match counts)
             self.surface_response = 1.0
             return roi.w / 2, roi.h / 2  # the reference defines the spot to hold still
         self.surface_response = max(0.0, r) if np.isfinite(r) else 0.0  # (below 0 the legend reads "paused")
@@ -143,8 +144,8 @@ class Stabilizer:
                        bayer=shift_bayer(frame.bayer, x0, y0), meta=frame.meta)
 
     def _maybe_move_roi(self, frame: Frame, px: float, py: float, camera: Camera | None) -> None:
-        if not self.s.roi_keeper or camera is None:
-            return
+        if not self.s.roi_keeper or camera is None or not frame.roi_sure:
+            return  # (a frame from before the last move: the object is no longer there in the ROI)
         roi = frame.roi
         now = time.monotonic()
         if now - self._last_move < self.s.min_move_interval_s:

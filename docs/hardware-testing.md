@@ -72,6 +72,7 @@ planetary-imager --camera-probe <kind> --probe-report probe-<model>.txt
   | Exposure | an exposure that puts the picture at about 30 % of full scale | WARN *too dark*: aim at something brighter, the next checks need light |
   | 16 bit | the same scene at 8 and 16 bit, as a fraction of full scale | about equal. FAIL *right-aligned*: the 16-bit data sits in the low bits |
   | Frame rate | frames per second and dropped frames at the full sensor, 640 × 480 (8 and 16 bit), 320 × 240 and each binning, at 1 ms | higher for smaller ROIs; WARN on dropped frames: try a lower USB bandwidth |
+  | Delay | after a change of the exposure, and after an ROI move while streaming: how many frames still show the old one | how many frames your camera has on their way. FAIL *too few*: more than the app leaves out (4), so report it. SKIP: too dark, or too plain a scene |
   | ROI bin *n* | at each binning, six ROI moves while streaming: how long until the frames have the new ROI, and where each frame came from, found again in a full frame of the same scene | OK *landed where asked*. FAIL *not where the app asked*: the SDK takes the ROI start in other units (unbinned, say); SKIP: the scene was too plain or moving |
   | Restart | three stops and starts | frames after each start |
 
@@ -100,12 +101,13 @@ planetary-imager --camera-probe <kind> --probe-report probe-<model>.txt
 | ROI sizes | 320×240, 640×480, the full sensor, bin 2 (and 3, 4 if offered). No errors in the messages; the frame rate goes up as the ROI gets smaller. |
 | ROI moves | **Centre on object** and the stabiliser's *Move ROI to follow planet* move the read-out area while the preview runs, without long stalls. |
 | 8 and 16 bit | On the same scene the *peak … % of full scale* under the histogram is about the same in both. If 16 bit reads about 1/16 (or 1/4) of 8 bit, the 16-bit data is aligned wrongly: report it with the camera's bit depth. |
+| Long exposures | At 2 s: changing the image size and *Disconnect* answer at once, and the preview goes on (a new picture every 2 s). |
 | Frame rate | Note the frame rate at 640×480, 8 bit, and the dropped frames in the status bar. If frames stall or drop, lower the USB bandwidth and note where it became steady. |
 | Auto exposure | **Auto once** settles on a bright target, with the level within the Capture tab's target. The gain steps look sensible (the gain unit differs per maker). |
 | Clipping | Stripes appear on a clipped area (a lamp, a sunlit roof) and the clipped-pixel count goes up. |
 | Recording | Record about 200 frames in 8 bit and in 16 bit. Open them in AutoStakkert!, PIPP or SER Player: the right size, the right colour mode, the timestamps rising. The `.txt` file next to each holds the camera, ROI, exposure, gain and frame rate. |
 | Long run | Ten minutes of preview, then a 2-minute recording: no growing delay, no error. |
-| Reconnect | Disconnect and connect again; close and restart the app: the camera is found again and its settings come back. |
+| Reconnect | Disconnect and connect again; close and restart the app: the camera is found again (chosen in the list by itself) and its settings come back. |
 | Unplug | Pull the USB cable during the preview: the app reports it and keeps running; after plugging in, ⟳ finds the camera again. |
 
 ### 2.3 Mono cameras

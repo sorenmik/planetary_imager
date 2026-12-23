@@ -7,6 +7,8 @@
 * the 16-bit data's alignment: on the same scene, 16 bit must read the same fraction of full scale as 8 bit
   (right-aligned data reads 1/16 or 1/4 of it);
 * the frame rate and the dropped frames at a few ROI sizes, 8 and 16 bit, binned;
+* how many frames after a change of the exposure or an ROI move still show the old one (the program leaves out
+  the first few: ``Camera.settle_frames``);
 * ROI moves, at every binning: how long until the frames have the new ROI, and whether the read-out area is
   where the app asked for it (each ROI frame is found again in a full frame of the same scene, so an SDK that
   takes the start in other units, unbinned for a binned ROI say, shows up as an offset);
@@ -64,7 +66,7 @@ class Probe:
     # ------------------------------------------------------------------ running
     def run(self) -> list[Check]:
         for step in (self.identity, self.controls, self.settle_exposure, self.alignment, self.frame_rates,
-                     self.roi_moves, self.restart):
+                     self.change_delay, self.roi_moves, self.restart):
             try:
                 step()
             except Exception as e:  # one failing step must not hide the others
@@ -99,13 +101,14 @@ class Probe:
         return roi
 
     def _frames(self, n: int, roi: Roi | None = None, exposure: int | None = None,
-                timeout_s: float = 10.0) -> list[Frame]:
-        """The next n frames (with this ROI and exposure, when given: older ones still on their way are left out)."""
+                timeout_s: float = 10.0, unsure: bool = False) -> list[Frame]:
+        """The next n frames (with this ROI and exposure, when given: older ones still on their way are left out;
+        unsure: also those that may be from before the change)."""
         out: list[Frame] = []
-        end = time.monotonic() + timeout_s + (exposure or 0) * n / 1e6
+        end = time.monotonic() + timeout_s + (exposure or 0) * (n + self.cam.settle_frames) / 1e6
         while len(out) < n and time.monotonic() < end:
             f = self.cam.read_frame(2000)
-            if f is None:
+            if f is None or not (unsure or f.roi_sure and f.exposure_sure):
                 continue
             if roi is not None and f.roi != roi:
                 continue
@@ -251,6 +254,74 @@ class Probe:
         self.add("Frame rate", WARN if warn else OK, f"exposure{expo}:\n" + "\n".join(lines)
                  + (f"\nframes dropped at {', '.join(warn)}: try a lower USB bandwidth" if warn else ""))
 
+    CHANGES = 4  # measured for the exposure and for the ROI
+    LOOKED_AT = 8  # frames after each change
+
+    def change_delay(self) -> None:
+        cam, ctr = self.cam, self.cam.controls().get("exposure")
+        roi = self._stream(cam.centered_roi(320, 240), 8, self.exposure)
+        lines, worst = [], 0
+        try:
+            other = ctr.clamp((self.exposure or 0) / 3) if ctr is not None else 0
+            pictures = []
+            for e in (self.exposure, other):
+                if e:
+                    cam.set_control("exposure", e)
+                    pictures.append(self._settled(roi, e))
+            if len(pictures) == 2 and pictures[0].mean() > max(8.0, 1.5 * pictures[1].mean()):
+                n = self._old_frames((self.exposure, other), [p.mean() for p in pictures],
+                                     lambda e: cam.set_control("exposure", e), lambda f: f.exposure_us,
+                                     lambda f, level: abs(f.data.mean() - level))
+                lines.append(f"after a change of the exposure {self._count(n)} still show the old one")
+                worst = n
+            if self.exposure:
+                cam.set_control("exposure", self.exposure)
+            here = cam.roi
+            places = [here, cam.normalize_roi(here.moved(here.x + 64, here.y + 48))]
+            pictures = []
+            for p in places:
+                cam.move_roi(p.x, p.y)
+                pictures.append(self._settled(p, self.exposure))
+            again = self._settled(places[1], self.exposure)
+            noise = float(np.abs(again - pictures[1]).mean())
+            if np.abs(pictures[0] - pictures[1]).mean() > max(2.0, 3 * noise):
+                n = self._old_frames(places, pictures, lambda p: cam.move_roi(p.x, p.y), lambda f: f.roi,
+                                     lambda f, picture: np.abs(f.data - picture).mean())
+                lines.append(f"after an ROI move {self._count(n)} still show the old place")
+                worst = max(worst, n)
+        finally:
+            cam.stop()
+        left_out = f"the program leaves out the first {cam.settle_frames}" if cam.settle_frames \
+            else "the program trusts every frame's label"
+        if not lines:
+            self.add("Delay", SKIP, "how long a change takes to show could not be judged: too dark, or too plain a scene")
+        elif worst > cam.settle_frames:
+            self.add("Delay", FAIL, "\n".join(lines) + f"\n{left_out}: too few, report it with the camera's model")
+        else:
+            self.add("Delay", OK, "\n".join(lines) + f"\n{left_out}")
+
+    def _settled(self, roi: Roi, exposure: int | None) -> np.ndarray:
+        """The mean picture once no frame from before the last change can be left."""
+        frames = self._frames(self.LOOKED_AT + 2, roi, exposure, unsure=True)
+        if not frames:
+            raise RuntimeError("no frames")
+        return np.mean([f.data.astype(np.float32) for f in frames[-2:]], axis=0)
+
+    def _count(self, n: int) -> str:
+        return f"{'at least' if n >= self.LOOKED_AT else 'up to'} {n} frame{'s' * (n != 1)}"
+
+    def _old_frames(self, settings, pictures, change, label, distance) -> int:
+        """Change between two settings a few times; the most frames in a row that are labelled with the new one
+        but look like the picture of the old one."""
+        most = 0
+        for i in range(self.CHANGES):
+            new, old = i % 2, 1 - i % 2  # (it stands at the second one when this is called)
+            change(settings[new])
+            for k, f in enumerate(self._frames(self.LOOKED_AT, unsure=True)):
+                if label(f) == settings[new] and distance(f, pictures[old]) < distance(f, pictures[new]):
+                    most = max(most, k + 1)
+        return most
+
     def roi_moves(self) -> None:
         for b in self.cam.info.bins:
             self._roi_moves(b)
@@ -278,7 +349,7 @@ class Probe:
         for x, y in targets:
             t0 = time.monotonic()
             moved = cam.move_roi(int(x), int(y))
-            self._frames(1, moved, timeout_s=self.move_timeout_s)
+            self._frames(1, moved, timeout_s=self.move_timeout_s, unsure=True)
             waits.append(time.monotonic() - t0)
             # the first ones may still show the old place: read before the move, and labelled with the new ROI
             got = self._frames(STALE_FRAMES, moved, timeout_s=self.move_timeout_s)

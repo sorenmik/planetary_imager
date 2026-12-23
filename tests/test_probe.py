@@ -49,17 +49,18 @@ class StillScene:
 
 
 class LateScene(StillScene):
-    """Each picture is two frames old, though labelled with the ROI of now: the camera's own buffers."""
+    """Each picture is `late` frames old, though labelled with the ROI of now: the camera's own buffers."""
 
-    def __init__(self) -> None:
+    def __init__(self, late: int = 2) -> None:
         super().__init__()
+        self.late = late
         self._late: list[tuple] = []
 
     def render(self, info, roi: Roi, *settings) -> np.ndarray:
         if self._late and (self._late[-1][0].w, self._late[-1][0].h, self._late[-1][0].bin) != (roi.w, roi.h, roi.bin):
             self._late.clear()  # (a new size restarts the camera)
         self._late.append((roi, *settings))
-        return super().render(info, *self._late.pop(0) if len(self._late) > 2 else self._late[0])
+        return super().render(info, *self._late.pop(0) if len(self._late) > self.late else self._late[0])
 
 
 def _zwo(scene: StillScene) -> ZwoCamera:
@@ -88,6 +89,7 @@ def test_probe_passes_a_good_camera():
     assert res["ROI bin 1"][0].status == OK and res["ROI bin 2"][0].status == OK
     assert "landed where asked" in res["ROI bin 2"][0].detail
     assert res["Restart"][0].status == OK
+    assert res["Delay"][0].status == OK and res["Delay"][0].detail.count("up to 0 frames") == 2
     rates = res["Frame rate"][0].detail
     assert "full bin 2" in rates and "16 bit" in rates
 
@@ -96,6 +98,12 @@ def test_probe_leaves_out_frames_from_before_a_move():
     res = _run(_zwo(LateScene()))
     assert res["ROI bin 1"][0].status == OK, res["ROI bin 1"][0].detail
     assert res["ROI bin 2"][0].status == OK, res["ROI bin 2"][0].detail
+    assert res["Delay"][0].status == OK and res["Delay"][0].detail.count("up to 2 frames") == 2, res["Delay"]
+
+
+def test_probe_finds_a_camera_with_more_frames_on_their_way_than_the_program_leaves_out():
+    late = _run(_zwo(LateScene(6)))["Delay"][0]
+    assert late.status == FAIL and "up to 6 frames" in late.detail and "too few" in late.detail
 
 
 def test_probe_finds_a_start_in_unbinned_pixels():

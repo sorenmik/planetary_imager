@@ -95,12 +95,14 @@ class FrameTap:
             self._q.clear()
 
     def frames(self, n: int, timeout: float = 10.0, since: float | None = None) -> list[Frame]:
-        """Next n frames; with ``since`` (UTC) only frames whose exposure started after it."""
+        """Next n frames; with ``since`` (UTC) only frames whose exposure started after it, and whose ROI and
+        exposure are known."""
         out: list[Frame] = []
         t_end = time.monotonic() + timeout
         while len(out) < n and time.monotonic() < t_end:
             f = self.get(max(0.01, t_end - time.monotonic()))
-            if f is not None and (since is None or f.exposure_start >= since):
+            if f is not None and (since is None
+                                  or f.exposure_start >= since and f.roi_sure and f.exposure_sure):
                 out.append(f)
         return out
 
@@ -570,10 +572,11 @@ class CaptureEngine:
                 f = self.stabilizer.process(f, self.camera)
             except Exception:  # noqa: BLE001
                 log.exception("stabilizer")
-            if "object" in f.meta:
+            if "object" in f.meta and f.roi_sure:  # (else the planet seems to jump by as much as the ROI moved)
                 self.seeing.add(f.timestamp, *f.meta["object"])
-            self._enqueue(f)
-            self._keep_for_lookback(f)
+            if f.exposure_sure:  # (else a file would begin with frames of another exposure than it says)
+                self._enqueue(f)
+                self._keep_for_lookback(f)
             with self._latest_lock:
                 self._latest = f
                 self._latest_raw = raw

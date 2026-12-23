@@ -1114,7 +1114,8 @@ class CapturePanel(Panel):
             self._ae_skip -= 1
             return
         cam = self.ctx.camera
-        if f.exposure_us != cam.get_control("exposure") or f.gain != cam.get_control("gain"):
+        if (not f.exposure_sure or f.exposure_us != cam.get_control("exposure")
+                or f.gain != cam.get_control("gain")):
             return  # frame from before the last change
         ch = self._ae.step(f.data, f.bit_depth, f.exposure_us, f.gain)
         if ch:
@@ -2154,6 +2155,9 @@ class MountPanel(Panel):
         f = self.ctx.engine.latest() if self.ctx.engine else None
         if f is None:
             self.win.log("No image yet")
+            return None
+        if not f.roi_sure:  # (it would be held off by as much as the area read has just moved)
+            self.win.log("The area read from the sensor has just moved: try again in a moment")
             return None
         src = SurfaceSource()
         src.set_reference(f)
@@ -3555,6 +3559,8 @@ class CollimationPanel(Panel):
 
     # -- measurement -------------------------------------------------------------------
     def on_frame(self, f: Frame) -> None:
+        if not f.exposure_sure:
+            return
         # a change of exposure/gain (e.g. continuous Auto exposure) changes the brightness profile: restart
         # the running average (don't mix settings) but keep the graph, with a marker where it happened
         settings_now = (f.exposure_us, f.gain)

@@ -279,7 +279,7 @@ def run_burst(engine, camera, band: tuple[float, float], current_s: float = 1.0,
             f = tap.get(timeout=2.0)
             if f is None:
                 raise BurstError("no frames from the camera")
-            if f.exposure_us != exp_us or f.exposure_start < since or f.data.ndim != 2:
+            if f.exposure_us != exp_us or f.exposure_start < since or not f.exposure_sure or f.data.ndim != 2:
                 continue
             if box is None:
                 box, bit_depth = _frame_box(f), f.bit_depth

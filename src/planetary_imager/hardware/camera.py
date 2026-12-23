@@ -124,6 +124,11 @@ class Frame:
     gain: int = 0
     bit_depth: int = 8  # 8 or 16 (container)
     meta: dict = field(default_factory=dict)
+    # False: it may have been taken before the last ROI move (change of exposure or gain), although it is labelled
+    # with the new one: a video stream has some frames on their way (Camera.settle_frames). Fit to be looked at, not
+    # to measure where something is on the sensor (how bright it is), or to be saved as taken with that exposure
+    roi_sure: bool = True
+    exposure_sure: bool = True
 
     @property
     def exposure_start(self) -> float:
@@ -143,6 +148,8 @@ class Camera(ABC):
     """Abstract camera. Implementations must be thread-safe for control calls."""
 
     info: CameraInfo
+    #: how many frames after a change may still have been taken before it (0: every frame's settings are known)
+    settle_frames = 0
 
     def __init__(self) -> None:
         self._lock = threading.RLock()

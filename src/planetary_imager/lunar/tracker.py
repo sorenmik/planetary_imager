@@ -112,7 +112,7 @@ class MoonTracker:
             solved, ref, roi0 = self._solved, self._ref, self._ref_roi
         if solved is None:
             return None
-        if f is None or ref is None:
+        if f is None or ref is None or not f.roi_sure:
             return self.frame if fallback else None
         key = (id(ref), f.seq, f.roi)
         c = self._cache
@@ -192,6 +192,8 @@ class MoonTracker:
         if f is None:
             self.status = "no frames"
             return
+        if not f.roi_sure:
+            return  # just after an ROI move: which part of the sensor it shows is not known
         followed = self._follow(f)
         now = time.time()
         # moved far since the solve (a slew, a click to centre): solve the new field at once rather than

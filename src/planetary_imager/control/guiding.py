@@ -106,7 +106,7 @@ def average_position(tap: FrameTap, src: PositionSource, seconds: float = 0.6, m
     t0 = time.monotonic()
     while time.monotonic() - t0 < timeout:
         f = tap.get(timeout=1.0)
-        if f is None or f.exposure_start < since:  # skip frames exposed before/while moving
+        if f is None or f.exposure_start < since or not f.roi_sure:  # skip frames exposed before/while moving
             continue
         p = src.position(f)
         if p is not None:
@@ -283,7 +283,7 @@ class LockOn:
             if left <= 0:
                 return
             f = tap.get(timeout=min(left, 0.2))
-            if f is None:
+            if f is None or not f.roi_sure:
                 continue
             try:
                 p = self.src.position(f)

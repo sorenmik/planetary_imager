@@ -8,11 +8,13 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from planetary_imager.capture.engine import CaptureEngine
-from planetary_imager.hardware.camera import CameraError, Roi
+from planetary_imager.capture.engine import CaptureEngine, RecordSpec
+from planetary_imager.capture.stabilizer import Stabilizer, StabilizerSettings
+from planetary_imager.hardware.camera import CameraError, Frame, Roi
 from planetary_imager.hardware.cameras import common
 from planetary_imager.hardware.cameras.zwo.driver import ZwoCamera
 from planetary_imager.hardware.sim.fake_sdks import FakeAsiSdk
+from planetary_imager.imaging.ser import SerReader
 
 
 class LiveAsiSdk(FakeAsiSdk):
@@ -163,6 +165,83 @@ def test_a_camera_that_hangs_is_not_closed_under_its_read(monkeypatch):
     reader.join(2.0)
     cam.close()  # it came back: now it closes
     assert not sdk.opened and sdk.touched_while_reading == []
+
+
+def _truth(f) -> tuple[int, int]:
+    """(ROI x, exposure in ms) the frame was really taken with."""
+    v = f.data.ravel()
+    return int(v[0]) * 256 + int(v[1]), int(v[-1])
+
+
+def test_frames_on_their_way_are_marked():
+    """Two frames wait in the camera at a change, and one is being exposed: they carry the new labels, and say
+    that these are not sure. Every frame that says it is sure is labelled right."""
+    cam = ZwoCamera(0, asi=LiveAsiSdk(delay=2))
+    cam.open()
+    try:
+        cam.set_control("exposure", 3000)
+        cam.set_roi(Roi(400, 200, 320, 240))
+        cam.start()
+        wrong = 0
+        for change in (lambda: None, lambda: cam.set_control("exposure", 6000), lambda: cam.move_roi(700, 300),
+                       lambda: cam.set_control("exposure", 3000), lambda: cam.move_roi(100, 100)):
+            change()
+            for i in range(8):
+                f = cam.read_frame()
+                x, ms = _truth(f)
+                assert x == f.roi.x or not f.roi_sure
+                assert ms * 1000 == f.exposure_us or not f.exposure_sure
+                wrong += x != f.roi.x or ms * 1000 != f.exposure_us
+            assert f.roi_sure and f.exposure_sure  # and it does not last
+        assert wrong == 12  # (3 after each change: this camera does what the marks are for)
+        f0 = f.seq
+        cam.set_control("exposure", 3000)  # no change: nothing becomes unsure
+        cam.move_roi(100, 100)
+        f = cam.read_frame()
+        assert f.seq == f0 + 1 and f.roi_sure and f.exposure_sure
+        cam.set_control("exposure", 6000)
+        cam.set_roi(Roi(400, 200, 320, 240))  # the stream starts again: nothing is on its way
+        f = cam.read_frame()
+        assert f.exposure_sure and _truth(f) == (400, 6)
+    finally:
+        cam.close()
+
+
+@pytest.mark.parametrize("lookback_s", [0.0, 5.0])
+def test_a_file_has_only_frames_of_its_own_exposure(live, tmp_path, lookback_s):
+    """Record right after a change of the exposure: the frames still on their way are not saved."""
+    c = live(10, delay=2)
+    c.engine.lookback_s = lookback_s
+    tap = c.engine.add_tap()
+    tap.frames(5)
+    c.engine.set_control("exposure", 20_000)
+    if lookback_s:
+        time.sleep(0.2)
+    done = []
+    c.engine.start_recording(RecordSpec(out_dir=str(tmp_path), target="Test", max_frames=12, lookback_s=lookback_s),
+                             done.append)
+    end = time.monotonic() + 5
+    while not done and time.monotonic() < end:
+        time.sleep(0.01)
+    with SerReader(done[0].path) as r:
+        assert len(r) == 12 and {int(r.frame(i).ravel()[-1]) for i in range(12)} == {20}
+
+
+def test_the_roi_is_not_moved_twice_for_one_drift():
+    """A frame from before the move still shows the object off the middle: the next move waits for a sure one."""
+    moves = []
+    cam = SimpleNamespace(move_roi=lambda x, y: moves.append((x, y)) or Roi(x, y, 320, 240))
+    st = Stabilizer(StabilizerSettings(min_move_interval_s=0.0))
+    data = np.full((240, 320), 10, np.uint8)
+    data[20:60, 240:280] = 200
+    f = Frame(data, Roi(400, 200, 320, 240), None, time.time(), 1, 10_000, 100)
+    st.process(f, cam)
+    assert len(moves) == 1 and moves[0][0] > 450
+    now_at = Roi(*moves[0], 320, 240)
+    st.process(Frame(data, now_at, None, time.time(), 2, 10_000, 100, roi_sure=False), cam)
+    assert len(moves) == 1
+    st.process(Frame(data, now_at, None, time.time(), 3, 10_000, 100), cam)
+    assert len(moves) == 2
 
 
 def test_long_exposures_still_arrive(live):
