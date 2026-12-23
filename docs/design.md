@@ -262,7 +262,7 @@ src/planetary_imager/
     field.py              field rotation (alt-az) and meridian flips
   lunar/                  the real Moon
     ephemeris.py          Moon / Sun, libration, axis angle, topocentric (Meeus)
-    maps.py               NASA LRO maps: download once, near-side cache
+    maps.py               NASA LRO maps of the near side: with the program, or downloaded once
     render.py             the Moon lit and turned as at a given moment
     frame.py              MoonFrame: image px <-> sky <-> selenographic
     solver.py             lunar plate solving
@@ -299,7 +299,7 @@ tools/
 | Moon tracker | plate solves every ~10 s, following at 8 Hz | newest frame, solver |
 | Mosaic (+ its live solver) | mount GoTos, recording of tiles | tap, mount, engine, solver |
 | Sequencer | start/stop recording | engine |
-| Moon maps | one-time download | — |
+| Moon maps | come with the program; from source a one-time download | — |
 | Object view | draws the picture every 2 s; Jupiter's moon events every 10 min | GUI (`Bridge.call`) |
 | Sun data | NASA SDO image and NOAA regions, at most hourly, only while the Sun is picked | cache file |
 | Simulator scene | draws the planet again when it has turned (about every minute for Jupiter) | `SimSky` (lock) |
@@ -1173,9 +1173,11 @@ mirroring from the mount calibration), so the search is small.
   libration by up to 1°), the total libration, the position angle of the axis and the subsolar point
   (ch. 53). Checked against Meeus' worked examples 47.a and 53.a.
 * **Maps** (`maps.py`): NASA SVS "CGI Moon Kit": LROC WAC colour mosaic at 8k (1.3 km/px) and LOLA
-  elevation at 16 px/deg (1.9 km/px), downloaded once (115 MB) and reduced to longitudes ±100° (a 40 MB
-  cache in `data/lunar/` of the user's folder).
-  Only a complete download and a complete cache get their real names; a download that broke off or a damaged
+  elevation at 16 px/deg (1.9 km/px), reduced to longitudes ±100°: a 21 MB file with both as PNG (256 steps of
+  brightness, 2 m of height). The downloaded program has it in `lunar/data/`, so the Moon works in the field
+  without the internet; `scripts/make_moon_maps.py` makes it for the build (not in git). From source, the 115 MB
+  are downloaded once and the file is kept in `data/lunar/`.
+  Only a complete download and a complete file get their real names; a download that broke off or a damaged
   file is deleted and fetched again the next time the Moon is picked (`MainWindow.ensure_lunar_maps`, in the
   background). The Sun does not need them.
 * **Rendering** (`render.py`): albedo × Lommel–Seeliger with terrain slopes from LOLA, lit by the real
@@ -2031,7 +2033,7 @@ keeps them away from the real `config/settings.json`):
 | `test_scale.py` | the limb of rendered planets (full, gibbous, crescent, nearly full), the scale measured on the simulated camera with a wrong Barlow, what cannot be measured (Saturn, over-exposed, blurred, cut by the frame, no frames), the Moon close-up scale search |
 | `test_start.py` | the program on any computer: started on the Moon without its maps, folders with letters like ø (maps, today's Sun, mosaic files, the theme's icons), decimals typed with a point or a comma in any language; a minimised window and a hidden tab do no work |
 | `test_gui_use.py` | the window in use: a well exposed first picture of every simulated object, in the middle of the sensor; where a recording was saved, a recording that fails reported and not repeated for ever, the mouse wheel scrolling a tab without changing a value, *Go to* with a name as typed; the ■ button during a GoTo and a calibration, the mount stopped on disconnect and on closing, an unplugged camera |
-| `test_moon_maps.py` | the Moon maps' download broken off, damaged or offline: nothing half is kept, the next try works; damaged maps downloaded again; not for the Sun |
+| `test_moon_maps.py` | the Moon maps that come with the program (no download, exact enough, damaged), those of an older version; the download broken off, damaged or offline: nothing half is kept, the next try works; damaged maps downloaded again; not for the Sun |
 | `test_stop.py` | stopping: `halt`, the limit on a relative GoTo, long guide pulses, Sky-Watcher tracking on after a disconnect; a calibration and a mosaic stopped (and the tracking rate put back), a slipping clutch; a camera that goes silent during a recording; the dropped-frame count |
 | `test_live_view.py` | the zoom steps with Fit in its place; zooming out through 100 % to 12.5 %, the label and the sky per screen pixel; the point under the pointer kept; drag to pan (clamped at the edges) without a click; a click sent after the double-click wait; double-click Fit ↔ 100 % without a click |
 | `test_gui.py` | the whole window: connect, preview, tabs, recording; tooltips everywhere; crop margin; detaching tabs; ADC arrow; Setup tab scale; mosaic map; Moon labels only on a followed Moon; the object picker, Object view and rotation warning; measuring the image scale and using it |

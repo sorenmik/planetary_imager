@@ -496,9 +496,9 @@ Setup tab (Image scale → Measure) so that everything else uses it too. Much fu
 If the solves keep failing with "no clear match", the status line suggests measuring the image scale
 (Setup tab): a Barlow factor a few percent off is the most common reason.
 
-The Moon maps (NASA LRO, public domain) are downloaded once, in the background, the first time the
-Moon is used: about 115 MB, of which a 40 MB cache is kept ([where](#14-files-and-settings)).
-If that fails (no internet), pick the Moon again on the Capture tab to try again.
+The Moon maps (NASA LRO, public domain) come with the program: no internet is needed. Running from source, they
+are downloaded in the background the first time the Moon is used (about 115 MB, of which 21 MB are kept). If
+that fails, pick the Moon again on the Capture tab to try again.
 
 ## 11. Moon mosaic
 
@@ -649,7 +649,7 @@ Nothing is written into the program's own folder, so you can replace or delete i
 | Recordings | `Planetary Imager` in your Videos folder (in your home folder if OneDrive copies Videos to the internet), or the Output folder you choose on the Capture tab |
 | Settings | `config/settings.json` in the user folder |
 | The log file | `config/app.log` in the user folder |
-| Moon maps, today's Sun | `data/lunar/` and `data/sun/` in the user folder |
+| Today's Sun (the SDO image and NOAA's sunspot groups) | `data/sun/` in the user folder |
 
 Running from source, all of it is in the repository folder instead: `images/`, `config/` and `data/`. To keep
 the settings somewhere else, on a USB stick for example, set the environment variable `PLANETARY_IMAGER_DIR` to
@@ -681,7 +681,7 @@ the complete log, `app.log`.
 | The Moon plate solve fails ("no clear match", "the image scale looks … off") | The image scale: focal length and especially the Barlow factor on the Setup tab (measure it: Setup → Image scale → Measure). Focus, and enough lit surface in view. |
 | The Moon tab says the image scale is a few % off | The labels already use the measured scale. Measure it on the Setup tab and use it, so the mosaic and the rest do too. |
 | The mosaic stops: "could not find where on the Moon the telescope points" | As for a failing plate solve (above). Or start it from a part of the Moon with more detail than a smooth mare. |
-| No Moon labels | Capture → Object must be *Surface*; the preview must run; the Moon maps must have finished downloading (see the messages). |
+| No Moon labels | Capture → Object must be *Surface*; the preview must run. From source: the Moon maps must have finished downloading (see the messages). |
 | "Calibrate first" / click does nothing | Calibrate on the Mount tab; a click centres only in Surface mode and not while recording. |
 | "No pictures from the camera" | Its cable or USB port: disconnect and connect it again. A running recording ends after 10 s and keeps the frames it has. |
 | "Refused a relative GoTo" / "the picture moved … of what the mount was told" | The mount's clutches are tight, and focal length, Barlow and pixel size are right (Setup tab); then calibrate again. |

@@ -33,3 +33,5 @@ docs/SDK-redist-licences.md
 docs/sdk.zip
 # permission files for the SDK repository, kept here until they are published with an upload
 docs/permissions/
+# the Moon maps for the build (scripts/make_moon_maps.py makes them)
+src/planetary_imager/lunar/data/moon_near_side_*.npz

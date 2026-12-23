@@ -2509,7 +2509,7 @@ class MoonPanel(Panel):
         self.on.toggled.connect(lambda _=False: self.on_tick())
         tip(self.on, "Plate solve the live video against a map of the Moon (every ~10 s, in the background) and "
                      "write the names of the features in view on the preview. Between solves the labels follow "
-                     "the image. Needs the Moon maps (downloaded once) and the right focal length (Setup tab).")
+                     "the image. Needs the right focal length (Setup tab).")
         tip(self.density, "How many labels: few (only the biggest features) to many (smaller ones too). The "
                           "biggest features always come first; labels that would overlap are left out.")
         tip(self.outlines, "Draw the rim of each labelled crater (its real size; seen at an angle near the limb).")

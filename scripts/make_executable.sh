@@ -51,6 +51,8 @@ ARGS=(
     --exclude-module PySide6.Qt3DCore
     --collect-submodules planetary_imager.hardware.cameras  # the camera drivers are imported by name
 )
+# the Moon maps (from NASA, public domain): into lunar/data, which goes into the build as it is
+"$PY" scripts/make_moon_maps.py || die "could not make the Moon maps"
 # the camera makers' SDK libraries for this platform, each with its maker's licence (fetched from the SDK
 # repository's releases as pinned in src/planetary_imager/sdk/manifest.json; never committed)
 "$PY" scripts/fetch_sdks.py --platform "$OS-$ARCH" || die "could not fetch the camera SDK libraries"

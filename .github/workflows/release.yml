@@ -55,8 +55,29 @@ jobs:
           mapfile -t files < <(ls tests/test_*.py | awk -v p=${{ matrix.part }} 'NR % 4 == p % 4')
           python -m pytest -q -rfsR --reruns 2 --durations=5 "${files[@]}"
 
+  moon-maps:
+    name: Moon maps (downloaded from NASA once for all builds)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Make
+        run: |
+          python -m pip install -q numpy opencv-python-headless
+          python scripts/make_moon_maps.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: moon-maps
+          path: src/planetary_imager/lunar/data/moon_near_side_*.npz
+          if-no-files-found: error
+          retention-days: 7
+
   build:
     name: Build ${{ matrix.os }}
+    needs: moon-maps
     strategy:
       fail-fast: false
       matrix:
@@ -68,6 +89,10 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: moon-maps
+          path: src/planetary_imager/lunar/data
       - name: The tag is the program's version
         if: github.ref_type == 'tag'
         run: |
@@ -111,6 +136,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: built
+          pattern: planetary-imager-*  # (not the Moon maps)
           merge-multiple: true
       - name: Create the draft
         env:

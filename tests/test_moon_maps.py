@@ -1,4 +1,5 @@
-"""The Moon maps' download: broken off, damaged, tried again, and only for the Moon. (No test here uses the network.)"""
+"""The Moon maps: those that come with the program, and their download from source: broken off, damaged, tried again,
+and only for the Moon. (No test here uses the network.)"""
 import io
 import os
 import threading
@@ -35,6 +36,8 @@ class Nasa:
 @pytest.fixture
 def nasa(tmp_path, monkeypatch):
     monkeypatch.setattr(maps, "data_dir", lambda: tmp_path / "lunar")
+    monkeypatch.setattr(maps, "BUNDLED", tmp_path / "program" / maps.CACHE_NAME)
+    monkeypatch.setattr(maps, "_damaged", set())
     monkeypatch.setattr(maps, "_maps", None)
     monkeypatch.setattr(maps, "_status", "not loaded")
     n = Nasa()
@@ -77,6 +80,34 @@ def test_damaged_maps_are_downloaded_again(nasa, tmp_path, monkeypatch, damage):
         p.write_bytes({"cut": good[:len(good) // 2], "garbage": b"x" * 1000, "empty": b""}[damage])
     assert maps.get() is None and not p.exists()
     assert maps.ensure() is not None and p.exists()
+
+
+def _some_maps():
+    rng = np.random.default_rng(2)
+    return rng.random((90, 100)), rng.normal(0, 3, (45, 50)), 0.5, 0.25
+
+
+def test_the_program_brings_its_maps(nasa, tmp_path, monkeypatch):
+    """The downloaded program: no download, and exact enough (256 steps of brightness, 2 m of height)."""
+    albedo, dem, ppd, dppd = _some_maps()
+    maps.save(maps.BUNDLED, albedo, dem, ppd, dppd)
+    a, d, p, q = maps.read(maps.BUNDLED)
+    assert np.abs(a - albedo).max() <= 0.5 / 255 + 1e-6 and np.abs(d - dem).max() <= 0.001 + 1e-6
+    assert (p, q) == (ppd, dppd)
+    assert maps.available() and maps.ensure() is not None and not nasa.asked
+    # damaged (a bad download of the program): passed over, not deleted, and NASA's are taken instead
+    monkeypatch.setattr(maps, "_maps", None)
+    maps.BUNDLED.write_bytes(maps.BUNDLED.read_bytes()[:5000])
+    assert maps.get() is None and maps.BUNDLED.exists() and not maps.available()
+    assert maps.ensure() is not None and len(nasa.asked) == 2
+
+
+def test_maps_of_an_older_version_are_still_used(nasa, tmp_path):
+    albedo, dem, ppd, dppd = _some_maps()
+    maps.data_dir().mkdir(parents=True)
+    np.savez_compressed(maps.data_dir() / maps.OLD_CACHE_NAME, albedo=albedo.astype(np.float16),
+                        dem=dem.astype(np.float16), albedo_ppd=ppd, dem_ppd=dppd, lon_max=maps.LON_MAX)
+    assert maps.available() and maps.ensure() is not None and not nasa.asked
 
 
 @pytest.fixture

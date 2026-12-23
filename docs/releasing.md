@@ -35,6 +35,9 @@ the problem and run step 2 again. After publishing, fix it in a new version inst
 To try the builds without a release: *Actions → Release → Run workflow*; the archives are at the bottom of
 the run's page for 7 days.
 
+The build also makes the Moon maps (21 MB, from 115 MB downloaded from NASA; `scripts/make_moon_maps.py`), on GitHub
+in a job of their own. If NASA's server does not answer, run that job again.
+
 PyInstaller cannot cross-compile, so each archive is built on its own system. A Linux archive needs
 a system at least as new as the one it was built on: the x64 one is built on Ubuntu 22.04 (glibc 2.35), the
 ARM64 one on Ubuntu 24.04 (glibc 2.39), because current PySide6 packages for ARM need that. The ARM64 one is

@@ -138,7 +138,7 @@ def sdk_line(c: SdkCredit) -> str:
 
 
 def data_credits() -> list[str]:
-    """The data the app downloads, as its sources ask to be credited."""
+    """The data the app brings along or downloads, as its sources ask to be credited."""
     from . import weather
     from .bodies import sun_data
     from .lunar import maps

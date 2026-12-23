@@ -987,8 +987,8 @@ class MainWindow(QMainWindow):
 
     # -- the real Moon (lunar package) ---------------------------------------------------------
     def ensure_lunar_maps(self) -> None:
-        """Load the NASA Moon maps in the background; the first time (or when their file turns out to be damaged)
-        download them (about 115 MB; a 40 MB cache is kept)."""
+        """Load the NASA Moon maps in the background. The downloaded program has them; from source (or when their file
+        turns out to be damaged) they are downloaded first (about 115 MB, of which 21 MB are kept)."""
         from ..lunar import maps
 
         t = self._maps_thread
