@@ -45,6 +45,10 @@ for any 64-bit ARM computer, not only the Raspberry Pi; there is no 32-bit one. 
 `git checkout v0.2.0 && scripts/make_release.sh 0.2.0 --upload-only`. The included camera libraries (those
 in the manifest) for that platform go into each, with their licences.
 
+**A Windows without Microsoft's C++ runtime.** Most developers' computers (and GitHub's) have it installed, so a
+missing file does not show there. `scripts/check_windows_dlls.py` reads what every `.exe`, `.dll` and `.pyd` in the
+build needs, and stops the build when that is neither in it nor part of Windows itself.
+
 **Licences.** `scripts/third_party_notices.py` writes the download's `THIRD-PARTY-NOTICES.txt`: it goes through
 everything PyInstaller put into the build, finds the package each file came from and adds its licence texts. The
 build stops when something has none, comes from an unknown place, or is a part of Qt that is only free under the

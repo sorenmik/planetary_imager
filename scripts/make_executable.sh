@@ -70,6 +70,7 @@ for vendor in $("$PY" -c 'import json, sys; print(" ".join(json.load(open(sys.ar
 done
 if [ "$OS" = windows ]; then  # ASCOM mount drivers are reached through COM (pywin32)
     ARGS+=(--hidden-import win32com.client --hidden-import pythoncom --hidden-import pywintypes)
+    ARGS+=(--exclude-module win32ui --exclude-module pywin)  # pywin32's windows: not used, and need mfc140u.dll
 fi
 if [ "$OS" = windows ]; then  # the version in the .exe's Properties → Details (and in crash reports)
     mkdir -p build
@@ -144,6 +145,11 @@ SMOKE_DIR="$(mktemp -d)"
 export PLANETARY_IMAGER_DIR="$SMOKE_DIR"
 [ "$OS" = windows ] && PLANETARY_IMAGER_DIR="$(cygpath -w "$SMOKE_DIR")"
 SMOKE_LOG="$SMOKE_DIR/config/app.log"   # (a windowed build has no console)
+if [ "$OS" = windows ] && [ $ONEFILE = 0 ]; then
+    info "Looking for files that a clean Windows does not have"
+    "$PY" scripts/check_windows_dlls.py "dist/$NAME" ||
+        die "the build needs files that are neither in it nor part of Windows (scripts/check_windows_dlls.py)"
+fi
 info "Smoke test: $EXE --version"
 if [ "$OS" = windows ] && [ $CONSOLE = 0 ]; then
     "$EXE" --version || die "frozen executable failed to start"
