@@ -71,7 +71,10 @@ class SkyAngle:
 
     Equatorial: 0, or 180 on the west side of the pier. Alt-az: the parallactic angle, from the mount's
     sidereal time, RA / Dec and site latitude (``latitude_deg`` when the mount does not report one).
-    None when the mount cannot tell (then nothing is compensated)."""
+    None when the mount cannot tell (then nothing is compensated).
+
+    The answers are kept for max_age_s. The window has them asked for in the background sooner than that
+    (refresh), so that it never waits for a slow mount itself."""
 
     def __init__(self, mount, mount_type: str = "eq", latitude_deg: float = 56.0, max_age_s: float = 2.0) -> None:
         self.mount, self.mount_type, self.latitude_deg = mount, mount_type, latitude_deg
@@ -84,20 +87,27 @@ class SkyAngle:
         self.latitude_used: float | None = None
 
     def invalidate(self) -> None:
-        with self._lock:
-            self._cache = None
+        self._cache = None
 
     def read(self) -> float | None:
-        with self._lock:
-            now = time.monotonic()
-            if self._cache is not None and now - self._cache[0] < self.max_age_s:
-                return self._cache[1]
-            try:
-                v = self._read()
-            except Exception:  # noqa: BLE001 - a mount that cannot answer just means "no compensation"
-                v = None
-            self._cache = (now, v)
-            return v
+        return self._within(self.max_age_s)
+
+    def refresh(self) -> None:
+        """Ask again if the answers are getting old (for a background thread)."""
+        self._within(0.4 * self.max_age_s)
+
+    def _within(self, age_s: float) -> float | None:
+        c = self._cache
+        if c is None or time.monotonic() - c[0] >= age_s:
+            with self._lock:  # (one asks; who comes meanwhile waits for that answer)
+                c = self._cache
+                if c is None or time.monotonic() - c[0] >= age_s:
+                    try:
+                        v = self._read()
+                    except Exception:  # noqa: BLE001 - a mount that cannot answer just means "no compensation"
+                        v = None
+                    self._cache = c = (time.monotonic(), v)
+        return c[1]
 
     def _read(self) -> float | None:
         m = self.mount

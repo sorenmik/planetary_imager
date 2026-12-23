@@ -1341,6 +1341,8 @@ gives a crater's rim (a circle on the sphere, an ellipse near the limb); `at(lat
 containing a point (the right-click callout). `grid.py` draws the latitude / longitude lines.
 
 **Site**: the mount's site (`get_latitude` / `get_longitude`), else the latitude / longitude on the Mount tab.
+The mount is asked when it connects and once a minute after, in the background (`read_mount_site`): the window
+needs the site several times a second, and must not wait for a slow mount.
 
 ---
 
@@ -1997,7 +1999,7 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
 |---|---|---|
 | Capture | `CapturePanel` | display (stretch, gamma, legend, Object view) and histogram; camera controls; ROI, binning, stabilise, crop margin, move ROI; auto exposure; Object (Generic, Sun, Moon, planets) with Planet/Surface, target, output folder, raw/debayered |
 | Sequence | `SequencePanel` | frames, seconds, repeats, interval; the longest capture before rotation smears detail, with a quiet warning |
-| Mount | `MountPanel` | mount type, site, GoTo speed; manual N/S/E/W and rates; tracking rate and Tracking on; RA/Dec read in the background; lock-on: calibrate, hold at, gain, deadband, Lock, error plot |
+| Mount | `MountPanel` | mount type, site, GoTo speed; manual N/S/E/W and rates; tracking rate and Tracking on; RA/Dec, sky angle and site read in the background; lock-on: calibrate, hold at, gain, deadband, Lock, error plot |
 | Moon | `MoonPanel` | labels on/off, density, outlines, lit side only, grid; what to label; find a feature, Go to; solve status |
 | Moon mosaic | `MosaicPanel` | diameter, overlap, past the limb, skip night side, frames/seconds per tile, exposure on the brightest tile; plan; Start/Stop; Moon map; log |
 | Focus | `FocusPanel` | metric, % of best, sharpness plot |
@@ -2107,7 +2109,7 @@ keeps them away from the real `config/settings.json`):
 | `test_bodies.py` | planets and the Sun against JPL Horizons (position, size, central meridian, tilt, axis angle), when the Moon is highest, Galilean and Saturn's moons and the middle of the Galilean moons' transits against Horizons, moon events, the rotation limit against Tanga's rule, the Great Red Spot's transit and its online sources (saved answers), the Object view's orientation and rotation arrow, the simulator's planet and Sun scenes |
 | `test_scale.py` | the limb of rendered planets (full, gibbous, crescent, nearly full), the scale measured on the simulated camera with a wrong Barlow, what cannot be measured (Saturn, over-exposed, blurred, cut by the frame, no frames), the Moon close-up scale search |
 | `test_start.py` | the program on any computer: started on the Moon without its maps, folders with letters like ø (maps, today's Sun, mosaic files, the theme's icons), decimals typed with a point or a comma in any language; a minimised window and a hidden tab do no work |
-| `test_gui_use.py` | the window in use: a well exposed first picture of every simulated object, in the middle of the sensor; where a recording was saved, a recording that fails reported and not repeated for ever, the mouse wheel scrolling a tab without changing a value, *Go to* with a name as typed; the ■ button during a GoTo and a calibration, the mount stopped on disconnect and on closing, an unplugged camera; Jupiter's moon events following a changed time |
+| `test_gui_use.py` | the window in use: a well exposed first picture of every simulated object, in the middle of the sensor; where a recording was saved, a recording that fails reported and not repeated for ever, the mouse wheel scrolling a tab without changing a value, *Go to* with a name as typed; the ■ button during a GoTo and a calibration, the mount stopped on disconnect and on closing, an unplugged camera; Jupiter's moon events following a changed time; a slow mount never holds up the window |
 | `test_moon_maps.py` | the Moon maps that come with the program (no download, exact enough, damaged), those of an older version; the download broken off, damaged or offline: nothing half is kept, the next try works; damaged maps downloaded again; not for the Sun |
 | `test_stop.py` | stopping: `halt`, the limit on a relative GoTo, long guide pulses, Sky-Watcher tracking on after a disconnect; a calibration and a mosaic stopped (and the tracking rate put back), a slipping clutch; a camera that goes silent during a recording; the dropped-frame count |
 | `test_live_view.py` | the zoom steps with Fit in its place; zooming out through 100 % to 12.5 %, the label and the sky per screen pixel; the point under the pointer kept; drag to pan (clamped at the edges) without a click; a click sent after the double-click wait; double-click Fit ↔ 100 % without a click |

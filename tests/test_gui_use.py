@@ -318,3 +318,61 @@ def test_graphs_are_drawn_less_often_than_measured(app, window):
         time.sleep(0.01)
     assert len(p.fa.samples) > 2 * len(drawn)
     assert 2 <= len(drawn) <= 5
+
+
+def test_window_never_waits_for_a_slow_mount(app, tmp_path, monkeypatch):
+    """The window needs the site and the sky's angle several times a second. It asked the mount each time, and a
+    mount on a slow link held it up for a third of a second."""
+    import threading
+
+    from planetary_imager.config import Settings
+    from planetary_imager.gui import main_window
+    from planetary_imager.hardware.sim.mount import SimMount
+    from planetary_imager.hardware.sim.sky import SimSky
+
+    asked, answer = [], {"lat": -33.9}
+
+    class SlowMount(SimMount):
+        def _slow(self, what, value):
+            asked.append((what, threading.current_thread() is threading.main_thread()))
+            time.sleep(0.05)
+            return value
+
+        def get_latitude(self):
+            return self._slow("latitude", answer["lat"])
+
+        def get_longitude(self):
+            return self._slow("longitude", 18.4)
+
+        def get_pier_side(self):
+            return self._slow("pier side", "W")
+
+        def get_sidereal_time(self):
+            return self._slow("sidereal time", 5.0)
+
+    w = main_window.MainWindow(Settings(out_dir=str(tmp_path), mount_type="altaz"))
+    try:
+        w.show()
+        m = SlowMount(SimSky("moon"))
+        m.connect()
+        w._mount_ready("LX200 (OnStep, Meade)", {}, m, None)
+        assert pump(app, 5, lambda: w.site_and_source()[1] == "mount")  # a second or so after connecting
+        w.capture.set_body("moon")
+        asked.clear()
+        pump(app, 4)
+        assert not [what for what, by_window in asked if by_window]
+        assert ("latitude", False) in asked and "Hour angle" in w.mount_panel.field_label.text()
+        assert w.lunar_site().latitude == -33.9 and w.lunar_site().longitude == 18.4
+        # changed on the hand controller: noticed later on; and one lost answer does not send us elsewhere
+        monkeypatch.setattr(main_window, "MOUNT_SITE_EVERY_S", 0.0)
+        answer["lat"] = -34.5
+        assert pump(app, 5, lambda: w.lunar_site().latitude == -34.5)
+        monkeypatch.setattr(m, "get_latitude", lambda: 1 / 0)
+        pump(app, 1.5)
+        assert w.site_and_source()[0].latitude == -34.5
+        w.ctx.mount = None
+        assert w.site_and_source()[1] == "tab"
+    finally:
+        w.ctx.mount = None
+        w.close()
+        pump(app, 0.3)

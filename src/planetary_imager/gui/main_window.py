@@ -35,6 +35,7 @@ messages = logging.getLogger("planetary_imager.messages")  # (the message list, 
 
 #: the last entry of the camera and mount lists: not a device, it opens the setup window
 OTHER = "__other__"
+MOUNT_SITE_EVERY_S = 60.0  # how often a connected mount is asked for its site
 
 
 @dataclass
@@ -181,6 +182,7 @@ class MainWindow(QMainWindow):
         self.mount_btn = QPushButton("Connect mount")
         self.mount_btn.setCheckable(True)
         self._mount_connecting = None  # the connect running in the background (a token), None when none
+        self._mount_site: tuple | None = None  # (mount, its Site or None, when it was asked): see read_mount_site
         self._failed_box: QMessageBox | None = None  # see recording_failed
         self._maps_thread: threading.Thread | None = None  # see ensure_lunar_maps
         self._was_silent = False  # the camera sent no pictures at the last look
@@ -1041,6 +1043,7 @@ class MainWindow(QMainWindow):
         def run() -> None:
             try:
                 connections.connect(m, srv)
+                self.read_mount_site(m)
                 err = None
             except Exception as e:  # noqa: BLE001
                 err = e
@@ -1107,6 +1110,24 @@ class MainWindow(QMainWindow):
                                              name="moon-maps")
         self._maps_thread.start()
 
+    def read_mount_site(self, m: Mount) -> None:
+        """Ask the mount where it stands: when it is connected and once a minute after (it may be set on the hand
+        controller meanwhile). In the background: the window needs the site several times a second, and a slow
+        mount would hold it up each time."""
+        from ..lunar.ephemeris import Site
+
+        known = self._mount_site
+        if known is not None and known[0] is m and time.monotonic() - known[2] < MOUNT_SITE_EVERY_S:
+            return
+        site = None
+        try:
+            lat, lon = m.get_latitude(), m.get_longitude()
+            if lat is not None and lon is not None:
+                site = Site(lat, lon)
+        except Exception:  # noqa: BLE001
+            site = known[1] if known is not None and known[0] is m else None  # (no answer this time)
+        self._mount_site = (m, site, time.monotonic())
+
     def lunar_site(self):
         """Where we observe from: the simulator's site, the mount's, or the Mount tab's."""
         return self.site_and_source()[0]
@@ -1119,14 +1140,9 @@ class MainWindow(QMainWindow):
         ctx, s = self.ctx, self.ctx.settings
         if ctx.sky is not None:
             return ctx.sky.site(), "tab"
-        lat = lon = None
-        if ctx.mount is not None:
-            try:
-                lat, lon = ctx.mount.get_latitude(), ctx.mount.get_longitude()
-            except Exception:  # noqa: BLE001
-                lat = lon = None
-        if lat is not None and lon is not None:
-            return Site(lat, lon), "mount"
+        known = self._mount_site
+        if ctx.mount is not None and known is not None and known[0] is ctx.mount and known[1] is not None:
+            return known[1], "mount"
         return Site(s.latitude_deg, s.longitude_deg), "tab"
 
     def site_is_default(self, source: str) -> bool:

@@ -2093,6 +2093,10 @@ class MountPanel(Panel):
             tracking = m.get_tracking()
         except Exception:  # noqa: BLE001
             tracking = None
+        sky = self.ctx.sky_angle
+        if sky is not None and sky.mount is m:
+            sky.refresh()
+        self.win.read_mount_site(m)
         self._poll = (m, text, tracking)
         self._polling = False
 
