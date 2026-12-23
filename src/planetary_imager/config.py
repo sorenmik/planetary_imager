@@ -205,6 +205,7 @@ class Settings:
     guide_cal_time: str = ""
     guide_cal_sky_angle: float | None = None  # the sky's angle against the camera at calibration (field.SkyAngle)
     guide_cal_mount_type: str = ""
+    guide_cal_meridian: str = ""  # "east" / "west" of the meridian, for a mount that does not tell its pier side
 
     # new versions (update.py): ask GitHub at most once a day; the answer is kept for the next starts
     check_updates: bool = True

@@ -577,7 +577,8 @@ CR; reply `=` + data + CR or `!` + error code. Numbers are hex, **least signific
   the side come from the Dec axis angle. Other software may count from another start: then the absolute
   RA/Dec are off, but every move is right, since the app only moves relatively. **No pier side** is
   reported, so pulses (whose Dec direction turns over at a flip, as in EQMOD) and the calibration stay
-  consistent; after a flip made elsewhere, calibrate again.
+  consistent; after a flip made elsewhere, calibrate again (the app asks for it when the object has crossed the
+  meridian since the calibration).
 * **Speeds**: step period = sidereal day × timer frequency / counts per turn / rate; above 128× sidereal
   the high-speed mode, × the high-speed ratio.
 * **Pulses**: RA by changing the tracking period on the fly (1 ± guide rate), Dec by a slow move stopped
@@ -1184,6 +1185,7 @@ flowchart LR
 `SkyAngle` reads how the sky is turned against the camera, in degrees:
 
 * **Equatorial**: 0, or 180 on the west side of the pier (`:Gm#`). Only a meridian flip changes it.
+  Nothing (`None`) when the mount does not say on which side it is.
 * **Alt-az**: the parallactic angle q (the position angle of the zenith seen from the object), from the
   mount's sidereal time, RA/Dec and latitude: `tan q = sin H / (tan φ cos δ − sin δ cos H)`. The latitude
   setting is used when the mount does not report one. The field turns at 15°/h × cos φ cos A / cos h,
@@ -1197,6 +1199,15 @@ later sessions. Guide pulses and GoTos are assumed to be in sky directions on bo
 converts them for alt-az and reverses Dec on the other side of the pier (Sky-Watcher's motor controller
 does not: its driver reports no pier side, see [its section](#sky-watcher-driver)). Changing the mount type clears
 the calibration.
+
+**A mount that does not tell its pier side** (Sky-Watcher, Meade, some ASCOM and INDI drivers): the calibration
+cannot be turned, and one from the other side would push the wrong way. So it also stores on which side of the
+**meridian** the object was (`SkyAngle.meridian`, from the mount's sidereal time and RA), as a German mount normally
+looks east from one side of the pier and west from the other. When the object is on the other side now, Lock, a
+clicked spot and the Moon tab's Go to ask for a new calibration (`MountPanel.calibration_fits`). A running lock goes
+on: a mount that tracks past the meridian has not changed sides. This can ask once too often (such a mount, or a
+fork, which never changes sides), and a calibration made just past the meridian can be wrong without being noticed.
+Then lock-on lets go.
 
 ---
 
@@ -2102,7 +2113,7 @@ keeps them away from the real `config/settings.json`):
 | `test_third_party_notices.py` | the download's licence notices, from PyInstaller's lists of a small build: each package once with its texts, Qt with the LGPL and its third-party notices, Microsoft's runtime; the build stops on a file from an unknown place, a package without a licence text and Qt's GPL-only parts |
 | `test_check_windows_dlls.py` | the Windows build runs without Microsoft's runtime installed: a camera library gets the runtime file it needs next to it; a file that is neither in the build nor part of Windows is found, even if this computer has it |
 | `test_gui_layout.py` | every form on the main window's tabs and on each page of the setup windows: the labelled fields start at one x and each label is level with its field |
-| `test_control.py`, `test_field.py` | calibration recovers the camera angle, the loop holds a drifting target; surface lock and click to centre; mosaic planning, night side, past the limb, brightest tile, the GoTo calibration (every move measured, a row of tiles does not spoil it), a full simulated run; field rotation and flips |
+| `test_control.py`, `test_field.py` | calibration recovers the camera angle, the loop holds a drifting target; surface lock and click to centre; mosaic planning, night side, past the limb, brightest tile, the GoTo calibration (every move measured, a row of tiles does not spoil it), a full simulated run; field rotation and flips, and a mount that does not tell its pier side |
 | `test_lunar.py` | ephemeris against Meeus, places on the Moon against JPL Horizons, round trips, feature names and outlines, grid, names following a small noisy image; solver (known, turned, blind, refused, near), on simulated cameras, the tracker; the mosaic finding its start |
 | `test_exposure_advice.py` | the detail measure free of noise bias (mono and Bayer), the pixel pairs and band, the planet's box; blur curves of synthetic bursts in slow and fast seeing; shorter advice for a bright target, longer for a faint one; the exposures named as equally good; a camera too slow, no detail; the noise model |
 | `test_stack_meter.py` | the frame log's values (sharpness, position) and rows, a recording writing it; the meter's estimate, its window before recording and all samples while recording; its text (frames needed, the rotation limit, reached, no detail) |

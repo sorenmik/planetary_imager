@@ -10,13 +10,15 @@ import pytest
 from planetary_imager.capture.engine import CaptureEngine
 from planetary_imager.control.field import (SkyAngle, field_rotation_rate, parallactic_angle, rotate_sky,
                                             sensor_turn, wrap180)
-from planetary_imager.control.guiding import DiskSource, LockOn, LockSettings, average_position, calibrate
+from planetary_imager.control.guiding import (Calibration, DiskSource, LockOn, LockSettings, average_position,
+                                              calibrate)
 from planetary_imager.control.mosaic import MosaicRunner, highpass
 from planetary_imager.hardware.camera import Roi
+from planetary_imager.hardware.lx200 import MeadeMount
 from planetary_imager.hardware.onstep import OnStepMount
 from planetary_imager.hardware.sim.camera import SimCamera
 from planetary_imager.hardware.sim.mount import SimMount
-from planetary_imager.hardware.sim.onstep_server import FakeOnStepServer
+from planetary_imager.hardware.sim.onstep_server import FakeLx200Server, FakeOnStepServer
 from planetary_imager.hardware.sim.sky import SimSky
 from planetary_imager.imaging.moon import SkyOrientation
 
@@ -79,6 +81,36 @@ def test_onstep_reports_time_site_and_pier_side():
     finally:
         m.disconnect()
         srv.close()
+
+
+def test_a_mount_that_does_not_tell_its_pier_side():
+    """A Meade: the calibration is not turned, but one from the other side of the meridian is known as such."""
+    sky = SimSky("jupiter", seed=1)
+    sim = SimMount(sky)
+    sim.connect()
+    srv = FakeLx200Server(sim, dialect="meade").start()
+    m = MeadeMount.tcp(srv.host, srv.port)
+    m.connect()
+    try:
+        sa = SkyAngle(m, "eq", max_age_s=0.0)
+        cals = {}
+        for ha, where in ((-2.0, "east"), (1.5, "west")):
+            _at_hour_angle(sky, ha)
+            assert sa.read() is None and sa.pier_side is None and sa.meridian == where
+            cals[where] = Calibration(np.eye(2), sa.read(), sa.meridian)
+        assert cals["east"].other_side(sa) and not cals["west"].other_side(sa)
+        assert cals["east"].at(sa.read()).other_side(sa)
+        assert not Calibration(np.eye(2)).other_side(sa)  # (saved by an older version: not known)
+        sa.mount_type = "altaz"
+        sa.read()
+        assert sa.meridian is None and not cals["east"].other_side(sa)
+    finally:
+        m.disconnect()
+        srv.close()
+    # one that tells: the calibration is turned, no new one is needed
+    sa = SkyAngle(sim, "eq", max_age_s=0.0)
+    assert sa.read() == 0.0 and sa.pier_side == "E" and sa.meridian is None
+    assert not cals["east"].other_side(sa)
 
 
 def _rig():

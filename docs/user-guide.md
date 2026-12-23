@@ -464,7 +464,7 @@ held there afterwards; without, the mount stops once it is centred. Centring mov
 pulses, so a long way across the field takes a while.
 
 On an alt-az mount the sky slowly turns on the sensor (field rotation); on an equatorial mount it turns
-180° at a meridian flip. Both are read from the mount and compensated, so lock-on and the Moon mosaic
+180° at a meridian flip. Both are read from the mount (if it tells them) and compensated, so lock-on and the Moon mosaic
 keep working without a new calibration.
 
 **GoTo speed** (50–200 % of the mount's own GoTo rate) slows the moves between Moon mosaic tiles;
@@ -479,8 +479,9 @@ mount's own state and is greyed out when the mount cannot tell. Through ASCOM th
 north/south) can be swapped on some drivers, because ASCOM leaves the direction to the driver; lock-on
 and click-to-centre are not affected (the calibration measures the directions).
 
-**Sky-Watcher mounts** report no pier side (it cannot be told reliably from their motor controller).
-After a meridian flip made with the hand controller or another program, calibrate again.
+**Sky-Watcher and Meade mounts** do not say on which side of the pier the telescope is. The calibration is
+different on each side, so after the object has crossed the meridian the program asks you to calibrate again
+before it locks on, also when the calibration is from another night. A lock that is running goes on.
 
 ## 10. Moon: feature names
 

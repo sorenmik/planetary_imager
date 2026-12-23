@@ -125,12 +125,18 @@ def average_position(tap: FrameTap, src: PositionSource, seconds: float = 0.6, m
 class Calibration:
     J: np.ndarray  # 2x2, columns: object px per ms of +E pulse, per ms of +N pulse
     sky_angle: float | None = None  # the sky's angle against the camera when measured (see field.SkyAngle)
+    meridian: str | None = None  # where the object was then, if the mount does not tell its pier side (SkyAngle)
 
     def at(self, sky_angle: float | None) -> "Calibration":
         """This calibration for a sky now at sky_angle (field rotation on alt-az, meridian flip)."""
         if sky_angle is None or self.sky_angle is None:
             return self
-        return Calibration(rotate_sky(self.J, sky_angle - self.sky_angle), sky_angle)
+        return Calibration(rotate_sky(self.J, sky_angle - self.sky_angle), sky_angle, self.meridian)
+
+    def other_side(self, sky: SkyAngle | None) -> bool:
+        """Made with the telescope on the other side of the pier, as far as one can tell from a mount that does not
+        say: its axes may be reversed. (When the mount says it, `at` turns them.)"""
+        return sky is not None and None not in (self.meridian, sky.meridian) and self.meridian != sky.meridian
 
     def turned_by(self, sky_angle: float | None) -> float:
         """How far the sky has turned since the calibration, degrees (0 when unknown)."""
@@ -177,6 +183,7 @@ def calibrate(mount: Mount, tap: FrameTap, src: PositionSource, step_ms: int = 1
         if stop.is_set():
             raise CalibrationError("stopped")
     angle = sky.read() if sky is not None else None
+    meridian = sky.meridian if sky is not None else None
     cols = []
     for plus, minus in (("E", "W"), ("N", "S")):
         p0 = average_position(tap, src)
@@ -204,7 +211,7 @@ def calibrate(mount: Mount, tap: FrameTap, src: PositionSource, step_ms: int = 1
             ms = min(left, 5000)
             pulse(minus, ms)
             left -= ms
-    cal = Calibration(np.column_stack(cols), angle)
+    cal = Calibration(np.column_stack(cols), angle, meridian)
     if abs(np.linalg.det(cal.J)) < 1e-9:
         raise CalibrationError("axes are parallel")
     say(f"camera angle {cal.angle_deg:.1f}°, orthogonality error {cal.orthogonality_error_deg:.1f}°")

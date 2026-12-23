@@ -152,6 +152,39 @@ def test_stop_button_stops_a_calibration(app, window, with_mount):
     assert "Calibration failed: stopped" in window.logbox.toPlainText()
 
 
+def test_calibration_from_the_other_side_of_the_pier_is_not_used(app, window, with_mount):
+    """Yesterday's, with a mount that does not say on which side it is."""
+    from datetime import timedelta
+
+    from planetary_imager.control.guiding import Calibration
+
+    m, s, p, sky = with_mount, window.ctx.settings, window.mount_panel, window.ctx.sky
+    m.get_pier_side = lambda: None
+    p._store_cal(Calibration(np.eye(2) * 0.04, None, "east"))
+    assert s.guide_cal_meridian == "east"
+
+    def at_hour_angle(h):
+        sky.set_time(sky.now() + timedelta(hours=((h - sky.hour_angle() + 12) % 24 - 12) / 1.0027379))
+        window.ctx.sky_angle.invalidate()
+        window.ctx.sky_angle.read()
+
+    p.restore_calibration()
+    assert "other side of the pier" in p.cal_info.text()
+    at_hour_angle(2.0)
+    p.lock_b.setChecked(True)
+    assert window.ctx.lock is None and not p.lock_b.isChecked()
+    assert "Calibrate again (Mount tab): the object is west of the meridian now" in window.logbox.toPlainText()
+    p._update_field()
+    assert "made east of the meridian: calibrate again" in p.field_label.text()
+    at_hour_angle(-2.0)  # the side it was made on
+    p.lock_b.setChecked(True)
+    assert window.ctx.lock is not None
+    at_hour_angle(2.0)  # a mount that tracks past the meridian has not changed sides: a running lock goes on
+    pump(app, 1.0)
+    assert window.ctx.lock is not None and window.ctx.lock.active
+    p.lock_b.setChecked(False)
+
+
 def test_lock_on_that_lets_go_is_told(app, window, with_mount):
     from planetary_imager.control.guiding import Calibration
 

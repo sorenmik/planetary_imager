@@ -1972,7 +1972,8 @@ class MountPanel(Panel):
                               "the live view to bring it to the centre.")
         tip(self.cal_b, "Learn how mount moves show up on the sensor: each axis is nudged a little while the object "
                         "is watched.\nKept for later sessions; needed again after rotating the camera in the "
-                        "focuser. Field rotation (alt-az) and meridian flips (equatorial) are compensated.")
+                        "focuser. Field rotation (alt-az) and meridian flips (equatorial) are compensated, if "
+                        "the mount tells its pier side.")
         tip(self.cal_info, "Calibration result: camera angle of the RA axis, speed of each axis in pixels per "
                            "second, and how far from 90° the two axes are.")
         tip(self.where, "Sensor centre: bring the object to the middle of the sensor and hold it there.\n"
@@ -2140,14 +2141,16 @@ class MountPanel(Panel):
         a = sky.read()
         cal = self.ctx.calibration
         turned = cal.turned_by(a) if cal is not None else 0.0
-        if a is None:
+        if a is None and sky.mount_type == "altaz":
             self.field_label.setText("The mount does not report its sidereal time: field rotation is not "
-                                     "compensated." if sky.mount_type == "altaz" else "")
+                                     "compensated.")
             return
         if sky.mount_type == "eq":
             side = {"E": "east", "W": "west"}.get(sky.pier_side or "")
             txt = f"Telescope on the {side} side of the pier." if side else "Pier side not reported."
-            if abs(turned) > 90:
+            if cal is not None and cal.other_side(sky):
+                txt += f" The calibration was made {cal.meridian} of the meridian: calibrate again."
+            elif abs(turned) > 90:
                 txt += " Meridian flip since the calibration: its axes are turned 180°."
         else:
             rate = field_rotation_rate(sky.hour_angle_h, sky.dec_deg, sky.latitude_used)
@@ -2184,6 +2187,17 @@ class MountPanel(Panel):
         src.set_reference(f)
         return src
 
+    def calibration_fits(self) -> bool:
+        """Before the calibration is used to move the mount: False (and a message) when it was made on the other side
+        of the pier. A mount that says on which side it is needs no new one: the calibration is turned."""
+        cal, sky = self.ctx.calibration, self.ctx.sky_angle
+        if cal is None or not cal.other_side(sky):
+            return True
+        self.win.log(f"⚠ Calibrate again (Mount tab): the object is {sky.meridian} of the meridian now, and the "
+                     f"calibration was made {cal.meridian} of it. This mount does not say on which side of the pier "
+                     "the telescope is; if it has changed sides, lock-on would push the wrong way")
+        return False
+
     def picked(self, x: float, y: float) -> None:
         """Click in the live view (Surface): bring that spot to the centre of the field. With lock-on
         running it is held there afterwards; otherwise the mount stops once it is centred."""
@@ -2197,6 +2211,8 @@ class MountPanel(Panel):
             return
         if cal is None:
             self.win.log("Calibrate (Mount tab) to centre a clicked spot")
+            return
+        if self.ctx.lock is None and not self.calibration_fits():
             return
         if eng.recording:
             self.win.log("Stop recording before centring a spot (the frames would jump)")
@@ -2282,6 +2298,7 @@ class MountPanel(Panel):
         s.guide_cal_camera, s.guide_cal_mount = s.camera_choice, s.mount_choice
         s.guide_cal_time = time.strftime("%Y-%m-%d %H:%M")
         s.guide_cal_sky_angle, s.guide_cal_mount_type = cal.sky_angle, s.mount_type
+        s.guide_cal_meridian = cal.meridian or ""
         self.win.save_settings()
 
     def restore_calibration(self) -> None:
@@ -2294,10 +2311,11 @@ class MountPanel(Panel):
             self.cal_info.setText("not calibrated")
             return
         angle = s.guide_cal_sky_angle if s.guide_cal_mount_type else None  # (older saves: no angle)
-        cal = Calibration(np.array(s.guide_cal_j, dtype=float) / self._bin(), angle)
+        cal = Calibration(np.array(s.guide_cal_j, dtype=float) / self._bin(), angle, s.guide_cal_meridian or None)
         self.ctx.calibration = cal
         self._show_cal(cal, f"Saved {s.guide_cal_time}. Calibrate again if the camera was turned in the "
-                            "focuser.")
+                            "focuser" + (", or if the telescope is on the other side of the pier now."
+                                         if s.mount_type == "eq" and cal.sky_angle is None else "."))
         self.win.log(f"Lock-on calibration from {s.guide_cal_time} restored")
 
     def forget_calibration_display(self) -> None:
@@ -2335,6 +2353,9 @@ class MountPanel(Panel):
         m, eng, cal = self._mount(), self.ctx.engine, self.ctx.calibration
         if m is None or eng is None or cal is None:
             self.win.log("Calibrate first")
+            self.lock_b.setChecked(False)
+            return
+        if not self.calibration_fits():
             self.lock_b.setChecked(False)
             return
         src = self._source()
@@ -2917,6 +2938,8 @@ class MoonPanel(Panel):
             return
         if m is None or self.ctx.calibration is None:
             self.win.log("Moon: Go to needs a connected mount and the Mount tab calibration")
+            return
+        if not self.win.mount_panel.calibration_fits():
             return
         if fr is None or cam is None:
             self.win.log("Moon: not plate solved yet")

@@ -5,6 +5,9 @@ the sensor. It stays valid as long as the sky keeps its angle against the camera
 
 * Equatorial mount: the camera turns with the RA axis, so the angle stays put. Only a meridian flip
   changes it: the telescope goes to the other side of the pier and the camera is upside down (180°).
+  Some mounts (Sky-Watcher, Meade) do not say on which side it is. Then ``SkyAngle.meridian`` tells on which side
+  of the meridian the object is: a mount normally looks at the eastern sky from one side of the pier and at the
+  western sky from the other, so a calibration made on the other side of the meridian is not to be trusted.
 * Alt-az mount: the camera stays level with the horizon while the sky turns around the object
   (field rotation). The sky's angle against the camera is the parallactic angle: the position angle
   of the zenith, seen from the object.
@@ -82,6 +85,7 @@ class SkyAngle:
         self._lock = threading.Lock()
         self._cache: tuple[float, float | None] | None = None
         self.pier_side: str | None = None
+        self.meridian: str | None = None  # "east" / "west": where the object is, if the pier side is not told
         self.hour_angle_h: float | None = None
         self.dec_deg: float | None = None
         self.latitude_used: float | None = None
@@ -114,7 +118,12 @@ class SkyAngle:
         if self.mount_type == "eq":
             side = m.get_pier_side()
             self.pier_side = side
-            return 180.0 if side == "W" else 0.0
+            if side is not None:
+                self.meridian = None
+                return 180.0 if side == "W" else 0.0
+            self.meridian = self._meridian()
+            return None
+        self.pier_side = self.meridian = None
         lst = m.get_sidereal_time()
         if lst is None:
             return None
@@ -125,3 +134,10 @@ class SkyAngle:
         self.latitude_used = lat
         self.hour_angle_h = (lst - ra + 12.0) % 24.0 - 12.0
         return parallactic_angle(self.hour_angle_h, dec, lat)
+
+    def _meridian(self) -> str | None:
+        lst = self.mount.get_sidereal_time()
+        if lst is None:
+            return None
+        ra, _ = self.mount.get_radec()
+        return "west" if (lst - ra) % 24.0 < 12.0 else "east"
