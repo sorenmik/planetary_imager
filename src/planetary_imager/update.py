@@ -1,4 +1,4 @@
-"""Is a newer version out? Asks GitHub for the project's latest release.
+"""Is a newer version out? Asks GitHub for the project's releases.
 
 One HTTPS request to GitHub's public API, no account. Nothing about the user or the computer is sent
 beyond what every web request carries (GitHub sees the IP address, as with any visit to github.com).
@@ -8,14 +8,13 @@ from __future__ import annotations
 
 import json
 import re
-import urllib.error
 import urllib.request
 from dataclasses import dataclass
 
 from . import __version__
 
 REPO = "sorenmik/planetary_imager"
-LATEST_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
+RELEASES_URL = f"https://api.github.com/repos/{REPO}/releases?per_page=20"  # (newest first, no drafts)
 RELEASES_PAGE = f"https://github.com/{REPO}/releases"
 CHECK_EVERY_S = 24 * 3600.0  # ask GitHub at most this often (the answer is remembered in the settings)
 
@@ -26,14 +25,28 @@ class Release:
     url: str  # the release's page: notes and downloads
 
 
-def parse_version(text: str) -> tuple[int, int, int, int] | None:
-    """"v0.2.0" -> (0, 2, 0, 1). A pre-release ("0.2.0-rc1") sorts before its release: (0, 2, 0, 0).
-    None when the text is not a version."""
-    m = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)([-+].*)?", (text or "").strip())
+def parse_version(text: str) -> tuple | None:
+    """A version as something to compare: "v0.2.0" -> (0, 2, 0, (1,)). A pre-release sorts before its release and
+    after the ones before it: 0.2.0-beta.1 < 0.2.0-beta.2 < 0.2.0-rc1 < 0.2.0. None: not a version."""
+    m = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+.*)?", (text or "").strip())
     if m is None:
         return None
-    final = 0 if (m.group(4) or "").startswith("-") else 1  # "+build" metadata does not make it older
-    return int(m.group(1)), int(m.group(2)), int(m.group(3)), final
+    pre: tuple = (1,)
+    if m.group(4):  # numbers as numbers (beta.10 after beta.9), and before words
+        pre = (0, *((0, int(p), "") if p.isdigit() else (1, 0, p.lower())
+                    for p in re.findall(r"\d+|[A-Za-z]+", m.group(4))))
+    return int(m.group(1)), int(m.group(2)), int(m.group(3)), pre
+
+
+def is_beta(version: str = __version__) -> bool:
+    """Everything before 1.0.0 is a beta, and so is a pre-release (1.2.0-beta.1)."""
+    v = parse_version(version)
+    return v is not None and (v[0] == 0 or v[3] != (1,))
+
+
+def version_text(version: str = __version__) -> str:
+    """The version as people read it: "0.1.0 beta" ("0.2.0-rc1" already says what it is)."""
+    return f"{version} beta" if is_beta(version) and "-" not in version else version
 
 
 def is_newer(version: str, than: str = __version__) -> bool:
@@ -42,21 +55,24 @@ def is_newer(version: str, than: str = __version__) -> bool:
     return a is not None and b is not None and a > b
 
 
-def latest_release(timeout: float = 5.0, url: str = LATEST_URL) -> Release | None:
-    """The newest published release (drafts and pre-releases are not), or None if GitHub has none.
+def latest_release(timeout: float = 5.0, url: str = RELEASES_URL, running: str = __version__) -> Release | None:
+    """The newest published release, or None if GitHub has none. One that GitHub marks as a pre-release counts only
+    while `running` is a beta itself: testers get the next beta, everybody else waits for the finished version.
     Raises OSError / ValueError when GitHub cannot be reached or answers nonsense."""
     req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json",
                                                "User-Agent": "planetary-imager"})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            data = json.loads(r.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        if e.code == 404:  # no release published yet
-            return None
-        raise
-    if not isinstance(data, dict) or data.get("draft") or data.get("prerelease"):
-        return None
-    tag = str(data.get("tag_name") or "")
-    if parse_version(tag) is None:
-        return None
-    return Release(tag.strip().lstrip("v"), str(data.get("html_url") or RELEASES_PAGE))
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        data = json.loads(r.read().decode("utf-8"))
+    if not isinstance(data, list):
+        raise ValueError("not a list of releases")
+    best = None
+    for d in data:
+        tag = str(d.get("tag_name") or "").strip()
+        v = parse_version(tag)
+        if v is None or d.get("draft"):
+            continue
+        if (d.get("prerelease") or v[3] != (1,)) and not is_beta(running):
+            continue
+        if best is None or v > best[0]:
+            best = v, Release(tag.lstrip("v"), str(d.get("html_url") or RELEASES_PAGE))
+    return best[1] if best else None

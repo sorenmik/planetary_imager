@@ -24,6 +24,11 @@ Windows file properties of `planetary-imager.exe` and the git tag `v<version>`. 
    release*. Nothing publishes it for you. Running copies of the program then find it with their daily
    update check.
 
+**Betas.** Everything before 1.0.0 is a beta: the program and the release's title say so by themselves. Give
+each one the next number: 0.1.0, then 0.1.1 for fixes or 0.2.0 for new features. Never publish the same number
+twice: testers are told about a new version only when its number is higher. It does not matter whether *Set as a
+pre-release* is ticked on GitHub; betas are offered either way.
+
 If the draft is no good, delete it and its tag (`git push --delete origin v0.2.0 && git tag -d v0.2.0`), fix
 the problem and run step 2 again. After publishing, fix it in a new version instead.
 

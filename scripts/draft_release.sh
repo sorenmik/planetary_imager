@@ -25,8 +25,13 @@ grep -q '[^[:space:]]' "$NOTES" || die "CHANGELOG.md has no text for $VERSION"
 # the list shows drafts too, and a failed request stops the script here rather than looking like "no release"
 DRAFT="$(gh release list --limit 1000 --json tagName,isDraft \
          --jq ".[] | select(.tagName == \"$TAG\") | .isDraft")"
+TITLE="Planetary Imager $VERSION"
+case "$VERSION" in
+    *-*) ;;                         # "0.2.0-beta.1" says it already
+    0.*) TITLE="$TITLE (beta)" ;;   # everything before 1.0.0
+esac
 case "$DRAFT" in
-    "")   gh release create "$TAG" "$@" --draft --verify-tag --title "Planetary Imager $VERSION" --notes-file "$NOTES" ;;
+    "")   gh release create "$TAG" "$@" --draft --verify-tag --title "$TITLE" --notes-file "$NOTES" ;;
     true) gh release upload "$TAG" "$@" --clobber ;;
     *)    die "$TAG is already public (or there are several): not changing it" ;;
 esac

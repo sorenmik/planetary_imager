@@ -95,9 +95,8 @@ class UpdateBar(QFrame):
         self.hide()
 
     def show_release(self, version: str) -> None:
-        from .. import __version__
-
-        self.text.setText(f"Planetary Imager {version} is available (you have {__version__}).")
+        self.text.setText(f"Planetary Imager {update.version_text(version)} is available (you have "
+                          f"{update.version_text()}).")
 
     def _open(self) -> None:
         QDesktopServices.openUrl(QUrl(self.win.ctx.settings.update_latest_url or update.RELEASES_PAGE))
@@ -128,9 +127,7 @@ class MainWindow(QMainWindow):
         "hardware" (the first real camera auto-connected; a real mount kind preselected, OnStep if it was the
         simulator)."""
         super().__init__()
-        from .. import __version__
-
-        self.setWindowTitle(f"Planetary Imager {__version__}" + (" — SIMULATION" if mode == "sim" else ""))
+        self.setWindowTitle(f"Planetary Imager {update.version_text()}" + (" — SIMULATION" if mode == "sim" else ""))
         if mode == "sim":
             settings.camera_choice = "sim:ASI178MC"
             settings.mount_choice = "Simulator"
@@ -402,8 +399,6 @@ class MainWindow(QMainWindow):
         self._update_thread.start()
 
     def _update_answer(self, rel, err, manual: bool) -> None:
-        from .. import __version__
-
         s = self.ctx.settings
         if err is not None:
             log.info("update check failed: %s", err)
@@ -416,12 +411,13 @@ class MainWindow(QMainWindow):
         s.update_latest_url = rel.url if rel is not None else ""
         if manual:
             if rel is not None and update.is_newer(rel.version):
-                self.log(f"Planetary Imager {rel.version} is available (you have {__version__}): {rel.url}")
+                self.log(f"Planetary Imager {update.version_text(rel.version)} is available (you have "
+                         f"{update.version_text()}): {rel.url}")
                 self._update_dismissed = False
                 if s.update_skip == rel.version:
                     s.update_skip = ""  # asked for it: show it again
             else:
-                self.log(f"You have the newest version ({__version__}).")
+                self.log(f"You have the newest version ({update.version_text()}).")
         self.setup.show_update_state()
         self._show_update_bar()
 

@@ -2059,7 +2059,7 @@ flowchart LR
     V --> R["make_release.sh 0.2.0<br/>commit, tag v0.2.0, push"]
     R --> A["GitHub Actions (release.yml)<br/>tests; Windows, Linux x64 and ARM64 builds"]
     A --> D["draft release, not public<br/>(text: the CHANGELOG.md section)"]
-    D -->|"checked and published by hand"| U["update.py in running copies:<br/>GET api.github.com/…/releases/latest"]
+    D -->|"checked and published by hand"| U["update.py in running copies:<br/>GET api.github.com/…/releases"]
 ```
 
 * **Semantic versions** `major.minor.patch`: a minor version adds features, a patch version only fixes.
@@ -2072,10 +2072,15 @@ flowchart LR
   `draft_release.sh` uses the changelog section as the GitHub release text.
 * **A person publishes**: `release.yml` and `draft_release.sh` only make drafts, and refuse to change a
   release that is already public.
+* **Betas**: every version before 1.0.0, and every pre-release (`1.1.0-beta.1`). `update.version_text` adds
+  "beta" to a 0.x version in the window title, the About window and the Setup tab; file names, tags and
+  recordings keep the plain number. The next beta is simply the next number (0.1.1).
 * **Update check** (`update.py`, Qt-free): `GET https://api.github.com/repos/sorenmik/planetary_imager/
-  releases/latest` with a plain `User-Agent`, 5 s timeout, no token (GitHub allows 60 such requests an
-  hour per address). Drafts and pre-releases are not offered; versions are compared as numbers, a
-  pre-release before its release. The answer is kept in the settings (`update_latest`, `update_checked_at`),
+  releases?per_page=20` with a plain `User-Agent`, 5 s timeout, no token (GitHub allows 60 such requests an
+  hour per address). The highest version counts, not the newest date; drafts never do, and releases marked as
+  pre-release only for somebody who runs a beta. (`releases/latest` leaves pre-releases out, so testers would
+  not hear of the next one.) Pre-releases are ordered too: beta.1 < beta.2 < rc1 < the release. The answer is
+  kept in the settings (`update_latest`, `update_checked_at`),
   so the app asks at most once a day and still shows a found version on the next starts, also offline.
   Failures are silent unless the user pressed *Check now*. No usage data is collected.
 

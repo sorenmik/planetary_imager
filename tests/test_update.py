@@ -15,9 +15,12 @@ REAL_LATEST_RELEASE = update.latest_release  # (conftest replaces it in every te
 
 
 def test_version_order():
-    assert update.parse_version("v0.2.0") == (0, 2, 0, 1)
+    assert update.parse_version("v0.2.0") == update.parse_version("0.2.0")
     assert update.parse_version("1.10.3") > update.parse_version("1.9.12")  # numbers, not text
-    assert update.parse_version("0.2.0-rc1") < update.parse_version("0.2.0")  # a pre-release comes first
+    betas = ["0.1.9", "0.2.0-beta", "0.2.0-beta.1", "0.2.0-beta.2", "0.2.0-beta10", "0.2.0-rc1", "0.2.0", "0.2.1"]
+    order = [update.parse_version(v) for v in betas]
+    assert order == sorted(order) and len(set(order)) == len(order)  # a pre-release comes before its release
+    assert update.is_newer("0.2.0-beta.2", "0.2.0-beta.1") and not update.is_newer("0.2.0-beta.1", "0.2.0-beta.1")
     assert update.parse_version("0.2.0+win") == update.parse_version("0.2.0")  # build metadata
     assert update.parse_version("latest") is None and update.parse_version("") is None
     assert update.is_newer("0.2.0", "0.1.9") and not update.is_newer("0.1.0", "0.1.0")
@@ -28,11 +31,18 @@ def test_the_app_version_is_a_version():
     assert update.parse_version(__version__) is not None
 
 
+def test_what_counts_as_a_beta():
+    """Everything before 1.0.0, and pre-releases; people see it in the window title."""
+    assert update.version_text("0.1.0") == "0.1.0 beta" and update.version_text("1.0.0") == "1.0.0"
+    assert update.version_text("0.2.0-beta.1") == "0.2.0-beta.1"
+    assert update.is_beta("1.1.0-rc1") and not update.is_beta("1.1.0")
+
+
 def _answer(monkeypatch, payload=None, status=200):
     """GitHub's answer to the next request (the real function, without the network)."""
 
     def fake_urlopen(req, timeout):
-        assert req.full_url == update.LATEST_URL
+        assert req.full_url == update.RELEASES_URL
         if status != 200:
             raise urllib.error.HTTPError(req.full_url, status, "status", {}, None)
         return io.BytesIO(json.dumps(payload).encode())
@@ -42,13 +52,20 @@ def _answer(monkeypatch, payload=None, status=200):
 
 
 def test_latest_release_from_github(monkeypatch):
-    real = _answer(monkeypatch, {"tag_name": "v0.3.1", "html_url": "https://github.com/x/y/releases/tag/v0.3.1",
-                                 "draft": False, "prerelease": False})
-    rel = real()
-    assert rel == update.Release("0.3.1", "https://github.com/x/y/releases/tag/v0.3.1")
-    assert _answer(monkeypatch, {"tag_name": "v0.4.0-rc1", "prerelease": True})() is None
-    assert _answer(monkeypatch, {"tag_name": "nightly"})() is None
-    assert _answer(monkeypatch, status=404)() is None  # nothing released yet
+    url = "https://github.com/x/y/releases/tag/"
+    one = {"tag_name": "v0.3.1", "html_url": url + "v0.3.1", "draft": False, "prerelease": False}
+    assert _answer(monkeypatch, [one])() == update.Release("0.3.1", url + "v0.3.1")
+    # the next beta is found however it was published: as a plain release or marked as a pre-release
+    two = {"tag_name": "v0.3.2", "html_url": url + "v0.3.2", "prerelease": True}
+    rc = {"tag_name": "v1.4.0-rc1", "html_url": url + "v1.4.0-rc1", "prerelease": True}
+    assert _answer(monkeypatch, [one, two])(running="0.3.1").version == "0.3.2"
+    assert _answer(monkeypatch, [rc, one])(running="0.3.1").version == "1.4.0-rc1"
+    # a finished version is not offered betas, and the order in the list does not matter
+    assert _answer(monkeypatch, [rc, two, one])(running="1.3.0").version == "0.3.1"
+    assert _answer(monkeypatch, [{"tag_name": "nightly"}, {**one, "draft": True}])() is None
+    assert _answer(monkeypatch, [])() is None  # nothing released yet
+    with pytest.raises(ValueError):
+        _answer(monkeypatch, {"message": "?"})()
     with pytest.raises(urllib.error.HTTPError):
         _answer(monkeypatch, status=403)()  # rate limited: an error, not "no release"
 

@@ -4010,10 +4010,10 @@ class SetupPanel(Panel):
         self.show_jet_site()
         lay.addWidget(g)
 
-        from .. import __version__
+        from ..update import version_text
 
         g = QGroupBox("Program")
-        self.version_label = QLabel(f"Planetary Imager {__version__}")
+        self.version_label = QLabel(f"Planetary Imager {version_text()}")
         self.check_updates = QCheckBox("Look for new versions")
         self.check_updates.setChecked(s.check_updates)
         self.check_now_b = QPushButton("Check now")
@@ -4059,7 +4059,7 @@ class SetupPanel(Panel):
                 if not s.update_latest:
                     text = f"no release published yet (checked {when})"
                 elif update.is_newer(s.update_latest):
-                    text = f"{s.update_latest} is available (checked {when})"
+                    text = f"{update.version_text(s.update_latest)} is available (checked {when})"
                 else:
                     text = f"this is the newest version (checked {when})"
         self.update_state.setText(text)

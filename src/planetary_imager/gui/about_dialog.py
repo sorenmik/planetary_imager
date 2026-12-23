@@ -9,7 +9,7 @@ import html
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QPlainTextEdit, QTabWidget, QTextBrowser, QVBoxLayout
 
-from .. import __version__, credits
+from .. import credits, update
 
 
 #: a note under an entry: dimmed, not italic (the theme's font has no italic, so Qt would use another font)
@@ -19,7 +19,7 @@ NOTE = '<br><span style="color:#8a8a8a">'
 def about_html(settings=None) -> str:
     e = html.escape
     sdks = credits.included_sdks(settings)
-    parts = [f"<h2>Planetary Imager {e(__version__)}</h2>",
+    parts = [f"<h2>Planetary Imager {e(update.version_text())}</h2>",
              "<p>Capture software for imaging the Moon and the planets.</p>",
              f"<p>Free and open source under the MIT licence (the Licences tab).<br>{e(credits.COPYRIGHT)}<br>"
              f'<a href="{credits.HOMEPAGE}">{e(credits.HOMEPAGE.removeprefix("https://"))}</a></p>',
