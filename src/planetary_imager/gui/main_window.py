@@ -1295,6 +1295,7 @@ class MainWindow(QMainWindow):
 
             sun_data.source().refresh(self.log_threadsafe)  # today's image and sunspots (at most hourly)
         self.sequence._hint()
+        self.collimation.object_changed()
         self.object_view_changed()
 
     def object_view_changed(self) -> None:
@@ -1848,6 +1849,7 @@ class MainWindow(QMainWindow):
             s.mosaic_expose_brightest = self.mosaic.expose_brightest.isChecked()
             s.adc_always_arrow = self.adc.always_arrow.isChecked()
             s.collimation_mode = self.collimation.mode.currentIndex()
+            s.collimation_auto = self.collimation.auto.isChecked()
         except Exception:  # noqa: BLE001
             log.exception("collecting settings")  # still save what we have
         s.save()

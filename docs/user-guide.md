@@ -434,7 +434,8 @@ the ADC can stay as it is.
 
 ## 8. Collimation
 
-Choose a method:
+The method follows the object and the picture (**Choose by the object**): the limb for a planet picked at the top left, and
+for a star the donut or the in-focus star, whichever is seen. Pick a method by hand to keep it. The methods:
 
 * **Defocused star (donut)**: a bright star, strongly defocused. The most reliable; needed for learning
   the screws.

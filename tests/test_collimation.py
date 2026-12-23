@@ -2,12 +2,16 @@
 import math
 import os
 import time
+from datetime import datetime, timezone
 
 import numpy as np
 import pytest
 
+from planetary_imager.hardware.camera import Roi
+from planetary_imager.hardware.sim.camera import SimCamera
+from planetary_imager.hardware.sim.sky import SimSky
 from planetary_imager.imaging.collimation import ScrewModel, analyze_donut, tilt_agreement
-from planetary_imager.imaging.debayer import bin2_luma
+from planetary_imager.imaging.debayer import bin2_luma, luma
 
 
 def test_screw_model_recommendation_cancels_error():
@@ -38,10 +42,7 @@ def test_donut_brightness_slope_agrees_with_offset(sky, cam):
 @pytest.mark.parametrize("gain, clipped", [(200, True), (107, False)])
 def test_limb_hint_works_clipped_and_unclipped(gain, clipped):
     """The limb hint used to work only on overexposed planets (the inner 'shelf' fooled it otherwise)."""
-    from planetary_imager.hardware.sim.camera import SimCamera
-    from planetary_imager.hardware.sim.sky import SimSky
     from planetary_imager.imaging.collimation import LimbAnalyzer
-    from planetary_imager.imaging.debayer import luma
     from planetary_imager.imaging.metrics import sharpness
 
     sky = SimSky("jupiter", seed=3)
@@ -70,6 +71,36 @@ def test_limb_hint_works_clipped_and_unclipped(gain, clipped):
                 assert abs(((h.angle_deg - ang) + 180) % 360 - 180) < 15
     finally:
         cam.close()
+
+
+def test_what_kind_of_star_a_picture_shows():
+    from planetary_imager.imaging.collimation import star_kind
+
+    def look(scene, focus=0.0, when=None, seeing=2.0):
+        sky = SimSky(scene, seed=6)
+        if when:
+            sky.set_time(datetime(*when, tzinfo=timezone.utc))
+        o = sky.optics
+        o.focus_pos, o.seeing_fwhm = o.best_focus + focus, seeing
+        cam = SimCamera(sky, realtime=False)
+        cam.open()
+        cam.set_control("exposure", 30000 if focus else 4000)
+        cam.set_control("gain", 200)
+        cam.start()
+        cam.set_roi(Roi(1548 - 400, 1040 - 300, 800, 600))
+        try:
+            small = [luma(cam.read_frame(5000).data, 900) for _ in range(6)]
+            return [star_kind(img, 4.0 / 0.198 * sc[0]) for img, sc in small]
+        finally:
+            cam.close()
+
+    assert look("star", 500) == ["donut"] * 6
+    assert look("star") == ["star"] * 6
+    assert look("star", seeing=3.0) == ["star"] * 6
+    for planet in ("jupiter", "saturn", "mars", "venus"):
+        assert look(planet, when=(2026, 12, 20)) == [None] * 6, planet
+    noise = np.random.default_rng(1).normal(20, 4, (400, 600)).clip(0, 255).astype(np.uint8)
+    assert star_kind(noise, 20) is None and star_kind(np.zeros((400, 600), np.uint8), 20) is None
 
 
 pytest.importorskip("PySide6")
@@ -150,6 +181,68 @@ def test_learn_screws_then_follow_the_advice(tmp_path):
         col.reset()
         pump(2.0)
         assert "within tolerance" in col.action.text()
+    finally:
+        w.cam_btn.setChecked(False)
+        w.close()
+
+
+def test_the_method_follows_the_object_and_the_picture(tmp_path):
+    """The tab opened with the donut method and said "no donut" to a planet."""
+    from PySide6.QtWidgets import QApplication
+
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow(Settings(out_dir=str(tmp_path), sim_scene="star", target_body=""))
+    w.show()
+
+    def pump(sec, until=lambda: False):
+        t = time.time()
+        while time.time() - t < sec and not until():
+            app.processEvents()
+            time.sleep(0.01)
+        return until()
+
+    col = w.collimation
+    key = lambda: col.cfg["key"]  # noqa: E731
+    try:
+        assert col.auto.isChecked() and key() == "donut"
+        w.cam_combo.setCurrentText("Simulator ASI178MC")
+        w.cam_btn.setChecked(True)
+        o, cam = w.ctx.sky.optics, w.ctx.camera
+        o.seeing_fwhm, o.focus_pos = 1.5, o.best_focus
+        cam.set_control("exposure", 5000)
+        cam.set_control("gain", 200)
+        w.tabs.setCurrentWidget(w._scroll[col])
+        assert pump(20, lambda: key() == "star")  # it is in focus
+        o.focus_pos = o.best_focus + 500
+        cam.set_control("exposure", 30000)
+        assert pump(20, lambda: key() == "donut")
+        w.capture.set_body("jupiter", follow_sim=False)  # picked while the star is still in view
+        assert key() == "limb"
+        assert pump(20, lambda: key() == "donut")
+        col.toggle_learning()
+        w.capture.set_body("mars", follow_sim=False)
+        assert key() == "donut" and col.learn is not None  # not while the screws are learned
+        col.toggle_learning()
+        w.ctx.sky.set_scene("jupiter")
+        o.focus_pos = o.best_focus
+        cam.set_control("exposure", 4000)
+        assert pump(20, lambda: key() == "limb")
+        col.mode.setCurrentIndex(0)
+        col.mode.activated.emit(0)  # by hand: it stays
+        assert not col.auto.isChecked()
+        assert pump(10, lambda: "no donut" in col.big.text())
+        assert "use the method for a planet" in col.info.text()
+        pump(2)
+        w.capture.set_body("jupiter")
+        assert key() == "donut"
+        w.save_settings()
+        assert not Settings.load().collimation_auto
+        again = MainWindow(Settings(out_dir=str(tmp_path), target_body="saturn"))
+        assert again.collimation.cfg["key"] == "limb"  # the object of the last session
+        again.close()
     finally:
         w.cam_btn.setChecked(False)
         w.close()

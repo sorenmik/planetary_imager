@@ -1731,6 +1731,12 @@ three methods, from coarse to fine:
 | **2. In-focus star symmetry** | star near focus, high frame rate | ring asymmetry: brightness-weighted centroid of the 1.5–4 × FWHM ring relative to the core peak. The best 10 % of frames are used. A coma-like flare gives a consistent vector. |
 | **3. Planet-limb hint** | in-focus Jupiter, Saturn, Mars (full phase) or the Moon's limb | see below |
 
+**Which method** (`CollimationPanel.object_changed`, `_look`; *Choose by the object*, on by default): a planet picked at
+the top left means the limb, anything else the star methods. The picture decides after that: every third frame `star_kind` says
+"donut" (a ring with a hole near its middle: Saturn's gaps are at its sides), "star" (at most 4″ wide, or half
+the planet's diameter) or neither, and six equal answers in a row change the method. So a star before the planet is recognised
+with the planet already picked. Not while the screws are learned; picking a method by hand turns it off.
+
 ### Planet-limb collimation hint
 
 ```mermaid

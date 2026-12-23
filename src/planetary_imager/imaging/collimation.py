@@ -124,6 +124,25 @@ def analyze_donut(lum: np.ndarray) -> DonutResult | None:
                        math.sqrt(mh["m00"] / math.pi), (float(tilt[0]), float(tilt[1])))
 
 
+def star_kind(lum: np.ndarray, max_star_px: float) -> str | None:
+    """What the picture shows, to choose the method: "donut" (a star far out of focus), "star" (one in focus, at most
+    max_star_px wide), or None: a planet, clouds, nothing. Saturn has dark gaps too, but not in its middle."""
+    d = analyze_donut(lum)
+    if d is not None and d.outer_r >= 8 and d.offset_frac < 0.35 and 0.1 < d.inner_r / d.outer_r < 0.8:
+        return "donut"
+    v = cv2.GaussianBlur(lum.astype(np.float32), (0, 0), 1.0)
+    bg = _percentiles(v, 50)[0]
+    noise = 1.5 * _percentiles(cv2.absdiff(v, bg), 50)[0]
+    top = float(v.max()) - bg
+    if top < max(10 * noise, 3.0):
+        return None
+    # Mars' polar cap is so bright that only the cap is above half of the maximum: look at a lower level too
+    if 2 * math.sqrt(cv2.countNonZero(cv2.compare(v, bg + 0.2 * top, cv2.CMP_GT)) / math.pi) > 1.7 * max_star_px:
+        return None
+    s = analyze_star(lum)
+    return "star" if s is not None and s.fwhm <= max_star_px else None
+
+
 def tilt_agreement(offset_vec: tuple[float, float], tilt: tuple[float, float],
                    min_tilt: float = 0.03) -> str:
     """Cross-check of the two donut measurements: 'agrees', 'disagrees' or 'too small to tell'."""

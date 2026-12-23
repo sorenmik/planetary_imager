@@ -8,10 +8,11 @@ import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QPushButton,
+                               QVBoxLayout)
 
 from ...hardware.camera import Frame
-from ...imaging.collimation import LimbAnalyzer, ScrewModel, analyze_donut, analyze_star, tilt_agreement
+from ...imaging.collimation import LimbAnalyzer, ScrewModel, analyze_donut, analyze_star, star_kind, tilt_agreement
 from ...imaging.debayer import luma
 from ...imaging.metrics import sharpness
 from ..widgets import Panel, _spin, box_plot, style, tip
@@ -28,6 +29,9 @@ COLLIMATION_MODES = [
     {"name": "Planet limb (hint)", "key": "limb", "good": 0.10, "warn": 0.18, "span": 0.30, "unit": "",
      "label": "strength", "avg": 1},
 ]
+LOOK_EVERY = 3  # frames: how often the picture is looked at to choose the method
+SURE_AFTER = 6  # looks in a row that say the same
+STAR_ARCSEC = 4.0  # a star in focus is not wider than this, in poor seeing either
 HISTORY_S = 300.0  # the graph scrolls over the last 5 minutes (like the Focus graph)
 MIN_TURN = 0.02  # recommended turns smaller than this (~7°) are not worth doing
 LEARN_SAMPLES = 20  # donut measurements averaged per learning step
@@ -48,7 +52,12 @@ class CollimationPanel(Panel):
         self.mode = QComboBox()
         self.mode.addItems([m["name"] for m in COLLIMATION_MODES])
         self.mode.setCurrentIndex(s.collimation_mode if 0 <= s.collimation_mode < self.mode.count() else 0)
-        lay.addWidget(self.mode)
+        self.auto = QCheckBox("Choose by the object")
+        self.auto.setChecked(s.collimation_auto)
+        row = QHBoxLayout()
+        row.addWidget(self.mode, 1)
+        row.addWidget(self.auto)
+        lay.addLayout(row)
         self.big = QLabel("–")
         style(self.big, "collimationReadout", "font-size: 22px; font-weight: bold;")
         self.big.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -132,17 +141,24 @@ class CollimationPanel(Panel):
         self.learn: dict | None = None
         b.clicked.connect(self.reset)
         self.auto_exp_b.clicked.connect(self.win.capture._ae_start_once)
+        self._looks: list[str | None] = []  # what the last looks at the picture said (star_kind)
+        self._n = 0
         self.mode.currentIndexChanged.connect(self._mode)
+        self.mode.activated.connect(lambda _: self.auto.setChecked(False))  # (picked by hand: it stays)
+        self.auto.toggled.connect(lambda on: self.object_changed() if on else None)
         self.learn_turn.valueChanged.connect(lambda v: setattr(self.ctx.settings, "collimation_learn_turn", v))
         self.learn_b.clicked.connect(self.toggle_learning)
         self.next_b.clicked.connect(self.learn_next)
         self.forget_b.clicked.connect(self.forget_learning)
         self._mode()
+        self.object_changed()  # (the object of the last session)
         self._update_learn_status()
 
         tip(self.mode, "Collimation method:\nDefocused star (donut): coarse adjustment, the most reliable; "
                        "needed for learning the screws.\nIn-focus star: fine tuning in good seeing.\n"
                        "Planet limb: a quick hint (direction only) from a planet in focus.")
+        tip(self.auto, "Choose the method from the object and the picture: the planet's limb for a planet, and for a star the "
+                       "donut or the in-focus star, whichever is seen.\nPicking a method by hand turns this off.")
         tip(self.big, "Main result, averaged over the last measurements. Green / yellow / red as on the target.")
         tip(self.action, "What to do next. With learned screws: which screws to turn, which way and how much "
                          "(⟳ clockwise, ⟲ counter-clockwise, seen from the front of the telescope).")
@@ -196,6 +212,41 @@ class CollimationPanel(Panel):
         self._vecs.clear()
         self._tilts.clear()
 
+    def _planet(self) -> bool:
+        from ...bodies.catalog import BODIES
+
+        b = BODIES.get(self.win.capture.body_key())
+        return b is not None and b.kind == "planet"
+
+    def _choose(self, key: str) -> None:
+        self.mode.setCurrentIndex([m["key"] for m in COLLIMATION_MODES].index(key))
+
+    def object_changed(self) -> None:
+        """Another object was picked: its method, until the picture says something else (a star before the planet)."""
+        self._looks.clear()
+        if not self.auto.isChecked() or self.learn is not None:
+            return
+        if self._planet():
+            self._choose("limb")
+        elif self.cfg["key"] == "limb":
+            self._choose("donut")
+
+    def _look(self, lum, sc: float) -> None:
+        """Choose the method from the picture, when it has said the same for a while (seeing, clouds)."""
+        self._n += 1
+        if not self.auto.isChecked() or self.learn is not None or self._n % LOOK_EVERY:
+            return
+        arcsec = self.ctx.camera.pixel_scale(self.ctx.settings.effective_focal_mm)
+        widest = STAR_ARCSEC
+        if self._planet():
+            widest = min(widest, self.win.body_view().diameter_arcsec / 2)
+        self._looks = (self._looks + [star_kind(lum, widest / arcsec * sc)])[-SURE_AFTER:]
+        if len(self._looks) < SURE_AFTER or len(set(self._looks)) > 1:
+            return
+        kind = self._looks[0] or ("limb" if self._planet() else None)
+        if kind is not None and kind != self.cfg["key"]:
+            self._choose(kind)
+
     def _mode(self) -> None:
         if self.learn is not None and self.cfg["key"] != "donut":
             self.cancel_learning("learning needs the donut mode")
@@ -236,6 +287,7 @@ class CollimationPanel(Panel):
         self._exp_gain = settings_now
         lum, (sx, sy) = luma(f.data, 900)
         sc = (sx + sy) / 2  # for sizes (the two differ by well under 1 %)
+        self._look(lum, sc)
         key = self.cfg["key"]
         to_sensor = lambda x, y: (f.roi.x + (x + 0.5) / sx - 0.5, f.roi.y + (y + 0.5) / sy - 0.5)  # noqa: E731
         self.result = None
@@ -245,7 +297,7 @@ class CollimationPanel(Panel):
         if key == "donut":
             r = analyze_donut(lum)
             if r is None:
-                self.big.setText("no donut")
+                self._nothing("no donut")
                 return
             vec = r.offset_vec
             self._tilts = (self._tilts + [r.tilt])[-self.cfg["avg"]:]
@@ -256,7 +308,7 @@ class CollimationPanel(Panel):
         elif key == "star":
             r = analyze_star(lum)
             if r is None:
-                self.big.setText("no star")
+                self._nothing("no star")
                 return
             vec = r.vector
             extra = f"FWHM {r.fwhm / sc:.1f} px"
@@ -293,6 +345,17 @@ class CollimationPanel(Panel):
             self.result = ("limb", h)
         if self.plot_due():
             self._draw()
+
+    def _nothing(self, what: str) -> None:
+        """Nothing to measure: say what is needed."""
+        body = self.win.capture.body.currentText()
+        self.big.setText(what)
+        self.action.setText("")
+        self.info.setText(
+            f"{body} cannot be used for collimation: point at a bright star or a planet, and pick it at the top left "
+            "(Generic for a star)" if self.win.capture.body_key() in ("moon", "sun") else
+            "Point at a bright star and defocus it, or use the method for a planet" if self._planet() else
+            "Point at a bright star. In focus or defocused, both can be used. For a planet, pick it at the top left")
 
     def _mean(self, latest: tuple[float, float]) -> tuple[float, float]:
         n = self.cfg["avg"]
