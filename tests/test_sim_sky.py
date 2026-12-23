@@ -11,7 +11,7 @@ from planetary_imager.hardware.sim.camera import SimCamera
 from planetary_imager.hardware.sim.sky import SimSky
 
 
-def _mean_frame(scene, roi_size, monkeypatch, by_site, bit_depth=8, n=8):
+def _mean_frame(scene, roi_size, monkeypatch, by_site, bit_depth=8, n=8, collimation=0.0):
     monkeypatch.setattr(sim_sky, "SITE_MIN_SIGMA", 0.0 if by_site else math.inf)
     monkeypatch.setattr(sim_sky, "LOG_BLUR_SD", 0.0)
     monkeypatch.setattr(SimSky, "tilt_sigma", lambda self: 0.0)  # (no image motion: both draw the same moment)
@@ -19,6 +19,7 @@ def _mean_frame(scene, roi_size, monkeypatch, by_site, bit_depth=8, n=8):
     sky.set_time(datetime(2027, 2, 11, 12, 0, tzinfo=timezone.utc))
     sky.optics.seeing_fwhm = 2.0
     sky.optics.adc_dispersion = 1.5
+    sky.optics.collimation_error = collimation
     info = SimCamera(sky, realtime=False).info
     assert info.bayer
     w, h = roi_size
@@ -35,11 +36,12 @@ def _blocks(frame):
     return np.stack([s[:h, :w].reshape(h // 8, 8, w // 8, 8).mean((1, 3)) for s in sites])
 
 
-@pytest.mark.parametrize("scene, size", [("jupiter", (640, 480)), ("jupiter", (1600, 400)), ("mars", (640, 480)),
-                                         ("uranus", (640, 480))])
-def test_drawing_by_bayer_site_shows_the_same_picture(scene, size, monkeypatch):
-    whole, whole1 = _mean_frame(scene, size, monkeypatch, by_site=False)
-    sites, sites1 = _mean_frame(scene, size, monkeypatch, by_site=True)
+@pytest.mark.parametrize("scene, size, collimation", [
+    ("jupiter", (640, 480), 0.0), ("jupiter", (1600, 400), 0.0), ("mars", (640, 480), 0.0), ("uranus", (640, 480), 0.0),
+    ("jupiter", (640, 480), 0.05), ("mars", (640, 480), 0.3), ("jupiter", (1600, 400), 0.2)])
+def test_drawing_by_bayer_site_shows_the_same_picture(scene, size, collimation, monkeypatch):
+    whole, whole1 = _mean_frame(scene, size, monkeypatch, by_site=False, collimation=collimation)
+    sites, sites1 = _mean_frame(scene, size, monkeypatch, by_site=True, collimation=collimation)
     assert _blocks(whole).max() > _blocks(whole).min() + 3  # the planet is there
     assert abs(_blocks(whole) - _blocks(sites)).max() < 0.8  # brightness levels of 255
     # one frame's noise in the empty corner
@@ -51,6 +53,20 @@ def test_drawing_by_bayer_site_in_16_bits(monkeypatch):
     whole, _ = _mean_frame("mars", (640, 480), monkeypatch, by_site=False, bit_depth=16)
     sites, _ = _mean_frame("mars", (640, 480), monkeypatch, by_site=True, bit_depth=16)
     assert abs(_blocks(whole) - _blocks(sites)).max() < 0.8 * 257
+
+
+@pytest.mark.parametrize("sigma, collimation", [(1.0, 0.0), (3.0, 0.1), (9.0, 0.3)])
+def test_mono_picture_is_blurred_once_and_the_same(sigma, collimation):
+    """A mono sensor adds the three colours up. Blurring their sum gives the sum of the blurred ones."""
+    sky = SimSky("mars", seed=4)
+    sky.optics.collimation_error = collimation
+    colours = [np.random.default_rng(i).random((120, 160), np.float32) for i in range(3)]
+    once = sky._blurred(sky._mono(colours), sigma, 0.2)
+    thrice = sky._mono([sky._blurred(c, sigma, 0.2) for c in colours])
+    assert once.std() > 0.001 and abs(once - thrice).max() < 1e-5
+    sky.optics.filter = "R"  # (the red filter lets 95 % of the red through, 4 % of the green and no blue)
+    blue, green, red = sim_sky.QE_MONO
+    assert np.allclose(sky._mono(colours), 0.04 * green * colours[1] + 0.95 * red * colours[2], atol=1e-5)
 
 
 def test_object_outside_the_frame_leaves_only_sky(monkeypatch):

@@ -482,6 +482,8 @@ class SimSky:
             # most of the time of a frame)
             if scene.is_point:
                 planes = self._render_star(info, roi, scb, p, sigma_seeing, defocus, shifts, ang)
+                if not info.bayer:
+                    planes = [self._mono(planes)]
                 scale = star().flux
             else:
                 ss = scene.arcsec_per_px
@@ -493,7 +495,7 @@ class SimSky:
                 tr = np.array([wc + p[0] / ss, hc - p[1] / ss]) + a @ np.array([ou, ov])
                 src = self._scene_planes(scene)
                 sigma_px = math.hypot(sigma_seeing, defocus) / scb
-                if info.bayer and sigma_px >= SITE_MIN_SIGMA and o.collimation_error <= 0:
+                if info.bayer and sigma_px >= SITE_MIN_SIGMA:
                     return self._render_sites(info, scene, src, lin, tr, shifts, ang, sigma_px, roi, scb, p,
                                               scene.flux * (b * b), exposure_us, gain, offset, wb_r, wb_b, bit_depth)
                 planes = []
@@ -507,15 +509,37 @@ class SimSky:
                                                  borderMode=cv2.BORDER_CONSTANT, borderValue=0))
                 if scene.points:
                     self._render_points(planes, scene, info, roi, scb, p, shifts, ang)
-                planes = [fast_blur(c, sigma_px) for c in planes]
-                if o.collimation_error > 0:
-                    k = min(0.6, 3.0 * o.collimation_error)
-                    ca = math.radians(o.collimation_angle_deg)
-                    L = (0.8 + 2 * o.collimation_error) / scb + sigma_px
-                    planes = [cv2.addWeighted(c, 1 - k, shift_img(fast_blur(c, sigma_px + 0.6 / scb), L * math.cos(ca),
-                                                                  L * math.sin(ca)), k, 0) for c in planes]
+                if not info.bayer:  # (added up first, there is only one picture to blur)
+                    planes = [self._mono(planes)]
+                planes = [self._blurred(c, sigma_px, scb) for c in planes]
                 scale = scene.flux * (b * b)
             return self._expose(info, planes, scale, roi, exposure_us, gain, offset, wb_r, wb_b, bit_depth)
+
+    def _mono(self, planes) -> np.ndarray:
+        """What a mono sensor collects of the three colours, through the filter in front of it."""
+        e = np.zeros(planes[0].shape, np.float32)
+        for plane, qe, trans in zip(planes, QE_MONO, self.optics.filt.bgr):
+            if qe * trans > 0:
+                cv2.scaleAdd(plane, float(qe * trans), e, dst=e)
+        return e
+
+    def _flare_px(self, sigma_px: float, scb: float) -> float:
+        """How far the flare (coma) of a collimation error is shifted, in binned pixels."""
+        o = self.optics
+        return (0.8 + 2 * o.collimation_error) / scb + sigma_px if o.collimation_error > 0 else 0.0
+
+    def _blurred(self, img: np.ndarray, sigma_px: float, scb: float, step: int = 1) -> np.ndarray:
+        """The picture through the seeing, the focus and the collimation (its error adds a flare to one side).
+        step: the image has every step-th pixel only."""
+        o = self.optics
+        img = fast_blur(img, sigma_px / step)
+        if o.collimation_error > 0:
+            k = min(0.6, 3.0 * o.collimation_error)
+            ca = math.radians(o.collimation_angle_deg)
+            L = self._flare_px(sigma_px, scb) / step
+            flare = shift_img(fast_blur(img, (sigma_px + 0.6 / scb) / step), L * math.cos(ca), L * math.sin(ca))
+            img = cv2.addWeighted(img, 1 - k, flare, k, 0)
+        return img
 
     def _render_sites(self, info, scene, src, lin, tr, shifts, ang, sigma_px, roi, scb, p, scale, exposure_us, gain,
                       offset, wb_r, wb_b, bit_depth) -> np.ndarray:
@@ -532,7 +556,7 @@ class SimSky:
             sh, sw = src[0].shape
             corners = np.array([[-1, sw, sw, -1], [-1, -1, sh, sh]], float) - tr[:, None]
             cx, cy = np.linalg.solve(lin, corners) / 2  # quarter px
-            pad = 2 * sigma_px + 3 + max(abs(v) for v in shifts.values())
+            pad = 2 * sigma_px + 3 + max(abs(v) for v in shifts.values()) + self._flare_px(2 * sigma_px, scb)
             x0, x1 = (int(np.clip(v, 0, qw)) for v in (cx.min() - pad, cx.max() + pad + 1))
             y0, y1 = (int(np.clip(v, 0, qh)) for v in (cy.min() - pad, cy.max() + pad + 1))
         whole = (x0, y0, x1, y1) == (0, 0, qw, qh)
@@ -552,7 +576,7 @@ class SimSky:
                                borderValue=0)
             if scene.points:
                 self._site_points(e, scene, info, roi, scb, p, sx, sy, dx, dy, ch)
-            e = fast_blur(e, sigma_px / 2)
+            e = self._blurred(e, sigma_px, scb, step=2)
             cv2.multiply(e, float(scale * QE_BGR[ch] * trans[ch] * s.exp_s), dst=e)
             self._to_adu(e, wb, dst[y0:y1, x0:x1], s)
         return out
@@ -674,23 +698,18 @@ class SimSky:
         return bank[o:o + n].reshape(shape)
 
     def _expose(self, info, planes, scale, roi, exposure_us, gain, offset, wb_r, wb_b, bit_depth) -> np.ndarray:
-        """The raw frame: planes (B, G, R; times `scale` = electrons per second at unit QE) through the filter
-        (Optics.filter) and the sensor's Bayer filter (none: mono), shot and read noise, the camera's gain and
-        white balance, offset and bit depth.
+        """The raw frame: planes (B, G, R; for a mono sensor the one from _mono; times `scale` = electrons per
+        second at unit QE) through the filter (Optics.filter) and the sensor's Bayer filter, shot and read noise,
+        the camera's gain and white balance, offset and bit depth.
 
         A colour sensor one Bayer site at a time (every 2nd pixel of every 2nd row: a contiguous quarter-size
         image of one colour), so all the constants of a site are plain numbers and every pass is over a quarter
-        frame. A mono sensor sums the three colours at every pixel."""
+        frame."""
         s = _SensorSettings.of(info, exposure_us, gain, offset, bit_depth)
         out = np.empty((roi.h, roi.w), s.dtype)
         trans = self.optics.filt.bgr
         if not info.bayer:
-            e = np.zeros((roi.h, roi.w), np.float32)
-            for ch in range(3):
-                k = float(scale * QE_MONO[ch] * trans[ch] * s.exp_s)
-                if k > 0:
-                    cv2.scaleAdd(planes[ch], k, e, dst=e)
-            self._to_adu(e, 1.0, out, s)
+            self._to_adu(cv2.multiply(planes[0], float(scale * s.exp_s)), 1.0, out, s)
             return out
         for i, (dy, dx) in enumerate(BAYER_SITES):
             c = info.bayer[i]

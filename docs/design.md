@@ -721,11 +721,11 @@ flowchart TB
   `SITE_MIN_SIGMA` (1.6 px, nearly always): each site is warped straight onto its own quarter-size grid with
   half the blur radius, and only in the box the planet covers. The sky around it is a stretch of ready-made
   noise (`_sky_noise`). It shows the same picture (blocks of 16 px differ by less than 1 of 255 levels). A full
-  3096 × 2080 frame takes 3–50 ms (was 70–90 ms), a 640 × 480 one 0.4–2 ms (was 3–4 ms). A sharper picture,
-  a collimation error and a mono sensor are drawn plane by plane as above.
-* A **mono** sensor (`ASI462MM`, `ASI174MM`, or *Custom*
-  with *Mono*) adds the three planes at every pixel with its own QE (about three times a colour sensor's
-  green pixels) and has no white balance.
+  3096 × 2080 frame takes 3–50 ms (was 70–90 ms), a 640 × 480 one 0.4–2 ms (was 3–4 ms). A sharper picture
+  and a mono sensor are drawn plane by plane as above.
+* A **mono** sensor (`ASI462MM`, `ASI174MM`, or *Custom* with *Mono*) adds the three planes at every pixel
+  (before the blur, so there is only one picture to blur) with its own QE (about three times a colour
+  sensor's green pixels) and has no white balance.
 * **Filters** (`Optics.filter`, the Simulator tab): a transmission for each of the scene's blue, green and
   red light, and a seeing factor (FWHM about λ^-0.2). The scenes have no infrared, so IR (685 nm long-pass)
   and CH4 (889 nm) pass a dimmer copy of the red. The camera's own sensor is unchanged: through R, a colour
@@ -2114,7 +2114,7 @@ keeps them away from the real `config/settings.json`):
 | `test_nexstar.py`, `test_ioptron.py`, `test_synscan.py` | Celestron, iOptron, Sky-Watcher ↔ their fake devices: identify, coordinates, GoTo, pulses in each sky direction (and the fallbacks for old firmware), tracking, moves; Sky-Watcher's model (round trip, home, south), a fresh controller, alt-az refused |
 | `test_cameras.py`, `camera_contract.py` | the same contract on every camera driver (simulator; ZWO, Player One, QHY, SVBONY and ToupTek against fake SDKs; ASCOM, Alpaca and INDI against fake devices): controls, gain in dB, ROI rules, 8/16 bit, Bayer phase after moves; 16-bit alignment, disconnects, the registry and scan, settings migration, the library search order, the SDK store (hash check, unsafe paths), FITS and ImageBytes |
 | `test_camera_live.py` | a stand-in ZWO camera whose frames take as long as their exposure: the window is not held up by a long exposure, no call stops or closes the camera during a read, and frames from before a change of the ROI or exposure are not measured or saved as taken after it |
-| `test_sim_sky.py` | the simulator's quick drawing, one Bayer site at a time, against the full one (planets, moons, 8 and 16 bit, an empty frame) |
+| `test_sim_sky.py` | the simulator's quick drawing, one Bayer site at a time, against the full one (planets, moons, a collimation error, 8 and 16 bit, an empty frame); a mono picture is blurred once and stays the same |
 | `test_mono.py` | mono cameras: the simulated mono sensor and filters, the contract on every driver with a mono sensor, the sensor override, mono recording (ColorID 0, *debayered* ignored), the mono preview, and finding, following, exposing, focusing, the image scale and the Moon solver (through IR) on mono frames |
 | `test_native_sdks.py` (`-m all_cameras`) | each binding against the maker's real library, where it is installed |
 | `test_probe.py`, `test_update_sdks.py` | `--camera-probe` passes a good driver and finds an ROI start in unbinned pixels and right-aligned 16-bit data on a still fake scene; the report file. The SDK packing script: permission files (fields, quote, vendors, versions), packing refused without a licence that allows redistribution or a permission, a notice in every zip, never the maker's email (zips, release notes, manifest) |
