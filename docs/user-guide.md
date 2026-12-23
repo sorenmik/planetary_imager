@@ -483,6 +483,10 @@ and click-to-centre are not affected (the calibration measures the directions).
 different on each side, so after the object has crossed the meridian the program asks you to calibrate again
 before it locks on, also when the calibration is from another night. A lock that is running goes on.
 
+**Near the Sun**: when the mount points less than 10° from the Sun, the Mount tab and the messages say so, and
+before *Go to* and a Moon mosaic the program asks. It cannot see which way a mount takes: if you use the telescope
+in daylight, stay with it, and keep it capped while it moves far.
+
 ## 10. Moon: feature names
 
 ![Feature names, crater outlines and a latitude/longitude grid; a right-click shows what is at a spot](media/moon_labels.png)

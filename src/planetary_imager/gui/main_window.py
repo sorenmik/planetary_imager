@@ -119,6 +119,20 @@ def ask_solar_filter(parent) -> bool:
     return box.clickedButton() is yes
 
 
+def ask_near_sun(parent, distance_deg: float, what: str) -> bool:
+    box = QMessageBox(QMessageBox.Icon.Warning, "The Sun", f"The Sun is only {distance_deg:.0f}° away.", parent=parent)
+    box.setInformativeText(
+        f"{what} moves the telescope by itself. Sunlight in the telescope destroys the camera, and blinds anybody who "
+        "looks through it. If the mount changes sides of the pier on the way, it can swing right across the Sun.\n\n"
+        "Go on only if you stay at the telescope and can switch the mount off at once.")
+    go = box.addButton("Go on", QMessageBox.ButtonRole.AcceptRole)
+    no = box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
+    box.setDefaultButton(no)
+    box.setEscapeButton(no)
+    box.exec()
+    return box.clickedButton() is go
+
+
 class DetachedPanel(QWidget):
     """A side tab shown in its own window. Closing the window puts the tab back."""
 
@@ -871,6 +885,46 @@ class MainWindow(QMainWindow):
             return True
         self._solar_filter = ask_solar_filter(self)
         return self._solar_filter
+
+    _near_sun_ok: str | None = None  # the object for which "Go on" was the answer
+
+    def _sun_matters(self) -> bool:
+        """Whether a real mount could point at the Sun by mistake: not when the Sun is the object (the solar filter was
+        asked for), and not when it has set."""
+        from ..control.sun import sun_is_up
+        from ..hardware.sim.mount import SimMount
+
+        m = self.ctx.mount
+        if m is None or isinstance(m, SimMount) or self.ctx.fake_server is not None or self.capture.body_key() == "sun":
+            return False
+        site, source = self.site_and_source()
+        return self.site_is_default(source) or sun_is_up(site)
+
+    def sun_distance(self, d_ra_arcsec: float = 0.0, d_dec_arcsec: float = 0.0) -> float | None:
+        """How near the Sun the mount says it points, or how near it comes on this relative GoTo (degrees). None: not
+        known, or the Sun does not matter now."""
+        from ..control.sun import sun_distance_deg
+
+        at = self.mount_panel.radec() if self._sun_matters() else None
+        return None if at is None else sun_distance_deg(*at, d_ra_arcsec, d_dec_arcsec)
+
+    def may_move_near_sun(self, what: str, d_ra_arcsec: float = 0.0, d_dec_arcsec: float = 0.0) -> bool:
+        """Before the program sends the mount somewhere by itself: ask when that is near the Sun, once for each object
+        picked. By the mount's own position, and by the object's (a mount that is not aligned does not know its own)."""
+        from ..bodies.ephemeris import view
+        from ..control.sun import NEAR_SUN_DEG
+
+        key = self.capture.body_key()
+        if self._near_sun_ok == key or not self._sun_matters():
+            return True
+        d = min(self.sun_distance(d_ra_arcsec, d_dec_arcsec) or 180.0, view(key).elongation if key else 180.0)
+        if d >= NEAR_SUN_DEG:
+            return True
+        if not ask_near_sun(self, d, what):
+            self.log(f"{what} cancelled: the Sun is {d:.0f}° away")
+            return False
+        self._near_sun_ok = key
+        return True
 
     def _disconnect_mount_if_sim(self) -> None:
         if self.mount_btn.isChecked() and self._mount_selection()[0] == "Simulator":

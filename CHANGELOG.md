@@ -63,6 +63,8 @@ The first release. For Windows (x64), Linux (x64) and Linux on ARM64 (Raspberry 
   every frame's time, sharpness, position and brightness.
 - **Keeping the object centred**: software crop, moving the region of interest on the sensor, and mount
   lock-on (planet disk or the Moon's surface), with field rotation and meridian flips handled.
+  Lock-on lets go when its corrections only make things worse, and the program warns when a real mount points
+  near the Sun.
 - **Focus, ADC and collimation helpers**: live sharpness meter with memory, blue–red dispersion arrow,
   defocused-star donut, in-focus star and planet-limb collimation with learned screws.
 - **The Moon**: lunar plate solving against NASA maps (they come with the app: no internet needed), live feature names on the video, click a spot to

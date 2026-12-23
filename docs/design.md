@@ -260,6 +260,7 @@ src/planetary_imager/
     guiding.py            calibration, position sources, LockOn closed loop
     mosaic.py             planner, canvas, registration, runner
     field.py              field rotation (alt-az) and meridian flips
+    sun.py                how near the Sun the mount points, or comes on a relative GoTo
   lunar/                  the real Moon
     ephemeris.py          Moon / Sun, libration, axis angle, topocentric (Meeus)
     maps.py               NASA LRO maps of the near side: with the program, or downloaded once
@@ -2035,6 +2036,14 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
 * **The Sun** (`MainWindow.solar_filter_fitted`): with a real camera, the first time in a session that the Sun is
   picked, or a camera is connected while it is the object, a question about the solar filter comes first. *No*
   keeps the previous object, or leaves the camera unconnected. The simulator never asks.
+* **Near the Sun** (`control/sun.py`, `MainWindow.may_move_near_sun`): before the Moon tab's Go to and a Moon mosaic,
+  a question when the Sun is nearer than 10°, once for each object picked; *Cancel* is the default. The distance is
+  the smaller of the mount's (the nearest point of the way there) and the object's own from the Sun, because a mount
+  that is not aligned does not know where it points. While the mount says it points that near, a note stands beside
+  its position on the Mount tab, with one message: this also covers the N/S/E/W buttons and GoTos from other
+  programs. No question with the simulated mount, with the Sun as the object (the solar filter was asked for), or
+  after sunset (only when the site is known). Which way a mount takes is not known, so a GoTo from far away that
+  crosses the Sun, or a meridian flip, is not noticed.
 * **Update bar** (above the live view, `UpdateBar`): shown when a newer version is out; hidden while
   recording or running a mosaic. *What's new / download* opens the release page; *Skip this version*;
   ✕ hides it until the next start.
@@ -2123,7 +2132,7 @@ keeps them away from the real `config/settings.json`):
 | `test_clock.py` | SNTP against a local fake server: a clock slow, fast and right; refused answers (not synchronised, wrong mode, another request's reply, short); the corrected times in a recording; the main window's warning and correction |
 | `test_report.py` | errors nobody caught reach the log and, once, the message list; a crash is noticed at the next start; the report: last messages and errors, no user name, site or observer; GitHub's address with the text |
 | `test_start_view.py` | the start screen: the simulator with one press; the camera plugged in, none, several |
-| `test_sun_safety.py` | the solar filter question: once each session, when the Sun is picked or typed with a real camera and before one is connected; never in the simulator; Enter and Escape mean no |
+| `test_sun_safety.py` | the solar filter question: once each session, when the Sun is picked or typed with a real camera and before one is connected; never in the simulator; Enter and Escape mean no. The warnings when a real mount is near the Sun |
 | `test_update.py` | version order, GitHub's answers (release, pre-release, none, errors), the update bar (shown, skipped, hidden while recording, offline), the version in a recording's `.txt` |
 | `test_bodies.py` | planets and the Sun against JPL Horizons (position, size, central meridian, tilt, axis angle), when the Moon is highest, Galilean and Saturn's moons and the middle of the Galilean moons' transits against Horizons, moon events, the rotation limit against Tanga's rule, the Great Red Spot's transit and its online sources (saved answers), the Object view's orientation and rotation arrow, the simulator's planet and Sun scenes |
 | `test_scale.py` | the limb of rendered planets (full, gibbous, crescent, nearly full), the scale measured on the simulated camera with a wrong Barlow, what cannot be measured (Saturn, over-exposed, blurred, cut by the frame, no frames), the Moon close-up scale search |

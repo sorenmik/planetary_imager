@@ -1897,7 +1897,8 @@ class MountPanel(Panel):
         self.track_on.clicked.connect(self._tracking_clicked)
         grid.addWidget(self.track_on, 2, 3, 1, 2)
         lay.addWidget(g)
-        self._poll = None  # the position read in the background: (mount, text, tracking) of the last answer
+        self._sun_told = False  # the message that the telescope is near the Sun
+        self._poll = None  # the position read in the background: (mount, text, tracking, (RA, Dec)) of the last answer
         self._polling = False
 
         g = QGroupBox("Lock-on (keep object centred with the mount)")
@@ -2084,8 +2085,9 @@ class MountPanel(Panel):
         """In the background: a slow mount (network, ASCOM) must not hold up the window."""
         from ..hardware.lx200 import format_dec, format_ra
 
+        at = None
         try:
-            ra, dec = m.get_radec()
+            at = ra, dec = m.get_radec()
             text = f"{m.describe()}  RA {format_ra(ra)}  Dec {format_dec(dec)}"
         except Exception as e:  # noqa: BLE001
             text = f"mount error: {e}"
@@ -2097,8 +2099,28 @@ class MountPanel(Panel):
         if sky is not None and sky.mount is m:
             sky.refresh()
         self.win.read_mount_site(m)
-        self._poll = (m, text, tracking)
+        self._poll = (m, text, tracking, at)
         self._polling = False
+
+    def radec(self) -> tuple[float, float] | None:
+        """Where the mount said it points when it was last asked (RA hours, Dec degrees), half a second or so ago."""
+        poll = self._poll
+        return poll[3] if poll is not None and poll[0] is self.ctx.mount else None
+
+    def _watch_sun(self) -> str:
+        """Near the Sun: a message once, and a note beside the position for as long as it is so."""
+        from ..control.sun import NEAR_SUN_DEG
+
+        d = self.win.sun_distance()
+        if d is None or d >= NEAR_SUN_DEG:
+            if d is None or d > NEAR_SUN_DEG + 2:
+                self._sun_told = False
+            return ""
+        if not self._sun_told:
+            self._sun_told = True
+            self.win.log(f"⚠ The mount says it points only {d:.0f}° from the Sun. Sunlight in the telescope destroys "
+                         "the camera, and blinds anybody who looks through it")
+        return f"  ⚠ {d:.0f}° from the Sun"
 
     def _surface(self) -> bool:
         return self.win.capture.object_type() == "surface"
@@ -2385,7 +2407,7 @@ class MountPanel(Panel):
         if m is not None:
             poll = self._poll
             if poll is not None and poll[0] is m:
-                self.pos_label.setText(poll[1])
+                self.pos_label.setText(poll[1] + self._watch_sun())
                 if poll[2] is not None and not self.track_on.isDown():
                     self.track_on.setEnabled(True)
                     self.track_on.setChecked(poll[2])
@@ -2958,6 +2980,8 @@ class MoonPanel(Panel):
         cal = cal.at(sa.read()) if sa is not None else cal
         per_arcsec = cal.J / (getattr(m, "guide_rate", 0.5) * SIDEREAL_ARCSEC_PER_S / 1000)  # px per coord arcsec
         cmd = np.linalg.solve(per_arcsec, d)
+        if not self.win.may_move_near_sun("Go to", float(cmd[0]), float(cmd[1])):
+            return
         if self.ctx.lock:
             self.win.mount_panel.lock_b.setChecked(False)
         eng = self.ctx.engine
@@ -3257,6 +3281,8 @@ class MosaicPanel(Panel):
             return
         if self.win.capture.measuring():
             self.win.log("Moon mosaic: wait until the best exposure is measured (Capture tab)")
+            return
+        if not self.win.may_move_near_sun("The Moon mosaic"):
             return
         if ctx.lock:
             self.win.mount_panel.lock_b.setChecked(False)
