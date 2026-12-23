@@ -13,8 +13,8 @@ uv venv && uv pip install -e ".[gui,dev]"      # or: python -m venv .venv && pip
 
 ## Camera libraries
 
-The libraries of the makers whose licence allows it come with the app: so far ZWO (MIT; Player One has been
-asked to confirm its licence). They are not in this repository: `python scripts/fetch_sdks.py` downloads the
+The libraries of the makers whose licence or written permission allows it come with the app: ZWO, Player One,
+SVBONY, ToupTek and MallinCam. They are not in this repository: `python scripts/fetch_sdks.py` downloads the
 pinned versions from [planetary_imager_sdks](https://github.com/sorenmik/planetary_imager_sdks) and checks them
 (`scripts/run.sh` and the build do it for you). Each maker's licence is in
 `src/planetary_imager/sdk/<maker>/` and in the release archive's `THIRD-PARTY-NOTICES.txt`.

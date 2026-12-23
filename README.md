@@ -206,10 +206,14 @@ More: [user guide](docs/user-guide.md#12-simulator) · [how it works](docs/desig
 
 | | Supported now | Planned |
 |---|---|---|
-| **Cameras** | ZWO ASI, Player One, SVBONY (also its ToupTek-made SC571CC / SC715C), ToupTek and MallinCam (their SDKs come with the app) · QHYCCD · the other ToupTek-made cameras (Altair, Omegon, RisingCam, OGMA, Bresser, Orion, TS, Meade …) with the maker's own software installed · any other camera through ASCOM (Windows), ASCOM Alpaca or INDI, at a few frames a second. Only ZWO cameras are tested on hardware so far | |
+| **Cameras** | ZWO ASI, Player One, SVBONY (also its ToupTek-made SC571CC / SC715C), ToupTek and MallinCam (their SDKs come with the app) · QHYCCD · the other ToupTek-made cameras (Altair, Omegon, RisingCam, OGMA, Bresser, Orion, TS, Meade …) with the maker's own software installed · any other camera through ASCOM (Windows), ASCOM Alpaca or INDI, at a few frames a second | |
 | **Mounts** | Built in, nothing to install (USB or WiFi): OnStep / OnStepX · ZWO AM3 / AM5 / AM7 · Sky-Watcher equatorial mounts (EQ3 to EQ8, HEQ5, AZ-EQ5/6, Star Adventurer GTi) · Celestron (NexStar / StarSense hand controller) · iOptron (CEM26 to CEM120, GEM28/45) · Meade LX200 and compatibles. Any other mount: ASCOM (Windows), ASCOM Alpaca (network) or INDI (Linux, or an INDI server elsewhere). **Find my mount** looks for it | Celestron's WiFi (SkyPortal) without ASCOM · Sky-Watcher alt-az mounts without ASCOM / INDI |
 | **Focusers** | focus by hand, with the focus meter | motorised focusers |
 | **Computer** | Windows 10/11 (x64), Linux (x64, and ARM64 such as a Raspberry Pi 4 / 5) | |
+
+**Beta:** so far all of it is tested with simulated cameras and mounts, made from the makers' documents, and none
+of it on real equipment. Try a mount with a hand on its power switch, and please
+[tell us](docs/hardware-testing.md) what works and what does not.
 
 More detail (protocols, commands, what a new driver needs): [docs/design.md](docs/design.md#4-hardware-support).
 

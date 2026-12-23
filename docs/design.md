@@ -317,13 +317,15 @@ tools/
 The program talks to hardware through two small interfaces (`Camera`, `Mount`). Each driver implements
 one of them; everything above (engine, guiding, mosaic, GUI) works with any driver.
 
-Status: ✅ supported · 🔜 planned · — not planned
+Status: ✅ supported · 🔜 planned · — not planned. Supported means written from the maker's documents and tested
+against simulated devices; what has been tried on real equipment is listed in
+[hardware-testing.md](hardware-testing.md#6-what-has-been-tested).
 
 ### Cameras
 
 | Vendor | Connection | Status | Notes |
 |---|---|---|---|
-| **ZWO ASI** (USB 2 and USB 3 cameras) | ZWO's `ASICamera2` SDK; included (MIT) | ✅ | Video mode (`ASIStartVideoCapture` / `ASIGetVideoData`), ROI moves while streaming (`ASISetStartPos`), 8/16 bit, serial numbers. Gain in 0.1 dB. |
+| **ZWO ASI** (USB 2 and USB 3 cameras) | ZWO's `ASICamera2` SDK; included (MIT) | ✅ untested on hardware | Video mode (`ASIStartVideoCapture` / `ASIGetVideoData`), ROI moves while streaming (`ASISetStartPos`), 8/16 bit, serial numbers. Gain in 0.1 dB. |
 | **Player One** | `PlayerOneCamera` SDK; **included** (Player One's written permission) | ✅ untested on hardware | Continuous exposure mode (`POAStartExposure(…, false)` / `POAGetImageData`). ROI width a multiple of 4. |
 | **QHYCCD** | `qhyccd` SDK, live mode; **not included** (no licence to pass it on): QHY's own driver package installs it | ✅ untested on hardware | `BeginQHYCCDLive` / `GetQHYCCDLiveFrame` (polled). The ROI moves with the stream stopped. Gain has no stated unit. |
 | **ToupTek family**: ToupTek, Altair, Omegon, MallinCam, RisingCam, OGMA, Bresser, Orion, TS, Meade, SVBONY's ToupTek-made cameras (SC571CC, SC715C) | the brand's own copy of ToupTek's SDK (`altaircam`, `omegonprocam` …); ToupTek's `toupcam`, MallinCam's `mallincam` and SVBONY's `svbonycam` **included** (their written permission); the others **not included** (no licence): the brand's capture software installs it | ✅ untested on hardware | One binding for every brand (library name and function prefix per brand). Pull mode with the SDK's event callback, RAW mode, gain in percent, black level as offset, digital binning. |
@@ -369,8 +371,7 @@ in `docs/permissions/`, ignored by git). The script checks the file and refuses 
 cover; every zip gets a short notice made from it instead (`LICENSE-<VENDOR>-PERMISSION.txt`: the maker, the
 date, the versions, any notice the maker asked for; no email text), the release notes name only the maker and
 the date, and the manifest records the maker, date, versions and the file's hash (`permission`).
-QHYCCD and the other ToupTek-made brands have been asked too; OGMA has agreed but publishes no SDK
-download. A ToupTek-made brand's spec is one line (`_touptek_spec`: the same layout as ToupTek's download,
+A ToupTek-made brand's spec is one line (`_touptek_spec`: the same layout as ToupTek's download,
 the version read from the brand's header with `VendorSpec.version_in`, since the file names carry only a
 date).
 The About window (ⓘ, `credits.py`) credits every maker whose SDK is included, with the SDK's version from the
