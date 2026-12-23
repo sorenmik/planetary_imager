@@ -464,6 +464,8 @@ On the Moon (Surface), **click a crater in the live view** to bring it to the ce
 held there afterwards; without, the mount stops once it is centred. A long way is made with one GoTo, and guide
 pulses do the last few arcseconds. Close to the meridian, where a GoTo could turn the telescope over to the other
 side of the pier, and with a mount that refuses the GoTo, pulses go the whole way: that can take half a minute.
+The messages (and the log file) say where the spot is on the Moon (with the labels on the Moon tab on), how far away it
+was, and where the mount says it points (RA / Dec) when the spot is centred.
 
 On an alt-az mount the sky slowly turns on the sensor (field rotation); on an equatorial mount it turns
 180° at a meridian flip. Both are read from the mount (if it tells them) and compensated, so lock-on and the Moon mosaic

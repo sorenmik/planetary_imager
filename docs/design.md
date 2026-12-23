@@ -1188,6 +1188,9 @@ flowchart LR
   pictures must agree there too (`tracking.alike`: at most 0.37 for wrong shifts, above 0.9 for nearly all right ones,
   about 0.6 in a dark and noisy picture; the limit is 0.45). If the spot is not found again within 6 s, the message
   says so and the centring (or the lock) ends.
+* The messages of a click name the spot (`MoonPanel.place_of`: latitude, longitude and the smallest named feature it
+  is in; only when this very picture is solved), the way there, and on arrival the time it took and the RA / Dec that
+  the mount reports.
 * Pulses go the whole way when the mount refuses the GoTo (said in the messages), and when `goto_may_flip`: an
   equatorial mount that has tracked the object to the meridian or past it changes sides of the pier at its next
   GoTo, however small. That is from 6 minutes before the meridian until the mount tells that it has changed sides,

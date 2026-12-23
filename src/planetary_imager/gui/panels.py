@@ -1969,6 +1969,7 @@ class MountPanel(Panel):
         self._centring = None  # one-off LockOn that brings a clicked spot to the centre
         self._cal_stop = threading.Event()  # ends a running calibration
         self._reaiming = False  # a clicked spot is on its way to the centre (stabiliser paused)
+        self._spot = ("", 0.0)  # that spot, for the messages, and when it was clicked
         tip(self.pos_label, "Mount position (RA / Dec) as reported by the mount.")
         tip(self.track_label, "What lock-on follows, set by Follow on the Capture tab:\n"
                               "Planet: the planet's disk, found automatically.\n"
@@ -2246,6 +2247,7 @@ class MountPanel(Panel):
     def picked(self, x: float, y: float) -> None:
         """Click in the live view (Surface): bring that spot to the centre of the field. With lock-on
         running it is held there afterwards; otherwise the mount stops once it is centred."""
+        from ..bodies.info import fmt_angle_size
         from ..control.guiding import LockOn, LockSettings, SurfaceSource
 
         if not self._surface():
@@ -2267,13 +2269,19 @@ class MountPanel(Panel):
             self.win.log("The mount is still on its way: click again when it has arrived")
             return
         centre = (cam.roi.x + cam.roi.w / 2, cam.roi.y + cam.roi.h / 2)
-        way, note = self._way_to(np.array([centre[0] - x, centre[1] - y]))
+        d_px = np.array([centre[0] - x, centre[1] - y])
+        way, note = self._way_to(d_px)
         if way is not None and not self.win.may_move_near_sun("Centring the spot"):
             return
+        place, sky = self.win.moon.place_of(x, y), self._px_to_sky()
+        away = f"{fmt_angle_size(float(np.hypot(*(sky @ d_px))))} away" if sky is not None else ""
+        where = ", ".join(t for t in (place, away) if t)
+        note = (f": {where}" if where else "") + note
         # the stabiliser holds the current field; while the mount moves it on purpose it must let go,
         # and afterwards hold the new field (see on_tick)
         eng.stabilizer.pause(True)
         self._reaiming = True
+        self._spot = (place, time.monotonic())
         lk = self.ctx.lock
         if lk is not None and isinstance(lk.src, SurfaceSource):
             lk.target = np.array(centre)
@@ -2292,21 +2300,35 @@ class MountPanel(Panel):
         self._centring.start()
         self.win.log("Centring the clicked spot" + note)
 
+    def _arrived(self) -> str:
+        """For the messages: the clicked spot, how long it took, and where the mount says it points now."""
+        place, t0 = self._spot
+        at = self.radec()
+        return (f": {place + ', ' if place else ''}after {time.monotonic() - t0:.0f} s"
+                + (f". The mount is at {fmt_radec(*at)}" if at is not None else ""))
+
+    def _px_to_sky(self) -> np.ndarray | None:
+        """2x2, px -> arcsec on the sky: the Moon tab's plate solve, or else the scale by the telescope on the Setup
+        tab (then only lengths count, not directions)."""
+        tr, scale = self.win.moon.tracker, self.ctx.image_scale()
+        if tr is not None and tr.frame is not None:
+            return tr.frame.px_to_sky
+        return np.eye(2) * scale if scale else None
+
     def _way_to(self, d_px: np.ndarray) -> tuple[np.ndarray | None, str]:
         """How a GoTo moves the object (Calibration.px_per_arcsec), or None when pulses must do for the way d_px; and
-        what to say about it. The image scale is the Moon tab's plate solve, or else the telescope's on the Setup tab."""
+        what to say about it."""
         from ..control.guiding import LockSettings
 
         cal, sa = self.ctx.calibration, self.ctx.sky_angle
         cal = cal.at(sa.read()) if sa is not None else cal
-        scale = self.ctx.image_scale()
-        fr = self.win.moon.tracker.frame if self.win.moon.tracker is not None else None
-        if (fr is None and not scale) or max(np.abs(cal.pulses_for(d_px))) <= LockSettings().max_pulse_ms:
+        sky = self._px_to_sky()
+        if sky is None or max(np.abs(cal.pulses_for(d_px))) <= LockSettings().max_pulse_ms:
             return None, ""
         if self.goto_may_flip():
             return None, (". Slowly, with small corrections: a GoTo this close to the meridian could turn the telescope "
                           "over to the other side of the pier")
-        return cal.px_per_arcsec(fr.px_to_sky if fr is not None else np.eye(2) * scale, self.declination()), ""
+        return cal.px_per_arcsec(sky, self.declination()), ""
 
     def declination(self) -> float:
         """The mount's, for how much sky a move in RA is; the object's own when the mount's cannot be right (it is not
@@ -2489,7 +2511,7 @@ class MountPanel(Panel):
         self._update_field()
         c = self._centring
         if c is not None and not c.active:
-            self.win.log("Clicked spot centred" if c.state == "centred" else
+            self.win.log("Clicked spot centred" + self._arrived() if c.state == "centred" else
                          f"⚠ Centring stopped: {c.why}" if c.why else f"Centring stopped ({c.state})")
             self._centring = None
         lk = self.ctx.lock
@@ -2501,6 +2523,8 @@ class MountPanel(Panel):
         if self._reaiming:
             lock = self.ctx.lock
             if self._centring is None and (lock is None or lock.state == "locked"):  # the spot has arrived
+                if lock is not None:
+                    self.win.log("Lock-on: clicked spot centred" + self._arrived())
                 self._resume_stabiliser()
         lk = self.ctx.lock or self._centring
         if lk is not None:
@@ -2558,6 +2582,15 @@ def fmt_selen(where: tuple[float, float]) -> str:
     """Selenographic (lat, lon) as e.g. 26.0°N 14.9°E."""
     lat, lon = where
     return f"{abs(lat):.1f}°{'N' if lat >= 0 else 'S'} {abs(lon):.1f}°{'E' if lon >= 0 else 'W'}"
+
+
+def fmt_radec(ra_h: float, dec_deg: float) -> str:
+    """As e.g. RA 05h 12m 03s, Dec +21° 04′ 10″."""
+    from ..hardware.lx200 import format_dec, format_ra
+
+    h, m, s = format_ra(ra_h).split(":")
+    d, rest = format_dec(dec_deg).split("*")
+    return f"RA {h}h {m}m {s}s, Dec {d}° {rest.replace(':', '′ ')}″"
 
 
 # =========================================================================== Moon (live feature labels)
@@ -2943,6 +2976,21 @@ class MoonPanel(Panel):
                 ov.labels.append((best[1][0] + r.x, best[1][1] + r.y, G.fmt(gl.kind, gl.value), lab, False))
 
     # ------------------------------------------------------------------ right-click: what is there
+    def place_of(self, x: float, y: float) -> str:
+        """A spot in the preview (sensor px) for the messages: "9.6°N 20.1°W (Copernicus)". Empty when that is not
+        known: the labels are off, this picture is not solved, or the spot is beside the Moon."""
+        from ..lunar import features as F
+
+        fr = self.tracker.frame_for(self.win.view._frame, fallback=False) if self.tracker is not None else None
+        if fr is None:
+            return ""
+        lat, lon, on = fr.selen_of(x, y)
+        if not bool(on):
+            return ""
+        inside, near = F.at(float(lat), float(lon))
+        name = inside[0][0].name if inside else f"near {near[0].name}" if near is not None else ""
+        return fmt_selen((float(lat), float(lon))) + (f" ({name})" if name else "")
+
     def info_at(self, x: float, y: float) -> None:
         """Right-click on the preview (sensor px): the lunar position and the named features there."""
         from ..lunar import features as F

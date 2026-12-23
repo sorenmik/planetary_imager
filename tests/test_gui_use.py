@@ -637,6 +637,46 @@ def test_a_click_while_locked_uses_a_goto_and_holds_the_new_spot(app, window, mo
     moon.panel.lock_b.setChecked(False)
 
 
+@pytest.mark.parametrize("locked", [False, True])
+def test_the_messages_of_a_click_say_where(app, window, moon, with_mount, monkeypatch, locked):
+    """The place on the Moon when it is solved, how far, and where the mount says it is on arrival."""
+    from types import SimpleNamespace
+
+    from planetary_imager.gui.panels import fmt_radec
+    from planetary_imager.lunar.frame import MoonFrame
+
+    assert fmt_radec(5.2008333, -4.0694444) == "RA 05h 12m 03s, Dec -04° 04′ 10″"
+    sky, cam = window.ctx.sky, window.ctx.camera
+    fr = MoonFrame(sky.moon_view(), sky.sensor_to_sky_matrix(cam.info), tuple(sky.object_sensor_pos(cam.info)))
+    if locked:
+        moon.panel.lock_b.setChecked(True)
+        assert pump(app, 20, lambda: window.ctx.lock.state == "locked")
+    spot = moon.at(30, 40)
+    lat, lon, on = fr.selen_of(*spot)
+    assert bool(on)
+    place = f"{abs(lat):.1f}°{'N' if lat >= 0 else 'S'} {abs(lon):.1f}°{'E' if lon >= 0 else 'W'} ("
+    assert window.moon.place_of(*spot) == ""  # the labels are off
+    with monkeypatch.context() as mp:  # what a perfect plate solve says
+        mp.setattr(window.moon, "tracker", SimpleNamespace(frame=fr, frame_for=lambda f, fallback: fr))
+        assert window.moon.place_of(*spot).startswith(place) and window.moon.place_of(-1e5, 0) == ""
+        moon.panel.picked(*spot)
+    start, end = (("Lock-on: centring the clicked spot: ", "Lock-on: clicked spot centred: ") if locked else
+                  ("Centring the clicked spot: ", "Clicked spot centred: "))
+    assert start + place in moon.log() and "), 50.0″ away" in moon.log(), moon.log()[-300:]
+    assert pump(app, 40, lambda: end in moon.log()), moon.log()[-300:]
+    said = moon.log().split(end)[1].splitlines()[0]
+    assert said.startswith(place) and "), after " in said
+    ra, dec = with_mount.get_radec()
+    assert f"The mount is at {fmt_radec(ra, dec)[:7]}" in said and f"Dec {fmt_radec(ra, dec).split('Dec ')[1][:4]}" in said
+    if locked:
+        pump(app, 1.0)
+        assert moon.log().count(end) == 1  # (said once)
+        moon.panel.lock_b.setChecked(False)
+    else:
+        moon.panel.picked(*moon.at(0, -8))  # not solved: only how far
+        assert "Centring the clicked spot: 8.0″ away" in moon.log()
+
+
 def test_a_click_with_a_mount_that_refuses_the_goto(app, window, moon, with_mount):
     """A Celestron that is not aligned: with pulses then, and said."""
     from planetary_imager.hardware.mount import MountError
