@@ -58,6 +58,7 @@ def test_starts_on_the_moon_without_its_maps(make_window, monkeypatch):
     from planetary_imager.lunar import maps
 
     monkeypatch.setattr(maps, "available", lambda: False)
+    monkeypatch.setattr(maps, "loaded", lambda: False)  # (another test may have loaded them)
     monkeypatch.setattr(maps, "ensure", lambda progress=None: None)
     w = make_window(target="Moon", target_body="moon", object_type="surface")
     assert "The Moon maps (NASA LRO) are needed" in w.logbox.toPlainText()

@@ -1,12 +1,19 @@
-"""User settings persisted as JSON in <app folder>/config/settings.json.
+"""User settings persisted as JSON, and the folders the program writes to.
 
-The app folder is the folder of the executable (PyInstaller build) or the repository root
-(running from source). Captures go to <app folder>/images/<target>/<date>/ by default.
+The downloaded program (PyInstaller build) writes nothing next to itself, so a new version finds the settings
+of the old one and an old version can be deleted without losing anything:
+
+  <user folder>/config/settings.json    Windows: %LOCALAPPDATA%\\Planetary Imager, Linux: ~/.local/share/planetary-imager
+  <user folder>/data/                   today's Sun, Moon maps
+  Videos/Planetary Imager/              recordings (<target>/<date>/)
+
+Running from source, all of it stays in the repository: config/, data/ and images/.
 """
 from __future__ import annotations
 
 import json
 import logging
+import os
 import sys
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
@@ -24,17 +31,50 @@ def app_dir() -> Path:
     return Path.cwd()  # installed as a package: use the folder it is started from
 
 
-CONFIG_DIR = app_dir() / "config"
+def user_dir() -> Path:
+    """The folder for settings, the log file and downloaded data. PLANETARY_IMAGER_DIR chooses another one (a
+    second set of settings, or a program that carries its settings along on a USB stick)."""
+    own = os.environ.get("PLANETARY_IMAGER_DIR")
+    if own:
+        return Path(own).expanduser().absolute()
+    if not getattr(sys, "frozen", False):
+        return app_dir()
+    if sys.platform == "win32":
+        base = os.environ.get("LOCALAPPDATA")
+        return (Path(base) if base else Path.home() / "AppData" / "Local") / "Planetary Imager"
+    base = os.environ.get("XDG_DATA_HOME")
+    return (Path(base) if base else Path.home() / ".local" / "share") / "planetary-imager"
+
+
+def recordings_dir() -> Path:
+    """The default folder for recordings: "Planetary Imager" in the user's Videos folder, or in the home folder
+    when OneDrive copies Videos to the internet (a night is many gigabytes). From source: images/."""
+    if not getattr(sys, "frozen", False):
+        return app_dir() / "images"
+    try:
+        from PySide6.QtCore import QStandardPaths
+
+        videos = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.MoviesLocation) or "Videos")
+    except ImportError:
+        videos = Path("Videos")
+    clouds = [Path(os.environ[k]) for k in ("OneDrive", "OneDriveCommercial", "OneDriveConsumer") if os.environ.get(k)]
+    if not videos.is_absolute() or any(videos.is_relative_to(c) for c in clouds):
+        videos = Path.home()
+    return videos / "Planetary Imager"
+
+
+CONFIG_DIR = user_dir() / "config"
 SETTINGS_FILE = CONFIG_DIR / "settings.json"
-LEGACY_SETTINGS_FILE = Path.home() / ".planetary_imager" / "settings.json"
+# where older versions kept them, read once: next to the program, and before that in the home folder
+LEGACY_SETTINGS_FILES = [app_dir() / "config" / "settings.json", Path.home() / ".planetary_imager" / "settings.json"]
 LEGACY_OUT_DIR = str(Path.home() / "PlanetaryCaptures")
-DEFAULT_OUT_DIR = "images"  # relative paths are relative to the app folder
+DEFAULT_OUT_DIR = "images" if app_dir() == recordings_dir().parent else str(recordings_dir())
 
 
 def resolve_out_dir(text: str) -> Path:
-    """Output folder as an absolute path; a relative one is taken relative to the app folder."""
+    """Output folder as an absolute path; a relative one is taken next to the default folder."""
     p = Path(text.strip() or DEFAULT_OUT_DIR).expanduser()
-    return p if p.is_absolute() else app_dir() / p
+    return p if p.is_absolute() else recordings_dir().parent / p
 
 
 @dataclass
@@ -194,9 +234,10 @@ class Settings:
         s = cls()
         if path is None:
             path = SETTINGS_FILE
-            if not path.exists() and LEGACY_SETTINGS_FILE.exists():
-                log.info("Migrating settings from %s to %s", LEGACY_SETTINGS_FILE, path)
-                path = LEGACY_SETTINGS_FILE
+            old = next((p for p in LEGACY_SETTINGS_FILES if p.exists()), None)
+            if not path.exists() and old is not None:
+                log.info("Taking over the settings from %s (now in %s)", old, path)
+                path = old
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
             names = {f.name for f in fields(cls)}
@@ -207,7 +248,7 @@ class Settings:
             pass
         except Exception:  # noqa: BLE001
             log.exception("could not read settings")
-        if s.out_dir == LEGACY_OUT_DIR:  # the old default: switch to the new one next to the program
+        if s.out_dir in (LEGACY_OUT_DIR, "images", ""):  # an old default: the new one
             s.out_dir = DEFAULT_OUT_DIR
         from .hardware.connections import migrate
 

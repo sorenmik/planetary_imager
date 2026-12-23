@@ -13,7 +13,8 @@ def _isolated_settings(tmp_path, monkeypatch):
 
     monkeypatch.setattr(config, "CONFIG_DIR", tmp_path / "config")
     monkeypatch.setattr(config, "SETTINGS_FILE", tmp_path / "config" / "settings.json")
-    monkeypatch.setattr(config, "LEGACY_SETTINGS_FILE", tmp_path / "legacy" / "settings.json")
+    monkeypatch.setattr(config, "LEGACY_SETTINGS_FILES", [tmp_path / "old" / "settings.json",
+                                                          tmp_path / "legacy" / "settings.json"])
 
 
 @pytest.fixture(autouse=True)

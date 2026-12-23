@@ -155,8 +155,8 @@ position (56° N, 10° E) rather than one you entered.
 on, the program asks GitHub once a day whether a newer version has been released; if so, a thin bar
 above the live view says so, with a link to what is new and the downloads (never during a recording).
 *Skip this version* stops the reminder for that one; *Check now* asks at once. Only the list of
-releases is read: nothing about you or your computer is sent. To update, unpack the new version next to
-the old one and copy `config/settings.json` across.
+releases is read: nothing about you or your computer is sent. To update, unpack the new version to a folder
+of its own and start it: it finds your settings by itself. The old folder can then be deleted.
 
 ## 4. Capture: exposure, region of interest, stabilising
 
@@ -497,7 +497,7 @@ If the solves keep failing with "no clear match", the status line suggests measu
 (Setup tab): a Barlow factor a few percent off is the most common reason.
 
 The Moon maps (NASA LRO, public domain) are downloaded once, in the background, the first time the
-Moon is used: about 115 MB, of which a 40 MB cache is kept in `data/lunar/` next to the program.
+Moon is used: about 115 MB, of which a 40 MB cache is kept ([where](#14-files-and-settings)).
 If that fails (no internet), pick the Moon again on the Capture tab to try again.
 
 ## 11. Moon mosaic
@@ -640,18 +640,31 @@ Which other cameras are planned: [README](../README.md#supported-hardware) and
 
 ## 14. Files and settings
 
-* **Settings** are kept in `config/settings.json` next to the program (the repository folder when
-  running from source): camera controls, ROI, display, the tabs' options, the lock-on calibration and
+Nothing is written into the program's own folder, so you can replace or delete it at any time. In the table,
+*user folder* is `%LOCALAPPDATA%\Planetary Imager` on Windows (paste it into the Explorer's address bar) and
+`~/.local/share/planetary-imager` on Linux.
+
+| What | Where |
+|---|---|
+| Recordings | `Planetary Imager` in your Videos folder (in your home folder if OneDrive copies Videos to the internet), or the Output folder you choose on the Capture tab |
+| Settings | `config/settings.json` in the user folder |
+| The log file | `config/app.log` in the user folder (Windows) |
+| Moon maps, today's Sun | `data/lunar/` and `data/sun/` in the user folder |
+
+Running from source, all of it is in the repository folder instead: `images/`, `config/` and `data/`. To keep
+the settings somewhere else, on a USB stick for example, set the environment variable `PLANETARY_IMAGER_DIR` to
+that folder.
+
+* **Settings**: camera controls, ROI, display, the tabs' options, the lock-on calibration and
   the learned collimation screws. They are saved when the program closes, and at once after a
-  calibration. Settings from an older `~/.planetary_imager/settings.json` are taken over on first start.
+  calibration. Settings that an older version kept next to the program are taken over on first start.
   Each kind of mount keeps its own connection (port, address, driver) in `mount_params`, so switching
   between, say, a Sky-Watcher at home and a ZWO AM in the field needs no typing.
-* **Captures** go to `images/<target>/<date>/` next to the program unless you choose another folder.
+* **Recordings** go to `<target>/<date>/` in the output folder.
   Each SER file has a `.txt` file beside it with the settings it was recorded with, including the
   computer clock's error at the last check (`ClockError_s`), and a [frame log](#5-sequence-recording)
   (`.csv`) with every frame's time, sharpness, position and brightness.
-* **Moon maps**: `data/lunar/` next to the program.
-* **Today's Sun** (the SDO image and NOAA's sunspot groups): `data/sun/` next to the program.
+
 
 ## 15. When something does not work
 

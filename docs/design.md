@@ -190,7 +190,7 @@ flowchart LR
 
 ```
 src/planetary_imager/
-  config.py               settings dataclass + JSON persistence (config/settings.json)
+  config.py               settings dataclass + JSON persistence (config/settings.json), the folders written to
   clock.py                the computer clock's error against an internet time server (SNTP)
   weather.py              the jet stream forecast (Open-Meteo, opt-in: the request carries the site's position)
   credits.py              the About window's content: the included camera SDKs (maker, version, licence), the
@@ -1173,7 +1173,7 @@ mirroring from the mount calibration), so the search is small.
   (ch. 53). Checked against Meeus' worked examples 47.a and 53.a.
 * **Maps** (`maps.py`): NASA SVS "CGI Moon Kit": LROC WAC colour mosaic at 8k (1.3 km/px) and LOLA
   elevation at 16 px/deg (1.9 km/px), downloaded once (115 MB) and reduced to longitudes ±100° (a 40 MB
-  cache in `data/lunar/`).
+  cache in `data/lunar/` of the user's folder).
   Only a complete download and a complete cache get their real names; a download that broke off or a damaged
   file is deleted and fetched again the next time the Moon is picked (`MainWindow.ensure_lunar_maps`, in the
   background). The Sun does not need them.
@@ -1443,7 +1443,7 @@ facts. The same renderer draws the simulator's planets.
   outside the picture), the Great Red Spot, Mars' markings, sunspot numbers.
 * **Today's Sun** (`sun_data.py`): `latest_1024_HMIIF.jpg` from sdo.gsfc.nasa.gov (its time from the
   Last-Modified header) and `solar_regions.json` from NOAA SWPC, downloaded in a thread at most once an
-  hour while the Sun is picked, kept in `data/sun/`. Offline the last ones are used, with their age;
+  hour while the Sun is picked, kept in `data/sun/` (user's folder). Offline the last ones are used, with their age;
   without any, a plain limb-darkened disk.
 * **The Great Red Spot's longitude** (`grs_online.py`): asked for once a day (an hour later after a
   failure) while "Update from the internet" is on. First IMCCE's JGRS web service
@@ -1948,8 +1948,12 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
   (≤ 15 Hz) and draws the overlays; a 500 ms timer updates panel states and the status bar.
 * **Theme**: dark, black and orange with white text (`gui/theme.py`), applied before any plot is created.
 * **Tooltips**: every control has one (and an accessible description); a test enforces it.
-* **Settings** are saved to `config/settings.json` next to the executable (repository root when running
-  from source): on close, and at once after a lock-on calibration or screw learning. Camera controls and
+* **Folders** (`config.py`): the downloaded program writes nothing next to itself. Settings, the log file and
+  downloaded data go to `user_dir()` (`%LOCALAPPDATA%\Planetary Imager`, `~/.local/share/planetary-imager`),
+  recordings to `recordings_dir()`: the user's Videos folder, unless OneDrive synchronises it. Running from
+  source, both are the repository. `PLANETARY_IMAGER_DIR` replaces `user_dir()` (the build's smoke test uses it).
+* **Settings** are saved to `config/settings.json` in `user_dir()`:
+  on close, and at once after a lock-on calibration or screw learning. Camera controls and
   the last applied ROI are pushed to the camera on connect; the lock-on calibration is restored when the
   same camera and the same kind of mount connect. Mount settings are kept per kind
   (`mount_params`); older settings files are migrated on load.
@@ -1995,7 +1999,7 @@ keeps them away from the real `config/settings.json`):
 | `test_analysis.py`, `test_tracking.py`, `test_moon.py` | focus metric peaks at best focus, auto exposure converges, ADC vector matches the injected dispersion; disk finding, small copies and their exact scales, every blurred frame of a surface followed, a reference from another exposure dropped; Moon phase |
 | `test_collimation.py` | donut offset, brightness cross-check, limb hint; learning the screws through the GUI and following the advice |
 | `test_recording_ends.py` | a recording ends with a readable file and a reason: a full disk, a file held by another program, a refused ROI move; what waiting frames keep in memory |
-| `test_engine.py`, `test_settings_persist.py` | capture engine, recording, sequencer, a capture cut into files (none lost between them, until stopped); settings saved and restored |
+| `test_engine.py`, `test_settings_persist.py` | capture engine, recording, sequencer, a capture cut into files (none lost between them, until stopped); settings saved and restored, and taken over from an older version; the downloaded program keeps nothing in its own folder |
 | `test_onstep.py`, `test_lx200.py` | OnStep, ZWO AM and Meade drivers ↔ the fake LX200 server in each dialect (parsing, low precision, GoTo, pulses in pieces or as timed moves, tracking, site, pier side, errors) |
 | `test_nexstar.py`, `test_ioptron.py`, `test_synscan.py` | Celestron, iOptron, Sky-Watcher ↔ their fake devices: identify, coordinates, GoTo, pulses in each sky direction (and the fallbacks for old firmware), tracking, moves; Sky-Watcher's model (round trip, home, south), a fresh controller, alt-az refused |
 | `test_cameras.py`, `camera_contract.py` | the same contract on every camera driver (simulator; ZWO, Player One, QHY, SVBONY and ToupTek against fake SDKs; ASCOM, Alpaca and INDI against fake devices): controls, gain in dB, ROI rules, 8/16 bit, Bayer phase after moves; 16-bit alignment, disconnects, the registry and scan, settings migration, the library search order, the SDK store (hash check, unsafe paths), FITS and ImageBytes |

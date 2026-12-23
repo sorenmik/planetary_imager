@@ -82,8 +82,8 @@ class UpdateBar(QFrame):
         self.close_b.setAccessibleName("Close")
         tip(self.text, "A newer version of Planetary Imager has been released on GitHub.")
         tip(self.open_b, "Open the release page in the browser: what is new, and the downloads for Windows and "
-                         "Linux. Unpack the new version next to this one; copy config/settings.json over to keep "
-                         "your settings.")
+                         "Linux. Unpack it to a folder of its own: it finds your settings by itself, and the old "
+                         "folder can then be deleted.")
         tip(self.skip_b, "No reminder for this version (the next one will be shown).")
         tip(self.close_b, "Hide until the program is started again.")
         lay.addWidget(self.text, 1)
@@ -1533,7 +1533,7 @@ class MainWindow(QMainWindow):
         super().closeEvent(e)
 
     def save_settings(self) -> None:
-        """Copy the values of all tabs into the settings and write config/settings.json."""
+        """Copy the values of all tabs into the settings and write settings.json (config.SETTINGS_FILE)."""
         s = self.ctx.settings
         try:
             self.capture.store_settings(s)

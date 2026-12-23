@@ -31,7 +31,7 @@ import planetary_imager.config as config  # noqa: E402
 TMP = Path(tempfile.mkdtemp(prefix="pi-media-"))
 config.CONFIG_DIR = TMP / "config"  # never touch the user's settings (the window saves them on close)
 config.SETTINGS_FILE = TMP / "config" / "settings.json"
-config.LEGACY_SETTINGS_FILE = TMP / "legacy" / "settings.json"
+config.LEGACY_SETTINGS_FILES = []
 
 from PySide6.QtCore import QDateTime, QLocale, QPoint, QPointF, QRectF, Qt  # noqa: E402
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen  # noqa: E402

@@ -6,9 +6,9 @@ numbered active regions (sunspot groups).
 * Regions: NOAA Space Weather Prediction Center, solar_regions.json (https://services.swpc.noaa.gov/json/):
   number, heliographic latitude and Carrington longitude of each region, newest report.
 
-Both are downloaded at most once an hour (only while the Sun is the chosen object) and kept in data/sun/ next
-to the program, so the last ones are still shown offline (with their age). Without them the Object view shows
-a plain disk.
+Both are downloaded at most once an hour (only while the Sun is the chosen object) and kept in data/sun/ in the
+user's folder (config.user_dir), so the last ones are still shown offline (with their age). Without them the
+Object view shows a plain disk.
 """
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ from typing import Callable
 import cv2
 import numpy as np
 
-from ..config import app_dir
+from ..config import user_dir
 
 log = logging.getLogger(__name__)
 
@@ -38,7 +38,7 @@ CREDIT = "Sun: NASA/SDO and the HMI science team (image); NOAA SWPC (active regi
 
 
 def data_dir() -> Path:
-    return app_dir() / "data" / "sun"
+    return user_dir() / "data" / "sun"
 
 
 @dataclass(frozen=True)

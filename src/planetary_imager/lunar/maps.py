@@ -4,7 +4,7 @@ Source: NASA Scientific Visualization Studio, "CGI Moon Kit" (https://svs.gsfc.n
 domain: the LROC WAC colour mosaic (NASA/GSFC/Arizona State University) and the LOLA elevation model
 (NASA/GSFC), both simple cylindrical maps centred on 0° longitude.
 
-The cache (``data/lunar/moon_near_side_v2.npz`` next to the program) keeps longitudes -100..100° (the
+The cache (``data/lunar/moon_near_side_v2.npz`` in config.user_dir) keeps longitudes -100..100° (the
 near side plus the libration zone): the albedo at 22.76 px/deg (about 1.3 km/px) and the elevation
 at 16 px/deg (about 1.9 km/px). The downloads (about 115 MB) are deleted once the cache is built.
 """
@@ -23,7 +23,7 @@ from typing import Callable
 import cv2
 import numpy as np
 
-from ..config import app_dir
+from ..config import user_dir
 
 log = logging.getLogger(__name__)
 
@@ -37,7 +37,7 @@ CREDIT = ("Moon: NASA's Scientific Visualization Studio, CGI Moon Kit; LROC WAC 
 
 
 def data_dir() -> Path:
-    return app_dir() / "data" / "lunar"
+    return user_dir() / "data" / "lunar"
 
 
 @dataclass

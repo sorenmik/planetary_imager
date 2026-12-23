@@ -135,9 +135,13 @@ if [ $ONEFILE = 0 ]; then
 fi
 
 # --- smoke test: the frozen app must start and report its version --------------------
+# (with settings and a log of its own, not those of the person who builds)
+SMOKE_DIR="$(mktemp -d)"
+export PLANETARY_IMAGER_DIR="$SMOKE_DIR"
+[ "$OS" = windows ] && PLANETARY_IMAGER_DIR="$(cygpath -w "$SMOKE_DIR")"
+SMOKE_LOG="$SMOKE_DIR/config/app.log"   # (a windowed build has no console)
 info "Smoke test: $EXE --version"
 if [ "$OS" = windows ] && [ $CONSOLE = 0 ]; then
-    # windowed build has no console; output goes to config/app.log next to the .exe
     "$EXE" --version || die "frozen executable failed to start"
 else
     out="$("$EXE" --version)" || die "frozen executable failed to start"
@@ -146,12 +150,16 @@ else
 fi
 # ... and open its window, connect the simulated camera and get frames (offscreen, no window shown)
 info "Smoke test: $EXE --smoke-test"
-QT_QPA_PLATFORM=offscreen "$EXE" --smoke-test || die "frozen executable failed the smoke test (see config/app.log)"
-
-# the smoke tests' log does not belong in the archive
-if [ $ONEFILE = 0 ] && [ -d "dist/$NAME/config" ]; then
-    rm -f "dist/$NAME/config/app.log"
-    rmdir "dist/$NAME/config"
+QT_QPA_PLATFORM=offscreen "$EXE" --smoke-test || {
+    cat "$SMOKE_LOG" 2>/dev/null || true
+    die "frozen executable failed the smoke test"
+}
+unset PLANETARY_IMAGER_DIR
+rm -rf "$SMOKE_DIR"
+if [ $ONEFILE = 0 ]; then   # recordings and settings in the program's folder would be lost with the next version
+    for d in config data images; do
+        [ ! -e "dist/$NAME/$d" ] || die "the program wrote into its own folder: dist/$NAME/$d"
+    done
 fi
 
 # --- archive -----------------------------------------------------------------------
@@ -164,7 +172,9 @@ Start: $( [ "$OS" = windows ] && echo "$NAME.exe" || echo "./$NAME" )   (add --s
 The camera makers' SDK libraries are included, each under its maker's licence: see THIRD-PARTY-NOTICES.txt.
 $( [ "$OS" = windows ] && echo "Install your camera maker's driver (from the maker's website) before connecting the camera." \
                         || echo "To open the camera without root: sudo cp udev/*.rules /etc/udev/rules.d/ and reconnect it." )
-Settings: config/settings.json next to the program. Captures: images/<target>/<date>/.
+$( [ "$OS" = windows ] && echo "Recordings: Planetary Imager in your Videos folder. Settings and log: %LOCALAPPDATA%\\Planetary Imager\\config." \
+                        || echo "Recordings: Planetary Imager in your Videos folder. Settings: ~/.local/share/planetary-imager/config." )
+This folder can be deleted when you have a newer version: nothing of yours is kept in it.
 EOF
 
 mkdir -p dist

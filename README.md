@@ -27,8 +27,9 @@ not need Python.
 | **Linux** (x64, Ubuntu 22.04 or newer) | `planetary-imager-<version>-linux-x64.tar.gz` | `tar -xzf planetary-imager-*.tar.gz`, then run `./planetary-imager` in the new folder |
 | **Linux on ARM** (64-bit: Raspberry Pi 4 / 5 and similar, with Raspberry Pi OS 13 *Trixie*, Ubuntu 24.04 or newer) | `planetary-imager-<version>-linux-arm64.tar.gz` | The same as Linux above. New, and not yet tried on a real Raspberry Pi |
 
-* Put the folder somewhere you can write to, such as your Documents, not `Program Files`: settings and
-  recordings are kept next to the program.
+* Put the folder wherever you like. Settings and recordings are kept elsewhere
+  ([where](docs/user-guide.md#14-files-and-settings)), so a new version finds them, and an old folder can be
+  deleted.
 * Windows may say it *protected your PC*, because the program is not signed: *More info* → *Run anyway*.
 * No telescope at hand? Choose a simulated camera and mount in the program.
 
