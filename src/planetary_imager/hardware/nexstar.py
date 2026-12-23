@@ -18,6 +18,7 @@ The replies are binary: they are read by length, never up to a '#' (which may be
 from __future__ import annotations
 
 import logging
+import re
 import threading
 
 from .mount import Mount, MountError, PulseTimer, check_direction, local_sidereal_time
@@ -34,7 +35,24 @@ GEM_MODELS = {5, 6, 13, 14, 20, 23, 24}  # German equatorial mounts
 #: the manual move rates as the hand controller's fixed rates 1..9 (3 = 8x, 5 = 32x sidereal, 9 = fastest)
 MOVE_RATE = {"guide": 1, "center": 3, "find": 5, "slew": 9}
 TRACK_RATE_CODE = {"sidereal": 0xFFFF, "solar": 0xFFFE, "lunar": 0xFFFD}
+#: what a SynScan hand controller needs so that the Sky-Watcher driver can talk through it to the motors
+PC_DIRECT = "on the hand controller choose Utility Function → PC Direct Mode"
 REPLY_TIMEOUT = 3.5  # the hand controller can take seconds to answer while it is busy
+
+
+def synscan_version(t: Transport) -> str | None:
+    """The version of a SynScan hand controller (Sky-Watcher's, e.g. "4.39.05"), None for a Celestron. They speak nearly
+    the same protocol, but not to the motors. To 'V' a Celestron answers two bytes, a SynScan six hex digits."""
+    t.flush_input()
+    t.write(b"V")
+    r = t.read_exact(3, 2.0)
+    if r[2:] == b"#":
+        return None
+    r += t.read_exact(4, 1.0)
+    if not re.fullmatch(rb"[0-9A-Fa-f]{6}#", r):
+        raise MountError(f"not the version of a hand controller: {r!r}")
+    a, b, c = (int(r[i:i + 2], 16) for i in (0, 2, 4))
+    return f"{a}.{b:02d}.{c:02d}"
 
 
 def _turns(v: float) -> int:
@@ -101,6 +119,10 @@ class CelestronMount(Mount):
     def _identify(self) -> None:
         if self.command(b"Kx", 1, timeout=2.0) != b"x":
             raise MountError("no reply from a Celestron hand controller")
+        synscan = synscan_version(self._t)
+        if synscan is not None:
+            raise MountError(f"this is a SynScan hand controller (version {synscan}) of a Sky-Watcher mount, not a "
+                             f"Celestron. Choose Sky-Watcher in Mount setup (⚙), and {PC_DIRECT}")
         v = self.command(b"V", 2)
         self.hc_version = (v[0], v[1])
         try:

@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 from .connections import KINDS
 from .mount import MountError
+from .nexstar import PC_DIRECT, synscan_version
 from .transport import SerialTransport, TcpTransport, Transport, UdpTransport
 
 log = logging.getLogger(__name__)
@@ -47,15 +48,19 @@ def _ask(t: Transport, data: bytes, term: bytes, timeout: float) -> bytes:
         return b""
 
 
-def ask_celestron(t: Transport) -> str | None:
+def ask_celestron(t: Transport) -> tuple[str, str] | None:
+    """(kind, product) of a hand controller: a Celestron's, or a Sky-Watcher's (SynScan), which echoes too."""
     t.flush_input()
     t.write(b"Kx")
     try:
         if t.read_exact(2, 0.8) != b"x#":
             return None
+        synscan = synscan_version(t)
     except MountError:
         return None
-    return "Celestron hand controller"
+    if synscan is not None:
+        return "Sky-Watcher", f"SynScan hand controller ({PC_DIRECT})"
+    return "Celestron", "Celestron hand controller"
 
 
 def ask_skywatcher(t: Transport) -> str | None:
@@ -130,9 +135,9 @@ def probe_serial(port: str, desc: str = "", opener=SerialTransport) -> Found | N
         log.info("find mount: %s: %s", port, e)
         return None
     try:
-        if ask_celestron(t):
-            return Found("Celestron", {"link": "serial", "port": port, "baud": 9600},
-                         f"Celestron hand controller on {where}")
+        hc = ask_celestron(t)
+        if hc:
+            return Found(hc[0], {"link": "serial", "port": port, "baud": 9600}, f"{hc[1]} on {where}")
         sw = ask_skywatcher(t)
         if sw:
             return Found("Sky-Watcher", {"link": "serial", "port": port, "baud": 9600}, f"{sw} on {where}")

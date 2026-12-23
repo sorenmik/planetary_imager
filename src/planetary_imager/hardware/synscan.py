@@ -100,6 +100,16 @@ def model_steps(ra: float, dec: float, pier: str, cpr_ra: float, cpr_dec: float,
     return HOME - r / 24.0 * cpr_ra, HOME + (d % 360.0) / 360.0 * cpr_dec
 
 
+def _hand_controller(t: Transport) -> bool:
+    """Whether a hand controller answers here itself (it is not in PC Direct mode)."""
+    try:
+        t.flush_input()
+        t.write(b"Kx")
+        return t.read_exact(2, 0.8) == b"x#"
+    except MountError:
+        return False
+
+
 class _Status:
     def __init__(self, s: str) -> None:
         if len(s) != 3 or any(c not in "0123456789ABCDEFabcdef" for c in s):
@@ -146,6 +156,8 @@ class SkyWatcherMount(Mount):
     @classmethod
     def serial(cls, port: str, baud: int | None = None, **kw):
         def open_() -> Transport:
+            from .nexstar import PC_DIRECT
+
             last: Exception | None = None
             for b in ((baud,) if baud else BAUDS):
                 t = SerialTransport(port, b)
@@ -156,6 +168,10 @@ class SkyWatcherMount(Mount):
                         return t
                 except MountError as e:
                     last = e
+                    if b == BAUDS[0] and _hand_controller(t):
+                        t.close()
+                        raise MountError(f"a hand controller answers on {port}, but it does not pass the commands on to "
+                                         f"the motors: {PC_DIRECT}") from None
                 t.close()
             raise MountError(f"no Sky-Watcher motor controller on {port}" + (f" ({last})" if last else ""))
 

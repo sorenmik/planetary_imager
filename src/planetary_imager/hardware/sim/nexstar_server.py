@@ -19,12 +19,14 @@ LENGTHS = {b"K": 2, b"V": 1, b"m": 1, b"t": 1, b"T": 2, b"J": 1, b"L": 1, b"M": 
 class FakeNexStarServer:
     def __init__(self, mount: SimMount, host: str = "127.0.0.1", port: int = 0, *,
                  motor_version: tuple[int, int] = (7, 11), hc_version: tuple[int, int] = (5, 33),
-                 aligned: bool = True) -> None:
+                 aligned: bool = True, synscan: bool = False) -> None:
+        """synscan: a Sky-Watcher SynScan hand controller, which speaks nearly the same."""
         self.mount = mount
         mount.connect()
         self.motor_version = motor_version
         self.hc_version = hc_version
         self.aligned = aligned
+        self.synscan = synscan
         self.model = 20 if mount.sky.mount_type == "eq" else 12  # Advanced VX / NexStar 6/8 SE
         self.track_mode = 2 if mount.sky.mount_type == "eq" else 1
         if self.track_mode == 2 and (mount.sky.latitude or 0) < 0:
@@ -91,7 +93,7 @@ class FakeNexStarServer:
             if c == b"K":
                 return cmd[1:2] + b"#"
             if c == b"V":
-                return bytes(self.hc_version) + b"#"
+                return b"042705#" if self.synscan else bytes(self.hc_version) + b"#"  # (4.39.05)
             if c == b"m":
                 return bytes([self.model]) + b"#"
             if c == b"t":

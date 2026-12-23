@@ -63,6 +63,33 @@ def test_serial_celestron():
         srv.close()
 
 
+def test_a_synscan_handset_is_no_celestron(monkeypatch):
+    """It echoes like one, so it was taken for one, and could not be used. The message says what to do."""
+    from planetary_imager.hardware import synscan
+    from planetary_imager.hardware.nexstar import CelestronMount
+    from planetary_imager.hardware.synscan import SkyWatcherMount
+
+    srv = FakeNexStarServer(_sim(), synscan=True).start()
+
+    def opener(port, baud):
+        return TcpTransport(srv.host, srv.port) if baud == 9600 else _Dead()
+
+    try:
+        f = detect.probe_serial("COM4", opener=opener)
+        assert f.kind == "Sky-Watcher" and f.params == {"link": "serial", "port": "COM4", "baud": 9600}
+        assert "SynScan hand controller" in f.label and "PC Direct Mode" in f.label
+        with pytest.raises(MountError, match=r"SynScan hand controller \(version 4.39.05\).*Choose Sky-Watcher"):
+            CelestronMount.tcp(srv.host, srv.port).connect()
+        monkeypatch.setattr(synscan, "SerialTransport", opener)
+        with pytest.raises(MountError, match="a hand controller answers on COM4.*PC Direct Mode"):
+            SkyWatcherMount.serial("COM4").connect()
+        monkeypatch.setattr(synscan, "SerialTransport", _Dead)
+        with pytest.raises(MountError, match="no Sky-Watcher motor controller on COM4"):
+            SkyWatcherMount.serial("COM4").connect()
+    finally:
+        srv.close()
+
+
 def test_serial_ioptron_at_115200():
     srv = FakeIoptronServer(_sim()).start()
 

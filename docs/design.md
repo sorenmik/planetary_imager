@@ -658,6 +658,10 @@ migrated on load. `Settings.mount_recent` holds the kinds set up or used, most r
 mount list shows None, Simulator, those (`short_label`: "OnStep · COM5") and what its ⟳ found, as the camera
 list shows the cameras found. The toolbar's ⚙ opens Mount setup (`gui/mount_dialog.py`).
 
+A **SynScan hand controller** (Sky-Watcher) answers Celestron's echo `Kx` too. The version tells them apart
+(`nexstar.synscan_version`): a Celestron answers `V` with two bytes, a SynScan with six hex digits. It is listed as a
+Sky-Watcher mount with the hint to switch it to PC Direct mode, and both drivers say so when it is not.
+
 **Find my mount** (`detect.py`, only on request) asks, all at once in threads: every serial port except
 Bluetooth ones (at 9600: Celestron `Kx`, Sky-Watcher `:e1`, LX200 `:GVP#` then ACK; at 115200: iOptron
 `:MountInfo#`, Sky-Watcher), the mounts' own WiFi addresses (OnStep 192.168.0.1:9999, ZWO

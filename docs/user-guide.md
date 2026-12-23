@@ -647,6 +647,8 @@ list's *Other camera…* / *Other mount…*) opens it.
   * **Sky-Watcher**: connecting a mount that was just switched on sets it up as EQMOD does (the
     *home* position: counterweight down, pointing at the pole) and starts sidereal tracking. Alt-az
     Sky-Watcher mounts (AZ-GTi in alt-az mode, Virtuoso) are not driven directly: use ASCOM or INDI.
+    Through the SynScan hand controller: choose *Utility Function → PC Direct Mode* on it first. It then only passes
+    the commands on to the motors, and shows no position of its own.
   * **Celestron**: align the mount with the hand controller first (GoTo needs it). Celestron's WiFi
     (SkyPortal, the Evolution's) and CPWI are reached through ASCOM.
   * **iOptron**: mounts with iOptron's newer command language (the models in the table). Older ones
@@ -732,4 +734,5 @@ the complete log, `app.log`.
 | ⟳ / Find my mount finds no mount | The mount is on and its cable in (or this computer is on the mount's WiFi). Another program (the SynScan app, EQMOD, a planetarium) that holds the serial port keeps it from answering: close it. Linux: the `dialout` group. A Celestron must be past the hand controller's start screens. |
 | "Could not connect mount" | The message says why. A wrong port or address: ⟳ next to the mount list, or ⚙ → Find my mount. ASCOM "cannot load the driver": the driver is not installed, or it is 32-bit only (ask its maker, or use it through Alpaca with ASCOM Remote). INDI: the driver's messages are in the program's log (`-v`). |
 | The mount moves the wrong way with the N/S/E/W buttons | ASCOM drivers choose the direction themselves; the iOptron and Celestron directions follow their makers' documents. Lock-on is not affected. |
+| "A hand controller answers, but it does not pass the commands on" | A SynScan hand controller must be in PC Direct mode: *Utility Function → PC Direct Mode* on it. |
 | Celestron: "the mount is not aligned" | Do the hand controller's alignment first; GoTo works only after it. |
