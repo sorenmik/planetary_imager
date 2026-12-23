@@ -48,6 +48,137 @@ def test_recording_says_where_it_was_saved(app, window, tmp_path):
     assert f"Saved {path} (10 frames" in window.logbox.toPlainText()
 
 
+def test_size_and_free_space_before_recording(app, window, monkeypatch, tmp_path):
+    import shutil
+    from types import SimpleNamespace
+
+    seq = window.sequence
+    seq.frames.setValue(100)
+    seq.seconds.setValue(0)
+    assert pump(app, 10, lambda: window.ctx.engine.fps > 1)
+    frame = window.ctx.engine.latest().data.nbytes
+    monkeypatch.setattr(seq.free, "look", lambda folder: 50_000_000_000)
+    seq.on_tick()
+    assert f"About {100 * frame / 1e6:.1f} MB, 50.0 GB free on the disk." in seq.plan.text()
+    seq.repeat.setValue(3)
+    assert f"about {100 * frame / 1e6:.1f} MB a capture, {300 * frame / 1e6:.1f} MB in all" in seq.room_text()[0]
+    window.capture.debayer.setChecked(True)  # three colours a pixel
+    assert f"about {300 * frame / 1e6:.1f} MB a capture" in seq.room_text()[0]
+    window.capture.debayer.setChecked(False)
+    seq.repeat.setValue(1)
+    # too little: it says so, and records all the same (the sizes are estimates)
+    monkeypatch.setattr(seq.free, "look", lambda folder: 5_000_000)
+    seq.on_tick()
+    assert "⚠" in seq.plan.text() and "5.0 MB free on the disk: too little." in seq.plan.text()
+    seq.start()
+    assert "⚠ The disk may get full: about" in window.logbox.toPlainText()
+    assert pump(app, 20, lambda: "Saved" in window.logbox.toPlainText())
+    path = next((tmp_path / "out").rglob("*.ser"))
+    assert path.stat().st_size == pytest.approx(100 * frame, rel=0.01)
+    assert f"0 dropped, {path.stat().st_size / 1e6:.1f} MB)" in window.logbox.toPlainText()
+    # until stopped: how fast it grows
+    seq.frames.setValue(0)
+    assert " a minute, " in seq.room_text()[0]
+    monkeypatch.undo()
+
+    # the disk itself: asked in a thread, for the folder above when the folder is not there yet
+    monkeypatch.setattr(shutil, "disk_usage", lambda p: SimpleNamespace(free=len(str(p))))
+    assert seq.free.look(str(tmp_path / "not" / "there")) is None
+    assert pump(app, 5, lambda: seq.free.look(str(tmp_path / "not" / "there")) == len(str(tmp_path)))
+
+    def gone(p):
+        raise OSError("the network path was not found")
+
+    monkeypatch.setattr(shutil, "disk_usage", gone)
+    seq.free.look(str(tmp_path))
+    pump(app, 0.3)
+    assert seq.free.look(str(tmp_path)) is None and "free" not in seq.room_text()[0]
+
+
+def test_a_sound_when_a_recording_ends_by_itself(app, window, monkeypatch):
+    from planetary_imager.gui import main_window
+
+    beeps = []
+    monkeypatch.setattr(main_window.QApplication, "beep", lambda: beeps.append(1))
+    seq = window.sequence
+    seq.frames.setValue(5)
+    seq.repeat.setValue(2)
+    seq.start()
+    assert pump(app, 20, lambda: beeps) and len(window.ctx.sequencer.results) == 2  # (once, not for each capture)
+    pump(app, 1.2)
+    assert beeps == [1]
+    seq.frames.setValue(0)
+    seq.seconds.setValue(0)
+    window.rec_btn.click()
+    assert pump(app, 10, lambda: window.ctx.engine.recording)
+    window.rec_btn.click()  # Stop
+    assert pump(app, 10, lambda: not window.ctx.sequencer.active)
+    pump(app, 1.2)
+    assert beeps == [1]
+    seq.sound.setChecked(False)
+    seq.frames.setValue(5)
+    seq.start()
+    assert pump(app, 10, lambda: not window.ctx.sequencer.active)
+    pump(app, 1.2)
+    assert beeps == [1]
+
+
+def test_closing_while_it_records_asks(app, window, monkeypatch, tmp_path):
+    """The window closed, and the rest of the capture was lost without a word."""
+    from planetary_imager.gui import main_window
+
+    asked, answers = [], [False, True]
+    monkeypatch.setattr(main_window, "ask_close", lambda parent, what: asked.append(what) or answers.pop(0))
+    seq = window.sequence
+    seq.frames.setValue(0)
+    seq.seconds.setValue(0)
+    seq.start()
+    assert pump(app, 10, lambda: window.ctx.engine.record_status().get("frames", 0) > 5)
+    window.close()
+    assert window.isVisible() and window.ctx.engine.recording and asked == ["A recording is still running."]
+    n = window.ctx.engine.record_status()["frames"]
+    assert pump(app, 10, lambda: window.ctx.engine.record_status()["frames"] > n)  # it goes on
+    assert "MB" in seq.progress_text(window.ctx.engine.record_status())
+    window.close()
+    assert not window.isVisible() and len(asked) == 2
+    assert len(list((tmp_path / "out").rglob("*.ser"))) == 1  # what was recorded is there
+
+
+def test_the_question_when_closing(app, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    from planetary_imager.gui import main_window
+
+    monkeypatch.undo()  # (the real one, which conftest.py replaces)
+    seen = []
+
+    def press_enter(box):
+        seen.append((box.text(), box.defaultButton().text(), box.escapeButton().text()))
+        box.defaultButton().click()
+
+    with monkeypatch.context() as m:
+        m.setattr(QMessageBox, "exec", press_enter)
+        assert main_window.ask_close(None, "A recording is still running.") is False
+    assert seen == [("A recording is still running.", "Go on recording", "Go on recording")]
+
+
+def test_nothing_to_ask_when_nothing_runs(app, window, mosaic, monkeypatch):
+    from planetary_imager.gui import main_window
+
+    assert window._still_recording() == ""
+    window.sequence.frames.setValue(3)
+    window.sequence.repeat.setValue(2)
+    window.sequence.interval.setValue(1)
+    window.sequence.start()
+    assert pump(app, 10, lambda: window.ctx.sequencer.state == "waiting")
+    assert "the next one is still to come" in window._still_recording()
+    window.ctx.sequencer.stop()
+    run = mosaic()
+    assert window._still_recording() == "The Moon mosaic is still running."
+    run.stop()
+    monkeypatch.setattr(main_window, "ask_close", lambda *a: pytest.fail("asked without a reason"))
+
+
 def _pick(combo, text):
     """As with the mouse: from the opened list."""
     combo.setCurrentIndex(combo.findText(text))
@@ -1107,7 +1238,7 @@ def test_nothing_else_moves_the_mount_during_a_mosaic(app, window, goto, mosaic,
     assert run.active and not panel.lock_b.isChecked() and panel.cal_b.isEnabled()
 
 
-def test_the_missing_tiles_of_a_mosaic(app, window, goto, with_mount, tmp_path):
+def test_the_missing_tiles_of_a_mosaic(app, window, goto, with_mount, tmp_path, monkeypatch):
     """Clouds left holes: the tab says how many, and a button takes only those."""
     from planetary_imager.control.mosaic import GotoCalibration
 
@@ -1116,6 +1247,8 @@ def test_the_missing_tiles_of_a_mosaic(app, window, goto, with_mount, tmp_path):
     window.capture.out_dir.setText(str(tmp_path))
     before = ctx.camera.roi
     assert not tab.retake_b.isVisible()
+    beeps = []
+    monkeypatch.setattr(window, "end_sound", lambda: beeps.append(1))
     tab.start()
     run = ctx.mosaic
     assert run is not None
@@ -1135,7 +1268,7 @@ def test_the_missing_tiles_of_a_mosaic(app, window, goto, with_mount, tmp_path):
     assert pump(app, 20, lambda: tab.retake_b.isVisible() and "mosaic finished" in goto.log())
     assert tab.retake_b.text() == "Take the 2 missing tiles" and n > 4
     assert f"done: {n}/{n} tiles · 2 missing (clouds?)" in tab.plan.text()
-    assert "mosaic finished, but 2 tiles are missing (clouds?): 2, 4" in goto.log()
+    assert "mosaic finished, but 2 tiles are missing (clouds?): 2, 4" in goto.log() and beeps == [1]
     assert (ctx.camera.roi.w, ctx.camera.roi.h) == (before.w, before.h)
 
     # another image scale: no

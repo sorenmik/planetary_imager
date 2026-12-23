@@ -190,7 +190,7 @@ class CaptureEngine:
             return {}
         el = (r.last_t - r.first_t) if r.first_t and r.last_t else 0.0
         return {"frames": r.enqueued, "dropped": r.dropped, "elapsed": el, "queue": r.q.qsize() / r.q.maxsize,
-                "segments": list(r.saved)}
+                "segments": list(r.saved), "bytes": r.enqueued * r.frame_bytes}
 
     def start_recording(self, spec: RecordSpec, on_done: Callable[[RecordResult], None] | None = None) -> None:
         with self._rec_lock:

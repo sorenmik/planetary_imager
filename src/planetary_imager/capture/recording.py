@@ -67,7 +67,7 @@ class RecordResult:
 
 class Recording:
     def __init__(self, spec: RecordSpec, camera: Camera, frame_bytes: int) -> None:
-        self.spec, self.camera = spec, camera
+        self.spec, self.camera, self.frame_bytes = spec, camera, frame_bytes
         self.q: queue.Queue = queue.Queue(maxsize=max(8, int(1.0e9 / max(1, frame_bytes))))
         self.done = threading.Event()
         self.result: RecordResult | None = None

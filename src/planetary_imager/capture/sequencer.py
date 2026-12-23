@@ -32,6 +32,11 @@ class Sequencer:
     def active(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
+    @property
+    def told_to_stop(self) -> bool:
+        """It was stopped (else it ended by itself: all captures done, or a failure)."""
+        return self._stop.is_set()
+
     def start(self, spec: SequenceSpec) -> None:
         if self.active:
             raise RuntimeError("sequence already running")

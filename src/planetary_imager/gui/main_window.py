@@ -9,8 +9,8 @@ from dataclasses import dataclass, replace
 from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
-    QComboBox, QFrame, QHBoxLayout, QLabel, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
-    QScrollArea, QSizePolicy, QSplitter, QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget,
+    QApplication, QComboBox, QFrame, QHBoxLayout, QLabel, QMainWindow, QMenu, QMessageBox, QPlainTextEdit,
+    QPushButton, QScrollArea, QSizePolicy, QSplitter, QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget,
 )
 
 from ..capture.engine import CaptureEngine
@@ -166,6 +166,17 @@ def ask_meridian(parent, what: str, instead: str) -> bool:
     box.setEscapeButton(no)
     box.exec()
     return box.clickedButton() is go
+
+
+def ask_close(parent, what: str) -> bool:
+    box = QMessageBox(QMessageBox.Icon.Warning, "Close the program?", what, parent=parent)
+    box.setInformativeText("Closing the program stops it. What is recorded so far is kept.")
+    yes = box.addButton("Stop and close", QMessageBox.ButtonRole.AcceptRole)
+    no = box.addButton("Go on recording", QMessageBox.ButtonRole.RejectRole)
+    box.setDefaultButton(no)
+    box.setEscapeButton(no)
+    box.exec()
+    return box.clickedButton() is yes
 
 
 class DetachedPanel(QWidget):
@@ -1579,6 +1590,22 @@ class MainWindow(QMainWindow):
         self.rec_btn.setText("■ Stop" if busy else "● Record")
         self.rec_btn.setEnabled(busy or not self.capture.measuring())
 
+    def end_sound(self) -> None:
+        """A recording has ended by itself: whoever stands at the telescope does not look at the screen."""
+        if self.sequence.sound.isChecked():
+            QApplication.beep()
+
+    def _still_recording(self) -> str:
+        """What closing the program would break off, "" for nothing."""
+        ctx = self.ctx
+        if ctx.mosaic is not None and ctx.mosaic.active:
+            return "The Moon mosaic is still running."
+        if ctx.engine is not None and ctx.engine.recording:
+            return "A recording is still running."
+        if ctx.sequencer is not None and ctx.sequencer.active:
+            return "The repeated captures have not ended: the next one is still to come."
+        return ""
+
     def recording_failed(self, why: str, frames: int) -> None:
         """Say so in a window of its own: the message list is easily missed at the telescope."""
         if self._failed_box is not None:
@@ -1804,6 +1831,10 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, e) -> None:  # noqa: N802
         ctx = self.ctx
+        what = self._still_recording()
+        if what and not ask_close(self, what):
+            e.ignore()
+            return
         report.on_error = None
         notices.show_with(None)
         self.timer.stop()
@@ -1839,6 +1870,7 @@ class MainWindow(QMainWindow):
             s.split_mode = self.sequence.split.currentData()
             s.split_seconds = self.sequence.split_s.value()
             s.frame_log = self.sequence.frame_log.isChecked()
+            s.end_sound = self.sequence.sound.isChecked()
             s.stack_target = self.sequence.meter_aim.value()
             s.lookback_s = self.sequence.lookback.value()
             s.focus_metric = self.focus.metric_combo.currentText()

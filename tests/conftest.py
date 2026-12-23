@@ -18,6 +18,17 @@ def _isolated_settings(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _close_without_a_question(monkeypatch):
+    """A window that is closed while it records asks first, and nobody is there to answer. (Tests of the question set
+    ask_close themselves.)"""
+    try:
+        from planetary_imager.gui import main_window
+    except ImportError:  # (no Qt here: no window either)
+        return
+    monkeypatch.setattr(main_window, "ask_close", lambda parent, what: True)
+
+
+@pytest.fixture(autouse=True)
 def _no_old_notices():
     """What one test told is no news to the next one's window."""
     from planetary_imager import notices

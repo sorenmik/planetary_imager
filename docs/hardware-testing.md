@@ -106,6 +106,7 @@ planetary-imager --camera-probe <kind> --probe-report probe-<model>.txt
 | Auto exposure | **Auto once** settles on a bright target, with the level within the Capture tab's target. The gain steps look sensible (the gain unit differs per maker). |
 | Clipping | Stripes appear on a clipped area (a lamp, a sunlit roof) and the clipped-pixel count goes up. |
 | Recording | Record about 200 frames in 8 bit and in 16 bit. Open them in AutoStakkert!, PIPP or SER Player: the right size, the right colour mode, the timestamps rising. The `.txt` file next to each holds the camera, ROI, exposure, gain and frame rate. |
+| End of a recording | The computer makes a sound when a recording ends by itself, loud enough at the telescope. The size and the free space on the Sequence tab agree with the file and the disk. |
 | Long run | Ten minutes of preview, then a 2-minute recording: no growing delay, no error. |
 | Reconnect | Disconnect and connect again; close and restart the app: the camera is found again (chosen in the list by itself) and its settings come back. |
 | Unplug | Pull the USB cable during the preview: the app reports it and keeps running; after plugging in, ⟳ finds the camera again. |

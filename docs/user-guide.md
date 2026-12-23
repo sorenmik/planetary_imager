@@ -323,7 +323,12 @@ or no object. Type another duration to choose it yourself, tick the box to go ba
 You can also set a number of frames (whichever comes first ends the capture), and
 repeat every N minutes for a timelapse (measured start to start). With both set to *off*, a capture runs until
 you stop it. The line below the settings says what **● Record** in the toolbar will do with them: *stops by itself
-after 1 min 55 s*. While recording the button is **■ Stop**; what is recorded so far is kept.
+after 1 min 55 s*, how big the recording gets, and how much room is left on the disk (orange when that is too little).
+While recording the button is **■ Stop**; what is recorded so far is kept.
+
+**Sound at the end**: the computer's warning sound when a recording has ended by itself (after the last capture of a
+sequence, not after each), when it failed, and at the end of a Moon mosaic. Closing the program while it records asks
+first.
 
 Files are saved as `<Target>/YYYY-MM-DD/YYYY-MM-DD-HHMM_T-<Target>.ser`, where the time is the
 **midpoint** of the capture in UTC and T is tenths of a minute: WinJUPOS reads it directly. Each file

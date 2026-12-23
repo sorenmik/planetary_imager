@@ -1685,6 +1685,10 @@ rotation (what is imaged, in UV), not the hidden surface's 243 days. Jupiter at 
 2 minutes. The Sequence tab and the Object view warn, quietly, when the planned capture is longer
 (`info.capture_warning`); nothing is blocked, since derotation in WinJUPOS allows several times longer.
 
+The line below the settings also gives the size (`SequencePanel.room_text`: the bytes of the newest frame, times three when
+debayered, times the frame rate) and the free space (`FreeSpace`: asked in a thread every 10 s, since a network drive that
+is gone answers late). Too little room is said, not refused: the size is an estimate.
+
 The limit is also the default length of a capture (`SequencePanel.follow_limit`, *As long as the rotation allows*):
 rounded down to 5 s, at most `LONGEST_AUTO_S` (5 min: Uranus and Neptune allow far more, and the files get
 large), and `NO_LIMIT_S` (1 min) without a limit. It is set again when the object, the telescope or the image scale
@@ -2195,6 +2199,9 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
   `OutsideError` that was caught) is shown once per place in the code in the message list, and logged at most ten times. *Report a problem*
   (`gui/report_dialog.py`) composes a text to edit and post; nothing is sent. The site, the observer and the
   home folder's name are left out.
+* **At the end, and before it**: when the sequencer or a mosaic ends without being stopped, `end_sound` gives the system's
+  beep (Windows' default sound; on Linux it depends on the desktop). `closeEvent` asks first while something records
+  (`_still_recording`, `ask_close`), with "Go on recording" as the default.
 * **Notices** (`notices.py`): `tell(text)` puts one line in the message list, from any module and any thread. For
   what fails outside the program while nobody waits for the answer: settings, a frame log or a mosaic's list of
   tiles that cannot be saved, a recording's `.txt` file (the recording itself is fine), a GoTo or a guide pulse that the mount refuses in the background, a timed move whose

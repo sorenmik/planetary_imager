@@ -437,6 +437,8 @@ class MosaicPanel(Panel):
                 self.update_plan()
             return
         if not run.active and self._restore is not None:
+            if run.state != "stopped":
+                self.win.end_sound()
             self._restore_camera()
             self._dirty = True
             self._save_map_pending = True  # once the map shows the final state (below)

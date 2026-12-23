@@ -4,15 +4,19 @@ from __future__ import annotations
 
 import html
 import math
+import shutil
 import threading
 import time
+from pathlib import Path
 
 import pyqtgraph as pg
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QVBoxLayout
 
 from ...capture.sequencer import SequenceSpec
+from ...config import resolve_out_dir
 from .. import theme
+from ..moon_map import fmt_bytes
 from ..widgets import Panel, _spin, box_plot, style, tip
 
 
@@ -26,6 +30,36 @@ def fmt_duration_s(s: float) -> str:
     from ...bodies.info import fmt_duration
 
     return fmt_duration(s)
+
+
+class FreeSpace:
+    """How much room there is on the disk of the recordings. It is asked in a thread every 10 s: a network drive that is
+    gone takes its time to say so."""
+
+    def __init__(self) -> None:
+        self.folder = ""
+        self.bytes: int | None = None  # None: not known (yet)
+        self._asked = 0.0
+        self._asking = False
+
+    def look(self, folder: str) -> int | None:
+        now = time.monotonic()
+        if not self._asking and (folder != self.folder or now - self._asked > 10):
+            if folder != self.folder:
+                self.folder, self.bytes = folder, None
+            self._asked, self._asking = now, True
+            threading.Thread(target=self._ask, args=(folder,), name="free-space", daemon=True).start()
+        return self.bytes if folder == self.folder else None
+
+    def _ask(self, folder: str) -> None:
+        p = Path(folder)
+        try:
+            while not p.exists() and p != p.parent:  # (nothing recorded there yet)
+                p = p.parent
+            self.bytes = shutil.disk_usage(p).free
+        except OSError:
+            self.bytes = None
+        self._asking = False
 
 
 class SequencePanel(Panel):
@@ -52,8 +86,16 @@ class SequencePanel(Panel):
         f.addRow("Duration", self.seconds)
         f.addRow("", self.seconds_auto)
         f.addRow("Look back", self.lookback)
+        self.sound = QCheckBox("Sound at the end")
+        self.sound.setChecked(s.end_sound)
+        f.addRow("", self.sound)
+        self.free = FreeSpace()
+        self._was_active = False
+        self._plan_shown = ""  # in the Record button's tooltip
         lay.addWidget(g)
         self.lookback.valueChanged.connect(self._lookback_changed)
+        tip(self.sound, "The computer's warning sound when a recording has ended by itself: the last capture of a sequence, "
+                        "one that failed, or the Moon mosaic. Not when you press Stop.")
         tip(self.lookback, "Start each recording this many seconds before you press Record: the moment of steady "
                            "air that made you press it is in the file. The frames are kept in memory while "
                            "not recording (at most 512 MB: fewer seconds with large frames at a high frame "
@@ -139,6 +181,7 @@ class SequencePanel(Panel):
         lay.addWidget(g)
         self.plan = QLabel("")
         self.plan.setWordWrap(True)
+        self.plan.setTextFormat(Qt.TextFormat.RichText)
         lay.addWidget(self.plan)
         self.status = QLabel("idle")
         self.status.setWordWrap(True)
@@ -165,7 +208,8 @@ class SequencePanel(Panel):
                          "More, or 'until stopped', repeats the capture for a timelapse.")
         tip(self.interval, "Time from the start of one capture to the start of the next.\n"
                            "'back to back' starts the next capture straight away.")
-        tip(self.plan, "What ● Record at the top of the window does with these settings.")
+        tip(self.plan, "What ● Record at the top of the window does with these settings, how big the recording gets at the "
+                       "current frame rate, and how much room there is on the disk of the output folder.")
         tip(self.status, "Progress of the sequence and a summary of the last saved file.")
         tip(self.hint, "Planets (and the Sun) rotate: a capture longer than this smears detail when stacked. "
                        "The limit is how long a feature at the centre of the disk takes to move by the finest "
@@ -305,7 +349,11 @@ class SequencePanel(Panel):
         self._segments_logged = self._results_seen = 0
         try:
             self.ctx.sequencer.start(spec)
+            self._was_active = True
             self.win.log(f"Recording: {self.plan_text()}")
+            room, tight = self.room_text()
+            if tight:
+                self.win.log(f"⚠ The disk may get full: {room}")
         except Exception as e:  # noqa: BLE001
             self.win.log(f"Sequence: {e}")
         self.win.capture.show_locked()
@@ -333,12 +381,42 @@ class SequencePanel(Panel):
             txt += f"; then the next capture{start}, " + (f"{n} in all" if n else "until you press Stop")
         return txt
 
+    def room_text(self) -> tuple[str, bool]:
+        """How big the recording gets (at the current frame rate) and how much room there is; whether that is too
+        little: "5.4 GB, 212.0 GB free on the disk"."""
+        eng = self.ctx.engine
+        f = eng.latest() if eng is not None and eng.running else None
+        free = self.free.look(str(resolve_out_dir(self.win.capture.out_dir.text())))
+        room = f"{fmt_bytes(free)} free on the disk" if free is not None else ""
+        if f is None or eng.fps < 0.5:
+            return room, False
+        rgb = self.win.capture.debayer_on() and self.ctx.camera.info.bayer is not None
+        rate = f.data.nbytes * (3 if rgb else 1) * eng.fps
+        lengths = [x for x in (self.frames.value() / eng.fps, self.seconds.value()) if x]
+        n = int(self.repeat.value())
+        if not lengths:
+            need, txt = None, f"{fmt_bytes(rate * 60)} a minute"
+        else:
+            one = rate * min(lengths)
+            need, txt = one * max(1, n), f"about {fmt_bytes(one)}" + (" a capture" if n != 1 else "")
+            if n > 1:
+                txt += f", {fmt_bytes(need)} in all"
+        tight = free is not None and (free < need if need is not None else free < rate * 60)
+        return ", ".join(t for t in (txt, room) if t), tight
+
     def show_plan(self) -> None:
-        txt = f"● Record {self.plan_text()}."
+        room, tight = self.room_text()
+        plan = self.plan_text()
+        txt = f"● Record {plan}."
+        if room:
+            shown = html.escape(room[0].upper() + room[1:] + (": too little." if tight else "."))
+            txt += "<br>" + (f"<span style='color:{theme.ORANGE}'>⚠ {shown}</span>" if tight else shown)
         if self.plan.text() != txt:
             self.plan.setText(txt)
+        if self._plan_shown != plan:
+            self._plan_shown = plan
             tip(self.win.rec_btn, f"Record a SER file with the settings on the Sequence tab. Now set: it "
-                                  f"{self.plan_text()}.\nWhile recording this button is ■ Stop: it ends the capture and "
+                                  f"{plan}.\nWhile recording this button is ■ Stop: it ends the capture and "
                                   "any repeats, or the Moon mosaic. What is recorded so far is kept.")
 
     def progress_text(self, rs: dict) -> str:
@@ -346,7 +424,7 @@ class SequencePanel(Panel):
         mosaic = self.ctx.mosaic is not None and self.ctx.mosaic.active  # (it has limits of its own)
         frames, seconds = (0, 0.0) if mosaic else (int(self.frames.value()), self.seconds.value())
         return (f"  ● REC {rs['frames']}" + (f" of {frames}" if frames else "") + f" f / {rs['elapsed']:.1f}"
-                + (f" of {seconds:g}" if seconds else "") + " s")
+                + (f" of {seconds:g}" if seconds else "") + f" s, {fmt_bytes(rs['bytes'])}")
 
     def on_tick(self) -> None:
         self.follow_limit()  # (it changes slowly with the distance, at once with the telescope and the image scale)
@@ -367,6 +445,10 @@ class SequencePanel(Panel):
         for r in saved[self._segments_logged:]:  # a cut capture: each file as it is saved
             self.win.log(f"Saved {r.path.name} ({r.frames} frames, {fmt_duration_s(r.duration_s)})")
         self._segments_logged = len(saved) if st else 0
+        ended = self._was_active and not seq.active
+        self._was_active = seq.active
+        if ended and not seq.told_to_stop:
+            self.win.end_sound()
         new = seq.results[self._results_seen:]
         self._results_seen += len(new)
         for r in new:
@@ -376,8 +458,12 @@ class SequencePanel(Panel):
             elif len(r.segments) > 1 and r.path is not None:
                 self.win.log(f"Saved {r.path.name}: the capture was cut into {len(r.segments)} files")
             elif r.path is not None:
+                try:
+                    size = f", {fmt_bytes(r.path.stat().st_size)}"
+                except OSError:  # (moved away already)
+                    size = ""
                 self.win.log(f"Saved {r.path} ({r.frames} frames, {fmt_duration_s(r.duration_s)}, "
-                             f"{r.dropped} dropped)")
+                             f"{r.dropped} dropped{size})")
         if seq.results:
             r = seq.results[-1]
             name = r.path.name if r.path else "–"
