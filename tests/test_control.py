@@ -117,6 +117,47 @@ def test_surface_source_tracks_moon():
         eng.stop()
 
 
+def test_after_a_goto_only_the_same_field_is_taken_for_it():
+    """In a wrong field a shift is always found too, and over many frames its score is now and then good enough: once a
+    click ended "centred" on a spot 700" away."""
+    from planetary_imager.hardware.camera import Roi
+
+    sky = SimSky("moon")
+    sky.optics.drift_ra = sky.optics.drift_dec = sky.optics.pe_amplitude = 0.0
+    cam = SimCamera(sky)
+    cam.open()
+    try:
+        cam.set_roi(Roi(0, 0, cam.info.max_width, cam.info.max_height, 1))
+        cam.set_control("gain", 0)
+        cam.set_control("exposure", 20000)
+        cam.start()
+
+        def frame(east, north):
+            sky.manual_offset = np.array([east, north], float)
+            cam.read_frame(5000)
+            return cam.read_frame(5000), np.array(sky.object_sensor_pos(cam.info))
+
+        ref, p0 = frame(300, 200)
+        spot = (900.0, 700.0)
+        rng = np.random.default_rng(1)
+        for to in ((190, 130), (420, 290), (300, 200)):  # as it should; the last: it did not move at all
+            f, p = frame(*to)
+            src = SurfaceSource()
+            src.set_reference(ref, spot)
+            assert src.jumped(f, tuple(p - p0)), to
+            assert np.hypot(*(np.array(src.point) - spot - (p - p0))) < 6, to
+        for to in ((-250, -330), (-300, 200)):  # another field, whatever was expected
+            f, _ = frame(*to)
+            for _ in range(60):
+                src = SurfaceSource()
+                src.set_reference(ref, spot)
+                r = cam.roi
+                assert not src.jumped(f, (rng.uniform(-0.7, 0.7) * r.w, rng.uniform(-0.6, 0.6) * r.h)), to
+                assert src.point == spot  # (nothing changed)
+    finally:
+        cam.close()
+
+
 def test_surface_lock_holds_the_field_and_centres_a_clicked_spot():
     sky, mount, cam, eng = _rig("moon", roi=Roi(1048, 640, 1000, 800))
     sky.optics.drift_ra, sky.optics.drift_dec = 0.8, -0.6  # the field would slide ~5 px/s

@@ -12,12 +12,17 @@ import numpy as np
 
 from ..capture.engine import CaptureEngine, FrameTap
 from ..hardware.camera import Frame
-from ..hardware.mount import Mount
+from ..hardware.mount import Mount, MountError
 from ..imaging.debayer import luma
-from ..imaging.tracking import FOLLOW_MIN_RESPONSE, find_disk, follow_shift, frame_small_luma
+from ..imaging.tracking import FOLLOW_MIN_RESPONSE, alike, find_disk, follow_shift, frame_small_luma
+from ..notices import OutsideError, tell
 from .field import SkyAngle, rotate_sky, wrap180
 
 log = logging.getLogger(__name__)
+
+
+MIN_COMMON_PX = 40  # (of the small copy, 320 px wide) that two pictures must share to be matched after a GoTo
+MIN_ALIKE = 0.45  # and how much those parts must be alike (tracking.alike)
 
 
 # --------------------------------------------------------------------------- position sources
@@ -63,6 +68,31 @@ class SurfaceSource(PositionSource):
     def aim(self, x: float, y: float) -> None:
         """Report this surface point from now on (sensor px as seen in the latest frames)."""
         self.point = (x - self.motion[0], y - self.motion[1])
+
+    def jumped(self, f: Frame, by: tuple[float, float]) -> bool:
+        """After a GoTo that should have moved the picture by about `by` px: find how far it really did, and go on from
+        this frame. Only what both pictures should have in common is matched: after a click in a corner that is a
+        quarter of them, and the match of the whole frames ends at half a frame. False: it is not there."""
+        ref, ref_roi, point, motion = self._ref, self._ref_roi, self.point, self.motion
+        if ref is None:
+            return False
+        small, sc = frame_small_luma(f, self.width)
+        if small.shape != ref.shape:
+            return False
+        h, w = ref.shape
+        ix = round((motion[0] + by[0] - f.roi.x + ref_roi.x) * sc[0])
+        iy = round((motion[1] + by[1] - f.roi.y + ref_roi.y) * sc[1])
+        cw, ch = w - abs(ix), h - abs(iy)
+        if min(cw, ch) < MIN_COMMON_PX:
+            return False
+        x, y = max(0, ix), max(0, iy)
+        dx, dy, r = follow_shift(ref[y - iy:y - iy + ch, x - ix:x - ix + cw], small[y:y + ch, x:x + cw])
+        if not (np.isfinite(dx) and np.isfinite(dy) and r >= self.min_response) \
+                or alike(ref, small, ix + dx, iy + dy) < MIN_ALIKE:
+            return False
+        self.set_reference(f, (point[0] + (ix + dx) / sc[0] + f.roi.x - ref_roi.x,
+                               point[1] + (iy + dy) / sc[1] + f.roi.y - ref_roi.y))
+        return True
 
     def _match(self, f: Frame) -> tuple[tuple[float, float], float] | None:
         """(motion since the reference, response), without changing any state (safe from any thread)."""
@@ -227,6 +257,9 @@ def calibrate(mount: Mount, tap: FrameTap, src: PositionSource, step_ms: int = 1
 
 
 # --------------------------------------------------------------------------- lock-on loop
+GOTO_TIMEOUT_S = 60.0
+GOTO_SETTLE_S = 0.5  # a telescope shakes a moment after a GoTo
+FIND_AGAIN_S = 6.0  # the spot must be found again this long after a GoTo
 LET_GO_AFTER = 5  # corrections in a row that did not help (see LockOn._not_helping)
 LET_GO_WHY = (f"{LET_GO_AFTER} corrections in a row did not help, the error only grew. Calibrate again: the telescope "
               "may have changed sides of the pier, or the camera was turned. Or the mount is not tracking")
@@ -243,6 +276,10 @@ class LockSettings:
     once: bool = False  # stop as soon as the object is on target (centre a clicked spot, then let go)
 
 
+class SpotLost(OutsideError):
+    pass
+
+
 class LockOn:
     def __init__(self, engine: CaptureEngine, mount: Mount, cal: Calibration, src: PositionSource,
                  target: tuple[float, float], settings: LockSettings | None = None,
@@ -254,8 +291,10 @@ class LockOn:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._integral = np.zeros(2)
+        self._goto: np.ndarray | None = None  # for the way to a new spot, see aim()
+        self._new_aim = False
         self._tries: list[tuple[np.ndarray, np.ndarray]] = []  # (error, how far it was corrected) since the last lock
-        self.state = "idle"  # idle | correcting | locked | centred | lost | let go | error
+        self.state = "idle"  # idle | moving | correcting | locked | centred | lost | let go | error
         self.why = ""  # why it ended by itself (let go, error)
         self.error_px: np.ndarray | None = None
         self.history: list[tuple[float, float, float]] = []  # (t, ex, ey): the averaged errors acted on
@@ -268,6 +307,53 @@ class LockOn:
     @property
     def active(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
+
+    def aim(self, x: float, y: float, px_per_arcsec: np.ndarray | None = None) -> None:
+        """Bring this spot of the surface (sensor px in the latest frames) to the target. px_per_arcsec
+        (Calibration.px_per_arcsec): a long way is made with one GoTo, and only the rest with pulses, which take
+        three seconds for 19"."""
+        self.src.aim(x, y)
+        self._goto, self._new_aim = px_per_arcsec, True
+        self.state = "correcting"  # (not "locked" until it has measured the new error)
+
+    def _go(self, tap: FrameTap, px_per_arcsec: np.ndarray, e: np.ndarray) -> bool:
+        """Move the object by e (px) with a GoTo, and find it again. False: the mount refused it."""
+        d_ra, d_dec = np.linalg.solve(px_per_arcsec, e)
+        self.state = "moving"
+        try:
+            self.mount.goto_offset(float(d_ra), float(d_dec))
+            end = time.monotonic() + GOTO_TIMEOUT_S
+            self._stop.wait(0.2)
+            while self.mount.is_slewing():
+                if self._stop.wait(0.1):
+                    self.mount.abort()
+                    return True
+                if time.monotonic() > end:
+                    raise MountError(f"the mount is still moving after {GOTO_TIMEOUT_S:.0f} s")
+        except MountError as err:
+            log.warning("GoTo to a clicked spot: %s", err)
+            if self._stop.is_set():
+                return True
+            tell(f"The mount did not carry out a GoTo to the clicked spot ({err}). It goes there with small corrections, "
+                 "which takes longer", key="GoTo to a clicked spot")
+            return False
+        self._stop.wait(GOTO_SETTLE_S)
+        self._tries.clear()
+        self._integral[:] = 0
+        since, t0 = time.time(), time.monotonic()
+        tap.clear()
+        while not self._stop.is_set():
+            f = tap.get(timeout=0.5)
+            if f is not None and f.exposure_start >= since and f.roi_sure:
+                if self.src.jumped(f, (float(e[0]), float(e[1]))):
+                    return True
+                # not where it should be: it may have gone only a part of the way, or not at all
+                if time.monotonic() - t0 > 1.5 and self.src.jumped(f, (0.0, 0.0)):
+                    return True
+            if time.monotonic() - t0 > FIND_AGAIN_S:
+                raise SpotLost("the spot was not found again after the GoTo. Click again. If this happens each time, "
+                               "check the image scale (Setup tab: Image scale → Measure)")
+        return True
 
     def start(self) -> None:
         self._stop.clear()
@@ -332,13 +418,19 @@ class LockOn:
             if p is not None:
                 self._record(f, p)
 
+    def _calibration(self) -> Calibration:
+        return self.cal.at(self.sky.read()) if self.sky is not None else self.cal
+
     def _run(self) -> None:
         tap = self.engine.add_tap(64)
         last_ok = time.monotonic()
         try:
             while not self._stop.is_set():
+                self._new_aim = False
                 p = average_position(tap, self.src, seconds=self.s.interval_s, timeout=self.s.interval_s * 3,
                                      on_point=self._record)
+                if self._new_aim:  # (another spot was clicked meanwhile)
+                    continue
                 if p is None:
                     self.state = "lost"
                     if time.monotonic() - last_ok > self.s.lost_timeout_s:
@@ -357,6 +449,11 @@ class LockOn:
                         self.state = "centred"
                         break
                     continue
+                goto, self._goto = self._goto, None
+                if goto is not None and max(np.abs(self._calibration().pulses_for(e))) > self.s.max_pulse_ms:
+                    if self._go(tap, goto, e):
+                        last_ok = time.monotonic()
+                        continue
                 if self._not_helping(e):
                     self.state, self.why = "let go", LET_GO_WHY
                     log.warning("lock-on let go; errors: %s px", [np.round(a).tolist() for a, _ in self._tries[-9:]])
@@ -364,7 +461,7 @@ class LockOn:
                 self.state = "correcting"
                 self._integral = np.clip(self._integral + e, -50, 50)
                 u = self.s.kp * e + self.s.ki * self._integral
-                cal = self.cal.at(self.sky.read()) if self.sky is not None else self.cal
+                cal = self._calibration()
                 ms_ra, ms_dec = cal.pulses_for(u)
                 ms_ra = float(np.clip(ms_ra, -self.s.max_pulse_ms, self.s.max_pulse_ms))
                 ms_dec = float(np.clip(ms_dec, -self.s.max_pulse_ms, self.s.max_pulse_ms))

@@ -461,8 +461,9 @@ rather than continuous Auto.
 What is tracked follows Capture → Follow: the planet's disk, or (Surface) the whole field.
 
 On the Moon (Surface), **click a crater in the live view** to bring it to the centre. With Lock on it is
-held there afterwards; without, the mount stops once it is centred. Centring moves the mount with guide
-pulses, so a long way across the field takes a while.
+held there afterwards; without, the mount stops once it is centred. A long way is made with one GoTo, and guide
+pulses do the last few arcseconds. Close to the meridian, where a GoTo could turn the telescope over to the other
+side of the pier, and with a mount that refuses the GoTo, pulses go the whole way: that can take half a minute.
 
 On an alt-az mount the sky slowly turns on the sensor (field rotation); on an equatorial mount it turns
 180° at a meridian flip. Both are read from the mount (if it tells them) and compensated, so lock-on and the Moon mosaic
@@ -712,6 +713,7 @@ the complete log, `app.log`.
 | "Refused a relative GoTo" / "the picture moved … of what the mount was told" | The mount's clutches are tight, and focal length, Barlow and pixel size are right (Setup tab); then calibrate again. |
 | A file named `.recording-….ser.part` | A recording that was cut short (the program or the computer stopped), or that another program held open. Rename it to end in `.ser`: the frames can be read, but may lack their times. |
 | Frames dropped while recording | The disk is too slow: watch the queue % in the status bar; use a smaller ROI or 8 bit. |
+| "The spot was not found again after the GoTo" | The GoTo went too far or not far enough: measure the image scale (Setup → Image scale → Measure). Then click again. |
 | "Lock-on let go" | The corrections pushed the object away. Calibrate again: the camera was turned, or the telescope is on the other side of the pier. And check that the mount is tracking. |
 | The Object view is turned or mirrored wrong | Calibrate lock-on (Mount tab); without it, drag the picture to match and use ⇋ (or set it on the Setup tab). |
 | The Object view's Sun is a plain disk | Today's image needs the internet once; the messages say if the download failed. |

@@ -2262,29 +2262,78 @@ class MountPanel(Panel):
         if eng.recording:
             self.win.log("Stop recording before centring a spot (the frames would jump)")
             return
+        lk = self.ctx.lock or self._centring
+        if lk is not None and lk.active and lk.state == "moving":
+            self.win.log("The mount is still on its way: click again when it has arrived")
+            return
+        centre = (cam.roi.x + cam.roi.w / 2, cam.roi.y + cam.roi.h / 2)
+        way, note = self._way_to(np.array([centre[0] - x, centre[1] - y]))
+        if way is not None and not self.win.may_move_near_sun("Centring the spot"):
+            return
         # the stabiliser holds the current field; while the mount moves it on purpose it must let go,
         # and afterwards hold the new field (see on_tick)
         eng.stabilizer.pause(True)
         self._reaiming = True
-        centre = (cam.roi.x + cam.roi.w / 2, cam.roi.y + cam.roi.h / 2)
         lk = self.ctx.lock
         if lk is not None and isinstance(lk.src, SurfaceSource):
-            lk.src.aim(x, y)
             lk.target = np.array(centre)
-            lk.state = "correcting"  # (not "locked" until it has measured the new error)
-            self.win.log("Lock-on: centring the clicked spot")
+            lk.aim(x, y, way)
+            self.win.log("Lock-on: centring the clicked spot" + note)
             return
         if self._centring is not None:
             self._centring.stop()
         src = self._source()
         if src is None:
             return
-        src.aim(x, y)
         self._centring = LockOn(eng, m, cal, src, centre, LockSettings(kp=self.kp.value(), interval_s=0.5,
                                                                        deadband_px=max(3.0, self.deadband.value()),
                                                                        once=True), sky=self.ctx.sky_angle)
+        self._centring.aim(x, y, way)
         self._centring.start()
-        self.win.log("Centring the clicked spot")
+        self.win.log("Centring the clicked spot" + note)
+
+    def _way_to(self, d_px: np.ndarray) -> tuple[np.ndarray | None, str]:
+        """How a GoTo moves the object (Calibration.px_per_arcsec), or None when pulses must do for the way d_px; and
+        what to say about it. The image scale is the Moon tab's plate solve, or else the telescope's on the Setup tab."""
+        from ..control.guiding import LockSettings
+
+        cal, sa = self.ctx.calibration, self.ctx.sky_angle
+        cal = cal.at(sa.read()) if sa is not None else cal
+        scale = self.ctx.image_scale()
+        fr = self.win.moon.tracker.frame if self.win.moon.tracker is not None else None
+        if (fr is None and not scale) or max(np.abs(cal.pulses_for(d_px))) <= LockSettings().max_pulse_ms:
+            return None, ""
+        if self.goto_may_flip():
+            return None, (". Slowly, with small corrections: a GoTo this close to the meridian could turn the telescope "
+                          "over to the other side of the pier")
+        return cal.px_per_arcsec(fr.px_to_sky if fr is not None else np.eye(2) * scale, self.declination()), ""
+
+    def declination(self) -> float:
+        """The mount's, for how much sky a move in RA is; the object's own when the mount's cannot be right (it is not
+        aligned). The Moon is never beyond 29°, the planets hardly further."""
+        at = self.radec()
+        if at is not None and abs(at[1]) < 35:
+            return at[1]
+        return self.win.body_view().dec if self.win.capture.body_key() else 0.0
+
+    def goto_may_flip(self) -> bool:
+        """Whether even a small GoTo could take the telescope to the other side of the pier: an equatorial mount that
+        has tracked the object to the meridian, or past it, does that at its next GoTo."""
+        from ..hardware.mount import local_sidereal_time
+
+        sa = self.ctx.sky_angle
+        if sa is None or sa.mount_type != "eq" or self.ctx.sky is not None:  # (the simulated one stays where it is)
+            return False
+        at = self.radec()
+        ra_h = self.win.body_view().ra / 15 if self.win.capture.body_key() else at[0] if at is not None else None
+        if ra_h is None:
+            return True
+        ha = (local_sidereal_time(self.win.lunar_site().longitude) - ra_h + 12.0) % 24.0 - 12.0
+        if ha < -0.1:
+            return False
+        if ha < 0.1 or sa.pier_side is None:
+            return ha < 1.0  # (a mount that does not tell its side has changed it by then: few track on for longer)
+        return sa.pier_side == "W"  # still looking from the west side, as at the eastern sky
 
     def calibrate(self) -> None:
         from ..control.guiding import calibrate
@@ -2999,10 +3048,7 @@ class MoonPanel(Panel):
         sa = self.ctx.sky_angle
         cal = self.ctx.calibration
         cal = cal.at(sa.read()) if sa is not None else cal
-        at = self.win.mount_panel.radec()
-        # (a mount that is not aligned may say anything; the Moon is never beyond 29°)
-        dec = at[1] if at is not None and abs(at[1]) < 35 else fr.view.dec
-        cmd = np.linalg.solve(cal.px_per_arcsec(fr.px_to_sky, dec), d)
+        cmd = np.linalg.solve(cal.px_per_arcsec(fr.px_to_sky, self.win.mount_panel.declination()), d)
         if not self.win.may_move_near_sun("Go to", float(cmd[0]), float(cmd[1])):
             return
         if self.ctx.lock:

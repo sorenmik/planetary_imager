@@ -70,7 +70,7 @@ The first release. For Windows (x64), Linux (x64) and Linux on ARM64 (Raspberry 
 - **Focus, ADC and collimation helpers**: live sharpness meter with memory, blue–red dispersion arrow,
   defocused-star donut, in-focus star and planet-limb collimation with learned screws.
 - **The Moon**: lunar plate solving against NASA maps (they come with the app: no internet needed), live feature names on the video, click a spot to
-  centre it, Go to a feature by name.
+  centre it (a GoTo for a long way, then guide pulses), Go to a feature by name.
 - **Moon mosaics** fitted to the sunlit Moon, with automatic slews and tiles placed by matching lunar
   features.
 - **Mounts without extra software**: OnStep / OnStepX, ZWO AM3/AM5/AM7, Meade LX200 and compatibles,

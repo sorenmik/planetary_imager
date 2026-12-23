@@ -191,6 +191,27 @@ def follow_shift(a: np.ndarray, b: np.ndarray) -> tuple[float, float, float]:
     return dx, dy, float(k.sum())
 
 
+def alike(a: np.ndarray, b: np.ndarray, dx: float, dy: float) -> float:
+    """Whether b really is a moved by (dx, dy) px: how well the details in their shared part agree (1: the same, about
+    0: something else). follow_shift() always finds a shift, and between two different fields its response is no proof:
+    above FOLLOW_MIN_RESPONSE in 2 % of the tries with whole frames, 40 % with parts of them. This was at most 0.37
+    for 4000 wrong shifts on the Moon and the Sun, and above 0.9 for 99 % of the right ones."""
+    h, w = a.shape
+    ix, iy = round(dx), round(dy)
+    cw, ch = w - abs(ix), h - abs(iy)
+    if min(cw, ch) < 30:
+        return 0.0
+    x, y = max(0, ix), max(0, iy)
+    p, q = _details(a)[y - iy:y - iy + ch, x - ix:x - ix + cw], _details(b)[y:y + ch, x:x + cw]
+    p, q = p - p.mean(), q - q.mean()
+    return float((p * q).sum() / max(1e-9, float(np.sqrt((p * p).sum() * (q * q).sum()))))
+
+
+def _details(img: np.ndarray) -> np.ndarray:
+    f = img.astype(np.float32)
+    return cv2.GaussianBlur(f, (0, 0), 1.0) - cv2.GaussianBlur(f, (0, 0), 6.0)
+
+
 @lru_cache(maxsize=4)
 def _window(w: int, h: int) -> np.ndarray:
     return cv2.createHanningWindow((w, h), cv2.CV_32F)

@@ -1178,9 +1178,20 @@ flowchart LR
   calibration lets go never in seeing up to 8 px, and about once in 7 hours in wind that swings the picture by 15 px.
   A reversed calibration is noticed after 5 corrections, one reversed axis after 6 or 7, one turned by 90° after 6
   (later when the object was far off). The message says why, and the button goes back to Lock.
-* Centring a clicked spot uses the same loop with a 0.5 s interval. Because it moves with guide pulses
-  (at most 2.5 s per step), a move across most of a full-sensor field takes tens of seconds; **Go to**
-  (Moon tab) instead makes a GoTo first and uses the loop only for the last few arcseconds.
+* **Centring a clicked spot** (`MountPanel.picked`, `LockOn.aim`) uses the same loop with a 0.5 s interval. Pulses
+  alone took 31 s for 200″ (at most 2.5 s per step, 19″). So when the way is longer than one such pulse, a GoTo comes
+  first and the loop does the rest: 3 to 7 s for any distance in the simulator. The GoTo's direction comes from
+  the calibration, its length from the image scale: the Moon tab's solve, or else the Setup tab's.
+  Afterwards `SurfaceSource.jumped` matches only the part that both pictures should share (a quarter after a click
+  in a corner, where matching the whole pictures fails) and takes the new picture as its reference. A match always
+  finds some shift, and in a wrong field its response passes in up to 40 % of the tries, so the details of both
+  pictures must agree there too (`tracking.alike`: at most 0.37 for wrong shifts, above 0.9 for nearly all right ones,
+  about 0.6 in a dark and noisy picture; the limit is 0.45). If the spot is not found again within 6 s, the message
+  says so and the centring (or the lock) ends.
+* Pulses go the whole way when the mount refuses the GoTo (said in the messages), and when `goto_may_flip`: an
+  equatorial mount that has tracked the object to the meridian or past it changes sides of the pier at its next
+  GoTo, however small. That is from 6 minutes before the meridian until the mount tells that it has changed sides,
+  or for an hour when it does not tell.
 
 ### Mount type: field rotation and meridian flips
 
@@ -2154,7 +2165,7 @@ keeps them away from the real `config/settings.json`):
 | `test_bodies.py` | planets and the Sun against JPL Horizons (position, size, central meridian, tilt, axis angle), when the Moon is highest, Galilean and Saturn's moons and the middle of the Galilean moons' transits against Horizons, moon events, the rotation limit against Tanga's rule, the Great Red Spot's transit and its online sources (saved answers), the Object view's orientation and rotation arrow, the simulator's planet and Sun scenes |
 | `test_scale.py` | the limb of rendered planets (full, gibbous, crescent, nearly full), the scale measured on the simulated camera with a wrong Barlow, what cannot be measured (Saturn, over-exposed, blurred, cut by the frame, no frames), the Moon close-up scale search |
 | `test_start.py` | the program on any computer: started on the Moon without its maps, folders with letters like ø (maps, today's Sun, mosaic files, the theme's icons), decimals typed with a point or a comma in any language; a minimised window and a hidden tab do no work |
-| `test_gui_use.py` | the window in use: a well exposed first picture of every simulated object, in the middle of the sensor; where a recording was saved, a recording that fails reported and not repeated for ever, the mouse wheel scrolling a tab without changing a value, *Go to* with a name as typed; the ■ button during a GoTo and a calibration, the mount stopped on disconnect and on closing, an unplugged camera; Jupiter's moon events following a changed time; a slow mount never holds up the window; the Moon tab's Go to with mounts of different guide rates |
+| `test_gui_use.py` | the window in use: a well exposed first picture of every simulated object, in the middle of the sensor; where a recording was saved, a recording that fails reported and not repeated for ever, the mouse wheel scrolling a tab without changing a value, *Go to* with a name as typed; the ■ button during a GoTo and a calibration, the mount stopped on disconnect and on closing, an unplugged camera; Jupiter's moon events following a changed time; a slow mount never holds up the window; the Moon tab's Go to with mounts of different guide rates; a click on the Moon: a GoTo for a long way, pulses for a short one, when the mount refuses and near the meridian; stopped, locked, not found again |
 | `test_moon_maps.py` | the Moon maps that come with the program (no download, exact enough, damaged), those of an older version; the download broken off, damaged or offline: nothing half is kept, the next try works; damaged maps downloaded again; not for the Sun |
 | `test_stop.py` | stopping: `halt`, the limit on a relative GoTo, lock-on letting go with a wrong calibration but not in poor seeing, long guide pulses, Sky-Watcher tracking on after a disconnect; a calibration and a mosaic stopped (and the tracking rate put back), a slipping clutch; a camera that goes silent during a recording; the dropped-frame count |
 | `test_live_view.py` | the zoom steps with Fit in its place; zooming out through 100 % to 12.5 %, the label and the sky per screen pixel; the point under the pointer kept; drag to pan (clamped at the edges) without a click; a click sent after the double-click wait; double-click Fit ↔ 100 % without a click |

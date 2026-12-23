@@ -572,3 +572,139 @@ def test_window_never_waits_for_a_slow_mount(app, tmp_path, monkeypatch):
         w.ctx.mount = None
         w.close()
         pump(app, 0.3)
+
+
+# ------------------------------------------------------------------ a click on the Moon
+@pytest.fixture
+def moon(app, window, with_mount):
+    """The whole sensor on the Moon's surface, the mount calibrated. .at(dx, dy): the spot that far from the middle
+    (arcsec along the sensor), in px; .off(x, y): how far that spot of the Moon is from the middle now (arcsec)."""
+    from types import SimpleNamespace
+
+    from planetary_imager.control.guiding import Calibration
+    from planetary_imager.hardware.camera import Roi
+    from planetary_imager.hardware.mount import SIDEREAL_ARCSEC_PER_S
+
+    m, sky, cam, eng = with_mount, window.ctx.sky, window.ctx.camera, window.ctx.engine
+    window.capture.set_body("moon")
+    window.moon.on.setChecked(False)  # (the scale then comes from the Setup tab; and nothing is solved meanwhile)
+    sky.optics.drift_ra = sky.optics.drift_dec = sky.optics.pe_amplitude = 0.0
+    m.reset_to(*sky.target_radec())
+    sky.manual_offset = np.array([300.0, 200.0])
+    eng.set_roi(Roi(0, 0, cam.info.max_width, cam.info.max_height, 1))
+    _settled(app, window)
+    window.mount_panel.kp.setValue(0.7)
+    east_north = np.diag([np.cos(np.radians(sky.target_radec()[1])), 1.0]) * 0.5 * SIDEREAL_ARCSEC_PER_S / 1000
+    window.ctx.calibration = Calibration(-np.linalg.inv(sky.sensor_to_sky_matrix(cam.info)) @ east_north)
+    scale, r = sky.pixel_scale(cam.info), cam.roi
+    middle = np.array([r.x + r.w / 2, r.y + r.h / 2])
+    zero = np.array(sky.object_sensor_pos(cam.info))
+    gotos = []
+    goto = m.goto_offset
+    m.goto_offset = lambda *a: (gotos.append(a), goto(*a))
+    return SimpleNamespace(
+        gotos=gotos, panel=window.mount_panel, log=lambda: window.logbox.toPlainText(),
+        at=lambda dx, dy: tuple(middle + np.array([dx, dy]) / scale),
+        off=lambda x, y: float(np.hypot(*(np.array([x, y]) + sky.object_sensor_pos(cam.info) - zero - middle))) * scale)
+
+
+@pytest.mark.parametrize("way, gotos", [((12, 8), 0), ((-150, 100), 1), ((185, 138), 1)])
+def test_a_click_far_from_the_middle_uses_a_goto(app, window, moon, way, gotos):
+    """With pulses alone 200" took half a minute. The last one is in a corner: a quarter of the picture stays."""
+    spot = moon.at(*way)
+    t = time.time()
+    moon.panel.picked(*spot)
+    assert pump(app, 40, lambda: "Clicked spot centred" in moon.log()), moon.log()[-300:]
+    assert len(moon.gotos) == gotos and moon.off(*spot) < 3
+    assert time.time() - t < 25  # (about 5 s when the computer is not busy)
+    pump(app, 0.7)
+    assert not moon.panel._reaiming
+
+
+def test_a_click_while_locked_uses_a_goto_and_holds_the_new_spot(app, window, moon):
+    moon.panel.lock_b.setChecked(True)
+    lock = window.ctx.lock
+    assert pump(app, 20, lambda: lock.state == "locked")
+    spot = moon.at(130, -90)
+    moon.panel.picked(*spot)
+    assert pump(app, 20, lambda: lock.state == "moving")
+    moon.panel.picked(*moon.at(0, 50))  # not now
+    assert "still on its way" in moon.log()
+    assert pump(app, 40, lambda: lock.state == "locked" and not moon.panel._reaiming)
+    assert len(moon.gotos) == 1 and moon.off(*spot) < 4
+    pump(app, 2.0)
+    assert lock.active and moon.off(*spot) < 4
+    moon.panel.lock_b.setChecked(False)
+
+
+def test_a_click_with_a_mount_that_refuses_the_goto(app, window, moon, with_mount):
+    """A Celestron that is not aligned: with pulses then, and said."""
+    from planetary_imager.hardware.mount import MountError
+
+    def refuse(*a):
+        raise MountError("the mount is not aligned")
+
+    with_mount.goto_offset = refuse
+    spot = moon.at(40, 0)
+    moon.panel.picked(*spot)
+    assert pump(app, 40, lambda: "Clicked spot centred" in moon.log()), moon.log()[-300:]
+    assert moon.off(*spot) < 3
+    assert "did not carry out a GoTo to the clicked spot (the mount is not aligned)" in moon.log()
+
+
+def test_a_click_whose_spot_is_not_found_again_ends(app, window, moon, monkeypatch):
+    from planetary_imager.control import guiding
+
+    monkeypatch.setattr(guiding, "FIND_AGAIN_S", 2.0)
+    real = window.ctx.mount.goto_offset
+    window.ctx.mount.goto_offset = lambda ra, dec: real(6 * ra, 6 * dec)  # a wrong image scale
+    moon.panel.picked(*moon.at(120, 90))
+    assert pump(app, 30, lambda: "⚠ Centring stopped: the spot was not found again" in moon.log()), moon.log()[-300:]
+    pump(app, 0.7)
+    assert not moon.panel._reaiming and moon.panel._centring is None  # (the stabiliser holds the field again)
+
+
+def test_stop_during_the_goto_of_a_click(app, window, moon, with_mount):
+    window.ctx.sky.optics.goto_deg_s = 0.004
+    moon.panel.picked(*moon.at(-170, 0))
+    assert pump(app, 15, with_mount.is_slewing)
+    pump(app, 0.3)
+    _stop_button(window).click()
+    assert not with_mount.is_slewing()
+    assert pump(app, 10, lambda: moon.panel._centring is None)
+    at = with_mount.true_radec()
+    pump(app, 1.0)
+    assert with_mount.true_radec() == pytest.approx(at, abs=1e-5)
+
+
+def test_near_the_meridian_a_click_uses_pulses(app, window, moon, monkeypatch):
+    """There even a small GoTo can take the telescope to the other side of the pier."""
+    from types import SimpleNamespace
+
+    from planetary_imager.hardware import mount
+
+    p, view = moon.panel, window.body_view()
+    monkeypatch.setattr(window, "body_view", lambda: SimpleNamespace(ra=view.ra, dec=view.dec))
+    sky = window.ctx.sky
+
+    def flips(ha, pier_side, mount_type="eq"):
+        monkeypatch.setattr(mount, "local_sidereal_time", lambda lon, when=None: (view.ra / 15 + ha) % 24)
+        window.ctx.sky = None  # (as with a real mount)
+        window.ctx.sky_angle = SimpleNamespace(mount_type=mount_type, pier_side=pier_side, read=lambda: None)
+        try:
+            return p.goto_may_flip()
+        finally:
+            window.ctx.sky = sky
+
+    real = window.ctx.sky_angle
+    assert [flips(ha, None) for ha in (-3, -0.05, 0.05, 0.6, 1.5)] == [False, True, True, True, False]
+    assert [flips(ha, "W") for ha in (-3, 0.05, 0.6, 1.5)] == [False, True, True, True]  # not turned over yet
+    assert [flips(ha, "E") for ha in (0.05, 0.6, 1.5)] == [True, False, False]  # turned over
+    assert not flips(0.05, None, "altaz")
+    window.ctx.sky_angle = real
+    monkeypatch.setattr(p, "goto_may_flip", lambda: True)
+    spot = moon.at(35, 0)
+    p.picked(*spot)
+    assert "Slowly, with small corrections: a GoTo this close to the meridian" in moon.log()
+    assert pump(app, 40, lambda: "Clicked spot centred" in moon.log())
+    assert moon.gotos == [] and moon.off(*spot) < 3
