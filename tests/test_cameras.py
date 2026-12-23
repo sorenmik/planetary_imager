@@ -183,6 +183,29 @@ def test_contract_svbony_fake_mono_right_aligned():
                                                 right_aligned=True)))
 
 
+@pytest.mark.parametrize("can_restore", [True, False])
+def test_svbony_settings_of_another_program_are_forgotten(can_restore):
+    """Gamma and sharpness, left by a program for the Moon by day, change the raw data, and the app has no control for
+    them. A cooler that is cooling goes on."""
+    from planetary_imager.hardware.cameras.svbony import sdk
+
+    svb = FakeSvbSdk()
+    svb.can_restore = can_restore
+    svb.open(20)
+    for ctype, value in ((sdk.GAMMA, 300), (sdk.SHARPNESS, 80), (sdk.GAIN, 700), (sdk.BLACK_LEVEL, 200),
+                         (sdk.COOLER_ENABLE, 1), (sdk.TARGET_TEMPERATURE, -100)):
+        svb.set_control(20, ctype, value)
+    svb.close(20)
+    cam = SvbonyCamera(0, svb=svb)
+    cam.open()
+    try:
+        assert svb.get_control(20, sdk.GAMMA) == 100 and svb.get_control(20, sdk.SHARPNESS) == 0
+        assert cam.get_control("gain") == 100 and cam.get_control("offset") == 10
+        assert svb.get_control(20, sdk.COOLER_ENABLE) == 1 and svb.get_control(20, sdk.TARGET_TEMPERATURE) == -100
+    finally:
+        cam.close()
+
+
 def test_svbony_raw12_comes_out_left_aligned():
     cam = SvbonyCamera(0, svb=FakeSvbSdk(right_aligned=True))
     cam.open()

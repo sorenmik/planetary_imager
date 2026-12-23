@@ -5,6 +5,7 @@ the stream. 16-bit frames use the camera's widest raw format; ``Align16`` puts t
 """
 from __future__ import annotations
 
+import logging
 from dataclasses import replace
 
 import numpy as np
@@ -12,6 +13,8 @@ import numpy as np
 from ...camera import CameraError, CameraInfo, ControlRange, Roi
 from ..common import Align16, PullVideoCamera, pointer, text
 from . import sdk
+
+log = logging.getLogger(__name__)
 
 _CONTROLS = {"exposure": sdk.EXPOSURE, "gain": sdk.GAIN, "offset": sdk.BLACK_LEVEL, "wb_r": sdk.WB_R,
              "wb_b": sdk.WB_B, "temperature": sdk.CURRENT_TEMPERATURE}
@@ -64,6 +67,7 @@ class SvbonyCamera(PullVideoCamera):
                                 bins=tuple(b for b in p.SupportedBins if b) or (1,), width_align=8, height_align=2,
                                 serial=s.serial(self.id) or self.info.serial)
             self._align = Align16(sdk.WIDE_FORMATS.get(self._wide, 16), self.info.name)
+            self._forget_other_programs()
             s.set_normal_mode(self.id)
             caps = {}
             for c in s.controls(self.id):
@@ -80,6 +84,24 @@ class SvbonyCamera(PullVideoCamera):
         except Exception:
             s.close(self.id)
             raise
+
+    def _forget_other_programs(self) -> None:
+        """The camera comes with the settings the last program left it with. Gamma, contrast, sharpness, saturation
+        and flip change the raw data too, and the app neither shows nor sets them: back to the defaults. The
+        cooler, which may be cooling already, keeps its settings."""
+        s = self.sdk
+        writable = {c.ControlType: c for c in s.controls(self.id) if c.IsWritable}
+        cooler = {t: s.get_control(self.id, t) for t in (sdk.TARGET_TEMPERATURE, sdk.COOLER_ENABLE) if t in writable}
+        wanted = dict(cooler)
+        if not s.restore_defaults(self.id):
+            log.info("%s: its library does not restore the defaults: setting them one by one", self.info.name)
+            wanted = {t: int(c.DefaultValue) for t, c in writable.items()} | cooler
+        for t, value in wanted.items():
+            try:
+                if s.get_control(self.id, t) != value:
+                    s.set_control(self.id, t, value)
+            except sdk.SvbError as e:  # (one that cannot be set is no reason not to connect)
+                log.warning("%s: %s stays as it is: %s", self.info.name, text(writable[t].Name), e)
 
     def _sdk_close(self) -> None:
         self.sdk.close(self.id)

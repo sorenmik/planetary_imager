@@ -3,9 +3,7 @@
 the SV605 and SV705 use this SDK.)
 
 Like ZWO's SDK: cameras by index, then by CameraID; the ROI (start included) is set only with the video stopped.
-``long`` in the header is the platform's long: ``ctypes.c_long``. SVBONY states no terms for passing the SDK on,
-so the app does not include it: the library is the one SVBONY's software installed, or a file chosen in the
-settings.
+``long`` in the header is the platform's long: ``ctypes.c_long``.
 """
 from __future__ import annotations
 
@@ -87,6 +85,9 @@ class SvbSdk:
             f = getattr(L, name)
             f.argtypes = args
             f.restype = c_int
+        self._restore = getattr(L, "SVBRestoreDefaultParam", None)  # (not in the oldest versions)
+        if self._restore is not None:
+            self._restore.argtypes, self._restore.restype = [c_int], c_int
         L.SVBGetNumOfConnectedCameras.restype = c_int
         L.SVBGetNumOfConnectedCameras.argtypes = []
         L.SVBGetSDKVersion.restype = c_char_p
@@ -110,6 +111,10 @@ class SvbSdk:
     def open(self, cam_id: int) -> None:
         self._ok("SVBOpenCamera", self.lib.SVBOpenCamera(cam_id))
         self.lib.SVBSetAutoSaveParam(cam_id, 0)  # leave the camera's stored settings alone
+
+    def restore_defaults(self, cam_id: int) -> bool:
+        """Every setting back to the camera's default (False: this library cannot, or it failed)."""
+        return self._restore is not None and self._restore(cam_id) == 0
 
     def close(self, cam_id: int) -> None:
         self.lib.SVBCloseCamera(cam_id)

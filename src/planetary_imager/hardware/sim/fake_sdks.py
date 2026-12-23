@@ -556,7 +556,10 @@ class FakeQhySdk:
 
 # --------------------------------------------------------------------------- SVBONY
 class FakeSvbSdk:
-    """Answers like cameras/svbony/sdk.SvbSdk. right_aligned: RAW12 data as 0…4095 (wide format RAW12)."""
+    """Answers like cameras/svbony/sdk.SvbSdk. right_aligned: RAW12 data as 0…4095 (wide format RAW12). The camera
+    keeps its settings when it is closed; can_restore: the library has SVBRestoreDefaultParam."""
+
+    can_restore = True
 
     def __init__(self, sensors: list[FakeSensor] | None = None, right_aligned: bool = False) -> None:
         from ..cameras.svbony import sdk as svb
@@ -566,8 +569,8 @@ class FakeSvbSdk:
         self.right_aligned = right_aligned
         self.path = "fake"
         self.opened: set[int] = set()
-        self._v = {i: {svb.BLACK_LEVEL: 10, svb.WB_R: 120, svb.WB_B: 140, svb.CURRENT_TEMPERATURE: 215}
-                   for i in range(len(self.sensors))}
+        self._v = {i: {svb.BLACK_LEVEL: 10, svb.WB_R: 120, svb.WB_B: 140, svb.CURRENT_TEMPERATURE: 215,
+                       svb.GAMMA: 100, svb.SHARPNESS: 0} for i in range(len(self.sensors))}
 
     def version(self) -> str:
         return "1.13.4"
@@ -614,7 +617,9 @@ class FakeSvbSdk:
         v = self.svb
         rows = [("Gain", v.GAIN, 0, 720, 100), ("Exposure", v.EXPOSURE, 30, 2_000_000_000, 10000),
                 ("Offset", v.BLACK_LEVEL, 0, 255, 10), ("WB_R", v.WB_R, 0, 255, 128), ("WB_B", v.WB_B, 0, 255, 128),
-                ("Temp", v.CURRENT_TEMPERATURE, -500, 1000, 0), ("Gamma", v.GAMMA, 0, 1000, 100)]
+                ("Temp", v.CURRENT_TEMPERATURE, -500, 1000, 0), ("Gamma", v.GAMMA, 0, 1000, 100),
+                ("Sharpness", v.SHARPNESS, 0, 100, 0), ("Cooler", v.COOLER_ENABLE, 0, 1, 0),
+                ("Target", v.TARGET_TEMPERATURE, -500, 500, 0)]
         return [SimpleNamespace(Name=n.encode(), Description=n.encode(), MinValue=lo, MaxValue=hi, DefaultValue=d,
                                 IsAutoSupported=1, IsWritable=int(t != v.CURRENT_TEMPERATURE), ControlType=t)
                 for n, t, lo, hi, d in rows]
@@ -635,6 +640,13 @@ class FakeSvbSdk:
             s.gain = int(value)
         else:
             self._v[cam_id - 20][ctype] = int(value)
+
+    def restore_defaults(self, cam_id: int) -> bool:
+        if self.can_restore:
+            for c in self.controls(cam_id):
+                if c.IsWritable:
+                    self.set_control(cam_id, c.ControlType, c.DefaultValue)
+        return self.can_restore
 
     def set_image_type(self, cam_id: int, img_type: int) -> None:
         s = self._s(cam_id)

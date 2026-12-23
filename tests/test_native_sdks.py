@@ -60,3 +60,4 @@ def test_svbony_library():
 
     s = _load(sdk.SvbSdk)
     assert s.version() and s.num_cameras() >= 0
+    assert s._restore is not None  # SVBRestoreDefaultParam
