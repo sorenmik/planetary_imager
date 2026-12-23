@@ -1378,7 +1378,7 @@ flowchart TB
 ```mermaid
 flowchart TB
     S(["user points anywhere on the Moon, Start"]) --> TR["tracking rate: lunar; full sensor"]
-    TR --> CAL["GoTo calibration: ± a quarter of the field per axis<br/>(two-sided: halves the GoTo error), phase correlation"]
+    TR --> CAL["GoTo calibration: ± a quarter of the field per axis, there and back<br/>twice (8 GoTos, each measured by phase correlation), one fit"]
     CAL --> RP["replan with the measured orientation"]
     RP --> PS["plate solve the field → where it starts on the Moon, and the real image scale<br/>(scale off: plan again with it; 3 failures: stop)"]
     PS --> LIVE["live solver: the preview solved ~1×/s (not while recording)<br/>→ field of view and path on the map"]
@@ -1408,8 +1408,14 @@ flowchart TB
 * Moving to the next tile is **relative to the last measured tile**, so drift of the Moon against the
   stars doesn't build up across the mosaic.
 * **GoTo calibration** moves a quarter of the field (not a fixed distance), so the features stay in view
-  for any sensor and binning. It is **refined continuously**: every confidently registered move,
-  including corrections, is added to a least-squares fit of the coordinate → pixel matrix.
+  for any sensor and binning. Every GoTo lands some arcseconds off (8″ in the simulator), so all eight moves are
+  measured and fitted together: the scale varied by up to 8 % with one measured move per axis, now by under 3 %.
+  The matching is not the cause: without a GoTo error it is within 1 %, with `phase_shift` and `follow_shift` alike.
+  It is **refined continuously**: every confidently registered move, including corrections, is added to the same
+  least-squares fit of the coordinate → pixel matrix. The calibration's own moves stay in it: fitted from the
+  tiles alone, a first row (all in one direction) left the other direction typically 100 % wrong. Four whole
+  mosaics each, with GoTo errors of 20″: 0 to 22 % of the disk missing before, 0 to 0.4 % now; the message list
+  says how far off the GoTos land.
 * **Field rotation**: the tile positions are offsets on the sky, so the moves stay right as the field
   turns. Before a tile is matched and pasted, its preview is turned back by the field rotation since the
   calibration (alt-az, or 180° after a flip). Each tile's angle is saved in `tiles.json`
@@ -2085,7 +2091,7 @@ keeps them away from the real `config/settings.json`):
 | `test_third_party_notices.py` | the download's licence notices, from PyInstaller's lists of a small build: each package once with its texts, Qt with the LGPL and its third-party notices, Microsoft's runtime; the build stops on a file from an unknown place, a package without a licence text and Qt's GPL-only parts |
 | `test_check_windows_dlls.py` | the Windows build runs without Microsoft's runtime installed: a camera library gets the runtime file it needs next to it; a file that is neither in the build nor part of Windows is found, even if this computer has it |
 | `test_gui_layout.py` | every form on the main window's tabs and on each page of the setup windows: the labelled fields start at one x and each label is level with its field |
-| `test_control.py`, `test_field.py` | calibration recovers the camera angle, the loop holds a drifting target; surface lock and click to centre; mosaic planning, night side, past the limb, brightest tile, a full simulated run; field rotation and flips |
+| `test_control.py`, `test_field.py` | calibration recovers the camera angle, the loop holds a drifting target; surface lock and click to centre; mosaic planning, night side, past the limb, brightest tile, the GoTo calibration (every move measured, a row of tiles does not spoil it), a full simulated run; field rotation and flips |
 | `test_lunar.py` | ephemeris against Meeus, places on the Moon against JPL Horizons, round trips, feature names and outlines, grid; solver (known, turned, blind, refused, near), on simulated cameras, the tracker; the mosaic finding its start |
 | `test_exposure_advice.py` | the detail measure free of noise bias (mono and Bayer), the pixel pairs and band, the planet's box; blur curves of synthetic bursts in slow and fast seeing; shorter advice for a bright target, longer for a faint one; the exposures named as equally good; a camera too slow, no detail; the noise model |
 | `test_stack_meter.py` | the frame log's values (sharpness, position) and rows, a recording writing it; the meter's estimate, its window before recording and all samples while recording; its text (frames needed, the rotation limit, reached, no detail) |

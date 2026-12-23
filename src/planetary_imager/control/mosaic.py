@@ -553,7 +553,7 @@ def estimate(plan: MosaicPlan, s: MosaicSettings, fps: float, bytes_per_frame: i
     look = s.preview_frames / fps + 0.3  # averaged preview + registration
     move = s.slew_s + 0.2 + s.settle_s
     per_tile = move + look * 1.3 + rec_s + 0.5  # 1.3: some tiles need a correction move
-    calib = 5 * (move + look)
+    calib = 8 * (move + look)
     return MosaicEstimate(n, per_frame * n, n if per_frame else 0, per_frame * n * bytes_per_frame,
                           calib + n * per_tile, fps)
 
@@ -562,7 +562,26 @@ def estimate(plan: MosaicPlan, s: MosaicSettings, fps: float, bytes_per_frame: i
 class GotoCalibration:
     """Object motion (px) per coordinate arcsec: columns for +RA, +Dec."""
     G: np.ndarray
-    samples: list = field(default_factory=list)  # (cmd(2), observed(2)) for refinement
+    # (cmd(2), observed(2)) of every measured GoTo, the calibration's own too: the tiles alone may lie in one row,
+    # which says nothing about the other direction
+    samples: list = field(default_factory=list)
+
+    @classmethod
+    def fit(cls, samples: list) -> "GotoCalibration":
+        """From GoTos in at least two directions: [(commanded, observed)]."""
+        cal = cls(np.eye(2))
+        for cmd, obs in samples:
+            cal.add_sample(cmd, obs)
+        return cal
+
+    @property
+    def goto_error(self) -> float:
+        """How far the measured GoTos landed from where they were sent, typically (arcsec, on each axis)."""
+        if len(self.samples) < 3:
+            return 0.0
+        inv = np.linalg.inv(self.G)
+        off = [inv @ o - c for c, o in self.samples]
+        return math.sqrt(sum(float(e @ e) for e in off) / (2 * len(off) - 4))
 
     def command_for(self, d_px: np.ndarray) -> tuple[float, float]:
         v = np.linalg.solve(self.G, d_px)
@@ -612,6 +631,7 @@ class MosaicRunner:
         self.orientation = settings.orientation or SkyOrientation()
         self._make_plan()
         self.cal: GotoCalibration | None = None
+        self._drift = np.zeros(2)  # px the picture moved from the start to the end of the calibration
         self.current = np.zeros(2)  # measured moon-px position of the sensor centre
         self.state = "idle"
         self.current_tile: Tile | None = None
@@ -694,33 +714,42 @@ class MosaicRunner:
         ref = average_ds(tap, self.s.preview_frames, k)
         if ref is None:
             raise RuntimeError("no frames")
-        def go(dra: float, ddec: float) -> np.ndarray:
-            self._goto(dra, ddec)
+        samples: list[tuple[np.ndarray, np.ndarray]] = []
+        at = np.zeros(2)  # how far the picture is from where it began (px)
+
+        def go(cmd: np.ndarray) -> np.ndarray:
+            nonlocal at
+            self._goto(*cmd)
             cur = average_ds(tap, self.s.preview_frames, k)
+            if cur is None:
+                raise RuntimeError("no frames")
             dx, dy, resp = phase_shift(highpass(ref[0]), highpass(cur[0]))
             if resp < 0.03:
                 raise RuntimeError(f"calibration: no feature match (response {resp:.3f}) — is the Moon in view?")
-            return np.array([dx, dy]) / k
+            before, at = at, np.array([dx, dy]) / k
+            samples.append((cmd, at - before))
+            return at - before
 
-        cols = []
+        # each GoTo lands several arcsec off, so one move an axis would leave the scale and the angle a few percent
+        # off, and every tile with them: there and back twice, every leg measured, and all of them fitted together
         for axis in (0, 1):
             d = np.array([off, 0.0] if axis == 0 else [0.0, off])
-            # two-sided: +off then -off, so the goto error of each leg is averaged
-            s_plus = go(*d)
-            s_minus = go(*(-2 * d))
-            cols.append((s_plus - s_minus) / (2 * off))
-            self._say(f"goto calibration {'RA' if axis == 0 else 'Dec'}: "
-                      f"{np.hypot(*cols[-1]) * off:.0f}px per {off:.0f}\"")
+            go(d)
+            per = float(np.hypot(*go(-2 * d))) / (2 * off)
+            self._say(f"goto calibration {'RA' if axis == 0 else 'Dec'}: {per * off:.0f}px per {off:.0f}\"")
             # the picture must have moved about as far as the mount was told to (RA: less, away from the equator);
             # with a slipping clutch or a wrong scale the GoTos planned from it would go anywhere
-            moved = float(np.hypot(*cols[-1])) * self.scale
+            moved = per * self.scale
             if not (0.6 if axis else 0.5) < moved < 1.6:
                 raise RuntimeError(f"calibration: the picture moved {moved * 100:.0f} % of what the mount was told. Is "
                                    "the clutch tight, and are focal length and pixel size right (Setup)?")
-            self._goto(*d)
-        self.cal = GotoCalibration(np.column_stack(cols))
+            go(2 * d)
+            go(-d)
+        self.cal = GotoCalibration.fit(samples)
+        self._drift = at
         ang = math.degrees(math.atan2(self.cal.G[1, 0], self.cal.G[0, 0]))
-        self._say(f"goto calibration done: RA axis at {ang:.1f}° on the sensor")
+        self._say(f"goto calibration done: RA axis at {ang:.1f}° on the sensor, GoTos land about "
+                  f"{self.cal.goto_error:.0f}\" off")
         self.orientation = SkyOrientation.from_object_motion(self.cal.G[:, 0], self.cal.G[:, 1])
         self._angle0 = self.sky.read() if self.sky is not None else None
         if self.s.phase is not None and self.s.skip_night:
@@ -817,7 +846,7 @@ class MosaicRunner:
         measures the image scale; if that is off the one the optics give, the plan is made again with it."""
         if self.solve is None:  # (no Moon maps: the user was told to start at the Moon's centre)
             self._say("no plate solver: assuming the mosaic starts at the Moon's centre")
-            return np.zeros(2)
+            return -self._drift  # (but for what the GoTos of the calibration left)
         frame = img = None
         for attempt in range(self.s.start_attempts):
             self._check_stop()

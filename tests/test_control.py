@@ -8,7 +8,7 @@ import pytest
 from planetary_imager.capture.engine import CaptureEngine
 from planetary_imager.control.guiding import (DiskSource, LockOn, LockSettings, SurfaceSource, average_position,
                                                calibrate)
-from planetary_imager.control.mosaic import MosaicRunner, MosaicSettings, plan_mosaic
+from planetary_imager.control.mosaic import GotoCalibration, MosaicRunner, MosaicSettings, plan_mosaic
 from planetary_imager.hardware.camera import Roi
 from planetary_imager.hardware.sim.camera import SimCamera
 from planetary_imager.hardware.sim.mount import SimMount
@@ -228,3 +228,44 @@ def test_plan_reaches_past_the_limb(half):
     covered = [any(abs(x - t.x) <= tw / 2 and abs(y - t.y) <= th / 2 for t in p.tiles) for x, y in ring]
     assert all(covered)
     assert len(p.tiles) >= len(plan_mosaic(1890, 0.198, tw, th, 0.25, phase=phase, orientation=SkyOrientation()).tiles)
+
+
+def test_goto_calibration_survives_a_row_of_tiles():
+    """Every measured GoTo improves the calibration. The tiles of a row all lie in one direction: fitted alone, they
+    left the other direction 100 % wrong, and the first move to the next row could go anywhere."""
+    rng = np.random.default_rng(2)
+    a, r, err = math.radians(157), 100.0, 8.0  # the camera's angle; the calibration's moves and the GoTo error (arcsec)
+    true = 2.5 * np.array([[math.cos(a), math.sin(a)], [-math.sin(a), math.cos(a)]])  # px per arcsec
+    legs = [r * n * np.eye(2)[axis] for axis in (0, 1) for n in (1, -2, 2, -1)]
+    worst = []
+    for _ in range(50):
+        cal = GotoCalibration.fit([(d, true @ (d + rng.normal(0, err, 2))) for d in legs])
+        for _ in range(5):
+            cmd = np.array(cal.command_for(np.array([-1000.0, 0.0]) + rng.normal(0, err * 2.5, 2)))
+            cal.add_sample(cmd, true @ (cmd + rng.normal(0, err, 2)))
+        worst.append(np.linalg.norm(np.linalg.solve(true, cal.G) - np.eye(2), 2))
+    assert np.median(worst) < 0.05 and max(worst) < 0.12
+    assert 5 < cal.goto_error < 12
+
+
+def test_mosaic_calibration_measures_every_goto(tmp_path):
+    sky, mount, cam, eng = _rig("moon", roi=Roi(0, 0, 1548, 1040, 2))
+    sky.optics.drift_ra = sky.optics.drift_dec = 0.0
+    sky.optics.pe_amplitude = 0.0
+    tap = eng.add_tap(32)
+
+    def field():  # the sensor's middle from the Moon's centre, binned px
+        return (np.array([cam.info.max_width, cam.info.max_height]) / 2 - sky.object_sensor_pos(cam.info)) / 2
+
+    try:
+        s = MosaicSettings(settle_s=0.1, preview_frames=3, out_dir=str(tmp_path))
+        run = MosaicRunner(eng, mount, cam.pixel_scale(sky.optics.focal_mm), s)
+        assert np.hypot(*field()) < 10
+        run._calibrate(tap)
+        assert len(run.cal.samples) == 8
+        assert 2 < run.cal.goto_error < 20  # (the simulated mount's: 8")
+        assert np.hypot(*run.cal.G[:, 1]) * run.scale == pytest.approx(1.0, abs=0.08)
+        # eight GoTos do not end where they began: without a plate solver the mosaic starts from where they did end
+        assert math.dist(run._find_start(tap), field()) < 12  # binned px (5")
+    finally:
+        eng.stop()
