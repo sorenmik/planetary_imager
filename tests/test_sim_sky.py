@@ -1,0 +1,61 @@
+"""The simulated sky's drawing: the quick way (one Bayer site at a time) shows the same picture as the full one."""
+import math
+from datetime import datetime, timezone
+
+import numpy as np
+import pytest
+
+from planetary_imager.hardware.camera import Roi
+from planetary_imager.hardware.sim import sky as sim_sky
+from planetary_imager.hardware.sim.camera import SimCamera
+from planetary_imager.hardware.sim.sky import SimSky
+
+
+def _mean_frame(scene, roi_size, monkeypatch, by_site, bit_depth=8, n=8):
+    monkeypatch.setattr(sim_sky, "SITE_MIN_SIGMA", 0.0 if by_site else math.inf)
+    monkeypatch.setattr(sim_sky, "LOG_BLUR_SD", 0.0)
+    monkeypatch.setattr(SimSky, "tilt_sigma", lambda self: 0.0)  # (no image motion: both draw the same moment)
+    sky = SimSky(scene, seed=4, clock=lambda: 100.0)
+    sky.set_time(datetime(2027, 2, 11, 12, 0, tzinfo=timezone.utc))
+    sky.optics.seeing_fwhm = 2.0
+    sky.optics.adc_dispersion = 1.5
+    info = SimCamera(sky, realtime=False).info
+    assert info.bayer
+    w, h = roi_size
+    roi = Roi((info.max_width - w) // 2 & ~1, (info.max_height - h) // 2 & ~1, w, h, 1)
+    frames = [sky.render(info, roi, 4000, 60, 10, 52, 95, bit_depth) for _ in range(n)]
+    assert frames[0].dtype == (np.uint8 if bit_depth == 8 else np.uint16)
+    return np.mean([f.astype(np.float32) for f in frames], 0), frames[-1].astype(np.float32)
+
+
+def _blocks(frame):
+    """Means of 16 px blocks of each Bayer site on its own."""
+    sites = [frame[dy::2, dx::2] for dy in (0, 1) for dx in (0, 1)]
+    h, w = (n // 8 * 8 for n in sites[0].shape)
+    return np.stack([s[:h, :w].reshape(h // 8, 8, w // 8, 8).mean((1, 3)) for s in sites])
+
+
+@pytest.mark.parametrize("scene, size", [("jupiter", (640, 480)), ("jupiter", (1600, 400)), ("mars", (640, 480)),
+                                         ("uranus", (640, 480))])
+def test_drawing_by_bayer_site_shows_the_same_picture(scene, size, monkeypatch):
+    whole, whole1 = _mean_frame(scene, size, monkeypatch, by_site=False)
+    sites, sites1 = _mean_frame(scene, size, monkeypatch, by_site=True)
+    assert _blocks(whole).max() > _blocks(whole).min() + 3  # the planet is there
+    assert abs(_blocks(whole) - _blocks(sites)).max() < 0.8  # brightness levels of 255
+    # one frame's noise in the empty corner
+    assert sites1[:60, :60].std() == pytest.approx(whole1[:60, :60].std(), rel=0.1)
+    assert sites1[:60, :60].mean() == pytest.approx(whole1[:60, :60].mean(), abs=0.1)
+
+
+def test_drawing_by_bayer_site_in_16_bits(monkeypatch):
+    whole, _ = _mean_frame("mars", (640, 480), monkeypatch, by_site=False, bit_depth=16)
+    sites, _ = _mean_frame("mars", (640, 480), monkeypatch, by_site=True, bit_depth=16)
+    assert abs(_blocks(whole) - _blocks(sites)).max() < 0.8 * 257
+
+
+def test_object_outside_the_frame_leaves_only_sky(monkeypatch):
+    monkeypatch.setattr(sim_sky, "SITE_MIN_SIGMA", 0.0)
+    sky = SimSky("mars", seed=4)
+    info = SimCamera(sky, realtime=False).info
+    f = sky.render(info, Roi(0, 0, 320, 240, 1), 4000, 250, 10, 52, 95, 8)
+    assert f.shape == (240, 320) and f.max() < 60

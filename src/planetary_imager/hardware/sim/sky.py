@@ -36,6 +36,32 @@ QE_BGR = np.array([0.52, 1.0, 0.92], np.float32)  # ~neutral at ZWO default WB (
 #: a mono sensor (no colour filter): every pixel collects the blue, green and red light, so it gets about three
 #: times the signal of a colour sensor's green pixel
 QE_MONO = np.array([0.80, 1.05, 0.95], np.float32)
+BAYER_SITES = ((0, 0), (0, 1), (1, 0), (1, 1))  # (row, column) of the four letters of a Bayer pattern
+SITE_MIN_SIGMA = 1.6  # blur (px) from which a quarter-size grid per Bayer site loses nothing (see _render_sites)
+
+
+@dataclass(frozen=True)
+class _SensorSettings:
+    """What the exposure, gain, offset and bit depth do to the electrons of a pixel."""
+
+    adu_per_e: float  # output numbers per electron
+    read_noise: float  # electrons
+    zero: float  # the offset, in output numbers
+    top: float  # full scale, in output numbers
+    dtype: type
+    exp_s: float = field(compare=False)  # (empty sky looks the same at every exposure: see _sky_noise)
+
+    @classmethod
+    def of(cls, info: CameraInfo, exposure_us: int, gain: int, offset: int, bit_depth: int) -> _SensorSettings:
+        out = 1 / 2 ** (info.bit_depth - 8) if bit_depth == 8 else 2 ** (16 - info.bit_depth)  # sensor ADU -> output
+        electrons_per_adu = 3.2 * 10 ** (-gain / 200.0)
+        return cls(adu_per_e=out / electrons_per_adu, read_noise=2.2 - 0.8 * min(1.0, gain / 300),
+                   zero=offset * 4.0 * out, top=(2**info.bit_depth - 1) * out,
+                   dtype=np.uint8 if bit_depth == 8 else np.uint16, exp_s=exposure_us * 1e-6)
+
+
+def _white_balance(colour: str, wb_r: int, wb_b: int) -> float:
+    return wb_r / 50.0 if colour == "R" else wb_b / 50.0 if colour == "B" else 1.0
 
 
 @dataclass(frozen=True)
@@ -150,6 +176,7 @@ class SimSky:
         self.clock = clock
         self.rng = np.random.default_rng(seed)
         self._noise_bank: np.ndarray | None = None  # standard normal values, drawn once (see _noise)
+        self._sky_banks: dict = {}  # empty sky as recorded with the latest camera settings: see _sky_noise
         self._planes_cache: tuple | None = None  # (scene image, its B, G, R planes): see _scene_planes
         self._lock = threading.RLock()
         self._seeing = _Seeing()
@@ -464,8 +491,12 @@ class SimSky:
                 a = ps / ss * np.array([[1, 0], [0, -1]]) @ m_sky
                 lin = a * b
                 tr = np.array([wc + p[0] / ss, hc - p[1] / ss]) + a @ np.array([ou, ov])
-                planes = []
                 src = self._scene_planes(scene)
+                sigma_px = math.hypot(sigma_seeing, defocus) / scb
+                if info.bayer and sigma_px >= SITE_MIN_SIGMA and o.collimation_error <= 0:
+                    return self._render_sites(info, scene, src, lin, tr, shifts, ang, sigma_px, roi, scb, p,
+                                              scene.flux * (b * b), exposure_us, gain, offset, wb_r, wb_b, bit_depth)
+                planes = []
                 for ch in range(3):
                     sh_px = shifts[ch]
                     du, dv = sh_px * math.cos(ang), sh_px * math.sin(ang)
@@ -476,7 +507,6 @@ class SimSky:
                                                  borderMode=cv2.BORDER_CONSTANT, borderValue=0))
                 if scene.points:
                     self._render_points(planes, scene, info, roi, scb, p, shifts, ang)
-                sigma_px = math.hypot(sigma_seeing, defocus) / scb
                 planes = [fast_blur(c, sigma_px) for c in planes]
                 if o.collimation_error > 0:
                     k = min(0.6, 3.0 * o.collimation_error)
@@ -486,6 +516,64 @@ class SimSky:
                                                                   L * math.sin(ca)), k, 0) for c in planes]
                 scale = scene.flux * (b * b)
             return self._expose(info, planes, scale, roi, exposure_us, gain, offset, wb_r, wb_b, bit_depth)
+
+    def _render_sites(self, info, scene, src, lin, tr, shifts, ang, sigma_px, roi, scb, p, scale, exposure_us, gain,
+                      offset, wb_r, wb_b, bit_depth) -> np.ndarray:
+        """A colour sensor's raw frame drawn one Bayer site at a time, each on its own quarter-size grid (every 2nd
+        pixel of every 2nd row): a quarter of the pixels of each colour plane, half the blur radius, and only
+        the box the object covers; the sky around it is ready-made noise. The blur must be SITE_MIN_SIGMA or
+        more, or the coarser grid would show."""
+        s = _SensorSettings.of(info, exposure_us, gain, offset, bit_depth)
+        trans = self.optics.filt.bgr
+        out = np.empty((roi.h, roi.w), s.dtype)
+        qw, qh = roi.w // 2, roi.h // 2
+        x0, x1, y0, y1 = 0, qw, 0, qh
+        if not scene.points:  # (a planet's moons may be anywhere: then the whole frame)
+            sh, sw = src[0].shape
+            corners = np.array([[-1, sw, sw, -1], [-1, -1, sh, sh]], float) - tr[:, None]
+            cx, cy = np.linalg.solve(lin, corners) / 2  # quarter px
+            pad = 2 * sigma_px + 3 + max(abs(v) for v in shifts.values())
+            x0, x1 = (int(np.clip(v, 0, qw)) for v in (cx.min() - pad, cx.max() + pad + 1))
+            y0, y1 = (int(np.clip(v, 0, qh)) for v in (cy.min() - pad, cy.max() + pad + 1))
+        whole = (x0, y0, x1, y1) == (0, 0, qw, qh)
+        for i, (dy, dx) in enumerate(BAYER_SITES):
+            c = info.bayer[i]
+            ch = "BGR".index(c)
+            dst = out[dy::2, dx::2]
+            wb = _white_balance(c, wb_r, wb_b)
+            if not whole:
+                dst[...] = self._sky_noise(dst.shape, wb, s)
+            if x1 <= x0 or y1 <= y0:
+                continue
+            sx, sy = shifts[ch] * math.cos(ang), shifts[ch] * math.sin(ang)
+            at = tr + lin @ np.array([2 * x0 + dx - sx, 2 * y0 + dy - sy])
+            e = cv2.warpAffine(src[ch], np.hstack([2 * lin, at[:, None]]).astype(np.float32), (x1 - x0, y1 - y0),
+                               flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_CONSTANT,
+                               borderValue=0)
+            if scene.points:
+                self._site_points(e, scene, info, roi, scb, p, sx, sy, dx, dy, ch)
+            e = fast_blur(e, sigma_px / 2)
+            cv2.multiply(e, float(scale * QE_BGR[ch] * trans[ch] * s.exp_s), dst=e)
+            self._to_adu(e, wb, dst[y0:y1, x0:x1], s)
+        return out
+
+    def _site_points(self, e, scene, info, roi, scb, p, sx, sy, dx, dy, ch) -> None:
+        """_render_points for one Bayer site's quarter-size grid."""
+        for pos, r, radiance in self._point_positions(scene, info, roi, p):
+            rp = max(r / scb, 0.3)
+            cx, cy = (pos[0] + sx - dx) / 2, (pos[1] + sy - dy) / 2  # quarter px
+            ext = int(rp / 2 + 3)
+            x0, x1 = int(max(0, cx - ext)), int(min(e.shape[1], cx + ext + 1))
+            y0, y1 = int(max(0, cy - ext)), int(min(e.shape[0], cy + ext + 1))
+            if x1 <= x0 or y1 <= y0:
+                continue
+            yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+            d = np.hypot(xx - cx, yy - cy)
+            cover = np.clip(rp / 2 - d + 0.5, 0, 1)
+            if rp < 2:  # smaller than a pixel of this grid: keep the light
+                cover = np.clip(1 - d, 0, 1)
+                cover *= math.pi * rp * rp / 4 / max(1e-6, float(cover.sum()))
+            e[y0:y1, x0:x1] += cover * radiance * float(MOON_COLOUR[ch])
 
     def _scene_planes(self, scene: Scene) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """The scene image as three contiguous planes (B, G, R), split once per scene: a strided view of a
@@ -499,13 +587,18 @@ class SimSky:
         self._planes_cache = (img, planes)
         return planes
 
-    def _render_points(self, planes, scene, info, roi, scb, p, shifts, ang) -> None:
-        """A planet's moons beyond the scene image: small sharp disks (blurred with the rest afterwards)."""
+    def _point_positions(self, scene, info, roi, p):
+        """Where a planet's moons are in the frame (binned ROI px), with their radius (arcsec) and radiance."""
         m = self.sensor_to_sky_matrix(info)
         centre = np.array([info.max_width / 2, info.max_height / 2])
         for e, n, r, radiance in scene.points:
             # (binned pixel u covers sensor b*u .. b*(u+1): its centre is b*u + b/2, as in the scene warp)
             pos = (np.linalg.solve(m, np.array([e, n]) - p) + centre) / roi.bin - 0.5 - np.array([roi.x, roi.y])
+            yield pos, r, radiance
+
+    def _render_points(self, planes, scene, info, roi, scb, p, shifts, ang) -> None:
+        """A planet's moons beyond the scene image: small sharp disks (blurred with the rest afterwards)."""
+        for pos, r, radiance in self._point_positions(scene, info, roi, p):
             rp = max(r / scb, 0.3)
             ext = int(rp + 3)
             x0, x1 = int(max(0, pos[0] - ext)), int(min(roi.w, pos[0] + ext + 1))
@@ -588,40 +681,51 @@ class SimSky:
         A colour sensor one Bayer site at a time (every 2nd pixel of every 2nd row: a contiguous quarter-size
         image of one colour), so all the constants of a site are plain numbers and every pass is over a quarter
         frame. A mono sensor sums the three colours at every pixel."""
-        exp_s = exposure_us * 1e-6
-        epa = 3.2 * 10 ** (-gain / 200.0)  # electrons per ADU
-        rn_e = 2.2 - 0.8 * min(1.0, gain / 300)  # read noise, electrons
-        maxv = 2**info.bit_depth - 1
-        out_f = 1 / 2 ** (info.bit_depth - 8) if bit_depth == 8 else 2 ** (16 - info.bit_depth)  # sensor ADU -> output
-        out = np.empty((roi.h, roi.w), np.uint8 if bit_depth == 8 else np.uint16)
+        s = _SensorSettings.of(info, exposure_us, gain, offset, bit_depth)
+        out = np.empty((roi.h, roi.w), s.dtype)
         trans = self.optics.filt.bgr
-
-        def to_adu(e: np.ndarray, wb: float, dst: np.ndarray) -> None:
-            cv2.max(e, 0.0, dst=e)  # electrons
-            # shot noise (sqrt of the signal) and read noise together: a Gaussian with the summed variance
-            sd = cv2.sqrt(cv2.add(e, rn_e * rn_e))
-            cv2.add(e, cv2.multiply(sd, self._noise(e.shape), dst=sd), dst=e)
-            # to ADU, with the digital white balance (applied in raw by ZWO, relative to 50), offset, clipped
-            # at the sensor's full scale; then to the output's bit depth (truncated, as astype does)
-            cv2.multiply(e, wb / epa * out_f, dst=e)
-            cv2.add(e, offset * 4.0 * out_f, dst=e)
-            np.clip(e, 0, maxv * out_f, out=e)
-            np.copyto(dst, e, casting="unsafe")
-
         if not info.bayer:
             e = np.zeros((roi.h, roi.w), np.float32)
             for ch in range(3):
-                k = float(scale * QE_MONO[ch] * trans[ch] * exp_s)
+                k = float(scale * QE_MONO[ch] * trans[ch] * s.exp_s)
                 if k > 0:
                     cv2.scaleAdd(planes[ch], k, e, dst=e)
-            to_adu(e, 1.0, out)
+            self._to_adu(e, 1.0, out, s)
             return out
-        pat = info.bayer
-        for i, (dy, dx) in enumerate(((0, 0), (0, 1), (1, 0), (1, 1))):
-            c = pat[i]
+        for i, (dy, dx) in enumerate(BAYER_SITES):
+            c = info.bayer[i]
             ch = "BGR".index(c)
             view = planes[ch][dy::2, dx::2]
-            e = np.multiply(view, np.float32(scale * QE_BGR[ch] * trans[ch] * exp_s),
+            e = np.multiply(view, np.float32(scale * QE_BGR[ch] * trans[ch] * s.exp_s),
                             out=np.empty(view.shape, np.float32))
-            to_adu(e, wb_r / 50.0 if c == "R" else wb_b / 50.0 if c == "B" else 1.0, out[dy::2, dx::2])
+            self._to_adu(e, _white_balance(c, wb_r, wb_b), out[dy::2, dx::2], s)
         return out
+
+    def _to_adu(self, e: np.ndarray, wb: float, dst: np.ndarray, s: _SensorSettings) -> None:
+        """Electrons e (changed) -> the camera's numbers in dst."""
+        cv2.max(e, 0.0, dst=e)
+        # shot noise (sqrt of the signal) and read noise together: a Gaussian with the summed variance
+        sd = cv2.sqrt(cv2.add(e, s.read_noise * s.read_noise))
+        cv2.add(e, cv2.multiply(sd, self._noise(e.shape), dst=sd), dst=e)
+        # to ADU, with the digital white balance (applied in raw by ZWO, relative to 50), offset, clipped
+        # at the sensor's full scale; then to the output's bit depth (truncated, as astype does)
+        cv2.multiply(e, wb * s.adu_per_e, dst=e)
+        cv2.add(e, s.zero, dst=e)
+        np.clip(e, 0, s.top, out=e)
+        np.copyto(dst, e, casting="unsafe")
+
+    def _sky_noise(self, shape: tuple[int, int], wb: float, s: _SensorSettings) -> np.ndarray:
+        """Empty sky (read noise only) as these camera settings record it: a stretch of a ready-made bank, as in
+        _noise."""
+        key = (wb, s)
+        n = shape[0] * shape[1]
+        bank = self._sky_banks.get(key)
+        if bank is None or bank.size < 2 * n:
+            if len(self._sky_banks) >= 6:  # (3 white balances for each set of settings)
+                self._sky_banks.clear()
+            e = np.zeros((1, max(2 * n, 1 << 20)), np.float32)
+            bank = np.empty(e.shape, s.dtype)
+            self._to_adu(e, wb, bank, s)
+            bank = self._sky_banks[key] = bank.ravel()
+        o = int(self.rng.integers(0, bank.size - n + 1))
+        return bank[o:o + n].reshape(shape)
