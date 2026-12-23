@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import QDateTime, QEvent, QObject, QSize, Qt, QTimer, QUrl
+from PySide6.QtCore import QDateTime, QEvent, QLocale, QObject, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
     QAbstractSpinBox, QButtonGroup, QCheckBox, QComboBox, QDateTimeEdit, QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
@@ -164,11 +164,28 @@ def telescope_text(s) -> str:
     return txt
 
 
+class PointSpinBox(QDoubleSpinBox):
+    """A number box with a decimal point, like every other number in the program, that takes a comma as well. (Qt's
+    own follows the Windows language: in Danish or German, 2.5 typed became 25.)"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        loc = QLocale.c()
+        loc.setNumberOptions(QLocale.NumberOption.OmitGroupSeparator | QLocale.NumberOption.RejectGroupSeparator)
+        self.setLocale(loc)
+
+    def validate(self, text: str, pos: int):  # noqa: N802
+        return super().validate(text.replace(",", "."), pos)
+
+    def valueFromText(self, text: str) -> float:  # noqa: N802
+        return super().valueFromText(text.replace(",", "."))
+
+
 def _spin(lo, hi, val, step=1, decimals=None, suffix=""):
     if decimals is None:
         w = QSpinBox()
     else:
-        w = QDoubleSpinBox()
+        w = PointSpinBox()
         w.setDecimals(decimals)
     w.setRange(lo, hi)
     w.setSingleStep(step)
@@ -999,11 +1016,13 @@ class CapturePanel(Panel):
         ch = self._ae.step(f.data, f.bit_depth, f.exposure_us, f.gain)
         if ch:
             self._loading = True
-            cam.set_control("exposure", ch[0])
-            cam.set_control("gain", ch[1])
-            self.exp.setValue(ch[0] / 1000)
-            self.gain.setValue(ch[1])
-            self._loading = False
+            try:
+                cam.set_control("exposure", ch[0])
+                cam.set_control("gain", ch[1])
+                self.exp.setValue(ch[0] / 1000)
+                self.gain.setValue(ch[1])
+            finally:
+                self._loading = False  # (else the exposure and gain boxes would stay dead)
             self._ae_skip = 2
         lv, lim = self._ae.last, self._ae.limited
         txt = f"level {lv.level * 100:.0f}%  clipped {lv.clipped * 100:.2f}%"
@@ -1250,8 +1269,8 @@ class SequencePanel(Panel):
             bv = self.win.body_view()
         except Exception:  # noqa: BLE001
             return None
-        ctx = self.win.info_context(bv)
-        return rotation_limit_s(bv, blur_allowed(ctx.aperture_mm, ctx.scale_arcsec_px))
+        # (not info_context(): it asks for the length of a capture, which asks for this limit again, endlessly)
+        return rotation_limit_s(bv, blur_allowed(self.ctx.settings.aperture_mm, self.ctx.image_scale()))
 
     def segment_seconds(self) -> float | None:
         """How long each file of a cut capture is (s), or None (one file per capture)."""
@@ -3132,7 +3151,8 @@ class MosaicPanel(Panel):
 
         run = self.ctx.mosaic
         if run is None or run.state == "idle":
-            if time.monotonic() - self._last_estimate > 5:  # the frame rate (and the Moon) change slowly
+            # the frame rate (and the Moon) change slowly; a new plan is 0.25 s of work, so only while it shows
+            if self.isVisible() and time.monotonic() - self._last_estimate > 5:
                 self.update_plan()
             return
         if not run.active and self._restore is not None:

@@ -139,8 +139,9 @@ def _download(url: str, dst: Path, say: Callable[[str], None]) -> None:
 
 
 def build_cache(albedo_tif: Path, dem_tif: Path, out: Path) -> None:
-    rgb = cv2.imread(str(albedo_tif), cv2.IMREAD_COLOR)  # BGR uint8, sRGB
-    dem = cv2.imread(str(dem_tif), cv2.IMREAD_UNCHANGED)
+    # (not cv2.imread: on Windows it cannot open a path with letters such as ø or é)
+    rgb = cv2.imdecode(np.fromfile(albedo_tif, np.uint8), cv2.IMREAD_COLOR)  # BGR uint8, sRGB
+    dem = cv2.imdecode(np.fromfile(dem_tif, np.uint8), cv2.IMREAD_UNCHANGED)
     if rgb is None or dem is None:
         raise RuntimeError("could not read the downloaded maps")
     # the kit's colour map is close to proportional to the albedo already (maria about half as bright as the

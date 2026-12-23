@@ -1076,7 +1076,9 @@ class MosaicRunner:
             d.mkdir(parents=True, exist_ok=True)
             stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime(t_start))
             self.files_prefix = d / f"mosaic-{stamp}"
-            cv2.imwrite(str(d / f"mosaic-{stamp}-preview.png"), self.canvas_all.to_uint8())
+            ok, png = cv2.imencode(".png", self.canvas_all.to_uint8())
+            if ok:
+                (d / f"mosaic-{stamp}-preview.png").write_bytes(png.tobytes())
             meta = {
                 "started_utc": t_start, "arcsec_per_px": self.scale, "tile_w": self.plan.tile_w,
                 "tile_h": self.plan.tile_h, "settings": asdict(self.s),

@@ -221,6 +221,9 @@ class MainWindow(QMainWindow):
         self.rec_btn.clicked.connect(self.toggle_record)
 
         # centre ------------------------------------------------------------------
+        self.logbox = QPlainTextEdit()  # (before the tabs: one may have something to say while it is built)
+        self.logbox.setReadOnly(True)
+        self.logbox.setMaximumBlockCount(500)
         self.view = LiveView()
         vz = self.ctx.settings.view_zoom
         try:
@@ -273,9 +276,6 @@ class MainWindow(QMainWindow):
         self.tabs.setCornerWidget(det, Qt.Corner.TopRightCorner)
         self.object_view = ObjectView(self.view, self)  # the inset in the live view's top right corner
         self.object_view_changed()
-        self.logbox = QPlainTextEdit()
-        self.logbox.setReadOnly(True)
-        self.logbox.setMaximumBlockCount(500)
         tip(self.view, "Live image from the camera.\nClick: pick a lunar feature for lock-on.\n"
                        "Mouse wheel: zoom around the pointer, in steps from 12.5 % to 1600 % and Fit (100 % = "
                        "one camera pixel per screen pixel). Drag: move the image when it is larger than the "
@@ -1361,6 +1361,8 @@ class MainWindow(QMainWindow):
         except Exception:  # noqa: BLE001
             log.exception("stack meter")
         self.capture.run_auto_exposure(f)
+        if self.isMinimized():
+            return  # (nobody sees the rest)
         visible = self.visible_panels()
         if recording:  # analysis tabs pause (and say so) while recording
             for p in visible:

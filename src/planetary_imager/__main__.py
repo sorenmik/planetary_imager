@@ -51,11 +51,16 @@ def main(argv: list[str] | None = None) -> int:
     if args.camera_probe:
         return _camera_probe(args.camera_probe, args.probe_report, args.probe_quick)
 
+    import cv2
     from PySide6.QtWidgets import QApplication
 
     from .config import Settings
     from .gui import theme
 
+    # OpenCV splits every small operation over all processor cores by default. The program already does its work in
+    # threads of its own, and for frames of planetary size the splitting costs far more than it saves: 640 x 480 took
+    # 172 % of a core instead of 84 %, a full 6-megapixel frame 371 ms of CPU instead of 110
+    cv2.setNumThreads(2)
     app = QApplication(sys.argv)
     app.setApplicationName("Planetary Imager")
     theme.apply(app)  # before any window or plot is created (plots read their colours on creation)

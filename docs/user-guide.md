@@ -62,6 +62,7 @@ mounts' WiFi, Alpaca and INDI, so it runs only when you press it). **⚙**, or t
   the ⇱ button at the end of the tab bar. That way you can keep the Focus graph or the Simulator in
   view while working in another tab. Close the window to put the tab back.
   The mouse wheel scrolls a tab; it changes a number, list or slider only after you click into it.
+  Decimals can be typed with a point or a comma.
 * **Messages** (below the live view): connections, where each recording was saved, warnings. A recording that
   fails (no such folder, a full disk) also opens a small window.
 * **Status bar**: frame rate, image size, frames received and dropped; while recording, the frames,

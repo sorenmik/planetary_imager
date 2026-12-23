@@ -114,7 +114,7 @@ def load_cached(folder: Path | None = None) -> SunData | None:
     img_path, meta_path, reg_path = folder / "hmi.jpg", folder / "hmi.json", folder / "regions.json"
     image, centre, radius, when = None, (0.0, 0.0), 0.0, None
     if img_path.exists():
-        raw = cv2.imread(str(img_path), cv2.IMREAD_COLOR)
+        raw = cv2.imdecode(np.fromfile(img_path, np.uint8), cv2.IMREAD_COLOR)
         if raw is not None:
             gray = raw[..., 2].astype(np.float32) * (0.6 / 255) + raw[..., 1].astype(np.float32) * (0.4 / 255)
             fit = _fit_disk(gray)

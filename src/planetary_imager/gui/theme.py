@@ -69,7 +69,7 @@ QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QDateTimeEdit:focus, QLin
 QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover, QDateTimeEdit:hover, QLineEdit:hover {{ border-color: #4a3520; }}
 QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QDateTimeEdit:disabled, QLineEdit:disabled {{ color: #5c5650; }}
 QComboBox::drop-down {{ border: none; width: 20px; }}
-QComboBox::down-arrow {{ image: url({down}); width: 10px; height: 10px; }}
+QComboBox::down-arrow {{ image: url("{down}"); width: 10px; height: 10px; }}
 QComboBox QAbstractItemView {{ background: {FIELD}; border: 1px solid {BORDER};
                               selection-background-color: {SELECTION}; selection-color: {TEXT}; }}
 
@@ -82,8 +82,8 @@ QSpinBox::down-button, QDoubleSpinBox::down-button, QDateTimeEdit::down-button {
     border-bottom-right-radius: 4px; }}
 QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover, QDateTimeEdit::up-button:hover,
 QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover, QDateTimeEdit::down-button:hover {{ background: {ORANGE_DARK}; }}
-QSpinBox::up-arrow, QDoubleSpinBox::up-arrow, QDateTimeEdit::up-arrow {{ image: url({up}); width: 10px; height: 10px; }}
-QSpinBox::down-arrow, QDoubleSpinBox::down-arrow, QDateTimeEdit::down-arrow {{ image: url({down}); width: 10px; height: 10px; }}
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow, QDateTimeEdit::up-arrow {{ image: url("{up}"); width: 10px; height: 10px; }}
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow, QDateTimeEdit::down-arrow {{ image: url("{down}"); width: 10px; height: 10px; }}
 QSpinBox::up-arrow:disabled, QDoubleSpinBox::up-arrow:disabled, QDateTimeEdit::up-arrow:disabled,
 QSpinBox::down-arrow:disabled, QDoubleSpinBox::down-arrow:disabled, QDateTimeEdit::down-arrow:disabled {{ image: none; }}
 
@@ -103,8 +103,8 @@ QTabBar::tab {{ background: transparent; color: {MUTED}; padding: 6px 11px; marg
 QTabBar::tab:selected {{ color: {ORANGE}; border-bottom: 2px solid {ORANGE}; }}
 QTabBar::tab:hover:!selected {{ color: {TEXT}; }}
 QTabBar QToolButton {{ background: {CARD}; border: 1px solid {BORDER}; border-radius: 4px; padding: 0; }}
-QTabBar QToolButton::left-arrow {{ image: url({left}); width: 10px; height: 10px; }}
-QTabBar QToolButton::right-arrow {{ image: url({right}); width: 10px; height: 10px; }}
+QTabBar QToolButton::left-arrow {{ image: url("{left}"); width: 10px; height: 10px; }}
+QTabBar QToolButton::right-arrow {{ image: url("{right}"); width: 10px; height: 10px; }}
 QTabBar QToolButton:disabled {{ background: {PANEL}; }}
 
 QPlainTextEdit {{ background: {BG}; color: {MUTED}; border: none; border-top: 1px solid {BORDER};
