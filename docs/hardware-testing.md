@@ -98,7 +98,7 @@ planetary-imager --camera-probe <kind> --probe-report probe-<model>.txt
 | Connect | The message and the Setup tab's camera line give the right model, sensor size, pixel size and *mono* or *colour (pattern)*. |
 | Controls | Exposure, gain, offset, USB bandwidth, high-speed mode and the sensor temperature (if it has one) do what they say. A mono camera shows no white balance row. |
 | Preview | A clean picture with no fine grid pattern, no tint, no stripes or torn frames. |
-| ROI sizes | 320×240, 640×480, the full sensor, bin 2 (and 3, 4 if offered). No errors in the messages; the frame rate goes up as the ROI gets smaller. |
+| ROI sizes | 320×240, 640×480, the full sensor, bin 2 (and 3, 4 if offered). Each is used as soon as it is picked, with the planet still in the picture. No errors in the messages; the frame rate goes up as the ROI gets smaller. |
 | ROI moves | **Centre on object** and the stabiliser's *Move ROI to follow planet* move the read-out area while the preview runs, without long stalls. |
 | 8 and 16 bit | On the same scene the *peak … % of full scale* under the histogram is about the same in both. If 16 bit reads about 1/16 (or 1/4) of 8 bit, the 16-bit data is aligned wrongly: report it with the camera's bit depth. |
 | Long exposures | At 2 s: changing the image size and *Disconnect* answer at once, and the preview goes on (a new picture every 2 s). |

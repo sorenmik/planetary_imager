@@ -48,6 +48,64 @@ def test_recording_says_where_it_was_saved(app, window, tmp_path):
     assert f"Saved {path} (10 frames" in window.logbox.toPlainText()
 
 
+def _pick(combo, text):
+    """As with the mouse: from the opened list."""
+    combo.setCurrentIndex(combo.findText(text))
+    combo.activated.emit(combo.currentIndex())
+
+
+def test_an_image_size_is_used_at_once(app, window, monkeypatch):
+    """A new size did nothing until "Apply" was pressed."""
+    cp, cam, eng = window.capture, window.ctx.camera, window.ctx.engine
+    cp.set_body("jupiter")
+    cp.crop.setChecked(False)
+    _pick(cp.roi_combo, "Full")
+    full = cam.full_roi(1)
+    assert (cam.roi.w, cam.roi.h) == (full.w, full.h)
+    assert pump(app, 15, lambda: (f := eng.latest()) is not None and "object" in f.meta and f.data.shape[0] == full.h)
+    # the planet is not in the middle: the small image is around it
+    window.ctx.sky.manual_offset = np.array([30.0, 20.0])  # arcsec
+    pump(app, 1.0)
+    x, y = eng.latest().meta["object"]
+    assert np.hypot(x - full.w / 2, y - full.h / 2) > 50
+    _pick(cp.roi_combo, "320x240")
+    assert (cam.roi.w, cam.roi.h) == (320, 240)
+    assert abs(cam.roi.cx - x) < 20 and abs(cam.roi.cy - y) < 20
+    # on the Moon and the Sun there is no such thing: the middle stays
+    cp.set_object_type("surface")
+    at = cam.move_roi(400, 300)
+    _pick(cp.roi_combo, "480x480")
+    assert (cam.roi.w, cam.roi.h) == (480, 480)
+    assert abs(cam.roi.cx - at.cx) <= 8 and abs(cam.roi.cy - at.cy) <= 8
+    _pick(cp.bin, "2")
+    assert cam.roi.bin == 2 and cp.applied_roi == ("480x480", 2)
+    cp.middle_b.click()
+    assert abs(cam.roi.cx * 2 - full.w / 2) <= 16
+
+    # refused by the camera, or picked while the recording starts: the lists show what is used
+    def refuse(*a):
+        raise RuntimeError("the camera says no")
+
+    with monkeypatch.context() as m:
+        m.setattr(eng, "set_roi", refuse)
+        _pick(cp.roi_combo, "800x600")
+    assert "ROI: the camera says no" in window.logbox.toPlainText()
+    assert (cp.roi_combo.currentText(), cp.bin.currentText()) == ("480x480", "2")
+    with monkeypatch.context() as m:
+        m.setattr(cp, "locked", lambda: "not while recording")
+        _pick(cp.bin, "1")
+    assert (cp.roi_combo.currentText(), cp.bin.currentText()) == ("480x480", "2") and cam.roi.bin == 2
+
+
+def test_the_image_size_shown_first_is_the_cameras(app, window):
+    """Nothing chosen yet: the camera's own size is used, so the list has to show that one."""
+    cp, cam = window.capture, window.ctx.camera
+    assert window.ctx.settings.roi_size is None
+    window.ctx.engine.set_roi(cam.full_roi(1))
+    cp.on_connected()
+    assert cp.roi_combo.currentText() == "Full"
+
+
 def test_focus_is_green_only_after_moving_through_it(app, window, monkeypatch):
     """It showed a green 100 % before the focuser was touched, and after a change of the exposure (a shorter one alone
     raises the sharpness)."""

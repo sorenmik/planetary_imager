@@ -112,15 +112,18 @@ class CapturePanel(Panel):
         self.roi_combo = QComboBox()
         self.roi_combo.addItems(ROI_PRESETS)
         self.roi_combo.setCurrentText(s.roi_size if s.roi_size in ROI_PRESETS else "640x480")
-        self.applied_roi: tuple[str, int] | None = None  # (size, bin) last applied, saved in the settings
+        self.applied_roi: tuple[str, int] | None = None  # (size, bin) last chosen, saved in the settings
         self.bin = QComboBox()
         self.bin.addItems(["1"])
-        b1 = QPushButton("Apply (centre of sensor)")
+        b1 = QPushButton("Centre on sensor")
         b2 = QPushButton("Centre on object")
-        self.apply_b, self.centre_b = b1, b2
-        tip(b1, "Apply the chosen ROI size and binning, centred on the sensor.")
-        tip(b2, "Apply the chosen ROI size, centred on the planet currently detected in the image "
-                "(the green + on the live view).")
+        self.middle_b, self.centre_b = b1, b2
+        tip(b1, "Move the region of interest to the middle of the sensor.")
+        tip(b2, "Move the region of interest so that the planet detected in the image (the green + on the live view) "
+                "is in its middle.")
+        # (activated: picked by the user, also the size that is shown already)
+        self.roi_combo.activated.connect(lambda _: self._size_picked())
+        self.bin.activated.connect(lambda _: self._size_picked())
         b1.clicked.connect(lambda: self.apply_roi())
         b2.clicked.connect(lambda: self.apply_roi(on_object=True))
         self.crop = QCheckBox("Software stabilise (crop around planet)")
@@ -331,7 +334,8 @@ class CapturePanel(Panel):
                        "16 bit: the sensor's full dynamic range; half the frame rate and twice the file size.")
         tip(self.temp, "Sensor temperature reported by the camera.")
         tip(self.roi_combo, "Size of the region of interest (ROI) read from the sensor.\nSmaller = higher frame rate "
-                            "and smaller files. Pick a size a bit larger than the planet. Press Apply to use it.")
+                            "and smaller files. Pick a size a bit larger than the planet. It is used at once, around "
+                            "the planet when it is in the image.")
         tip(self.bin, "Pixel binning: N×N pixels are combined into one. Brighter and faster, but lower "
                       "resolution. Normally 1 for planetary imaging.")
         tip(self.crop, "Software stabilising: read a slightly larger ROI and save a crop re-centred on the planet "
@@ -444,7 +448,7 @@ class CapturePanel(Panel):
         free = not self.locked()
         for w in (self.exp, self.gain, self.offset, self.wb_r, self.wb_b, self.bw, self.hs):
             w.setEnabled(free and w not in self._missing)
-        for w in (self.bits, self.roi_combo, self.bin, self.apply_b, self.crop, self.margin, self.keeper,
+        for w in (self.bits, self.roi_combo, self.bin, self.middle_b, self.crop, self.margin, self.keeper,
                   self.planet_b, self.surface_b):
             w.setEnabled(free)
         self.centre_b.setEnabled(free and self.object_type() != "surface")
@@ -532,6 +536,9 @@ class CapturePanel(Panel):
                 self.bin.setCurrentText(str(s.binning))
             if s.roi_size is None:  # nothing saved: keep the camera's own ROI and bit depth
                 self.bits.setCurrentIndex(1 if cam.bit_depth == 16 else 0)
+                full = cam.full_roi(cam.roi.bin)
+                self._show_size("Full" if (cam.roi.w, cam.roi.h) == (full.w, full.h) else f"{cam.roi.w}x{cam.roi.h}",
+                                cam.roi.bin)
         finally:
             self._loading = False
         self.show_locked()
@@ -680,12 +687,27 @@ class CapturePanel(Panel):
         d.mkdir(parents=True, exist_ok=True)  # nothing recorded yet: open the (empty) folder anyway
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(d.resolve())))
 
+    def _show_size(self, size: str, binning: int) -> None:
+        """The lists show this size and binning (when they have it)."""
+        self.roi_combo.setCurrentText(size)
+        self.bin.setCurrentText(str(binning))
+
+    def _size_picked(self) -> None:
+        """A size or binning picked from the lists: used at once. Around the planet when the image shows it, else around
+        what is in the middle now."""
+        eng = self.ctx.engine
+        f = eng.latest() if eng is not None else None
+        planet = f is not None and "object" in f.meta and self.object_type() != "surface"
+        self.apply_roi(on_object=planet, keep_position=not planet)
+
     def apply_roi(self, on_object: bool = False, keep_position: bool = False) -> None:
         cam, eng = self.ctx.camera, self.ctx.engine
         if cam is None or eng is None:
             return
         if self.locked():
             self.win.log(f"Region of interest not changed: {self.locked()}")
+            if self.applied_roi is not None:
+                self._show_size(*self.applied_roi)
             return
         b = int(self.bin.currentText() or 1)
         txt = self.roi_combo.currentText()
@@ -716,6 +738,8 @@ class CapturePanel(Panel):
             self.win.log(f"ROI {r.w}x{r.h} at ({r.x},{r.y}) bin{r.bin}, {bd} bit")
         except Exception as e:  # noqa: BLE001
             self.win.log(f"ROI: {e}")
+            if self.applied_roi is not None:  # (still that one)
+                self._show_size(*self.applied_roi)
 
     def _ae_settings(self) -> AutoExposureSettings:
         cam = self.ctx.camera

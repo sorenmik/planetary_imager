@@ -175,8 +175,9 @@ of its own and start it: it finds your settings by itself. The old folder can th
 * **Camera**: exposure, gain, offset, white balance, USB bandwidth, bit depth (8 or 16), high-speed mode.
   A mono camera has no white balance, so that row is hidden. These settings and the region of interest are
   greyed out while recording, so every frame of a file is taken with the same ones.
-* **Region of interest (ROI)**: pick a size and binning, then **Apply** (centre of the sensor) or
-  **Centre on object**. Smaller regions give higher frame rates.
+* **Region of interest (ROI)**: the size and binning you pick are used at once, around the planet when the picture shows
+  it (on the Moon and the Sun the middle of the picture stays). **Centre on object** and **Centre on sensor** move the
+  region later on. Smaller regions give higher frame rates.
 * **Auto exposure and advice** (one group):
   * **Exposure: Auto** — **Auto once** sets the shortest exposure that reaches the target level and adds
     gain only when needed. *Continuous* keeps adjusting during the preview (never while recording).

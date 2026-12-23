@@ -755,13 +755,13 @@ def test_exposure_advice_on_the_simulator(tmp_path):
         cp._advise_clicked()
         assert cp.adv_b.text() == "Stop"
         # the exposure jumps about now: nothing can be recorded and no setting changed until it is done
-        assert not w.rec_btn.isEnabled() and not cp.exp.isEnabled() and not cp.apply_b.isEnabled()
+        assert not w.rec_btn.isEnabled() and not cp.exp.isEnabled() and not cp.middle_b.isEnabled()
         w.sequence.start()
         assert not w.ctx.sequencer.active and not w.ctx.engine.recording
         pump(60, until=lambda: cp._advising is None and "Measuring" not in cp.adv_label.text())
         if "the camera delivered only" in cp.adv_label.text():  # refused, as it should be: no advice to check
             pytest.skip("this computer is too slow for the burst: " + cp.adv_label.text())
-        assert w.rec_btn.isEnabled() and cp.exp.isEnabled() and cp.apply_b.isEnabled()
+        assert w.rec_btn.isEnabled() and cp.exp.isEnabled() and cp.middle_b.isEnabled()
         a = cp._advice
         assert a is not None and "Best exposure" in cp.adv_label.text(), cp.adv_label.text()
         assert f"this computer drew {a.fps_cap:.0f} frames/s" in cp.adv_label.text()  # (not a camera's limit)
@@ -814,9 +814,9 @@ def test_camera_settings_are_locked_while_recording(tmp_path):
         cp, cam = w.capture, w.ctx.camera
         pump(10, until=lambda: not cp._ae_once)
         controls = (cp.exp, cp.gain, cp.offset, cp.bw, cp.wb_r, cp.wb_b, cp.hs, cp.bits, cp.roi_combo, cp.bin,
-                    cp.apply_b, cp.centre_b, cp.crop, cp.margin, cp.keeper, cp.planet_b)
+                    cp.middle_b, cp.centre_b, cp.crop, cp.margin, cp.keeper, cp.planet_b)
         usable = [c for c in controls if c.isEnabled()]
-        assert cp.exp in usable and cp.gain in usable and cp.apply_b in usable
+        assert cp.exp in usable and cp.gain in usable and cp.middle_b in usable
         w.rec_btn.click()
         pump(5, until=lambda: w.ctx.engine.recording)
         assert w.ctx.engine.recording and not any(c.isEnabled() for c in controls)
