@@ -144,6 +144,7 @@ def test_about_window_credits_and_licences(app, sdk_dir, monkeypatch):
     from planetary_imager import __version__
 
     assert f"Planetary Imager {__version__}" in text
+    assert "Made by Søren Mikkelsen" in text and f"mailto:{credits.AUTHOR_EMAIL}" in d.about.toHtml()
     assert "ToupTek: ToupTek camera SDK (toupcam) 60.32549.20260908" in text
     assert "ZWO: ASICamera2 camera SDK 1.42" in text
     assert "Not downloaded yet" in text  # neither is unpacked here

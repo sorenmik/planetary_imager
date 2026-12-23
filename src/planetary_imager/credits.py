@@ -14,6 +14,7 @@ from .hardware.native import platform_tag
 
 HOMEPAGE = "https://github.com/sorenmik/planetary_imager"
 COPYRIGHT = "Copyright (c) 2026 The Planetary Imager contributors"
+AUTHOR, AUTHOR_EMAIL = "Søren Mikkelsen", "smikkelsen@gmail.com"
 TOUPTEK = "Hangzhou ToupTek Photonics Co., Ltd."
 
 

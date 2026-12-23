@@ -23,6 +23,8 @@ def about_html(settings=None) -> str:
              "<p>Capture software for imaging the Moon and the planets.</p>",
              f"<p>Free and open source under the MIT licence (the Licences tab).<br>{e(credits.COPYRIGHT)}<br>"
              f'<a href="{credits.HOMEPAGE}">{e(credits.HOMEPAGE.removeprefix("https://"))}</a></p>',
+             f"<p>Made by {e(credits.AUTHOR)}, for everyone who likes to look up. Ideas and feedback are always welcome: "
+             f'<a href="mailto:{credits.AUTHOR_EMAIL}">{e(credits.AUTHOR_EMAIL)}</a></p>',
              "<h3>Camera SDKs included</h3>"]
     if sdks:
         parts.append("<p>Planetary Imager includes these camera makers' libraries, unchanged, with their licence "

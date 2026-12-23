@@ -2014,7 +2014,7 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
   Choose…, Driver settings…, Install ASCOM Platform…, the maker's driver page; Alpaca: address, port,
   device; INDI: host, port, driver, start the server here, install help with Copy / Install INDI; Use
   fills the page in. Each kind keeps its own settings.
-* **About window** (ⓘ, `gui/about_dialog.py`): the version, the MIT licence, the camera SDKs included (each
+* **About window** (ⓘ, `gui/about_dialog.py`): the version, the MIT licence, the author, the camera SDKs included (each
   maker, the SDK and its version, its licence or permission; a library chosen instead in Camera setup is
   noted), the data sources and the libraries the app is built with; a *Licences* tab with the app's licence,
   every included SDK's licence and permission files and, in a downloaded program, the licence texts of the

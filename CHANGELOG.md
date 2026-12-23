@@ -26,7 +26,7 @@ The first release. For Windows (x64), Linux (x64) and Linux on ARM64 (Raspberry 
   that cannot be saved, a full disk in the middle of a mosaic.
 - **Nothing of yours is in the program's folder**: recordings go to *Planetary Imager* in your Videos folder,
   settings and the log to your user folder, so a new version can simply replace the old one.
-- **About window** (ⓘ at the right end of the toolbar): the version and licence, and credits for the
+- **About window** (ⓘ at the right end of the toolbar): the version, licence and author, and credits for the
   camera makers whose libraries come with the app (with each library's version), the data sources and the
   software it is built with; the licence texts, also of every library in the download, on its second tab.
 - **Capture**: SER recording (raw Bayer or debayered), WinJUPOS file names, region of
