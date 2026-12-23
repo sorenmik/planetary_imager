@@ -2969,10 +2969,8 @@ class MoonPanel(Panel):
         self.find_info.setText(desc)
 
     def goto_target(self) -> None:
-        """Move the mount so the searched feature comes to the field centre (open loop, from the mount
-        calibration); the labels solve again once the field is still."""
-        from ..hardware.mount import SIDEREAL_ARCSEC_PER_S
-
+        """Move the mount so the searched feature comes to the field centre (open loop: which way from the mount
+        calibration, how far from the plate solve); the labels solve again once the field is still."""
         typed = self.find.text().strip()
         if typed and (self.target is None or self.target.name != typed):
             self._find(typed)  # (typed without pressing Enter)
@@ -3001,8 +2999,10 @@ class MoonPanel(Panel):
         sa = self.ctx.sky_angle
         cal = self.ctx.calibration
         cal = cal.at(sa.read()) if sa is not None else cal
-        per_arcsec = cal.J / (getattr(m, "guide_rate", 0.5) * SIDEREAL_ARCSEC_PER_S / 1000)  # px per coord arcsec
-        cmd = np.linalg.solve(per_arcsec, d)
+        at = self.win.mount_panel.radec()
+        # (a mount that is not aligned may say anything; the Moon is never beyond 29°)
+        dec = at[1] if at is not None and abs(at[1]) < 35 else fr.view.dec
+        cmd = np.linalg.solve(cal.px_per_arcsec(fr.px_to_sky, dec), d)
         if not self.win.may_move_near_sun("Go to", float(cmd[0]), float(cmd[1])):
             return
         if self.ctx.lock:

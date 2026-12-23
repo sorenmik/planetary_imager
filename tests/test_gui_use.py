@@ -120,6 +120,57 @@ def with_mount(app, window):
     return window.ctx.mount
 
 
+@pytest.mark.parametrize("rate, name, aligned", [(0.25, "Plato", True), (0.5, "Tycho", True), (1.0, "Grimaldi", True),
+                                                 (1.0, "Grimaldi", False)])
+def test_go_to_does_not_depend_on_the_guide_rate(app, window, with_mount, monkeypatch, rate, name, aligned):
+    """OnStep and Meade do not tell theirs. At 1x sidereal Go to went half as far as it should, at 0.25x twice."""
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from planetary_imager.control.guiding import Calibration
+    from planetary_imager.hardware.mount import SIDEREAL_ARCSEC_PER_S
+    from planetary_imager.lunar.frame import MoonFrame
+
+    m, moon, sky, cam = with_mount, window.moon, window.ctx.sky, window.ctx.camera
+    window.capture.set_body("moon")
+    sky.set_time(datetime(2026, 12, 23, 22, tzinfo=timezone.utc))
+    m.reset_to(*sky.target_radec())
+    m.goto_error_arcsec = 0.0
+    sky.optics.drift_ra = sky.optics.drift_dec = sky.optics.pe_amplitude = 0.0
+
+    def frame():  # what a perfect plate solve says
+        return MoonFrame(sky.moon_view(), sky.sensor_to_sky_matrix(cam.info), tuple(sky.object_sensor_pos(cam.info)))
+
+    dec = sky.target_radec()[1]
+    assert dec > 20  # (else the RA axis would not be tested)
+    if not aligned:  # it says something else: then the Moon's calculated place counts (the simulated sky's is 6° off)
+        monkeypatch.setattr(window.mount_panel, "radec", lambda: (1.0, 89.9))
+    else:
+        assert pump(app, 5, lambda: abs((window.mount_panel.radec() or (0, 0))[1] - dec) < 0.01)
+    # a calibration made with pulses at `rate`: a telescope that moves east shows the object further west
+    east_north = np.diag([np.cos(np.radians(dec)), 1.0]) * rate * SIDEREAL_ARCSEC_PER_S / 1000  # sky arcsec per ms
+    window.ctx.calibration = Calibration(-np.linalg.inv(sky.sensor_to_sky_matrix(cam.info)) @ east_north)
+    assert m.guide_rate == 0.5  # what the program believes
+    monkeypatch.setattr(moon, "tracker", SimpleNamespace(frame=frame(), t_solved=1.0))
+    moon.find.setText(name)
+
+    def off_centre():  # arcsec
+        x, y, front = frame().px_of_selen(moon.target.lat, moon.target.lon)
+        assert front
+        r = cam.roi
+        return np.hypot(float(x) - r.x - r.w / 2, float(y) - r.y - r.h / 2) * frame().arcsec_per_px
+
+    moon._find(name)
+    before = off_centre()
+    moon.goto_target()
+    end = time.time() + 20
+    while moon.tracker.t_solved and time.time() < end:  # (set to 0 when it has arrived; the window waits meanwhile)
+        time.sleep(0.05)
+    after = off_centre()
+    monkeypatch.undo()  # (the real tracker again, before the window goes on)
+    assert before > 400 and after < (0.01 if aligned else 0.06) * before
+
+
 def _stop_button(window):
     from PySide6.QtWidgets import QPushButton
 

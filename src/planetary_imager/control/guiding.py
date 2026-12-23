@@ -159,6 +159,14 @@ class Calibration:
     def px_per_s(self) -> tuple[float, float]:
         return float(np.hypot(*self.J[:, 0]) * 1000), float(np.hypot(*self.J[:, 1]) * 1000)
 
+    def px_per_arcsec(self, px_to_sky: np.ndarray, dec_deg: float) -> np.ndarray:
+        """2x2, columns: how far the object moves (px) for a GoTo of one arcsec in RA and in Dec. The calibration gives
+        only the directions. The distances come from the image scale (px_to_sky: image px -> sky arcsec, from a plate
+        solve): how fast a pulse moves a mount is the mount's own setting, and OnStep and Meade do not tell it."""
+        u = self.J / np.hypot(*self.J)
+        per_sky_arcsec = u / np.hypot(*(np.asarray(px_to_sky, float) @ u))
+        return per_sky_arcsec * (math.cos(math.radians(dec_deg)), 1.0)  # (away from the equator RA is less sky)
+
     def pulses_for(self, d_px: np.ndarray) -> tuple[float, float]:
         ms = np.linalg.solve(self.J, d_px)
         return float(ms[0]), float(ms[1])
