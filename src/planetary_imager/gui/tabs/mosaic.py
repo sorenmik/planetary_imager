@@ -286,10 +286,11 @@ class MosaicPanel(Panel):
         if self.win.capture.measuring():
             self.win.log("Moon mosaic: wait until the best exposure is measured (Capture tab)")
             return
+        if not self.win.mount_panel.free_for("Moon mosaic"):
+            return
         if not self.win.may_move_near_sun("The Moon mosaic"):
             return
-        if ctx.lock:
-            self.win.mount_panel.lock_b.setChecked(False)
+        self.win.mount_panel.let_go()
         phase = self._phase()
         orient, _ = self._orientation_guess()
         # the full sensor, without software stabilising or ROI following (they would move the tiles)

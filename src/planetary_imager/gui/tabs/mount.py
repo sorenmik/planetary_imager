@@ -211,6 +211,7 @@ class MountPanel(Panel):
         self.lock_b.toggled.connect(self.toggle_lock)
         self._centring = None  # one-off LockOn that brings a clicked spot to the centre
         self._cal_stop = threading.Event()  # ends a running calibration
+        self._cal_thread: threading.Thread | None = None
         self._reaiming = False  # a clicked spot is on its way to the centre (stabiliser paused)
         self._spot = ("", 0.0)  # that spot, for the messages, and when it was clicked
         tip(self.pos_label, "Mount position (RA / Dec) as reported by the mount.")
@@ -257,6 +258,29 @@ class MountPanel(Panel):
                 m.stop(d)
             except Exception as e:  # noqa: BLE001
                 self.win.log(f"stop: {e}")
+
+    def free_for(self, what: str) -> bool:
+        """Ask this before anything moves the mount by itself: a mosaic, a Go to and a calibration have it to
+        themselves. False: `what` has to wait, and the user has been told."""
+        mosaic, cal = self.ctx.mosaic, self._cal_thread
+        busy = ("the Moon mosaic runs" if mosaic is not None and mosaic.active else
+                "Go to moves the mount" if self.win.moon.going() else
+                "the mount is being calibrated" if cal is not None and cal.is_alive() else None)
+        if busy is not None:
+            self.win.log(f"{what}: not while {busy}")
+        return busy is None
+
+    def let_go(self) -> None:
+        """End lock-on and the centring of a clicked spot (also the one a Go to ends with): something else moves the
+        mount from now on."""
+        self.win.moon.forget_goto()
+        if self.ctx.lock:
+            self.lock_b.setChecked(False)
+        if self._centring is not None:
+            self._centring.stop()
+            self._centring = None
+        if self._reaiming:
+            self._resume_stabiliser()
 
     def stop_everything(self, wait: bool = False) -> None:
         """Stop the mount and everything in the program that moves it. `wait`: until all of it has ended."""
@@ -504,6 +528,8 @@ class MountPanel(Panel):
             return
         if self.ctx.lock is None and not self.calibration_fits():
             return
+        if not self.free_for("Centring the spot"):
+            return
         if eng.recording:
             self.win.log("Stop recording before centring a spot (the frames would jump)")
             return
@@ -607,6 +633,9 @@ class MountPanel(Panel):
         if m is None or eng is None or not eng.running:
             self.win.log("Need a mount and a running preview")
             return
+        if not self.free_for("Calibrate"):
+            return
+        self.let_go()
         surface = self._surface()
         if surface:
             eng.stabilizer.pause(True)  # the stabiliser would hold the field the pulses are meant to move
@@ -633,7 +662,8 @@ class MountPanel(Panel):
                     eng.stabilizer.pause(False)
                 self.win.bridge.post(lambda: self.cal_b.setEnabled(True))
 
-        threading.Thread(target=run, daemon=True).start()
+        self._cal_thread = threading.Thread(target=run, name="calibrate", daemon=True)
+        self._cal_thread.start()
 
     def _show_cal(self, cal, note: str = "") -> None:
         import html
@@ -705,6 +735,9 @@ class MountPanel(Panel):
             if self._centring is None:
                 self.err.setText("off")
             self.update_track_mode()  # the Object switch may have changed while locked
+            return
+        if not self.free_for("Lock-on"):
+            self.lock_b.setChecked(False)
             return
         if self._centring is not None:  # a lock replaces a running "centre the clicked spot"
             self._centring.stop()

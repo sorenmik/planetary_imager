@@ -51,6 +51,7 @@ class MoonPanel(Panel):
         self._margin_shown = True  # copy of the Capture tab's "show margin" (read by the tracker thread)
         self.target = None  # features.Feature searched for
         self._refine_after: float | None = None  # Go to done at this time.time(): centre precisely once solved
+        self._goto_thread: threading.Thread | None = None
         self.info: tuple | None = None  # (lat, lon or None, sx, sy, lines, monotonic time) of the last click
         lay = QVBoxLayout(self)
 
@@ -486,6 +487,14 @@ class MoonPanel(Panel):
             desc += f" Named after: {t.origin}"
         self.find_info.setText(desc)
 
+    def going(self) -> bool:
+        """Whether Go to moves the mount now."""
+        return self._goto_thread is not None and self._goto_thread.is_alive()
+
+    def forget_goto(self) -> None:
+        """No centring any more after the last Go to."""
+        self._refine_after = None
+
     def goto_target(self) -> None:
         """Move the mount so the searched feature comes to the field centre (open loop: which way from the mount
         calibration, how far from the plate solve); the labels solve again once the field is still."""
@@ -502,7 +511,9 @@ class MoonPanel(Panel):
             return
         if not self.win.mount_panel.calibration_fits():
             return
-        if fr is None or cam is None:
+        if not self.win.mount_panel.free_for("Go to"):
+            return
+        if fr is None or cam is None or not self.tracker.t_solved:  # (0: still the field before the last Go to)
             self.win.log("Moon: not plate solved yet")
             return
         if self.ctx.engine is not None and self.ctx.engine.recording:
@@ -520,8 +531,7 @@ class MoonPanel(Panel):
         cmd = np.linalg.solve(cal.px_per_arcsec(fr.px_to_sky, self.win.mount_panel.declination()), d)
         if not self.win.may_move_near_sun("Go to", float(cmd[0]), float(cmd[1])):
             return
-        if self.ctx.lock:
-            self.win.mount_panel.lock_b.setChecked(False)
+        self.win.mount_panel.let_go()
         eng = self.ctx.engine
         if eng is not None:
             eng.stabilizer.pause(True)  # let the field move; the stabiliser holds the new one afterwards
@@ -543,5 +553,6 @@ class MoonPanel(Panel):
                 self.tracker.t_solved = 0.0  # solve the new field now
             self.win.bridge.post(lambda: self.win.log(msg))
 
-        threading.Thread(target=run, name="moon-goto", daemon=True).start()
+        self._goto_thread = threading.Thread(target=run, name="moon-goto", daemon=True)
+        self._goto_thread.start()
         self.win.log(f"Moon: moving to {t.name} ({np.hypot(*(fr.px_to_sky @ d)) / 60:.0f}′)")

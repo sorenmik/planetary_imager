@@ -748,3 +748,122 @@ def test_near_the_meridian_a_click_uses_pulses(app, window, moon, monkeypatch):
     assert "Slowly, with small corrections: a GoTo this close to the meridian" in moon.log()
     assert pump(app, 40, lambda: "Clicked spot centred" in moon.log())
     assert moon.gotos == [] and moon.off(*spot) < 3
+
+
+# ------------------------------------------------------------------ one move at a time
+class _Solver:
+    """In place of the Moon tab's plate solver: a perfect one that needs half a second, and knows the old field until
+    then, as the real one does."""
+    tracking, status, last_message, fails_in_row = True, "solved", "", 0
+
+    def __init__(self, sky, cam):
+        self.sky, self.cam = sky, cam
+        self._solve()
+
+    def _solve(self):
+        from planetary_imager.lunar.frame import MoonFrame
+
+        info = self.cam.info
+        self._frame = MoonFrame(self.sky.moon_view(), self.sky.sensor_to_sky_matrix(info),
+                                tuple(self.sky.object_sensor_pos(info)))
+        self._t, self._due = time.time(), None
+
+    @property
+    def t_solved(self):
+        if self._due is not None and time.time() > self._due:
+            self._solve()
+        return self._t
+
+    @t_solved.setter
+    def t_solved(self, t):
+        self._t, self._due = t, time.time() + 0.5
+
+    @property
+    def frame(self):
+        return self.t_solved is not None and self._frame
+
+    def frame_for(self, f, fallback=True):
+        return self.frame
+
+    def stop(self):
+        pass
+
+
+@pytest.fixture
+def goto(app, window, moon):
+    """moon, with the labels on and a feature to go to: Plato, some minutes of arc away. .sent: every GoTo and pulse."""
+    m, tab = window.ctx.mount, window.moon
+    tab._start_tracker = lambda: (setattr(tab, "tracker", _Solver(window.ctx.sky, window.ctx.camera)),
+                                  setattr(tab, "_tracker_engine", window.ctx.engine))
+    m.goto_error_arcsec = 0.0
+    tab.on.setChecked(True)
+    assert pump(app, 5, lambda: tab.tracker is not None)
+    tab.find.setText("Plato")
+    moon.sent = moon.gotos
+    pulse = m.pulse_guide
+    m.pulse_guide = lambda d, ms: (moon.sent.append((d, ms)), pulse(d, ms))
+    return moon
+
+
+@pytest.fixture
+def mosaic(app, window, with_mount):
+    """A Moon mosaic that runs, between two tiles."""
+    from planetary_imager.control.mosaic import MosaicRunner, MosaicSettings
+
+    ctx = window.ctx
+    run = MosaicRunner(ctx.engine, with_mount, 1.0, MosaicSettings(), log_cb=lambda x: None)
+    run._usable_start_exposure = lambda tap: run._stop.wait(30)
+    run._save = lambda t: None
+
+    def start():
+        ctx.mosaic = run
+        run.start()
+        pump(app, 0.2)
+        assert run.active
+        return run
+
+    yield start
+    run.stop()
+
+
+@pytest.mark.parametrize("what", ["Go to", "a click", "lock-on", "a calibration"])
+def test_nothing_else_moves_the_mount_during_a_mosaic(app, window, goto, mosaic, what):
+    run, panel = mosaic(), goto.panel
+    {"Go to": window.moon.goto_target, "a click": lambda: panel.picked(*goto.at(60, 40)),
+     "lock-on": lambda: panel.lock_b.setChecked(True), "a calibration": panel.calibrate}[what]()
+    pump(app, 2.5)
+    assert goto.sent == [] and "not while the Moon mosaic runs" in goto.log()
+    assert run.active and not panel.lock_b.isChecked() and panel.cal_b.isEnabled()
+
+
+def test_go_to_waits_for_the_last_go_to(app, window, goto, with_mount):
+    """Pressed twice: the second one took the way from where the first had started."""
+    window.ctx.sky.optics.goto_deg_s = 0.05
+    window.moon.goto_target()
+    assert pump(app, 5, with_mount.is_slewing)
+    window.moon.goto_target()
+    window.mosaic.start()
+    goto.panel.picked(*goto.at(60, 40))
+    pump(app, 0.3)
+    assert len(goto.sent) == 1 and goto.log().count("not while Go to moves the mount") == 3
+    assert window.ctx.mosaic is None
+    assert pump(app, 20, lambda: "Moon: at Plato" in goto.log())
+    window.moon.goto_target()  # not solved again yet: from here it would be the old way once more
+    assert len(goto.sent) == 1 and "not plate solved yet" in goto.log()
+
+
+@pytest.mark.parametrize("what", ["Go to", "a calibration", "a mosaic"])
+@pytest.mark.parametrize("held_by", ["lock-on", "a click"])
+def test_lock_on_lets_go_before_something_else_moves_the_mount(app, window, goto, held_by, what):
+    if held_by == "lock-on":
+        goto.panel.lock_b.setChecked(True)
+        lock = window.ctx.lock
+        assert pump(app, 20, lambda: lock.state == "locked")
+    else:
+        goto.panel.picked(*goto.at(15, 5))
+        lock = goto.panel._centring
+        assert lock.active
+    {"Go to": window.moon.goto_target, "a calibration": goto.panel.calibrate, "a mosaic": window.mosaic.start}[what]()
+    assert not lock.active and window.ctx.lock is None and not goto.panel.lock_b.isChecked()
+    assert goto.panel._centring is None and not goto.panel._reaiming
+    goto.panel.stop_everything(wait=True)

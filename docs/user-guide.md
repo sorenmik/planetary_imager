@@ -513,7 +513,7 @@ Setup tab (Image scale → Measure) so that everything else uses it too. Much fu
   named features at that spot (with the origin of the name).
 * **Find a feature**: type a name. If it is in view it is outlined in white; if not, an arrow points to
   it with the distance. **Go to** moves the mount there (needs the Mount tab calibration) and then
-  centres it precisely.
+  centres it precisely. Not while a Moon mosaic or a calibration moves the mount: only one of them can.
 
 If the solves keep failing with "no clear match", the status line suggests measuring the image scale
 (Setup tab): a Barlow factor a few percent off is the most common reason. If it says that the image shows only
