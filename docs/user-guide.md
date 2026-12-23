@@ -533,7 +533,8 @@ the solved path) are saved next to the SER files, to help with stitching (Micros
 ## 12. Simulator
 
 Active when a simulated camera is connected. **Scene**: Jupiter, Saturn, Mars, Venus, Mercury, Uranus,
-Neptune, the Moon, the Sun or a star. It follows the object picked on the Capture tab (and picks it).
+Neptune, the Moon, the Sun or a star. It follows the object picked on the Capture tab (and picks it), and the
+exposure and gain are set for it once (with a real camera, press **Auto once** when the object is in view).
 The planets and the Sun are drawn as they really look at the **date and time** set here: Jupiter turns
 (the Great Red Spot comes round) and its moons move, with their shadows; Saturn's rings are tilted as on
 that date; the Sun shows today's sunspots once its image has been downloaded. The Moon is the real Moon

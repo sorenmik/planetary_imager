@@ -194,3 +194,58 @@ def test_unplugged_camera_is_told(app, window, monkeypatch):
     cam.read_frame = read
     assert pump(app, 15, lambda: "sends pictures again" in window.logbox.toPlainText())
     assert "fps" in window.st_fps.text()
+
+
+def _settled(app, window):
+    """Auto exposure ended; the level and the clipped share of a picture taken after it."""
+    from planetary_imager.imaging.autoexpose import measure_level
+
+    assert pump(app, 15, lambda: not window.capture._ae_once)
+    eng = window.ctx.engine
+    tap = eng.add_tap()
+    f = tap.frames(4)[-1]
+    eng.remove_tap(tap)
+    return measure_level(f.data, f.bit_depth)
+
+
+def test_first_picture_of_every_object_is_well_exposed(app, window):
+    """They differ by a factor of thousands: with the exposure of the last one, most were burnt out or black."""
+    levels = {"jupiter": _settled(app, window)}  # (right after connecting)
+    for key in ("venus", "uranus", "moon", "sun", "neptune", "mars"):
+        window.capture.set_body(key)
+        levels[key] = _settled(app, window)
+    assert all(0.5 < v.level < 0.97 and v.clipped < 0.01 for v in levels.values()), levels
+
+
+def test_first_picture_is_in_the_middle_of_the_sensor(app, window):
+    from dataclasses import replace
+
+    eng, cam = window.ctx.engine, window.ctx.camera
+    middle = cam.roi
+    eng.set_roi(replace(middle, x=0, y=0))  # (it followed the last object there)
+    window.capture.set_body("saturn")
+    assert cam.roi == middle
+
+
+def test_first_picture_leaves_what_was_set_by_hand(app, window):
+    cap = window.capture
+    _settled(app, window)
+    cap.set_body("mars")
+    assert cap._ae_once
+    cap.gain.setValue(33)  # by hand, while auto exposure is at work
+    pump(app, 1.0)
+    assert not cap._ae_once and cap.gain.value() == 33 == window.ctx.camera.get_control("gain")
+    cap.set_body("mars")  # the same object again
+    pump(app, 0.5)
+    assert cap.gain.value() == 33
+
+
+def test_a_real_camera_keeps_its_exposure_for_another_object(app, window, monkeypatch):
+    """The telescope may not point at it yet: on empty sky auto exposure would end at the highest gain."""
+    _settled(app, window)
+    before = window.ctx.camera.get_control("exposure"), window.ctx.camera.get_control("gain")
+    monkeypatch.setattr(window.ctx, "sky", None)  # (what tells a simulated camera from a real one)
+    window.capture.set_body("neptune")
+    pump(app, 0.5)
+    assert not window.capture._ae_once
+    assert before == (window.ctx.camera.get_control("exposure"), window.ctx.camera.get_control("gain"))

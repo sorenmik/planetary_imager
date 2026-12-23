@@ -47,6 +47,7 @@ class Stabilizer:
         self.roi_moves = 0
         # surface mode: small reference image, the frame centre it was taken at and when matching last worked
         self._ref: np.ndarray | None = None
+        self._ref_setting: tuple | None = None  # the (exposure, gain) the reference was taken with
         self._last_good = 0.0
         self.surface_response = 0.0  # last phase-correlation peak (match quality, for display/tests)
         self.paused = False  # surface mode: while the mount moves the field on purpose (centring, calibration)
@@ -78,11 +79,16 @@ class Stabilizer:
         small, f = frame_small_luma(frame, SURFACE_WIDTH)
         roi = frame.roi
         now = time.monotonic()
+        setting = frame.exposure_us, frame.gain
+        dx = dy = r = 0.0
+        if self._ref is not None and self._ref.shape == small.shape:
+            dx, dy, r = follow_shift(self._ref, small)
+            if setting != self._ref_setting and not r >= SURFACE_GOOD_RESPONSE:
+                self._ref = None  # another exposure (the old one was perhaps burnt out): only a solid match counts
         if self._ref is None or self._ref.shape != small.shape:
-            self._ref, self._last_good = small, now
+            self._ref, self._ref_setting, self._last_good = small, setting, now
             self.surface_response = 1.0
             return roi.w / 2, roi.h / 2  # the reference defines the spot to hold still
-        dx, dy, r = follow_shift(self._ref, small)
         self.surface_response = max(0.0, r) if np.isfinite(r) else 0.0  # (below 0 the legend reads "paused")
         if not (np.isfinite(r) and np.isfinite(dx) and np.isfinite(dy)) or r < SURFACE_MIN_RESPONSE:
             if now - self._last_good > SURFACE_RESET_S:

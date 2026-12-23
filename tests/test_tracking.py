@@ -1,8 +1,9 @@
 
-from planetary_imager.hardware.sim import scenes
+import cv2
 import numpy as np
 import pytest
 
+from planetary_imager.hardware.sim import scenes
 from planetary_imager.imaging.tracking import FOLLOW_MIN_RESPONSE, find_disk, follow_shift, phase_shift
 
 
@@ -190,3 +191,28 @@ def test_mosaic_downsample_has_exactly_its_scale():
         x0, y0 = ((w // 2) % 4) // 2, ((h // 2) % 4) // 2  # 2x2 px cut at the left / top
         assert abs(((ax + 0.5) * 4 - 0.5 + x0 + 0.5) * 2 - 0.5 - pts[0][0]) < 0.3
         assert abs(((ay + 0.5) * 4 - 0.5 + y0 + 0.5) * 2 - 0.5 - pts[0][1]) < 0.3
+
+
+def test_reference_from_another_exposure_or_object():
+    """The surface tracker compared the Moon with its burnt-out first picture, or with the Sun shown before it: a
+    chance match moved the area read from the sensor by up to 240 px."""
+    from planetary_imager.capture.stabilizer import Stabilizer, StabilizerSettings
+    from planetary_imager.hardware.camera import Frame, Roi
+
+    rng = np.random.default_rng(4)
+    moon, sun = (cv2.GaussianBlur(rng.normal(size=(600, 800)).astype(np.float32), (0, 0), 5) for _ in range(2))
+    roi = Roi(100, 100, 640, 480, 1)
+
+    def frame(scene, dx, exposure):
+        img = scene[60:540, 80 - dx:720 - dx]
+        img = np.clip(100 + img / scene.std() * 25 * exposure / 1000, 0, 255).astype(np.uint8)
+        return Frame(img, roi, None, 0.0, 1, exposure_us=exposure, gain=0)
+
+    st = Stabilizer(StabilizerSettings(mode="surface", crop_enabled=True, roi_keeper=False))
+    assert st._track_surface(frame(moon, 0, 1000)) == (320, 240)
+    x, y = st._track_surface(frame(moon, 12, 500))  # the same view at another exposure: still followed
+    assert abs(x - 332) < 1 and abs(y - 240) < 1
+    assert st._track_surface(frame(sun, 0, 1000)) is None  # no match at the same exposure: hold still
+    assert st._track_surface(frame(sun, 0, 400)) == (320, 240)  # at another one: start again from here
+    x, y = st._track_surface(frame(sun, -8, 400))
+    assert abs(x - 312) < 1 and abs(y - 240) < 1

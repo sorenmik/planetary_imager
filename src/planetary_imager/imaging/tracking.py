@@ -172,7 +172,8 @@ def follow_shift(a: np.ndarray, b: np.ndarray) -> tuple[float, float, float]:
     """phase_shift() for following a surface frame by frame, where every frame counts. cv2.phaseCorrelate takes the
     highest single pixel of the match map, and in 4-24 % of the frames of a seeing-blurred Moon or Sun a lone noise
     pixel is higher than the true peak, which is a few pixels wide. So here the peak is looked for in a smoothed
-    map (2 px: with 1 px, 6 % of the frames of a faint Sun still went wrong; none with 1.5 to 3). The response is on another scale than phase_shift()'s: see FOLLOW_MIN_RESPONSE."""
+    map (2 px: with 1 px, 6 % of the frames of a faint Sun still went wrong; none with 1.5 to 3). The response is
+    on another scale than phase_shift()'s: see FOLLOW_MIN_RESPONSE."""
     h, w = a.shape
     size = cv2.getOptimalDFTSize(w), cv2.getOptimalDFTSize(h)
     p = cv2.mulSpectrums(_spectrum(b, size), _spectrum(a, size), 0, conjB=True)

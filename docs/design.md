@@ -846,7 +846,9 @@ switching methods in the middle of a recording would make the frame jump.
   measured shift, so the reference stays valid. The peak of the match map is looked for after a light
   smoothing (`tracking.follow_shift`): the highest single pixel is a noise pixel in 4–24 % of the frames of a
   seeing-blurred Moon or Sun, while the true peak is a few pixels wide. A poor match (clouds, blur) keeps the last crop; 3 s
-  without a good match takes a new reference. While the mount moves the field on purpose (calibration,
+  without a good match takes a new reference. So does another exposure or gain unless the match is still solid
+  (`SURFACE_GOOD_RESPONSE`): a burnt-out reference matches by chance. Another object restarts the tracking
+  before the next frame is read (`CaptureEngine.new_object`). While the mount moves the field on purpose (calibration,
   centring a clicked spot, Go to) the surface stabiliser pauses and then holds the new field.
 
 ---
@@ -871,8 +873,13 @@ flowchart TB
     G1 & E2 --> W["damp (factor^0.7), apply,<br/>skip 2 frames, repeat"]
 ```
 
-Modes: **Once** (converges, then stops) and **Continuous** (preview only, never while recording). The
-Moon mosaic sets one exposure for all tiles itself (section 14).
+Modes: **Once** (converges, then stops; an exposure or gain set by hand stops it too) and **Continuous**
+(preview only, never while recording). The Moon mosaic sets one exposure for all tiles itself (section 14).
+
+**The simulator's first picture** (`CapturePanel.first_picture`): when it is connected or shows another
+object, the area read goes back to the middle of the sensor and *Once* runs by itself, as the objects differ
+by a factor of thousands. A real camera keeps its settings: the telescope may not point at the object yet,
+and on empty sky auto exposure ends at the highest gain.
 
 **Fixed exposure** (`AutoExposureSettings.fixed_exposure`; the Capture tab's *Exposure: Fixed*, set by
 the exposure advice's **Fix**): the exposure is left as it is, also beyond the maximum, and the whole
@@ -1977,7 +1984,7 @@ keeps them away from the real `config/settings.json`):
 | File | Covers |
 |---|---|
 | `test_ser.py`, `test_bayer.py` | SER round trip and header layout, a file read while it is written, a full disk; Bayer pattern for odd ROI positions, debayer channel order, preview conversion against a plain NumPy version |
-| `test_analysis.py`, `test_tracking.py`, `test_moon.py` | focus metric peaks at best focus, auto exposure converges, ADC vector matches the injected dispersion; disk finding, small copies and their exact scales, every blurred frame of a surface followed; Moon phase |
+| `test_analysis.py`, `test_tracking.py`, `test_moon.py` | focus metric peaks at best focus, auto exposure converges, ADC vector matches the injected dispersion; disk finding, small copies and their exact scales, every blurred frame of a surface followed, a reference from another exposure dropped; Moon phase |
 | `test_collimation.py` | donut offset, brightness cross-check, limb hint; learning the screws through the GUI and following the advice |
 | `test_recording_ends.py` | a recording ends with a readable file and a reason: a full disk, a file held by another program, a refused ROI move; what waiting frames keep in memory |
 | `test_engine.py`, `test_settings_persist.py` | capture engine, recording, sequencer, a capture cut into files (none lost between them, until stopped); settings saved and restored |
@@ -2003,7 +2010,7 @@ keeps them away from the real `config/settings.json`):
 | `test_bodies.py` | planets and the Sun against JPL Horizons (position, size, central meridian, tilt, axis angle), Galilean and Saturn's moons against Horizons, moon events, the rotation limit against Tanga's rule, the Great Red Spot's transit and its online sources (saved answers), the Object view's orientation and rotation arrow, the simulator's planet and Sun scenes |
 | `test_scale.py` | the limb of rendered planets (full, gibbous, crescent, nearly full), the scale measured on the simulated camera with a wrong Barlow, what cannot be measured (Saturn, over-exposed, blurred, cut by the frame, no frames), the Moon close-up scale search |
 | `test_start.py` | the program on any computer: started on the Moon without its maps, folders with letters like ø (maps, today's Sun, mosaic files, the theme's icons), decimals typed with a point or a comma in any language; a minimised window and a hidden tab do no work |
-| `test_gui_use.py` | the window in use: where a recording was saved, a recording that fails reported and not repeated for ever, the mouse wheel scrolling a tab without changing a value, *Go to* with a name as typed; the ■ button during a GoTo and a calibration, the mount stopped on disconnect and on closing, an unplugged camera |
+| `test_gui_use.py` | the window in use: a well exposed first picture of every simulated object, in the middle of the sensor; where a recording was saved, a recording that fails reported and not repeated for ever, the mouse wheel scrolling a tab without changing a value, *Go to* with a name as typed; the ■ button during a GoTo and a calibration, the mount stopped on disconnect and on closing, an unplugged camera |
 | `test_stop.py` | stopping: `halt`, the limit on a relative GoTo, long guide pulses, Sky-Watcher tracking on after a disconnect; a calibration and a mosaic stopped, a slipping clutch; a camera that goes silent during a recording; the dropped-frame count |
 | `test_live_view.py` | the zoom steps with Fit in its place; zooming out through 100 % to 12.5 %, the label and the sky per screen pixel; the point under the pointer kept; drag to pan (clamped at the edges) without a click; a click sent after the double-click wait; double-click Fit ↔ 100 % without a click |
 | `test_gui.py` | the whole window: connect, preview, tabs, recording; tooltips everywhere; crop margin; detaching tabs; ADC arrow; Setup tab scale; mosaic map; Moon labels only on a followed Moon; the object picker, Object view and rotation warning; measuring the image scale and using it |

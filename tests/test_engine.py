@@ -79,7 +79,7 @@ def _moon_drift_run(crop: bool, keeper: bool, margin: int, seconds: float, drift
     from planetary_imager.hardware.sim.camera import SimCamera
     from planetary_imager.hardware.sim.sky import SimSky
     from planetary_imager.imaging.debayer import bin2_luma
-    from planetary_imager.imaging.tracking import phase_shift
+    from planetary_imager.imaging.tracking import follow_shift
 
     sky = SimSky("moon", seed=2)
     sky.set_time(datetime(2026, 12, 21, 20, tzinfo=timezone.utc))  # a fixed moment: the same real Moon every run
@@ -109,7 +109,8 @@ def _moon_drift_run(crop: bool, keeper: bool, margin: int, seconds: float, drift
         eng.stop()
         cam.close()
     a, b = bin2_luma(first.data), bin2_luma(last.data)
-    dx, dy, _ = phase_shift(a, b)
+    dx, dy, r = follow_shift(a, b)
+    assert r > 0.3, r  # (a solid match: else the shift means nothing)
     return 2 * float(np.hypot(dx, dy)), st
 
 

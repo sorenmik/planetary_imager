@@ -608,6 +608,8 @@ class CapturePanel(Panel):
         cam = self.ctx.camera
         if cam is None or self._loading:
             return
+        if name in ("exposure", "gain"):
+            self._ae_once = False  # (set by hand: Auto once must not change it again)
         try:
             cam.set_control(name, int(v))
         except Exception as e:  # noqa: BLE001
@@ -783,8 +785,9 @@ class CapturePanel(Panel):
                 self.win.log("⚠ The Sun: only with a certified solar filter over the front of the telescope "
                              "(and the finder covered). Never look through the eyepiece without one.")
         self.win.body_changed(key, sync_sim=follow_sim)
-        if self.ctx.engine is not None:
-            self.ctx.engine.seeing.clear()
+        self.first_picture()
+        if self.ctx.engine is not None and not self.ctx.engine.recording:
+            self.ctx.engine.new_object()
 
     def _browse(self) -> None:
         d = QFileDialog.getExistingDirectory(self, "Output folder", str(resolve_out_dir(self.out_dir.text())))
@@ -984,6 +987,24 @@ class CapturePanel(Panel):
         self.set_exposure_fixed(True, announce=False)
         self.win.log(msg + ". Auto now changes only the gain.")
         self._ae_start_once()  # (bring the gain to the target level)
+
+    _picture_of = ""  # the simulated object first_picture() was last done for
+
+    def first_picture(self, connected: bool = False) -> None:
+        """The simulator shows another object (or is just connected): take the area in the middle of the sensor,
+        where the object is, and press Auto once for the user, so that the first picture is neither burnt out nor
+        black (Venus and Uranus differ by a factor of thousands). Not with a real camera: the telescope may not
+        point at the object yet, and on empty sky Auto ends at the highest gain."""
+        eng, cam, scene = self.ctx.engine, self.ctx.camera, self.ctx.settings.sim_scene
+        if self.ctx.sky is None or eng is None or eng.recording or (scene == self._picture_of and not connected):
+            return
+        self._picture_of = scene
+        middle = cam.centered_roi(cam.roi.w, cam.roi.h, None, None, cam.roi.bin)
+        if (middle.x, middle.y) != (cam.roi.x, cam.roi.y):  # (it follows a drifting object)
+            eng.set_roi(middle)
+        if not self.exposure_fixed():
+            self._ae_start_once()
+            self._ae_skip = 8  # (the next previews may still show the previous object)
 
     def _ae_start_once(self) -> None:
         self._ae = AutoExposure(self._ae_settings())

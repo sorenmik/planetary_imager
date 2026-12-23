@@ -135,6 +135,7 @@ class CaptureEngine:
         self._latest_lock = threading.Lock()
         self._taps: list[FrameTap] = []
         self._calls: queue.Queue = queue.Queue()
+        self._new_object = False  # see new_object()
         self._rec: _Recording | None = None
         self._rec_lock = threading.Lock()
         self.fps = 0.0
@@ -198,6 +199,11 @@ class CaptureEngine:
             raise RuntimeError("cannot change ROI while recording")
         bd = self.camera.bit_depth if bit_depth is None else bit_depth
         return self.call(self._set_roi_now, roi, bd)
+
+    def new_object(self) -> None:
+        """The pictures show another object from now on: forget where the last one was (before the next frame is
+        read; this does not wait for it)."""
+        self._new_object = True
 
     def _set_roi_now(self, roi: Roi, bd: int) -> Roi:
         was = self.camera.running
@@ -532,6 +538,10 @@ class CaptureEngine:
                     fut.set_result(fn(*args, **kw))
                 except Exception as e:  # noqa: BLE001
                     fut.set_exception(e)
+            if self._new_object:
+                self._new_object = False
+                self.stabilizer.reset()
+                self.seeing.clear()
             try:
                 f = self.camera.read_frame(timeout_ms=500)
             except Exception as e:  # noqa: BLE001

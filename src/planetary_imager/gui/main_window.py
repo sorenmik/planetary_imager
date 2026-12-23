@@ -716,6 +716,7 @@ class MainWindow(QMainWindow):
             self.capture.set_body(ctx.settings.sim_scene, announce=False, follow_sim=False)
         for p in self.panels:
             p.on_connected()
+        self.capture.first_picture(connected=True)  # (the simulator only: a real camera keeps the values saved)
         self.preview_btn.setChecked(True)
 
     def _disconnect_mount_if_sim(self) -> None:
