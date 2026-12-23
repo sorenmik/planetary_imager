@@ -581,10 +581,16 @@ CR; reply `=` + data + CR or `!` + error code. Numbers are hex, **least signific
 * **Pointing model**: EQMOD's. At power-on the mount is at home (counterweight down, at the pole); a
   controller not yet set up is set up that way (RA 0x800000, Dec 0x800000 + a quarter turn) and starts
   sidereal tracking. RA = hour-angle model + local sidereal time (from the Mount tab's longitude); Dec and
-  the side come from the Dec axis angle. Other software may count from another start: then the absolute
-  RA/Dec are off, but every move is right, since the app only moves relatively. **No pier side** is
-  reported, as it is not known reliably; after a flip made elsewhere, calibrate again (the app asks for it when the
-  object has crossed the meridian since the calibration).
+  the side come from the Dec axis angle.
+* **Turned by hand**: people switch the mount on, open the clutches and turn the telescope to the planet. The controller
+  does not notice, so the model still stands at the pole. There RA and Dec cannot describe a small move (600″ to the
+  north became 360″ to the south), so `goto_offset` moves the axes themselves. North or south is a guess then, but the
+  same one for GoTos, pulses and buttons, so that lock-on and a click work. When the picked object is in the picture
+  (after a calibration, before Lock, a click, Go to and a mosaic: `MountPanel.tell_position`), its position replaces the
+  model's if they are more than 20° apart (`points_at`), with the pier side that is usual for its hour angle. If north
+  turns round with that, so does tonight's calibration.
+* **No pier side** is reported, as it is not known reliably; after a flip made elsewhere, calibrate again (the app asks
+  for it when the object has crossed the meridian since the calibration).
 * **North and south** (`_north`): the Dec motor turns the other way for north when the telescope is on the east side of
   the pier. The side comes from the model, so the buttons and the pulses go north on both sides, as the GoTos do. Within
   10° of the pole the last answer holds: the side changes there, and a mount just switched on stands on the border.

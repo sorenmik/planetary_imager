@@ -519,6 +519,7 @@ class MoonPanel(Panel):
         if m is None or self.ctx.calibration is None:
             self.win.log("Moon: Go to needs a connected mount and the Mount tab calibration")
             return
+        self.win.mount_panel.tell_position()
         if not self.win.mount_panel.calibration_fits():
             return
         if not self.win.mount_panel.free_for("Go to"):

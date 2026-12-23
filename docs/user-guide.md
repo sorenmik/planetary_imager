@@ -489,6 +489,11 @@ and click-to-centre are not affected (the calibration measures the directions).
 different on each side, so after the object has crossed the meridian the program asks you to calibrate again
 before it locks on, also when the calibration is from another night. A lock that is running goes on.
 
+A **Sky-Watcher** knows only how far its motors have turned. If you switch it on and then turn the telescope to the planet
+by hand (with the clutches open), it still believes that it looks at the pole. Choose the object at the top left and press
+**Calibrate** with the object in the picture: the mount then counts from there, the position is right, and N and S are the
+right way round.
+
 **Near the Sun**: when the mount points less than 10° from the Sun, the Mount tab and the messages say so, and
 before *Go to* and a Moon mosaic the program asks. It cannot see which way a mount takes: if you use the telescope
 in daylight, stay with it, and keep it capped while it moves far.

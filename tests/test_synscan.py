@@ -1,6 +1,7 @@
 """The Sky-Watcher motor-controller driver against the fake motor controller (UDP)."""
 import random
 import time
+from datetime import timedelta
 
 import pytest
 
@@ -78,6 +79,60 @@ def test_fresh_controller_is_set_up_at_home():
     finally:
         m.disconnect()
         srv.close()
+
+
+@pytest.mark.parametrize("latitude, hour_angle", [(56.0, -2.0), (56.0, 2.0), (-33.0, -2.0), (-33.0, 2.0)])
+def test_a_mount_turned_by_hand(latitude, hour_angle):
+    """Switched on, clutches open, turned to the planet by hand: the controller still believes that it looks at the pole.
+    A move to the north went south then."""
+    side = "W" if hour_angle < 0 else "E"  # (which side a telescope is on, as a rule)
+    sky = SimSky("jupiter")
+    sky.latitude, sky.pier_side = latitude, side
+    sky.set_time(sky.now() + timedelta(hours=((hour_angle - sky.hour_angle() + 12) % 24 - 12) / 1.0027379))
+    sim = SimMount(sky, goto_error_arcsec=0)
+    srv = FakeSynScanServer(sim, goto_deg_s=8.0, initialised=False).start()
+    m = SkyWatcherMount.udp(srv.host, srv.port, latitude=latitude, longitude=sky.longitude, lst=sky.sidereal_time)
+    m.connect()
+
+    def goto(d_ra, d_dec):
+        ra, dec = sim.true_radec()
+        m.goto_offset(d_ra, d_dec)
+        m.wait_idle(timeout=10)
+        ra2, dec2 = sim.true_radec()
+        return ((ra2 - ra + 12) % 24 - 12) * 54000, (dec2 - dec) * 3600
+
+    try:
+        assert abs(m.get_radec()[1]) == pytest.approx(90, abs=0.1)
+        # as far as it was told. North or south is not known yet, but a pulse goes the same way
+        by = goto(300.0, 600.0)
+        assert by[0] == pytest.approx(300, abs=3) and abs(by[1]) == pytest.approx(600, abs=3)
+        dec = sim.true_radec()[1]
+        m.pulse_guide("N", 200)
+        time.sleep(0.3)
+        assert (sim.true_radec()[1] - dec) * by[1] > 0
+        ra, dec = sim.true_radec()  # now the planet is seen in the picture
+        off, turned = m.points_at(ra, dec)
+        assert off > 45 and turned == (by[1] < 0)
+        assert m.points_at(ra, dec) is None  # nothing left to correct
+        at, true = m.get_radec(), sim.true_radec()
+        assert abs((at[0] - true[0] + 12) % 24 - 12) * 54000 < 5 and abs(at[1] - true[1]) * 3600 < 5
+        assert goto(-300.0, 600.0) == (pytest.approx(-300, abs=3), pytest.approx(600, abs=3))
+        dec = sim.true_radec()[1]
+        m.move("S", "center")
+        time.sleep(0.2)
+        m.stop("S")
+        assert sim.true_radec()[1] < dec
+        with pytest.raises(MountError, match="refused a relative GoTo"):
+            m.goto_offset(0.0, 6 * 3600.0)
+    finally:
+        m.disconnect()
+        srv.close()
+
+
+def test_a_rough_alignment_is_left_alone(sw):
+    m, sim, _ = sw
+    ra, dec = sim.true_radec()
+    assert m.points_at(ra + 0.5, dec - 8.0) is None and m._by_hand == [0.0, 0.0]
 
 
 def test_goto_offset(sw):

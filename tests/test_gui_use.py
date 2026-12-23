@@ -255,6 +255,30 @@ def test_a_flip_teaches_what_the_mount_does_with_dec(app, window, with_mount):
     assert s.guide_dec_follows == {p.mount_key(): False}
 
 
+def test_the_picked_object_tells_the_mount_where_it_points(app, window, with_mount, monkeypatch):
+    """A Sky-Watcher turned by hand. When its north turns round with that, a calibration of tonight does too; one from
+    another night was made with north known."""
+    from planetary_imager.control.guiding import Calibration
+
+    p, ctx, told, answer = window.mount_panel, window.ctx, [], (62.0, True)
+    monkeypatch.setattr(with_mount, "points_at", lambda ra, dec: told.append((ra, dec)) or answer)
+    assert pump(app, 10, lambda: ctx.engine.latest() is not None)
+    p._calibrated(None, Calibration(np.array([[0.04, 0.0], [0.0, 0.05]]), 0.0))
+    view = window.body_view()
+    assert told == [(pytest.approx(view.ra / 15, abs=0.01), pytest.approx(view.dec, abs=0.1))]
+    assert np.allclose(ctx.calibration.J, [[0.04, 0.0], [0.0, -0.05]])
+    assert np.allclose(ctx.settings.guide_cal_j, ctx.calibration.J)
+    assert "62° away from Jupiter" in window.logbox.toPlainText()
+    p.restore_calibration()
+    p.tell_position()
+    assert np.allclose(ctx.calibration.J, [[0.04, 0.0], [0.0, -0.05]]) and len(told) == 2
+    answer = None  # (an aligned mount)
+    p.tell_position()
+    window.capture.set_body("")  # no object picked: nothing to tell
+    p.tell_position()
+    assert len(told) == 3
+
+
 def test_calibration_from_the_other_side_of_the_pier_is_not_used(app, window, with_mount):
     """Yesterday's, with a mount that does not say on which side it is."""
     from datetime import timedelta

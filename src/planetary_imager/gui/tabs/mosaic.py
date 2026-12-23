@@ -291,6 +291,8 @@ class MosaicPanel(Panel):
         if not self.win.may_move_near_sun("The Moon mosaic"):
             return
         self.win.mount_panel.let_go()
+        if self.win.capture.body_key() == "moon":
+            self.win.mount_panel.tell_position()
         phase = self._phase()
         orient, _ = self._orientation_guess()
         # the full sensor, without software stabilising or ROI following (they would move the tiles)

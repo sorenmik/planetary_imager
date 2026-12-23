@@ -5,6 +5,7 @@ import html
 import math
 import threading
 import time
+from dataclasses import replace
 
 import numpy as np
 import pyqtgraph as pg
@@ -212,6 +213,7 @@ class MountPanel(Panel):
         self._centring = None  # one-off LockOn that brings a clicked spot to the centre
         self._cal_stop = threading.Event()  # ends a running calibration
         self._cal_thread: threading.Thread | None = None
+        self._cal_restored = False  # the calibration comes from the settings, not from this session
         self._reaiming = False  # a clicked spot is on its way to the centre (stabiliser paused)
         self._spot = ("", 0.0)  # that spot, for the messages, and when it was clicked
         tip(self.pos_label, "Mount position (RA / Dec) as reported by the mount.")
@@ -540,6 +542,8 @@ class MountPanel(Panel):
         if cal is None:
             self.win.log("Calibrate (Mount tab) to centre a clicked spot")
             return
+        self.tell_position()
+        cal = self.ctx.calibration
         if self.ctx.lock is None and not self.calibration_fits():
             return
         if not self.free_for("Centring the spot"):
@@ -666,8 +670,7 @@ class MountPanel(Panel):
             tap = eng.add_tap(32)
             try:
                 cal = calibrate(m, tap, src, log_cb=self.win.log_threadsafe, sky=self.ctx.sky_angle, stop=stop)
-                self.ctx.calibration = cal
-                self.win.bridge.post(lambda: (self._show_cal(cal), self._learn_dec(before, cal), self._store_cal(cal)))
+                self.win.bridge.post(lambda: self._calibrated(before, cal))
             except Exception as e:  # noqa: BLE001
                 self.win.log_threadsafe(f"Calibration failed: {e}")
                 self.win.bridge.post(lambda: self.cal_info.setText("failed"))
@@ -679,6 +682,41 @@ class MountPanel(Panel):
 
         self._cal_thread = threading.Thread(target=run, name="calibrate", daemon=True)
         self._cal_thread.start()
+
+    def _calibrated(self, before, cal) -> None:
+        self.ctx.calibration, self._cal_restored = cal, False
+        self.tell_position()  # (now it is certain that the object is in the picture)
+        cal = self.ctx.calibration
+        self._show_cal(cal)
+        self._learn_dec(before, cal)
+        self._store_cal(cal)
+
+    def tell_position(self) -> None:
+        """The picked object is in the picture, so the telescope points at it: a mount that does not know that it was
+        turned by hand (Sky-Watcher) takes its position from this. Call it before the calibration is used."""
+        from ...control.guiding import DiskSource
+
+        ctx = self.ctx
+        m, f = ctx.mount, ctx.engine.latest() if ctx.engine is not None else None
+        if (m is None or f is None or ctx.lock is not None or not self.win.capture.body_key()
+                or not (self._surface() or DiskSource().position(f) is not None)):
+            return
+        at, name = self.win.body_view(), self.win.capture.body.currentText()
+        try:
+            res = m.points_at(at.ra / 15.0, at.dec)
+        except Exception as e:  # noqa: BLE001  (what comes next tells that the mount does not answer)
+            self.win.log(f"mount: {e}")
+            return
+        if res is None:
+            return
+        off, turned = res
+        self.win.log(f"The mount's own position was {off:.0f}° away from {name}, as after turning the telescope by hand. "
+                     f"It counts from {name} now. (Not {name} in the picture? Choose the right object at the top left)")
+        ctx.sky_angle.invalidate()
+        ctx.sky_angle.read()
+        cal = ctx.calibration
+        if cal is not None and not self._cal_restored:  # (one from another night was made with north known)
+            ctx.calibration = replace(cal, J=cal.J * (1, -1) if turned else cal.J, meridian=ctx.sky_angle.meridian)
 
     def mount_key(self) -> str:
         """This mount, for what is remembered about it: its kind, and what it calls itself."""
@@ -734,7 +772,7 @@ class MountPanel(Panel):
             return
         angle = s.guide_cal_sky_angle if s.guide_cal_mount_type else None  # (older saves: no angle)
         cal = Calibration(np.array(s.guide_cal_j, dtype=float) / self._bin(), angle, s.guide_cal_meridian or None)
-        self.ctx.calibration = cal
+        self.ctx.calibration, self._cal_restored = cal, True
         self._show_cal(cal, f"Saved {s.guide_cal_time}. Calibrate again if the camera was turned in the "
                             "focuser" + (", or if the telescope is on the other side of the pier now."
                                          if s.mount_type == "eq" and cal.sky_angle is None else "."))
@@ -775,11 +813,13 @@ class MountPanel(Panel):
         if self._centring is not None:  # a lock replaces a running "centre the clicked spot"
             self._centring.stop()
             self._centring = None
-        m, eng, cal = self._mount(), self.ctx.engine, self.ctx.calibration
-        if m is None or eng is None or cal is None:
+        m, eng = self._mount(), self.ctx.engine
+        if m is None or eng is None or self.ctx.calibration is None:
             self.win.log("Calibrate first")
             self.lock_b.setChecked(False)
             return
+        self.tell_position()
+        cal = self.ctx.calibration
         if not self.calibration_fits():
             self.lock_b.setChecked(False)
             return

@@ -8,11 +8,11 @@ mount is at 192.168.4.1, and the SynScan app on the same PC answers on 127.0.0.1
 The motor controller knows only axis positions (encoder steps), not the sky. The sky position comes from EQMOD's
 model: right after power-on the mount is in its home position (counterweight down, pointing at the pole), where
 the RA axis is at 0x800000 and the Dec axis at 0x800000 + a quarter turn. When the controller has not been set up
-yet, connecting sets it up that way (as EQMOD does). A controller set up by other software may count from
-another start: then the RA/Dec shown are off by a constant, but every move is still right, because the app only
-moves relative to where the mount points. Which way the Dec motor turns for north changes with the pier side, and that
-comes from the model too (``_north``). The pier side is not reported (it is not known reliably): after a meridian flip
-done with another program, calibrate the lock-on again.
+yet, connecting sets it up that way (as EQMOD does). It is wrong when the telescope was turned by hand with the clutches
+open, or when other software counts from another start. So the app's moves, all relative, are made in turns of the axes
+(``goto_offset``), and once the picked object is in the picture its position is taken over (``points_at``). Which way the
+Dec motor turns for north changes with the pier side, and that comes from the model too (``_north``). The pier side is not
+reported (it is not known reliably): after a meridian flip done with another program, calibrate the lock-on again.
 
 Equatorial mounts only: the alt-az ones (AZ-GTi in alt-az mode, Virtuoso, SynScan alt-az) are refused, with a
 hint to use ASCOM or INDI.
@@ -28,7 +28,7 @@ import threading
 import time
 
 from ..notices import tell
-from .mount import MOVE_RATE_X, Mount, MountError, PulseTimer, check_direction, local_sidereal_time
+from .mount import MOVE_RATE_X, Mount, MountError, PulseTimer, check_direction, check_offset, local_sidereal_time
 from .transport import SerialTransport, Transport, UdpTransport
 
 log = logging.getLogger(__name__)
@@ -43,6 +43,7 @@ MODELS = {0x00: "EQ6", 0x01: "HEQ5", 0x02: "EQ5", 0x03: "EQ3", 0x04: "EQ8", 0x05
           0x0A: "Star Adventurer", 0x0C: "Star Adventurer GTi", 0x20: "EQ8-R", 0x22: "AZ-EQ6", 0x23: "EQ6-R"}
 BAUDS = (9600, 115200)
 NEAR_POLE_DEG = 80.0  # beyond this Dec the side of the pier is not taken from the model (see _north)
+TURNED_BY_HAND_DEG = 20.0  # so far from the object in the picture, the position is not just a rough alignment
 
 
 def enc24(v: int) -> str:
@@ -134,6 +135,7 @@ class SkyWatcherMount(Mount):
         self._track_x = TRACK_X["sidereal"]
         self._tracking = True
         self._dec_up = 0  # +1 / -1: see _north (0: not looked yet)
+        self._by_hand = [0.0, 0.0]  # steps the axes were turned without the motors: see points_at
         self._goto_thread: threading.Thread | None = None
         self._abort = threading.Event()
 
@@ -205,7 +207,7 @@ class SkyWatcherMount(Mount):
         """+1 when the Dec motor counts up towards north, -1 when it counts down: with the telescope on the east side of
         the pier it hangs the other way round. Close to the pole the last answer holds: there it changes, and a mount
         that was just switched on stands exactly on the border."""
-        _, dec, pier = model_radec(HOME, self._position(2), self.cpr[0], self.cpr[1], 0.0, self.south)
+        _, dec, pier = model_radec(HOME, self._axes()[1], self.cpr[0], self.cpr[1], 0.0, self.south)
         if not self._dec_up or abs(dec) < NEAR_POLE_DEG:
             self._dec_up = 1 if pier == "W" else -1
         return self._dec_up
@@ -300,9 +302,29 @@ class SkyWatcherMount(Mount):
                 self._t.close()
             self._t = None
 
+    def _axes(self) -> tuple[float, float]:
+        """Where the axes are (steps, RA and Dec), in EQMOD's model."""
+        return self._position(1) + self._by_hand[0], self._position(2) + self._by_hand[1]
+
     def _model(self) -> tuple[float, float, str]:
-        s_ra, s_dec = self._position(1), self._position(2)
-        return model_radec(s_ra, s_dec, self.cpr[0], self.cpr[1], self._lst(), self.south)
+        return model_radec(*self._axes(), self.cpr[0], self.cpr[1], self._lst(), self.south)
+
+    def points_at(self, ra_h: float, dec_deg: float) -> tuple[float, bool] | None:
+        """The controller does not notice a telescope turned by hand, as people do after switching the mount on: it
+        still believes in the pole. The side of the pier is then the usual one: a telescope looks east from the west
+        side, and west from the east side."""
+        ra, dec, _ = self._model()
+        a, b, d = math.radians(dec), math.radians(dec_deg), math.radians((ra - ra_h) * 15.0)
+        cos = math.sin(a) * math.sin(b) + math.cos(a) * math.cos(b) * math.cos(d)
+        off = math.degrees(math.acos(max(-1.0, min(1.0, cos))))
+        if off < TURNED_BY_HAND_DEG or self.is_slewing():
+            return None
+        before, lst = self._north(), self._lst()
+        side = "E" if (lst - ra_h) % 24.0 < 12.0 else "W"
+        should = model_steps(ra_h, dec_deg, side, self.cpr[0], self.cpr[1], lst, self.south)
+        self._by_hand = [should[0] - self._position(1), should[1] - self._position(2)]
+        log.info("%s: the position was %.0f° off; taken from the object (telescope on the %s side)", self.product, off, side)
+        return off, self._north() != before
 
     def get_radec(self) -> tuple[float, float]:
         ra, dec, _ = self._model()
@@ -338,14 +360,27 @@ class SkyWatcherMount(Mount):
 
     # -- GoTo -----------------------------------------------------------------------
     def goto(self, ra_h: float, dec_deg: float) -> None:
+        ra, dec, pier = self._model()
+        d_dec = max(-89.9, min(89.9, dec_deg)) - dec
+        self._goto_by((ra_h - ra + 12.0) % 24.0 - 12.0, d_dec if pier == "W" else -d_dec)
+
+    def goto_offset(self, d_ra_arcsec: float, d_dec_arcsec: float) -> None:
+        """In turns of the axes, without the way over RA and Dec: that is not possible at the pole, where the model puts
+        a mount that was switched on and then turned by hand."""
+        dec = self.get_radec()[1]
+        check_offset(d_ra_arcsec, d_dec_arcsec, dec if abs(dec) < NEAR_POLE_DEG else 0.0)
+        self._goto_by(d_ra_arcsec / 54000.0, d_dec_arcsec / 3600.0 * self._north())
+
+    def _goto_by(self, d_ra_h: float, d_dec_deg: float) -> None:
+        """Turn the axes: by hours of RA (from where the sky is then), and by degrees of the Dec axis, + counts up."""
         if self.is_slewing():  # a new target: end the running GoTo (its axes are stopped by the new one)
             self._abort.set()
             self._join_goto()
         self._abort.clear()
         self._pulses.cancel()
-        dec_deg = max(-89.9, min(89.9, dec_deg))
-        self._start_goto_axes(ra_h, dec_deg)  # the first leg now, so is_slewing() is right at once
-        t = threading.Thread(target=self._goto_run, args=(ra_h, dec_deg), daemon=True, name="skywatcher-goto")
+        target = (self._ra_axis() + d_ra_h, self._position(2) + d_dec_deg / 360.0 * self.cpr[1])
+        self._start_goto_axes(*target)  # the first leg now, so is_slewing() is right at once
+        t = threading.Thread(target=self._goto_run, args=target, daemon=True, name="skywatcher-goto")
         self._goto_thread = t
         t.start()
 
@@ -370,35 +405,23 @@ class SkyWatcherMount(Mount):
                 self.command("I", axis, enc24(self._period(axis, 64.0)))
             self.command("J", axis)
 
-    def _offsets(self, ra_h: float, dec_deg: float) -> tuple[float, float, float]:
-        """(RA steps, Dec steps, error arcsec) from the current position to the target, in the same model."""
-        s_ra, s_dec = self._position(1), self._position(2)
-        lst = self._lst()
-        ra, dec, pier = model_radec(s_ra, s_dec, self.cpr[0], self.cpr[1], lst, self.south)
-        d_ra = (ra_h - ra + 12.0) % 24.0 - 12.0
-        d_dec = dec_deg - dec
-        # steps per hour of RA (the same on both sides); steps per degree of Dec from the model around here
-        k_ra = (-1.0 if not self.south else 1.0) * self.cpr[0] / 24.0
-        h = self.cpr[1] / 3600.0
-        dec_up = model_radec(s_ra, s_dec + h, self.cpr[0], self.cpr[1], lst, self.south)[1]
-        dec_dn = model_radec(s_ra, s_dec - h, self.cpr[0], self.cpr[1], lst, self.south)[1]
-        slope = (dec_up - dec_dn) / (2 * h)  # degrees per step (its sign turns over with the pier side)
-        if abs(slope) < 1e-12:
-            slope = 360.0 / self.cpr[1] * (1 if pier == "W" else -1)
-        err = math.hypot(d_ra * 54000.0, d_dec * 3600.0)
-        return d_ra * k_ra, d_dec / slope, err
+    def _ra_axis(self) -> float:
+        """The RA axis as hours of RA, wherever the Dec axis is (at the pole RA jumps by 12 h)."""
+        return model_radec(self._position(1), HOME, self.cpr[0], self.cpr[1], self._lst(), self.south)[0]
 
-    def _start_goto_axes(self, ra_h: float, dec_deg: float) -> float:
-        n_ra, n_dec, err = self._offsets(ra_h, dec_deg)
-        self._goto_axis(1, n_ra)
-        self._goto_axis(2, n_dec)
-        return err
+    def _start_goto_axes(self, ra_axis_h: float, s_dec: float) -> float:
+        """Start both axes towards the target (_ra_axis, Dec count); returns how far it was (arcsec)."""
+        d_ra = (ra_axis_h - self._ra_axis() + 12.0) % 24.0 - 12.0
+        d_dec = s_dec - self._position(2)
+        self._goto_axis(1, d_ra * (1.0 if self.south else -1.0) * self.cpr[0] / 24.0)
+        self._goto_axis(2, d_dec)
+        return math.hypot(d_ra * 54000.0, d_dec / self.cpr[1] * 1296000.0)
 
-    def _goto_run(self, ra_h: float, dec_deg: float) -> None:
+    def _goto_run(self, ra_axis_h: float, s_dec: float) -> None:
         try:
             for leg in range(3):  # the sky moves on while the RA axis slews: two short legs fix that
                 if leg:
-                    if self._start_goto_axes(ra_h, dec_deg) < 1.0:
+                    if self._start_goto_axes(ra_axis_h, s_dec) < 1.0:
                         break
                 while not self._abort.is_set():  # until neither axis runs a GoTo (RA may still track)
                     if not any(st.running and not st.tracking_mode for st in (self._status(1), self._status(2))):

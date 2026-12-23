@@ -26,7 +26,8 @@ class _Axis:
 
 
 class FakeSynScanServer:
-    """cpr/tmr/high_ratio like an EQ6-R. `initialised=False`: as after power-on (both axes at 0x800000)."""
+    """cpr/tmr/high_ratio like an EQ6-R. `initialised=False`: as after power-on (both axes at 0x800000), with the
+    telescope turned to the target by hand: the controller does not notice that."""
 
     def __init__(self, mount: SimMount, host: str = "127.0.0.1", port: int = 0, *, initialised: bool = True,
                  mount_code: int = 0x23, cpr: int = 0x0BB800 * 4, tmr: int = 64935, high_ratio: int = 32,
@@ -39,12 +40,12 @@ class FakeSynScanServer:
         self.goto_deg_s = goto_deg_s
         self.south = (mount.get_latitude() or 0.0) < 0
         self.init_done = initialised
-        if initialised:  # encoder counts that point where the simulated mount points
-            ra, dec = mount.get_radec()
-            s_ra, s_dec = model_steps(ra, dec, mount.get_pier_side() or "W", cpr, cpr, self._lst(), self.south)
-        else:
-            s_ra = s_dec = float(HOME)
-        self.axes = {1: _Axis(s_ra), 2: _Axis(s_dec)}
+        # encoder counts that point where the simulated mount points
+        ra, dec = mount.get_radec()
+        s_ra, s_dec = model_steps(ra, dec, mount.get_pier_side() or "W", cpr, cpr, self._lst(), self.south)
+        self.axes = {1: _Axis(s_ra), 2: _Axis(s_dec)} if initialised else {1: _Axis(HOME), 2: _Axis(HOME)}
+        #: what the counts leave out, as somebody turned the telescope by hand
+        self.by_hand = [s_ra - self.axes[1].pos, s_dec - self.axes[2].pos]
         self._lock = threading.RLock()
         self._t = mount.sky.clock()
         self.log: list[str] = []
@@ -94,13 +95,17 @@ class FakeSynScanServer:
             return deg_s / 360.0 * self.cpr
         return self.tmr / max(1, ax.period) if ax.period else 64.0 * self.cpr / STELLAR_DAY
 
+    def _where(self) -> tuple[float, float]:
+        """Where the axes really are (steps)."""
+        return self.axes[1].pos + self.by_hand[0], self.axes[2].pos + self.by_hand[1]
+
     def advance(self) -> None:
         with self._lock:
             t = self.mount.sky.clock()
             dt, self._t = t - self._t, t
             if dt <= 0:
                 return
-            before = (self.axes[1].pos, self.axes[2].pos)
+            before = self._where()
             for ax in self.axes.values():
                 if not ax.running:
                     continue
@@ -112,7 +117,7 @@ class FakeSynScanServer:
                     if ax.left <= 0:
                         ax.running, ax.tracking_mode = False, True
                 ax.pos += sign * step
-            after = (self.axes[1].pos, self.axes[2].pos)
+            after = self._where()
             if after != before:
                 lst = self._lst()
                 r0, d0, _ = model_radec(*before, self.cpr, self.cpr, lst, self.south)
@@ -162,8 +167,10 @@ class FakeSynScanServer:
         if cmd == "E":
             if any(a.running for a in axes):
                 return "!2\r"
-            for a in axes:
-                a.pos = float(dec_le(data))
+            for a in axes:  # (only the count changes, not the telescope)
+                new = float(dec_le(data))
+                self.by_hand[0 if a is self.axes[1] else 1] += a.pos - new
+                a.pos = new
             return ok
         if cmd == "G":
             if any(a.running for a in axes):

@@ -40,6 +40,13 @@ def check_direction(direction: str) -> str:
     return d
 
 
+def check_offset(d_ra_arcsec: float, d_dec_arcsec: float, dec_deg: float) -> None:
+    """Refuse a relative GoTo that is too long to be meant."""
+    sky = math.hypot(d_ra_arcsec * math.cos(math.radians(dec_deg)), d_dec_arcsec) / 3600.0
+    if not sky <= MAX_OFFSET_DEG:  # (also refuses nan)
+        raise MountError(f"refused a relative GoTo of {sky:.1f}° (the most allowed is {MAX_OFFSET_DEG:g}°)")
+
+
 class Mount(ABC):
     name = "mount"
     #: guide rate as multiple of sidereal (used to convert pulse ms <-> arcsec)
@@ -121,6 +128,12 @@ class Mount(ABC):
         """How the mount says it is set up: 'eq' (equatorial) or 'altaz'; None when it does not say."""
         return None
 
+    def points_at(self, ra_h: float, dec_deg: float) -> tuple[float, bool] | None:
+        """The object in the picture is here: a mount that knows only how far its motors have turned checks its own
+        position by it. None: nothing to do (also for all mounts that are aligned on the sky). Else it has taken this
+        position over: (how far off its own was, degrees; whether its north pulses go the other way from now on)."""
+        return None
+
     # -- helpers -------------------------------------------------------------
     def describe(self) -> str:
         """A short name for the messages: the product if the mount told it, else the driver's name."""
@@ -156,9 +169,7 @@ class Mount(ABC):
         callers calibrate the coordinate->pixel mapping empirically, so cos(dec) never matters.
         """
         ra, dec = self.get_radec()
-        sky = math.hypot(d_ra_arcsec * math.cos(math.radians(dec)), d_dec_arcsec) / 3600.0
-        if not sky <= MAX_OFFSET_DEG:  # (also refuses nan)
-            raise MountError(f"refused a relative GoTo of {sky:.1f}° (the most allowed is {MAX_OFFSET_DEG:g}°)")
+        check_offset(d_ra_arcsec, d_dec_arcsec, dec)
         ra_new = (ra + d_ra_arcsec / 15.0 / 3600.0) % 24.0
         dec_new = max(-90.0, min(90.0, dec + d_dec_arcsec / 3600.0))
         self.goto(ra_new, dec_new)
