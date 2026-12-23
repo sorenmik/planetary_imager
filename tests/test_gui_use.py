@@ -301,3 +301,20 @@ def test_moon_events_follow_the_time_shown(app, window):
     show(t0 - timedelta(hours=5))
     assert ov._next_events(window.body_view()) is None
     ov._events_busy = False
+
+
+def test_graphs_are_drawn_less_often_than_measured(app, window):
+    """Focus: every frame counts, but the graph is not drawn anew for each (that cost more than the measuring)."""
+    p = window.focus
+    assert pump(app, 20, lambda: window.ctx.engine.latest() is not None)
+    f = window.ctx.engine.latest()
+    drawn = []
+    p.raw.setData = lambda *a: drawn.append(1)
+    p._plotted = 0.0
+    p.fa.clear()
+    t = time.monotonic()
+    while time.monotonic() - t < 0.5:
+        p.on_frame(f)
+        time.sleep(0.01)
+    assert len(p.fa.samples) > 2 * len(drawn)
+    assert 2 <= len(drawn) <= 5

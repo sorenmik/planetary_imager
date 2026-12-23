@@ -788,7 +788,8 @@ flowchart LR
 * The **writer thread** appends to the SER file. If the queue fills, frames are dropped and counted,
   never blocking acquisition.
 * **Preview** is "latest wins": the GUI takes the newest frame on a 30 ms timer, converts it for display
-  and runs the open tab's analysis on it at up to 15 Hz. While recording the preview drops to ~10 Hz
+  and runs the open tab's analysis on it at up to 15 Hz; its graph is drawn at most 6 times a second
+  (`Panel.plot_due`: every measurement counts, but drawing is dear). While recording the preview drops to ~10 Hz
   and the analysis tabs pause, so the camera and the writer get the processor.
 * **Clipped pixels** (`live_view.preview_bgr`): values at ≥ 98.5 % of full scale (`autoexpose.CLIP_LEVEL`,
   shared with auto exposure) are found on the 8-bit frame before the resize, stretch and gamma (one

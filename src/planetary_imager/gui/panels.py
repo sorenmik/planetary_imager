@@ -236,14 +236,28 @@ class Panel(QWidget):
     def ctx(self):
         return self.win.ctx
 
+    _plotted = 0.0  # time.monotonic() of the last plot_due()
+
     def on_frame(self, f: Frame) -> None:
         """Called for new frames while this tab is visible (≤ ~15 Hz)."""
+
+    def plot_due(self) -> bool:
+        """Whether to draw the tab's graph now: every frame looked at is measured, but drawing is the dearest part,
+        and nobody reads a graph more than about 6 times a second."""
+        now = time.monotonic()
+        if now - self._plotted < PLOT_EVERY_S:
+            return False
+        self._plotted = now
+        return True
 
     def on_tick(self) -> None:
         """Called ~2 Hz always."""
 
     def on_connected(self) -> None:
         """Camera connected/disconnected."""
+
+
+PLOT_EVERY_S = 0.15
 
 
 # =========================================================================== capture
@@ -1654,6 +1668,8 @@ class FocusPanel(Panel):
         v = sharpness(lum, self.metric_combo.currentText())
         t = time.monotonic() - self._t0
         self.fa.add(t, v)
+        if not self.plot_due():
+            return
         smp = list(self.fa.samples)
         ts = np.array([s.t for s in smp])
         vals = [s.value for s in smp]
@@ -1748,6 +1764,8 @@ class AdcPanel(Panel):
         self.result = (r, f)
         if r is None:
             self.big.setText("no planet")
+            return
+        if not self.plot_due():
             return
         scale = self.ctx.camera.pixel_scale(self.ctx.settings.effective_focal_mm)
         self.big.setText(f"{r.magnitude:.2f} px  ({r.magnitude * scale:.2f}\")")
@@ -1941,7 +1959,7 @@ class MountPanel(Panel):
                                  symbolBrush=(255, 100, 100), name="x")
         self.ey = self.plot.plot(pen=None, symbol="o", symbolSize=6, symbolPen=None,
                                  symbolBrush=(100, 160, 255), name="y")
-        self._plot_t = 0.0
+
         lay.addWidget(self.plot, 1)
         self.cal_b.clicked.connect(self.calibrate)
         self.lock_b.toggled.connect(self.toggle_lock)
@@ -2367,11 +2385,10 @@ class MountPanel(Panel):
         self._update_plot()
 
     def on_frame(self, f) -> None:
-        if time.monotonic() - self._plot_t > 0.1:  # ~10 redraws a second while the tab is visible
+        if self.plot_due():
             self._update_plot()
 
     def _update_plot(self) -> None:
-        self._plot_t = time.monotonic()
         lk = self.ctx.lock or self._centring
         if lk is None:
             return
@@ -3629,7 +3646,8 @@ class CollimationPanel(Panel):
             self.result = ("star", to_sensor(*r.peak), r.fwhm / sc, cur[0], cur[1])
         else:
             self.result = ("limb", h)
-        self._draw()
+        if self.plot_due():
+            self._draw()
 
     def _mean(self, latest: tuple[float, float]) -> tuple[float, float]:
         n = self.cfg["avg"]
