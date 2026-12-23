@@ -48,6 +48,37 @@ def test_recording_says_where_it_was_saved(app, window, tmp_path):
     assert f"Saved {path} (10 frames" in window.logbox.toPlainText()
 
 
+def test_focus_is_green_only_after_moving_through_it(app, window, monkeypatch):
+    """It showed a green 100 % before the focuser was touched, and after a change of the exposure (a shorter one alone
+    raises the sharpness)."""
+    from planetary_imager.gui.tabs import focus
+
+    now = [1.0]
+    monkeypatch.setattr(focus, "sharpness", lambda lum, metric: now[0])
+    tab = window.focus
+    window.tabs.setCurrentWidget(window._scroll[tab])
+
+    def turn(value, until):
+        now[0] = value
+        return pump(app, 15, until)
+
+    assert turn(1.0, lambda: "Move through focus first" in tab.big.text()) and "#3c3" not in tab.big.text()
+    pump(app, 2.5)
+    assert "Move through focus first" in tab.big.text()
+    turn(5.0, lambda: tab.fa.best == 5.0)
+    pump(app, 0.5)
+    assert "Move through focus first" in tab.big.text()  # the best so far, but is it the focus?
+    assert turn(1.0, lambda: "#c33" in tab.big.text()) and tab.note.text() == ""
+    assert turn(4.4, lambda: "#3c3" in tab.big.text()) and "88 %" in tab.big.text()  # (it was yellow under 95 %)
+    exp, best = window.capture.exp, tab.fa.best
+    exp.setValue(exp.value() * 1.05)  # a small step of the auto exposure
+    pump(app, 1.0)
+    assert tab.fa.best == best
+    exp.setValue(exp.value() / 2)
+    assert pump(app, 10, lambda: "Move through focus first" in tab.big.text())
+    assert "The exposure, the gain or the ROI changed" in tab.note.text()
+
+
 def test_recording_to_a_bad_folder_is_reported_and_ends(app, window, tmp_path):
     (tmp_path / "file").write_text("not a folder")
     window.capture.out_dir.setText(str(tmp_path / "file" / "sub"))

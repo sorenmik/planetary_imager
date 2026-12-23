@@ -401,9 +401,14 @@ colour camera at the usual focal ratios is a little coarser than the very finest
 ## 6. Focus
 
 Turn the focuser (in the simulator: the *Focus knob* on the Simulator tab) slowly one way and watch
-the green curve rise, peak and fall. Then come back until the reading says close to **100 % of best**.
-The blue dots are single frames, which jump with the seeing; trust the green curve (the 90th
+the green curve rise, peak and fall. Then come back until the reading is **green**: 85 % of the best or more (90 % with
+*brenner*). In steady focus the seeing alone moves it between about 80 and 100 %, so do not hunt for the 100 %.
+Until the curve has gone up and down once, the reading says **Move through focus first**: the best so far is
+not the focus yet. The blue dots are single frames, which jump with the seeing; trust the green curve (the 90th
 percentile over 1.5 s). **Reset best** starts a new pass, e.g. after the seeing changed.
+
+Keep the exposure, the gain and the ROI fixed while you focus. A shorter exposure alone makes the picture sharper,
+so the best value starts again when one of them changes.
 
 Metrics: *laplacian* (a good default), *brenner*, and *fft* (good on the Moon).
 

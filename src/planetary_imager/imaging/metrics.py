@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import collections
 import functools
+import math
 from dataclasses import dataclass
 
 import cv2
@@ -76,8 +77,16 @@ class FocusSample:
     smooth: float
 
 
+#: "in focus" from this % of the best on: in steady focus the seeing alone moves the reading between about 80 and 100 %.
+#: (Brenner changes less with the seeing, and with the focus)
+GOOD_FOCUS_PCT = {"laplacian": 85, "brenner": 90, "fft": 85}
+
+
 class FocusAssistant:
     """Rolling sharpness history with a seeing-robust percentile curve and best-so-far memory."""
+
+    FELL = 0.8  # through focus: the curve was below this part of the best, on both sides of it,
+    FELL_S = 1.5  # for this long (poor seeing alone makes shorter dips)
 
     def __init__(self, window_s: float = 1.5, percentile: float = 90.0, history_s: float = 300.0) -> None:
         self.window_s = window_s
@@ -87,9 +96,14 @@ class FocusAssistant:
         self._window: collections.deque[tuple[float, float]] = collections.deque()
         self.best = 0.0
         self.best_t: float | None = None
+        self._since = -math.inf  # the samples from here on belong to this best
+        self._through_at: float | None = None  # the best when the curve had gone through focus
 
     def reset_best(self) -> None:
         self.best, self.best_t = 0.0, None
+        self._through_at = None
+        self._since = self.samples[-1].t if self.samples else -math.inf
+        self._window.clear()
 
     def clear(self) -> None:
         self.samples.clear()
@@ -108,6 +122,21 @@ class FocusAssistant:
         if smooth > self.best and len(self._window) >= 3:
             self.best, self.best_t = smooth, t
         return s
+
+    def through_focus(self) -> bool:
+        """The curve has risen to its best and fallen again: only then is the best known to be the focus. Before that it is
+        just the best so far, and the reading is 100 % wherever the focuser stands."""
+        if self._through_at is not None and self.best > 1.25 * self._through_at:
+            self._through_at = None  # much better now: that was not the focus
+        if self._through_at is None and self.best > 0:
+            t = np.array([s.t for s in self.samples])
+            low = np.array([s.smooth for s in self.samples]) < self.FELL * self.best
+            low &= t > self._since
+            edge = np.flatnonzero(np.diff(np.concatenate([[False], low, [False]]).astype(np.int8)))
+            runs = [(a, b - 1) for a, b in zip(edge[::2], edge[1::2]) if t[b - 1] - t[a] >= self.FELL_S]
+            if any(t[b] < self.best_t for _, b in runs) and any(t[a] > self.best_t for a, _ in runs):
+                self._through_at = self.best
+        return self._through_at is not None
 
     @property
     def percent_of_best(self) -> float:

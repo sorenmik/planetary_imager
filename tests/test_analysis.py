@@ -11,7 +11,7 @@ from planetary_imager.imaging.adc import AdcAssistant, dispersion_vector, outlin
 from planetary_imager.imaging.autoexpose import AutoExposure, measure_level
 from planetary_imager.imaging.collimation import LimbAnalyzer, analyze_donut, analyze_star
 from planetary_imager.imaging.debayer import bin2_luma
-from planetary_imager.imaging.metrics import sharpness
+from planetary_imager.imaging.metrics import GOOD_FOCUS_PCT, FocusAssistant, sharpness
 
 
 def _mean_sharp(cam, n=6):
@@ -26,6 +26,33 @@ def test_focus_metric_peaks_at_best(cam):
         vals[off] = _mean_sharp(cam)
     assert max(vals, key=vals.get) == 0
     assert vals[0] > vals[150] * 1.5 and vals[0] > vals[-150] * 1.5
+
+
+def _curve(fa, points, fps=15, t0=0.0):
+    """Feed the focus meter a sharpness curve: (seconds, value) corners."""
+    ts, vs = zip(*points)
+    for t in np.arange(ts[0], ts[-1], 1 / fps):
+        fa.add(t0 + t, float(np.interp(t, ts, vs)))
+
+
+def test_the_best_focus_is_known_only_after_moving_through_it():
+    """The reading is relative to the best so far: at the start that is 100 % wherever the focuser stands."""
+    fa = FocusAssistant()
+    _curve(fa, [(0, 1.0), (10, 1.05)])
+    assert fa.percent_of_best > 95 and not fa.through_focus()
+    _curve(fa, [(10, 1.05), (20, 5.0)])  # better and better: not known yet
+    assert not fa.through_focus()
+    _curve(fa, [(20, 5.0), (21, 3.0), (21.5, 5.0), (23, 5.0)])  # a gust
+    assert not fa.through_focus()
+    _curve(fa, [(23, 5.0), (30, 2.0)])
+    assert fa.through_focus() and fa.percent_of_best < 60
+    _curve(fa, [(30, 2.0), (36, 4.6), (40, 4.6)])  # and back
+    assert fa.through_focus() and fa.percent_of_best > GOOD_FOCUS_PCT["laplacian"]
+    _curve(fa, [(40, 5.0), (45, 9.0)])  # much better than that "best": it was not the focus
+    assert not fa.through_focus()
+    fa.reset_best()
+    _curve(fa, [(45, 9.0), (55, 9.0)])
+    assert not fa.through_focus()  # (what was before does not count)
 
 
 def test_adc_vector(cam):

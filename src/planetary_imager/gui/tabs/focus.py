@@ -10,7 +10,8 @@ from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QPushButton, QVBox
 
 from ...hardware.camera import Frame
 from ...imaging.debayer import luma
-from ...imaging.metrics import FocusAssistant, sharpness
+from ...imaging.metrics import GOOD_FOCUS_PCT, FocusAssistant, sharpness
+from .. import theme
 from ..widgets import Panel, box_plot, style, tip
 
 
@@ -37,6 +38,10 @@ class FocusPanel(Panel):
         self.big.setAlignment(Qt.AlignmentFlag.AlignCenter)
         style(self.big, "focusReadout", "font-size: 34px; font-weight: bold;")
         lay.addWidget(self.big)
+        self.note = QLabel("")
+        self.note.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.note.setWordWrap(True)
+        lay.addWidget(self.note)
         self.plot = pg.PlotWidget()
         self.plot.setLabel("bottom", "time", "s")
         self.plot.setLabel("left", "sharpness")
@@ -47,8 +52,8 @@ class FocusPanel(Panel):
         self.plot.addItem(self.best_line)
         lay.addWidget(self.plot, 1)
         howto = QLabel("Turn the focuser slowly one way: the green curve rises, peaks and falls. "
-                     "Come back until the reading is close to 100 % of the best. Seeing makes single frames "
-                     "jump — trust the green (90th percentile over 1.5 s) curve.")
+                     "Come back until the reading is green (about 85 % of the best or more: the seeing alone moves it that "
+                     "much). Seeing makes single frames jump — trust the green (90th percentile over 1.5 s) curve.")
         howto.setWordWrap(True)
         lay.addWidget(howto)
         self.fa = FocusAssistant()
@@ -63,12 +68,40 @@ class FocusPanel(Panel):
         tip(b, "Forget the best value so far (e.g. after the seeing changed). "
                "The big % reading is relative to the best.")
         tip(b2, "Clear the graph and the best value.")
-        tip(self.big, "Current sharpness as a percentage of the best seen so far. Green: within 5 % of best.")
+        tip(self.big, "Current sharpness as a percentage of the best seen so far. Green: in focus, as well as the seeing "
+                      "lets it be told (85 % of the best or more, 90 % with brenner).\nAt first nobody knows where the best "
+                      "is: turn the focuser until the curve has gone up and down again.")
+        tip(self.note, "What the reading needs before it can be trusted.")
         tip(self.plot, "Sharpness over time.\nBlue dots: single frames (jump with the seeing).\n"
                        "Green: smoothed (90th percentile over 1.5 s), follow this one.\nYellow dashed: best so far.")
         self._t0 = time.monotonic()
+        self._taken_with: tuple | None = None  # (exposure, gain, size) of the pictures the best value comes from
+        self._changed = False
+
+    def _other_exposure(self, f: Frame) -> bool:
+        """Whether this picture's sharpness cannot be compared with the best one's. (A shorter exposure alone raises it:
+        less of the seeing is smeared. More gain is more noise, another size other pixels.) Small steps of a continuous auto
+        exposure do not count."""
+        now = (max(1, f.exposure_us), f.gain, (f.roi.w, f.roi.h, f.roi.bin))
+        was = self._taken_with
+        if was is None:
+            self._taken_with = now
+            return False
+        if now == was:
+            return False
+        g = self.ctx.camera.controls().get("gain") if self.ctx.camera is not None else None
+        step = 0.02 * (g.max - g.min) if g is not None else 0
+        if 1 / 1.15 < now[0] / was[0] < 1.15 and abs(now[1] - was[1]) <= step and now[2] == was[2]:
+            return False
+        self._taken_with = now
+        return True
 
     def on_frame(self, f: Frame) -> None:
+        if not f.exposure_sure:
+            return
+        if self._other_exposure(f):
+            self._changed = self.fa.best > 0
+            self.fa.reset_best()
         lum, _ = luma(f.data, 700)
         v = sharpness(lum, self.metric_combo.currentText())
         t = time.monotonic() - self._t0
@@ -86,6 +119,14 @@ class FocusPanel(Panel):
         lo, hi = min(ref), max(ref)
         pad = max(0.3 * (hi - lo), 0.1 * abs(hi), 1e-9)
         self.plot.setYRange(max(0.0, lo - pad), hi + pad, padding=0)
-        pct = self.fa.percent_of_best
-        col = "#3c3" if pct > 95 else "#cc3" if pct > 80 else "#c33"
+        if not self.fa.through_focus():
+            self.big.setText(f"<span style='color:{theme.MUTED}; font-size:20px'>Move through focus first</span>")
+            self.note.setText(("The exposure, the gain or the ROI changed, so the best value starts again: keep them fixed "
+                               "while you focus. " if self._changed else "")
+                              + "Turn the focuser until the curve has gone up and down again.")
+            return
+        self._changed = False
+        self.note.setText("")
+        pct, good = self.fa.percent_of_best, GOOD_FOCUS_PCT[self.metric_combo.currentText()]
+        col = "#3c3" if pct >= good else "#cc3" if pct >= good - 15 else "#c33"
         self.big.setText(f"<span style='color:{col}'>{pct:.0f} %</span> of best")
