@@ -507,8 +507,9 @@ class Mount(ABC):
 Rules every driver keeps:
 
 * **Pulses are in sky directions**: N raises Dec, E raises RA, on either side of the pier. Lock-on
-  calibrates px per ms of pulse and turns the calibration 180° when the pier side changes, so a driver
-  whose pulses do not follow the sky must say nothing about the pier side (Sky-Watcher).
+  calibrates px per ms of pulse and turns the calibration 180° when the pier side changes. A driver that cannot be
+  sure of this for Dec says so (`dec_follows_sky`: True, False, or None for "depends on the mount's firmware or
+  driver"), see [meridian flips](#mount-type-field-rotation-and-meridian-flips).
 * **`pulse_guide` returns at once.** Mounts that time pulses themselves get the command; the others get a
   start and a stop, timed by `PulseTimer` (one timer chain per axis; a new pulse replaces the old one).
   Pulses longer than the mount takes in one command are sent in pieces.
@@ -1220,10 +1221,22 @@ The calibration stores the angle it was made at. Any matrix whose columns are wh
 north do on the sensor is brought up to date with `X · T(now − then)`, where T is a 2×2 rotation acting
 on the sky side. This works whatever the camera's angle and mirroring, and it covers the lock-on axes
 (J), the Mount tab orientation used by the mosaic plan and the Moon labels, and the saved calibration in
-later sessions. Guide pulses and GoTos are assumed to be in sky directions on both mount types: the mount
-converts them for alt-az and reverses Dec on the other side of the pier (Sky-Watcher's motor controller
-does not: its driver reports no pier side, see [its section](#sky-watcher-driver)). Changing the mount type clears
-the calibration.
+later sessions. GoTos are in sky directions on both mount types. Changing the mount type clears the calibration.
+
+**North pulses after a flip** are north on some mounts and south on others. OnStep turns its Dec motor round on the west
+side (its source, `Guide.ino`), and the Celestron driver does it itself. INDI's Celestron driver sends the same motor
+command on both sides, and ASCOM's `PulseGuide` leaves it to each driver, so for iOptron, ZWO AM, ASCOM, Alpaca and INDI
+it is not known beforehand (`Mount.dec_follows_sky` is None). When such a mount goes on turning its motor the same way,
+the picture has turned with the telescope and the pulses' Dec axis has not: only RA turns round on the sensor
+(`Calibration.for_pulses`). Turning both, as lock-on did for all mounts, pushed the object away in Dec. PHD2 has a switch
+for this ("Reverse Dec output after meridian flip"); here it is learned:
+
+* A calibration from the other side is not used while it is not known (`Calibration.flip_unknown`): Lock, a clicked spot
+  and Go to ask for a new one, and a running lock lets go.
+* Two calibrations from the two sides tell it (`Calibration.dec_follows`): RA must have turned round, else the camera was
+  turned meanwhile, and Dec has or has not. It is kept per mount (`Settings.guide_dec_follows`), so later flips need no
+  calibration. A wrong answer corrects itself: lock-on lets go, and the next calibration is compared again.
+* The orientation of the picture (Moon labels, mosaic, Object view) turns by 180° in any case (`Calibration.at`).
 
 **A mount that does not tell its pier side** (Sky-Watcher, Meade, some ASCOM and INDI drivers): the calibration
 cannot be turned, and one from the other side would push the wrong way. So it also stores on which side of the

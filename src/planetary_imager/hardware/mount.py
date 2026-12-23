@@ -46,6 +46,10 @@ class Mount(ABC):
     guide_rate: float = 0.5
     #: what the mount calls itself (model, firmware), filled in by connect()
     product: str = ""
+    #: does a north pulse go up in Dec on both sides of the pier? True: the mount, or this driver, turns the Dec motor
+    #: round after a meridian flip. False: it does not, so north is south on one of the sides. None: that depends on the
+    #: mount's firmware or driver, and is learned from two calibrations (Calibration.dec_follows)
+    dec_follows_sky: bool | None = None
 
     @abstractmethod
     def connect(self) -> None: ...

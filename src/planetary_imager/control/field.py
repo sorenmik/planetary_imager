@@ -14,8 +14,9 @@ the sensor. It stays valid as long as the sky keeps its angle against the camera
 
 ``SkyAngle.read()`` gives that angle (degrees) from the mount's state. Matrices whose columns are sky
 directions (east, north) on the sensor are brought up to date with ``rotate_sky(X, now - then)``.
-Guide pulses and GoTos are in sky directions on both mount types (OnStep converts them for alt-az, and
-reverses Dec on the other side of the pier).
+GoTos are in sky directions on both mount types, and so are guide pulses on most (OnStep converts them for alt-az, and
+reverses Dec on the other side of the pier). After a flip some mounts and drivers go on turning the Dec motor the same
+way for "north": ``SkyAngle.dec_follows`` says which kind this one is, and Calibration.for_pulses follows it.
 """
 from __future__ import annotations
 
@@ -86,6 +87,8 @@ class SkyAngle:
         self._cache: tuple[float, float | None] | None = None
         self.pier_side: str | None = None
         self.meridian: str | None = None  # "east" / "west": where the object is, if the pier side is not told
+        #: Mount.dec_follows_sky, or what was learned about this mount
+        self.dec_follows: bool | None = getattr(mount, "dec_follows_sky", None)
         self.hour_angle_h: float | None = None
         self.dec_deg: float | None = None
         self.latitude_used: float | None = None

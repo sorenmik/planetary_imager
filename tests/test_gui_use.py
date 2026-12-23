@@ -228,6 +228,33 @@ def test_stop_button_stops_a_calibration(app, window, with_mount):
     assert "Calibration failed: stopped" in window.logbox.toPlainText()
 
 
+def test_a_flip_teaches_what_the_mount_does_with_dec(app, window, with_mount):
+    """A mount of which it is not known whether its north stays north: asked for a new calibration once, never again."""
+    from planetary_imager.control.guiding import Calibration
+
+    m, s, p, sky, ctx = with_mount, window.ctx.settings, window.mount_panel, window.ctx.sky, window.ctx
+    m.dec_follows_sky = ctx.sky_angle.dec_follows = None
+    ctx.sky_angle.max_age_s = 0.0
+    east = ctx.calibration = Calibration(np.eye(2) * 0.04, 0.0)
+    assert p.calibration_fits()
+    sky.flip()
+    p._update_field()
+    assert "calibrate again" in p.field_label.text()
+    p.lock_b.setChecked(True)
+    assert ctx.lock is None and not p.lock_b.isChecked()
+    assert "the telescope has changed sides of the pier" in window.logbox.toPlainText()
+    west = Calibration(np.diag([-0.04, 0.04]), 180.0)
+    p._learn_dec(east, west)
+    assert "north and south change places after a meridian flip" in window.logbox.toPlainText()
+    assert p.calibration_fits() and ctx.sky_angle.dec_follows is False
+    p._update_field()
+    assert "its RA axis is turned round" in p.field_label.text()
+    window.save_settings()
+    window.mount_btn.setChecked(False)
+    window.mount_btn.setChecked(True)  # (this one knows it by itself; what was learned belongs to the kind of mount)
+    assert s.guide_dec_follows == {p.mount_key(): False}
+
+
 def test_calibration_from_the_other_side_of_the_pier_is_not_used(app, window, with_mount):
     """Yesterday's, with a mount that does not say on which side it is."""
     from datetime import timedelta

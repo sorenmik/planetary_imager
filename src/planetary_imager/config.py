@@ -208,6 +208,9 @@ class Settings:
     guide_cal_sky_angle: float | None = None  # the sky's angle against the camera at calibration (field.SkyAngle)
     guide_cal_mount_type: str = ""
     guide_cal_meridian: str = ""  # "east" / "west" of the meridian, for a mount that does not tell its pier side
+    # per mount (kind and what it calls itself): do its north pulses go north on both sides of the pier? Learned from two
+    # calibrations (guiding.Calibration.dec_follows), for mounts whose driver does not know it
+    guide_dec_follows: dict = field(default_factory=dict)
 
     # new versions (update.py): ask GitHub at most once a day; the answer is kept for the next starts
     check_updates: bool = True

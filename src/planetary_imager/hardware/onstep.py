@@ -13,6 +13,7 @@ class OnStepMount(Lx200Mount):
     name = "OnStep"
     default_tcp_port = 9999
     max_pulse_ms = 16000  # OnStep takes :MgdNNNN# up to 16399 ms
+    dec_follows_sky = True  # (its Guide.ino / Guide.cpp turn the Dec guide rate round on the west side)
 
     # OnStep's GoTo rate presets (:SX93,n#): 1 = 200 % ... 5 = 50 % of the configured rate
     _SLEW_PRESET = {200: 1, 150: 2, 100: 3, 75: 4, 50: 5}

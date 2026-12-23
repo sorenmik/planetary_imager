@@ -1156,6 +1156,8 @@ class MainWindow(QMainWindow):
         ctx.sky_angle = SkyAngle(m, s.mount_type, s.latitude_deg)
         self.apply_slew_speed()
         s.mount_choice = kind
+        if ctx.sky_angle.dec_follows is None:
+            ctx.sky_angle.dec_follows = s.guide_dec_follows.get(self.mount_panel.mount_key())
         s.mount_params = {**(s.mount_params or {}), kind: dict(p)}  # a found mount's connection is kept
         self.choose_mount(kind)
         self.mount_btn.setText("Disconnect mount")

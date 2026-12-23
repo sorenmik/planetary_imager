@@ -113,6 +113,73 @@ def test_a_mount_that_does_not_tell_its_pier_side():
     assert not cals["east"].other_side(sa)
 
 
+class RawDecMount(SimMount):
+    """A Celestron through INDI, for one: "north" is always the same way round for the Dec motor, so after a meridian
+    flip it is south. And it does not say so."""
+    dec_follows_sky = None
+
+    def pulse_guide(self, direction, ms):
+        if self.sky.pier_side == "W":
+            direction = {"N": "S", "S": "N"}.get(direction, direction)
+        super().pulse_guide(direction, ms)
+
+
+class SilentMount(SimMount):
+    """North stays north, but that is not known either."""
+    dec_follows_sky = None
+
+
+@pytest.mark.parametrize("kind, follows", [(RawDecMount, False), (SilentMount, True)])
+def test_lock_on_after_a_flip_with_a_mount_not_known(kind, follows):
+    """The first flip needs a new calibration, which tells what the mount does; after that the old one is turned right."""
+    sky, _, cam, eng = _rig()
+    mount = kind(sky, guide_rate=0.5)
+    mount.connect()
+    tap = eng.add_tap(32)
+    target = (cam.info.max_width / 2 + 120, cam.info.max_height / 2 - 80)
+    try:
+        sa = SkyAngle(mount, "eq", max_age_s=0.0)
+        assert sa.dec_follows is None
+        cal = calibrate(mount, tap, DiskSource(), step_ms=1000, sky=sa)
+        assert not cal.other_side(sa)
+        sky.flip()
+        assert cal.other_side(sa) and cal.flip_unknown(sa)
+        n = len(mount.commands)
+        lock = LockOn(eng, mount, cal, DiskSource(), target, LockSettings(interval_s=0.3), sky=sa)
+        lock.start()  # (as a lock that was running when the mount flipped)
+        lock._thread.join(20)
+        assert lock.state == "let go" and "Calibrate again" in lock.why and len(mount.commands) == n
+        fresh = calibrate(mount, tap, DiskSource(), step_ms=1000, sky=sa)
+        assert fresh.dec_follows(cal) is follows and cal.dec_follows(fresh) is follows
+        sa.dec_follows = follows
+        assert not cal.other_side(sa)
+        now = cal.for_pulses(sa).J / np.hypot(*cal.J)
+        assert (np.sum(now * fresh.J / np.hypot(*fresh.J), axis=0) > 0.99).all()
+        lock = LockOn(eng, mount, cal, DiskSource(), target, LockSettings(interval_s=0.3), sky=sa)
+        lock.start()
+        t0 = time.time()
+        while lock.state != "locked" and lock.active and time.time() - t0 < 40:
+            time.sleep(0.1)
+        assert lock.state == "locked", (lock.state, lock.why)
+        lock.stop()
+    finally:
+        eng.stop()
+
+
+def test_what_two_calibrations_tell_about_the_mount():
+    east = Calibration(np.array([[0.03, 0.002], [0.001, 0.03]]), 0.0)
+    assert Calibration(-east.J, 180.0).dec_follows(east) is True
+    assert Calibration(east.J * [-1, 1], 180.0).dec_follows(east) is False
+    assert Calibration(rotate_sky(-east.J, 20.0), 180.0).dec_follows(east) is True  # (the camera slipped a little)
+    for angle, other in ((0.0, -east.J), (None, -east.J), (180.0, east.J), (180.0, rotate_sky(east.J, 90.0))):
+        assert Calibration(other, angle).dec_follows(east) is None  # the same side, not told, or the camera was turned
+    sky = SimSky("jupiter", seed=1)
+    m = RawDecMount(sky)
+    m.connect()
+    sa = SkyAngle(m, "altaz", max_age_s=0.0)
+    assert not Calibration(np.eye(2), 0.0).flipped(sa)  # field rotation is no flip
+
+
 def _rig():
     sky = SimSky("jupiter", seed=5)
     sky.optics.focus_pos = sky.optics.best_focus

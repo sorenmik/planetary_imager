@@ -85,7 +85,7 @@ class MountPanel(Panel):
         grid.setColumnStretch(5, 1)
         tip(self.mount_type, "Equatorial: the camera turns with the RA axis, so the sky keeps its angle on the "
                              "sensor, except after a meridian flip (180°). The flip is read from the mount and "
-                             "the calibration is turned with it.\n"
+                             "the calibration is turned with it (some mounts need a new one after the first flip).\n"
                              "Alt-az: the camera stays level with the horizon and the sky slowly turns on the "
                              "sensor (field rotation). It is calculated from the mount's position and time, and "
                              "the calibration and the Moon mosaic are turned with it.\n"
@@ -222,7 +222,8 @@ class MountPanel(Panel):
         tip(self.cal_b, "Learn how mount moves show up on the sensor: each axis is nudged a little while the object "
                         "is watched.\nKept for later sessions; needed again after rotating the camera in the "
                         "focuser. Field rotation (alt-az) and meridian flips (equatorial) are compensated, if "
-                        "the mount tells its pier side.")
+                        "the mount tells its pier side. With some mounts the first flip needs one more calibration: "
+                        "it tells whether the mount's north and south change places.")
         tip(self.cal_info, "Calibration result: camera angle of the RA axis, speed of each axis in pixels per "
                            "second, and how far from 90° the two axes are.")
         tip(self.where, "Sensor centre: bring the object to the middle of the sensor and hold it there.\n"
@@ -464,10 +465,14 @@ class MountPanel(Panel):
         if sky.mount_type == "eq":
             side = {"E": "east", "W": "west"}.get(sky.pier_side or "")
             txt = f"Telescope on the {side} side of the pier." if side else "Pier side not reported."
-            if cal is not None and cal.other_side(sky):
+            if cal is not None and cal.flip_unknown(sky):
+                txt += " It has changed sides since the calibration: calibrate again."
+            elif cal is not None and cal.other_side(sky):
                 txt += f" The calibration was made {cal.meridian} of the meridian: calibrate again."
             elif abs(turned) > 90:
-                txt += " Meridian flip since the calibration: its axes are turned 180°."
+                txt += " Meridian flip since the calibration: " + (
+                    "its RA axis is turned round (this mount's Dec needs no change)." if sky.dec_follows is False
+                    else "its axes are turned 180°.")
         else:
             rate = field_rotation_rate(sky.hour_angle_h, sky.dec_deg, sky.latitude_used)
             txt = f"Hour angle {sky.hour_angle_h:+.1f} h: the field turns {rate:+.1f}°/h."
@@ -505,10 +510,16 @@ class MountPanel(Panel):
 
     def calibration_fits(self) -> bool:
         """Before the calibration is used to move the mount: False (and a message) when it was made on the other side
-        of the pier. A mount that says on which side it is needs no new one: the calibration is turned."""
+        of the pier. A mount that says on which side it is needs no new one, once it is known what its pulses do after
+        a flip: the calibration is turned."""
         cal, sky = self.ctx.calibration, self.ctx.sky_angle
         if cal is None or not cal.other_side(sky):
             return True
+        if cal.flip_unknown(sky):
+            self.win.log("⚠ Calibrate again (Mount tab): the telescope has changed sides of the pier since the "
+                         "calibration. With some mounts north and south change places then, with others they do not. The new "
+                         "calibration tells which kind yours is, for the next time")
+            return False
         self.win.log(f"⚠ Calibrate again (Mount tab): the object is {sky.meridian} of the meridian now, and the "
                      f"calibration was made {cal.meridian} of it. This mount does not say on which side of the pier "
                      "the telescope is; if it has changed sides, lock-on would push the wrong way")
@@ -648,6 +659,7 @@ class MountPanel(Panel):
             return
         self.cal_b.setEnabled(False)
         self.cal_info.setText("calibrating…")
+        before = self.ctx.calibration
         stop = self._cal_stop = threading.Event()
 
         def run():
@@ -655,7 +667,7 @@ class MountPanel(Panel):
             try:
                 cal = calibrate(m, tap, src, log_cb=self.win.log_threadsafe, sky=self.ctx.sky_angle, stop=stop)
                 self.ctx.calibration = cal
-                self.win.bridge.post(lambda: (self._show_cal(cal), self._store_cal(cal)))
+                self.win.bridge.post(lambda: (self._show_cal(cal), self._learn_dec(before, cal), self._store_cal(cal)))
             except Exception as e:  # noqa: BLE001
                 self.win.log_threadsafe(f"Calibration failed: {e}")
                 self.win.bridge.post(lambda: self.cal_info.setText("failed"))
@@ -667,6 +679,24 @@ class MountPanel(Panel):
 
         self._cal_thread = threading.Thread(target=run, name="calibrate", daemon=True)
         self._cal_thread.start()
+
+    def mount_key(self) -> str:
+        """This mount, for what is remembered about it: its kind, and what it calls itself."""
+        return f"{self.ctx.settings.mount_choice}: {self.ctx.mount.describe()}"
+
+    def _learn_dec(self, before, cal) -> None:
+        """After a calibration on the other side of the pier: what this mount's north pulses do after a flip."""
+        sky = self.ctx.sky_angle
+        if before is None or sky is None or sky.mount.dec_follows_sky is not None:
+            return
+        follows = cal.dec_follows(before)
+        if follows is None:
+            return
+        if sky.dec_follows != follows:
+            self.win.log("The two calibrations, one from each side of the pier, tell that this mount's north and south "
+                         + ("stay as they are" if follows else "change places")
+                         + " after a meridian flip. From now on a flip needs no new calibration")
+        sky.dec_follows = self.ctx.settings.guide_dec_follows[self.mount_key()] = follows
 
     def _show_cal(self, cal, note: str = "") -> None:
         import html

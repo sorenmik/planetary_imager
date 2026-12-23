@@ -151,6 +151,9 @@ def average_position(tap: FrameTap, src: PositionSource, seconds: float = 0.6, m
 
 
 # --------------------------------------------------------------------------- calibration
+TURNED_ROUND = math.cos(math.radians(30))  # an axis has turned round when it is within 30° of the opposite direction
+
+
 @dataclass
 class Calibration:
     J: np.ndarray  # 2x2, columns: object px per ms of +E pulse, per ms of +N pulse
@@ -163,10 +166,40 @@ class Calibration:
             return self
         return Calibration(rotate_sky(self.J, sky_angle - self.sky_angle), sky_angle, self.meridian)
 
+    def flipped(self, sky: SkyAngle | None) -> bool:
+        """The mount says that the telescope is on the other side of the pier now."""
+        return sky is not None and sky.mount_type == "eq" and abs(self.turned_by(sky.read())) > 90
+
+    def flip_unknown(self, sky: SkyAngle | None) -> bool:
+        """It is, and nobody knows whether this mount's north pulses still go north."""
+        return self.flipped(sky) and sky.dec_follows is None
+
     def other_side(self, sky: SkyAngle | None) -> bool:
         """Made with the telescope on the other side of the pier, as far as one can tell from a mount that does not
-        say: its axes may be reversed. (When the mount says it, `at` turns them.)"""
-        return sky is not None and None not in (self.meridian, sky.meridian) and self.meridian != sky.meridian
+        say, or on a mount of which it is not known what its pulses do after a flip: a new calibration is needed."""
+        return (sky is not None and None not in (self.meridian, sky.meridian) and self.meridian != sky.meridian
+                or self.flip_unknown(sky))
+
+    def for_pulses(self, sky: SkyAngle | None) -> "Calibration":
+        """What guide pulses do now. `at` turns both axes with the picture. But when the mount goes on turning its Dec
+        motor the same way after a flip, north is south now: the picture is turned too, so Dec stays as it was."""
+        if sky is None:
+            return self
+        now = self.at(sky.read())
+        if sky.dec_follows is False and self.flipped(sky):
+            now.J[:, 1] = self.J[:, 1]
+        return now
+
+    def dec_follows(self, before: "Calibration") -> bool | None:
+        """Do this mount's north pulses go north on both sides of the pier? Two calibrations tell, `before` from the
+        other side: the picture has turned by 180°, so RA must have turned round, and Dec too if they do. None: they are
+        not from two sides, or the camera was turned in between."""
+        if self.sky_angle is None or before.sky_angle is None or abs(self.turned_by(before.sky_angle)) <= 90:
+            return None
+        ra, dec = np.sum(self.J / np.hypot(*self.J) * before.J / np.hypot(*before.J), axis=0)  # cosines
+        if ra > -TURNED_ROUND or abs(dec) < TURNED_ROUND:
+            return None
+        return bool(dec < 0)
 
     def turned_by(self, sky_angle: float | None) -> float:
         """How far the sky has turned since the calibration, degrees (0 when unknown)."""
@@ -263,6 +296,8 @@ FIND_AGAIN_S = 6.0  # the spot must be found again this long after a GoTo
 LET_GO_AFTER = 5  # corrections in a row that did not help (see LockOn._not_helping)
 LET_GO_WHY = (f"{LET_GO_AFTER} corrections in a row did not help, the error only grew. Calibrate again: the telescope "
               "may have changed sides of the pier, or the camera was turned. Or the mount is not tracking")
+FLIP_WHY = ("the telescope has changed sides of the pier, and it is not known yet whether this mount's north and south "
+            "change places then. Calibrate again: that also tells it for the next time")
 
 
 @dataclass
@@ -419,7 +454,7 @@ class LockOn:
                 self._record(f, p)
 
     def _calibration(self) -> Calibration:
-        return self.cal.at(self.sky.read()) if self.sky is not None else self.cal
+        return self.cal.for_pulses(self.sky)
 
     def _run(self) -> None:
         tap = self.engine.add_tap(64)
@@ -437,6 +472,9 @@ class LockOn:
                         self._integral[:] = 0
                     continue
                 last_ok = time.monotonic()
+                if self.cal.flip_unknown(self.sky):
+                    self.state, self.why = "let go", FLIP_WHY
+                    break
                 self.position = p
                 e = self.target - np.array(p)
                 self.error_px = e

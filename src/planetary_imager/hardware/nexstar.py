@@ -44,6 +44,7 @@ def _turns(v: float) -> int:
 
 class CelestronMount(Mount):
     name = "Celestron"
+    dec_follows_sky = True  # (_dec_sign: the motor controllers themselves do not know the side)
 
     def __init__(self, transport_factory, guide_rate: float = 0.5) -> None:
         self._factory = transport_factory

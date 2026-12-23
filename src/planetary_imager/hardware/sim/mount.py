@@ -13,6 +13,7 @@ RATES = {"guide": None, **MOVE_RATE_X}  # x sidereal (guide uses guide_rate)
 
 class SimMount(Mount):
     name = "Simulated mount"
+    dec_follows_sky = True
 
     def __init__(self, sky: SimSky, guide_rate: float = 0.5, goto_error_arcsec: float = 8.0) -> None:
         self.sky = sky
