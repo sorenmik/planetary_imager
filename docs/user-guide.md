@@ -506,7 +506,8 @@ Setup tab (Image scale → Measure) so that everything else uses it too. Much fu
   centres it precisely.
 
 If the solves keep failing with "no clear match", the status line suggests measuring the image scale
-(Setup tab): a Barlow factor a few percent off is the most common reason.
+(Setup tab): a Barlow factor a few percent off is the most common reason. If it says that the image shows only
+a small piece of the Moon (less than about 120 km across), choose a larger image size on the Capture tab.
 
 The Moon maps (NASA LRO, public domain) come with the program: no internet is needed. Running from source, they
 are downloaded in the background the first time the Moon is used (about 115 MB, of which 21 MB are kept). If

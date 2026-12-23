@@ -223,6 +223,33 @@ def test_solver_blind_and_refusal():
 
 
 @needs_maps
+def test_solver_finds_small_fields():
+    """640 x 480 px at 5 m of focal length show 116 x 87 km. The right place, tried at angles a degree apart, was
+    taken for several places (by the Moon's centre, far outside the image), and 3 of 4 such fields were refused."""
+    from planetary_imager.lunar.render import north_up, rotation
+    from planetary_imager.lunar.solver import solve
+
+    v = _view()
+    m = north_up(0.0990)
+    solved = 0
+    fields = [(-300.0, 400.0), (350.0, 200.0), (100.0, -500.0), (-420.0, -150.0), (250.0, 560.0), (520.0, -300.0)]
+    for i, (e, n) in enumerate(fields):
+        sol = solve(_frame_at(v, m, e, n, 640, 480, blur=6.0, seed=i), v, maps.get(), m @ rotation(1.0))
+        if sol.ok:
+            e2, n2 = sol.frame.sky_of(320, 240)
+            assert math.hypot(float(e2) - e, float(n2) - n) < 1.5
+            solved += 1
+        else:
+            assert "shows only 1" in sol.message and "larger image size" in sol.message
+    assert solved >= 5
+    # something that is not the Moon is refused still, and the message says what to try
+    rng = np.random.default_rng(3)
+    junk = np.clip(rng.normal(0.3, 0.1, (480, 640)), 0, 1).astype(np.float32)
+    sol = solve(junk, v, maps.get(), m)
+    assert not sol.ok and sol.message.startswith("no clear match") and "larger image size" in sol.message
+
+
+@needs_maps
 def test_solver_near_the_expected_place():
     """With the Moon's expected place (from following the image since the last solve) only that
     neighbourhood is searched. A wrong expectation must never be believed: the whole disk is searched

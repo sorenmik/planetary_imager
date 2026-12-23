@@ -296,11 +296,19 @@ class _Search:
 
 def _runner_up(results: list[tuple], search: _Search) -> float:
     """What the best of `results` (sorted, best first) has to beat: the best elsewhere in its own map, or
-    another orientation that put the image elsewhere."""
-    _, _, mir, centre, runner = results[0]
+    another orientation that put the image elsewhere: its middle, that is. (The Moon's centre is no measure: it may
+    be far outside a small image, and swings away when the image is turned about the same place.)"""
+    mid = np.array([(search.tw - 1) / 2, (search.th - 1) / 2])
+
+    def place(r: tuple) -> np.ndarray:  # what the image's middle shows, arcsec from the Moon's centre
+        c = (np.asarray(r[3]) + 0.5) * (search.kx, search.ky) - 0.5
+        return _turned(search.m, r[1], r[2]) @ (mid - c)
+
+    _, _, mir, _, runner = results[0]
+    here = place(results[0])
+    reach = max(search.tw, search.th) / 4 * math.sqrt(abs(np.linalg.det(search.m)))
     for r in results[1:]:
-        far = math.dist(r[3], centre) * search.k > max(search.tw, search.th) / 4
-        if far or r[2] != mir:
+        if r[2] != mir or math.dist(place(r), here) > reach:
             return max(runner, r[0])
     return runner
 
@@ -361,6 +369,11 @@ def _inside_score(img: np.ndarray, view: MoonView, maps: LunarMaps, frame: MoonF
     return float((t * r).sum()) / den if den > 0 else 0.0
 
 
+# an image showing less of the Moon than this along its shorter side is not always solved (90 % at 90 km, all from
+# 140 km, on the simulator): a refusal then says so
+SMALL_FIELD_KM = 120.0
+
+
 def solve(img: np.ndarray, view: MoonView, maps: LunarMaps, px_to_sky: np.ndarray,
           known_orientation: bool = True, settings: SolveSettings | None = None,
           near: tuple[tuple[float, float], float] | None = None, check_scale: bool = True) -> Solution:
@@ -380,8 +393,19 @@ def solve(img: np.ndarray, view: MoonView, maps: LunarMaps, px_to_sky: np.ndarra
     solve."""
     s = settings or SolveSettings()
     sol = _solve(img, view, maps, px_to_sky, known_orientation, s, near)
-    if not (check_scale and sol.ok):
-        return sol
+    if check_scale and sol.ok:
+        sol = _check_scale(img, view, maps, px_to_sky, s, sol)
+    km = view.km_per_arcsec * math.sqrt(abs(np.linalg.det(np.asarray(px_to_sky, float))))
+    h, w = (n * km for n in img.shape[:2])
+    if not sol.ok and min(h, w) < SMALL_FIELD_KM and not sol.message.startswith("too little"):
+        sol.message += f". The image shows only {w:.0f} × {h:.0f} km of the Moon: a larger image size helps"
+    return sol
+
+
+def _check_scale(img: np.ndarray, view: MoonView, maps: LunarMaps, px_to_sky: np.ndarray, s: SolveSettings,
+                 sol: Solution) -> Solution:
+    """The solve `sol`, if the image matches best at the scale given; solved again at the scale it does match, if
+    that is a little off; or refused (see solve)."""
     t0 = time.monotonic() - sol.seconds
     m = np.asarray(px_to_sky, float)
     h, w = img.shape[:2]

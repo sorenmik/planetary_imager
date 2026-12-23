@@ -1236,7 +1236,7 @@ flowchart TB
     OK1 -- yes --> REF
     OK1 -- no --> WD
     NEAR -- no --> WD["whole disk: matchTemplate (TM_CCOEFF_NORMED)<br/>known orientation: −3…+3° in 1° steps (outward to ±15° while improving)<br/>unknown: every 4°, both mirrorings, half resolution, then ±3° around the best 3"]
-    WD --> ACC{"score ≥ 0.25 and<br/>best − best elsewhere ≥ 0.06?"}
+    WD --> ACC{"score ≥ 0.25 and<br/>best − best elsewhere ≥ 0.06?<br/>(elsewhere: the image's middle, not the Moon's centre)"}
     ACC -- no --> REFUSE([refuse: no guess])
     ACC -- yes --> REF["refine the angle: parabola through the neighbours,<br/>then at 2× resolution a quarter step around it"]
     REF --> SC{"scale check: the match around the place found<br/>at scales 1 % apart (outward while improving, ±15 %)<br/>best at the scale given (± 0.4 %)?"}
@@ -1257,6 +1257,11 @@ flowchart TB
 * Faint fixed noise is added where the rendering is blank (sky, night side), so normalised correlation
   cannot "match" empty sky; a near-perfect score (> 0.995) can only come from a flat window and is
   thrown away.
+* **Small fields**: "the best elsewhere" compares where the image's middle lies. By the Moon's centre (far outside
+  a small image, and swinging away when it is turned) the right place competed with itself a degree on, and
+  640×480 px at 5 m (116 × 87 km) solved 1 time in 4. Now, on the simulator: 90 % at 87 km along the shorter side,
+  all from 140 km, and none wrong in 120 tries with the scale 2.5 or 8 % off, 4″ seeing, at the limb and with
+  the orientation unknown. A refused image under 120 km says that a larger one helps (`SMALL_FIELD_KM`).
 * Accuracy on simulated frames with exact truth: the image centre within **0.07 px** on average (max
   0.29 px), the angle within 0.004°. With the orientation 4–7° off, solves are refused rather than
   placed wrongly.
