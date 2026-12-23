@@ -190,6 +190,7 @@ flowchart LR
 
 ```
 src/planetary_imager/
+  notices.py              one line for the message list, from any module and any thread
   report.py               the log file, uncaught errors, the text of a problem report
   config.py               settings dataclass + JSON persistence (config/settings.json), the folders written to
   clock.py                the computer clock's error against an internet time server (SNTP)
@@ -496,6 +497,7 @@ class Mount(ABC):
     def get_pier_side() -> 'E'|'W'|None
     def get_tracking() -> bool|None; def set_tracking(on)   # the Mount tab's "Tracking on"
     def get_alignment() -> 'eq'|'altaz'|None          # checked against the Mount tab's type on connect
+    def aligned() -> bool|None                        # False: said on connect (it refuses GoTos)
     product: str; def describe() -> str               # what the mount calls itself, for the messages
 ```
 
@@ -556,7 +558,7 @@ A passthrough the motor controller does not answer comes back one byte longer.
 West and north are the motors' positive directions; the Dec motor's turns over with the pier side.
 `p`'s letter is the opposite of the side (INDI's mapping), and old hand controllers (to 5.24) have it
 backwards in the south. Without timed pulses a pulse is a rate-1 move, which equatorial tracking keeps
-running under. GoTo needs the hand controller's alignment; the driver says so.
+running under. GoTo needs the hand controller's alignment; the message list says so on connect.
 
 ### Sky-Watcher driver
 
@@ -2057,6 +2059,14 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
   once per place in the code in the message list, and logged at most ten times. *Report a problem*
   (`gui/report_dialog.py`) composes a text to edit and post; nothing is sent. The site, the observer and the
   home folder's name are left out.
+* **Notices** (`notices.py`): `tell(text)` puts one line in the message list, from any module and any thread. For
+  what fails outside the program while nobody waits for the answer: settings, a frame log or a mosaic's list of
+  tiles that cannot be saved, a GoTo or a guide pulse that the mount refuses in the background, a timed move whose
+  end the mount did not confirm. With a `key` (for what comes back by itself, like a pulse every second) it is said
+  once in ten minutes. What is told before the window opens is shown when it does. Whether the settings can be
+  saved is tried at the start: they are saved when the window closes, when nobody reads the list any more. The Mount
+  tab says so when the mount has not answered for 5 s, and when it answers again. A mosaic ends with an error when
+  not one frame of a tile could be recorded (a full disk).
 * **Folders** (`config.py`): the downloaded program writes nothing next to itself. Settings, the log file and
   downloaded data go to `user_dir()` (`%LOCALAPPDATA%\Planetary Imager`, `~/.local/share/planetary-imager`),
   recordings to `recordings_dir()`: the user's Videos folder, unless OneDrive synchronises it. Running from
@@ -2132,6 +2142,7 @@ keeps them away from the real `config/settings.json`):
 | `test_weather.py` | Open-Meteo's answer (the fastest level, missing values, refused answers), the hour now and the calmest, the rule of thumb, the position rounded in the request, the Object view's row; the main window asking only when turned on, once, and dropping the forecast when turned off |
 | `test_clock.py` | SNTP against a local fake server: a clock slow, fast and right; refused answers (not synchronised, wrong mode, another request's reply, short); the corrected times in a recording; the main window's warning and correction |
 | `test_report.py` | errors nobody caught reach the log and, once, the message list; a crash is noticed at the next start; the report: last messages and errors, no user name, site or observer; GitHub's address with the text |
+| `test_notices.py` | what fails in the background reaches the message list: before there is a window, once for what repeats, each time for what was asked for; settings, frame log, mosaic tiles, ASCOM and Sky-Watcher moves; nothing for a move the user stopped |
 | `test_start_view.py` | the start screen: the simulator with one press; the camera plugged in, none, several |
 | `test_sun_safety.py` | the solar filter question: once each session, when the Sun is picked or typed with a real camera and before one is connected; never in the simulator; Enter and Escape mean no. The warnings when a real mount is near the Sun |
 | `test_update.py` | version order, GitHub's answers (release, pre-release, none, errors), the update bar (shown, skipped, hidden while recording, offline), the version in a recording's `.txt` |

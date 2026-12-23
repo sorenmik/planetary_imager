@@ -19,6 +19,7 @@ from ..hardware.camera import Camera, Frame, Roi
 from ..imaging.debayer import debayer
 from ..imaging.seeing import SeeingMonitor
 from ..imaging.ser import SerWriter
+from ..notices import tell
 from .frame_log import FrameLog, frame_values
 from .naming import capture_dir, unique, winjupos_stem, write_sidecar
 from .stabilizer import Stabilizer
@@ -477,8 +478,9 @@ class CaptureEngine:
         if flog is not None:
             try:
                 flog.close(path.with_suffix(".csv"))
-            except OSError:
+            except OSError as e:
                 log.exception("frame log")
+                tell(f"The frame log (.csv) of {path.name} could not be saved: {e}")
                 flog.abort()
                 flog = None
         dur = max(1e-6, last - first)

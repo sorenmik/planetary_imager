@@ -19,7 +19,7 @@ from ..config import Settings
 from ..hardware.camera import Camera, CameraError, sensor_text
 from ..hardware.mount import Mount
 from ..imaging.stack_meter import StackMeter
-from .. import clock, report, update
+from .. import clock, config, notices, report, update
 from . import theme
 from .live_view import LiveView, Overlays
 from .object_view import ObjectView, manual_px_to_sky
@@ -400,6 +400,8 @@ class MainWindow(QMainWindow):
         self.slow.start(500)
         self.log("Ready. Start with one of the two buttons, or choose a camera at the top and press Connect camera.")
         report.on_error = lambda what: self.bridge.post(lambda: self._internal_error(what))
+        notices.show_with(self.log_threadsafe)
+        config.check_saving()
         if report.crashed_last_time():
             self.log("⚠ The program stopped unexpectedly the last time. Please report it: \"Report a problem\", at the "
                      "bottom right (the cause is filled in).")
@@ -1160,6 +1162,9 @@ class MainWindow(QMainWindow):
             self.log(f"The mount says it is set up {MOUNT_TYPES[said].lower()}, but the Mount tab says "
                      f"{MOUNT_TYPES[s.mount_type].lower()}: check the Type on the Mount tab (field rotation and "
                      "lock-on depend on it)")
+        if m.aligned() is False:
+            self.log("⚠ The mount is not aligned yet. Do the alignment on its hand controller first: until then it "
+                     "refuses every GoTo, also a mosaic's")
         self.mount_panel.restore_calibration()
         self.mount_panel.mount_connected(m)
 
@@ -1757,6 +1762,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, e) -> None:  # noqa: N802
         ctx = self.ctx
         report.on_error = None
+        notices.show_with(None)
         self.timer.stop()
         self.slow.stop()
         self._mount_connecting = None  # a connect still running lets go of the mount when it finishes

@@ -73,7 +73,8 @@ mounts' WiFi, Alpaca and INDI, so it runs only when you press it). **⚙**, or t
   view while working in another tab. Close the window to put the tab back.
   The mouse wheel scrolls a tab; it changes a number, list or slider only after you click into it.
   Decimals can be typed with a point or a comma.
-* **Messages** (below the live view): connections, where each recording was saved, warnings. A recording that
+* **Messages** (below the live view): connections, where each recording was saved, warnings (⚠) with what to do
+  about them. A recording that
   fails (no such folder, a full disk) also opens a small window.
 * **Status bar**: frame rate, image size, frames received and dropped; while recording, the frames,
   seconds and how full the write buffer is; the lock-on state.
@@ -704,6 +705,10 @@ the complete log, `app.log`.
 | No Moon labels | Capture → Follow must be *Surface*; the preview must run. From source: the Moon maps must have finished downloading (see the messages). |
 | "Calibrate first" / click does nothing | Calibrate on the Mount tab; a click centres only in Surface mode and not while recording. |
 | "No pictures from the camera" | Its cable or USB port: disconnect and connect it again. A running recording ends after 10 s and keeps the frames it has. |
+| "The mount does not answer" | Its cable, its power or the network: disconnect and connect it again. "The mount answers again" means it came back by itself. |
+| "The mount is not aligned yet" | Do the alignment on the hand controller. Until then a Celestron mount refuses every GoTo. |
+| "Your settings cannot be saved" | The folder it names is full or may not be written to (see [Files and settings](#14-files-and-settings)). |
+| The mosaic stops: "tile … could not be recorded" | The Output folder (Capture tab) cannot be written to, or its disk is full. |
 | "Refused a relative GoTo" / "the picture moved … of what the mount was told" | The mount's clutches are tight, and focal length, Barlow and pixel size are right (Setup tab); then calibrate again. |
 | A file named `.recording-….ser.part` | A recording that was cut short (the program or the computer stopped), or that another program held open. Rename it to end in `.ser`: the frames can be read, but may lack their times. |
 | Frames dropped while recording | The disk is too slow: watch the queue % in the status bar; use a smaller ROI or 8 bit. |

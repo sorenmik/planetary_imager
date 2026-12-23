@@ -22,6 +22,8 @@ The first release. For Windows (x64), Linux (x64) and Linux on ARM64 (Raspberry 
   of the toolbar, the tabs follow the order of a night, and one Record / Stop button starts and ends everything.
 - **Report a problem** (status bar and Setup tab) opens a GitHub issue with the version, system and equipment
   filled in, or copies the text for those without an account; *Open log folder* is next to it.
+- **Messages say what failed and what to do**: a mount that no longer answers or refuses a move, settings or files
+  that cannot be saved, a full disk in the middle of a mosaic.
 - **Nothing of yours is in the program's folder**: recordings go to *Planetary Imager* in your Videos folder,
   settings and the log to your user folder, so a new version can simply replace the old one.
 - **About window** (ⓘ at the right end of the toolbar): the version and licence, and credits for the

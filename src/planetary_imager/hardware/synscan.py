@@ -26,6 +26,7 @@ import math
 import threading
 import time
 
+from ..notices import tell
 from .mount import MOVE_RATE_X, Mount, MountError, PulseTimer, check_direction, local_sidereal_time
 from .transport import SerialTransport, Transport, UdpTransport
 
@@ -397,8 +398,10 @@ class SkyWatcherMount(Mount):
                 if self._abort.is_set():
                     return
             self._track()
-        except MountError:
+        except MountError as e:
             log.exception("Sky-Watcher GoTo")
+            if not self._abort.is_set():
+                tell(f"{self.describe()} did not carry out the GoTo: {e}")
             try:
                 self._track()
             except MountError:
@@ -427,8 +430,10 @@ class SkyWatcherMount(Mount):
                 self._join_goto()
                 self._stop_wait(1)
                 self._track()
-            except MountError:
+            except MountError as e:
                 log.exception("Sky-Watcher: tracking after a stop")
+                tell(f"{self.describe()} does not track again after the stop ({e}). Switch Tracking on, on the Mount "
+                     "tab")
 
         self._resume_thread = threading.Thread(target=resume, daemon=True, name="skywatcher-resume")
         self._resume_thread.start()

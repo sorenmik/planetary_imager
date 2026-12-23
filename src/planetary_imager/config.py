@@ -18,6 +18,8 @@ import sys
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
+from .notices import tell
+
 log = logging.getLogger(__name__)
 
 
@@ -248,8 +250,9 @@ class Settings:
                     setattr(s, k, v)
         except FileNotFoundError:
             pass
-        except Exception:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
             log.exception("could not read settings")
+            tell(f"Your settings could not be read, so the program starts with the standard ones: {e}")
         if s.out_dir in (LEGACY_OUT_DIR, "images", ""):  # an old default: the new one
             s.out_dir = DEFAULT_OUT_DIR
         from .hardware.connections import migrate
@@ -267,5 +270,26 @@ class Settings:
             tmp = path.with_suffix(".tmp")
             tmp.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
             tmp.replace(path)  # never leave a half-written settings file behind
+        except OSError as e:
+            log.exception("could not save settings to %s", path)
+            _not_saved(e)
         except Exception:  # noqa: BLE001
             log.exception("could not save settings to %s", path)
+
+
+def _not_saved(e: OSError) -> None:
+    tell(f"Your settings cannot be saved, so the program will not remember them: {e}", key="settings")
+
+
+def check_saving() -> None:
+    """Tell at the start when the settings cannot be saved: they are saved when the window closes, and then nobody
+    reads the message list any more."""
+    probe = SETTINGS_FILE.with_suffix(".check")
+    try:
+        probe.parent.mkdir(parents=True, exist_ok=True)
+        probe.write_text("can the settings be saved here?", encoding="utf-8")
+        probe.unlink()
+        if SETTINGS_FILE.exists():
+            open(SETTINGS_FILE, "r+", encoding="utf-8").close()  # (may be read-only; this changes nothing)
+    except OSError as e:
+        _not_saved(e)

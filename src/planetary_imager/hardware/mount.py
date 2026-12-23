@@ -1,11 +1,16 @@
 """Mount abstraction."""
 from __future__ import annotations
 
+import logging
 import math
 import threading
 import time
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
+
+from ..notices import tell
+
+log = logging.getLogger(__name__)
 
 DIRECTIONS = ("N", "S", "E", "W")
 SIDEREAL_ARCSEC_PER_S = 15.041
@@ -104,6 +109,10 @@ class Mount(ABC):
         """Start or stop tracking (at the rate set with set_tracking_rate)."""
         raise MountError(f"{self.name}: tracking cannot be switched on or off from here")
 
+    def aligned(self) -> bool | None:
+        """Has the mount been aligned on the stars (else it refuses GoTos)? None when it does not say."""
+        return None
+
     def get_alignment(self) -> str | None:
         """How the mount says it is set up: 'eq' (equatorial) or 'altaz'; None when it does not say."""
         return None
@@ -185,10 +194,10 @@ class PulseTimer:
         _, fn = chain[0]
         try:
             fn()
-        except Exception:  # noqa: BLE001 - a failed stop is logged by the caller's function
-            import logging
-
-            logging.getLogger(__name__).exception("timed mount action")
+        except Exception as e:  # noqa: BLE001
+            log.exception("timed mount action")
+            tell(f"The mount did not confirm the end of a small move ({e}). If it still moves, switch off its power",
+                 key="timed mount action")
         with self._lock:
             if self._timers.get(axis) is not threading.current_thread():
                 return

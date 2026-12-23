@@ -23,6 +23,7 @@ from ..hardware.mount import Mount
 from ..imaging.autoexpose import AutoExposure, AutoExposureSettings, ExposureLevel, measure_level
 from ..imaging.debayer import bin2_luma
 from ..imaging.moon import MoonPhase, SkyOrientation, lit_mask
+from ..notices import tell
 from .field import SkyAngle, sensor_turn, wrap180
 
 if TYPE_CHECKING:
@@ -914,8 +915,10 @@ class MosaicRunner:
                 return
             self.current = np.zeros(2)
             self._say("back at the Moon's centre")
-        except Exception:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
             log.exception("returning to the Moon's centre")
+            if self.state != "error":  # (else the mosaic's own message has said it)
+                tell(f"The mount did not go back to the Moon's centre after the mosaic: {e}")
 
     # -- exposure ------------------------------------------------------------------------
     def predict_peaks(self) -> np.ndarray | None:
@@ -1099,6 +1102,10 @@ class MosaicRunner:
                 self.engine.stop_recording(wait=True)
                 raise _Stopped()
         r = res.get("r")
+        if r is not None and r.error:
+            if not r.frames:  # (no such folder, a full disk: the next tile would fail as well)
+                raise RuntimeError(f"tile {tile.index + 1} could not be recorded: {r.error}")
+            tell(f"The recording of mosaic tile {tile.index + 1} broke off after {r.frames} frames: {r.error}")
         if r is not None and r.path is not None:
             tile.file = str(r.path)
             self.out_path = r.path.parent
@@ -1122,6 +1129,9 @@ class MosaicRunner:
                 "solved_track": [[round(t, 2), round(x, 1), round(y, 1)] for t, x, y in self.track],
             }
             (d / f"mosaic-{stamp}-tiles.json").write_text(json.dumps(meta, indent=2))
+        except OSError as e:
+            log.exception("saving mosaic metadata")
+            tell(f"The mosaic's preview picture and list of tiles could not be saved: {e}")
         except Exception:  # noqa: BLE001
             log.exception("saving mosaic metadata")
 

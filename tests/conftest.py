@@ -18,6 +18,16 @@ def _isolated_settings(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_old_notices():
+    """What one test told is no news to the next one's window."""
+    from planetary_imager import notices
+
+    notices.forget()
+    yield
+    notices.forget()
+
+
+@pytest.fixture(autouse=True)
 def _no_update_check(monkeypatch):
     """Tests never ask GitHub for new versions (the main window does so a few seconds after it starts)."""
     import planetary_imager.update as update

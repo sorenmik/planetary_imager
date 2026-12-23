@@ -99,6 +99,7 @@ def test_tracking_and_move(cel):
 def test_goto_needs_alignment():
     m, _, srv = _make(aligned=False)
     try:
+        assert m.aligned() is False
         with pytest.raises(MountError, match="not aligned"):
             m.goto(1.0, 10.0)
     finally:

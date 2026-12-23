@@ -258,6 +258,7 @@ class Panel(QWidget):
 
 
 PLOT_EVERY_S = 0.15
+NO_ANSWER_S = 5.0  # a mount silent for so long, and asked three times or more, has lost its cable or its power
 
 
 # =========================================================================== capture
@@ -1900,6 +1901,8 @@ class MountPanel(Panel):
         self._sun_told = False  # the message that the telescope is near the Sun
         self._poll = None  # the position read in the background: (mount, text, tracking, (RA, Dec)) of the last answer
         self._polling = False
+        self._no_answer: list[float] = []  # when the mount was asked in vain, since its last answer
+        self._no_answer_told = False
 
         g = QGroupBox("Lock-on (keep object centred with the mount)")
         self.track_label = QLabel("")
@@ -2069,6 +2072,7 @@ class MountPanel(Panel):
     def mount_connected(self, m) -> None:
         """A mount was connected (m) or disconnected (None)."""
         self._poll = None
+        self._no_answer, self._no_answer_told = [], False
         if m is None:
             self.track_on.setEnabled(False)
             self.track_on.setChecked(False)
@@ -2089,8 +2093,10 @@ class MountPanel(Panel):
         try:
             at = ra, dec = m.get_radec()
             text = f"{m.describe()}  RA {format_ra(ra)}  Dec {format_dec(dec)}"
+            self._answered(m)
         except Exception as e:  # noqa: BLE001
             text = f"mount error: {e}"
+            self._answered(m, e)
         try:
             tracking = m.get_tracking()
         except Exception:  # noqa: BLE001
@@ -2101,6 +2107,22 @@ class MountPanel(Panel):
         self.win.read_mount_site(m)
         self._poll = (m, text, tracking, at)
         self._polling = False
+
+    def _answered(self, m, e: Exception | None = None) -> None:
+        """The mount told its position, or did not (e): say so once when it stays silent, and when it is back."""
+        if m is not self.ctx.mount:
+            return  # (disconnected meanwhile)
+        if e is None:
+            if self._no_answer_told:
+                self.win.log_threadsafe("The mount answers again")
+            self._no_answer, self._no_answer_told = [], False
+            return
+        now = time.monotonic()
+        self._no_answer = [*self._no_answer[:9], now]
+        if not self._no_answer_told and len(self._no_answer) >= 3 and now - self._no_answer[0] >= NO_ANSWER_S:
+            self._no_answer_told = True
+            self.win.log_threadsafe("⚠ The mount does not answer. Check its cable and its power, then disconnect and "
+                                    f"connect it again ({e})")
 
     def radec(self) -> tuple[float, float] | None:
         """Where the mount said it points when it was last asked (RA hours, Dec degrees), half a second or so ago."""

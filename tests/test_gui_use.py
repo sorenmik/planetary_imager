@@ -224,6 +224,51 @@ def test_lock_on_that_lets_go_is_told(app, window, with_mount):
     assert window.logbox.toPlainText().count("Lock-on let go: 5 corrections in a row did not help") == 1
 
 
+def test_a_mount_that_stops_answering_is_told_once(app, window, with_mount, monkeypatch):
+    from planetary_imager.gui import panels
+    from planetary_imager.hardware.mount import MountError
+
+    def silent():
+        raise MountError("no reply")
+
+    monkeypatch.setattr(panels, "NO_ANSWER_S", 0.8)
+    m, box = with_mount, window.logbox
+    read = m.get_radec
+    m.get_radec = silent
+    window.mount_panel._answered(m, MountError("only once"))
+    assert "does not answer" not in box.toPlainText()  # one lost answer is nothing
+    assert pump(app, 15, lambda: "⚠ The mount does not answer. Check its cable and its power" in box.toPlainText())
+    pump(app, 2.0)
+    assert box.toPlainText().count("The mount does not answer") == 1
+    m.get_radec = read
+    assert pump(app, 15, lambda: "The mount answers again" in box.toPlainText())
+    m.get_radec = silent
+    window.mount_btn.setChecked(False)  # disconnected: no news
+    pump(app, 2.0)
+    assert box.toPlainText().count("The mount does not answer") == 1
+
+
+def test_a_mount_that_is_not_aligned_is_told(app, window, with_mount):
+    with_mount.aligned = lambda: False
+    window._mount_ready("Simulator", {"protocol": "Direct"}, with_mount, None)
+    assert window.logbox.toPlainText().count("The mount is not aligned yet") == 1
+
+
+def test_settings_that_cannot_be_saved_are_told_at_the_start(app, tmp_path, monkeypatch):
+    """They are saved when the window closes: then nobody reads the message list any more."""
+    from planetary_imager import config, notices
+    from planetary_imager.gui.main_window import MainWindow
+
+    (tmp_path / "file").write_text("not a folder")
+    monkeypatch.setattr(config, "SETTINGS_FILE", tmp_path / "file" / "settings.json")
+    w = MainWindow(config.Settings(out_dir=str(tmp_path)))
+    try:
+        assert pump(app, 5, lambda: "⚠ Your settings cannot be saved" in w.logbox.toPlainText())
+    finally:
+        w.close()
+    assert notices._show is None
+
+
 @pytest.mark.parametrize("how", ["close", "disconnect"])
 def test_mount_is_stopped_before_the_link_closes(app, window, with_mount, how):
     """A direction button held down (or a GoTo): without a stop the mount would move on by itself."""

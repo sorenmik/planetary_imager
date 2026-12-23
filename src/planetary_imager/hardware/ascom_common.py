@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 import threading
 
+from ..notices import tell
 from .mount import SIDEREAL_ARCSEC_PER_S, MOVE_RATE_X, Mount, MountError, PulseTimer, check_direction
 
 log = logging.getLogger(__name__)
@@ -33,6 +34,7 @@ class AscomLikeMount(Mount):
         self.can = {}
         self._max_rate = [0.0, 0.0]  # deg/s, from AxisRates
         self._slew_thread: threading.Thread | None = None
+        self._stops = 0  # how often a move was stopped or the mount disconnected: what fails after that is no news
 
     # -- what the subclasses supply ------------------------------------------------
     def _get(self, name: str, *args):
@@ -101,6 +103,7 @@ class AscomLikeMount(Mount):
         log.info("connected to %s", self.product)
 
     def disconnect(self) -> None:
+        self._stops += 1
         self._pulses.cancel()
         try:
             self._set("Connected", False)
@@ -155,12 +158,13 @@ class AscomLikeMount(Mount):
 
     def _pulse(self, direction: int, ms: int) -> None:
         """PulseGuide without waiting for it (some drivers only return when the pulse is over)."""
+        stops = self._stops
 
         def run() -> None:
             try:
                 self._call("PulseGuide", direction, ms)
             except MountError as e:
-                log.warning("%s: pulse guide: %s", self.product or self.name, e)
+                self._failed("a guiding correction", e, stops, key="guiding correction")
 
         threading.Thread(target=run, daemon=True, name="ascom-pulse").start()
 
@@ -184,12 +188,13 @@ class AscomLikeMount(Mount):
 
     def _slew_sync(self, ra: float, dec: float) -> None:
         """A driver that only slews synchronously: in the background, so goto() returns at once."""
+        stops = self._stops
 
         def run() -> None:
             try:
                 self._call("SlewToCoordinates", ra, dec)
             except MountError as e:
-                log.warning("%s: GoTo: %s", self.product or self.name, e)
+                self._failed("the GoTo", e, stops)
 
         self._slew_thread = threading.Thread(target=run, daemon=True, name="ascom-slew")
         self._slew_thread.start()
@@ -200,7 +205,15 @@ class AscomLikeMount(Mount):
             return True
         return bool(self._get("Slewing"))
 
+    def _failed(self, what: str, e: MountError, stops: int, key: str = "") -> None:
+        """A move in the background failed: who asked for it does not wait for it, and would not hear of it."""
+        if self._stops != stops:  # (stopped meanwhile: some drivers call that an error)
+            log.info("%s: %s, stopped: %s", self.describe(), what, e)
+        else:
+            tell(f"{self.describe()} did not carry out {what}: {e}", key)
+
     def abort(self) -> None:
+        self._stops += 1
         self._pulses.cancel()
         self._call("AbortSlew")
 

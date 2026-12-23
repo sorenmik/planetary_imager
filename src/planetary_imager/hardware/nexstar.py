@@ -114,8 +114,6 @@ class CelestronMount(Mount):
             self._track_mode = 0
         self._read_site()
         self.aux_guide = all(self._motor_version(a) >= (6, 12) for a in (AXIS_RA, AXIS_DEC))
-        if not self.aligned():
-            log.warning("%s is not aligned: GoTo works only after the hand controller's alignment", self.product)
 
     def _motor_version(self, axis: int) -> tuple[int, int]:
         try:
@@ -134,11 +132,11 @@ class CelestronMount(Mount):
         self._lat = -lat if w[3] else lat
         self._lon = -lon if w[7] else lon
 
-    def aligned(self) -> bool:
+    def aligned(self) -> bool | None:
         try:
             return self.command(b"J", 1)[0] == 1
         except MountError:
-            return False
+            return None
 
     def disconnect(self) -> None:
         self._pulses.cancel()

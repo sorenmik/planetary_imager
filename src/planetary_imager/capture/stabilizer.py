@@ -16,6 +16,7 @@ import numpy as np
 
 from ..hardware.camera import Camera, Frame, Roi, shift_bayer
 from ..imaging.tracking import FOLLOW_MIN_RESPONSE, follow_shift, frame_small_luma, locate_disk
+from ..notices import tell
 
 log = logging.getLogger(__name__)
 
@@ -160,8 +161,9 @@ class Stabilizer:
             self._last_move = now
             try:
                 new = camera.move_roi(nx, ny)
-            except Exception:  # noqa: BLE001 (one refused move must not end the recording: the next one may work)
+            except Exception as e:  # noqa: BLE001 (one refused move must not end the recording: the next may work)
                 log.exception("moving the ROI")
+                tell(f"The camera did not move its image area after the object: {e}", key="moving the ROI")
                 return
             if (new.x, new.y) != (roi.x, roi.y):
                 self.roi_moves += 1
