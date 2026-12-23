@@ -1980,7 +1980,7 @@ flowchart LR
     C --> O["steepest fall across the outline in B and R<br/>(≤ 360 points, half size above 500 px)"]
 ```
 
-60–100 ms → 2–5 ms on a full frame in the app (1.5–3.5 ms in the [benchmarks](#benchmarks)): the planet's box is a few percent of the frame, and nothing outside
+60–100 ms → 6–11 ms on a full frame ([benchmarks](#benchmarks); 1.5–3.5 ms of it before the outline was measured): the planet's box is a few percent of the frame, and nothing outside
 it is demosaiced or converted to float.
 
 #### Preview (GUI thread, every shown frame)
@@ -2050,11 +2050,14 @@ day. Median per call.
 
 | Focal length, ROI | Stabiliser (crop) | Focus, laplacian | Focus, fft | ADC |
 |---|---|---|---|---|
-| 2500 mm, 640×480 | 0.6 → **0.2** | 1.4 → **0.5** | 2.3 → **0.5** | 4.9 → **0.4** |
-| 2500 mm, 1920×1080 | 1.4 → **0.5** | 9.6 → **1.8** | 9.7 → **1.8** | 13.3 → **0.7** |
-| 2500 mm, 3096×2080 (full) | 6.9 → **1.3** | 20.9 → **4.1** | 21.1 → **4.2** | 33.3 → **1.5** |
-| 8000 mm, 1280×960 (large disk) | 2.5 → **0.9** | 7.2 → **2.8** | 11.4 → **3.3** | 33.9 → **2.1** |
-| 8000 mm, 3096×2080 (full) | 8.6 → **1.9** | 21.0 → **4.4** | 21.7 → **4.5** | 64.0 → **3.5** |
+| 2500 mm, 640×480 | 0.6 → **0.2** | 1.4 → **0.5** | 2.3 → **0.5** | 4.9 → **5.6** |
+| 2500 mm, 1920×1080 | 1.4 → **0.5** | 9.6 → **1.8** | 9.7 → **1.8** | 13.3 → **5.3** |
+| 2500 mm, 3096×2080 (full) | 6.9 → **1.3** | 20.9 → **4.1** | 21.1 → **4.2** | 33.3 → **6.3** |
+| 8000 mm, 1280×960 (large disk) | 2.5 → **0.9** | 7.2 → **2.8** | 11.4 → **3.3** | 33.9 → **10.1** |
+| 8000 mm, 3096×2080 (full) | 8.6 → **1.9** | 21.0 → **4.4** | 21.7 → **4.5** | 64.0 → **11.0** |
+
+The ADC column was measured again on 24 December 2026, when it began to measure the outline too, which takes 4–8 ms
+(at most 15 times a second, and only while the ADC tab shows or its arrow is always on).
 
 **Moon, per frame, ms** (full sensor, 3096×2080)
 
