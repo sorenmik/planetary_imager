@@ -8,7 +8,7 @@ import time
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
 
-from ..notices import tell
+from ..notices import OutsideError, tell
 
 log = logging.getLogger(__name__)
 
@@ -22,7 +22,7 @@ TRACK_RATES = ("sidereal", "lunar", "solar")
 MOVE_RATE_X = {"center": 8.0, "find": 24.0, "slew": 240.0}
 
 
-class MountError(RuntimeError):
+class MountError(OutsideError):
     pass
 
 
@@ -126,7 +126,7 @@ class Mount(ABC):
         t0 = time.monotonic()
         while self.is_slewing() or self.is_pulse_guiding():
             if time.monotonic() - t0 > timeout:
-                raise MountError("timeout waiting for mount")
+                raise MountError(f"the mount is still moving after {timeout:.0f} s")
             time.sleep(poll)
 
     def set_slew_speed(self, percent: int) -> bool:

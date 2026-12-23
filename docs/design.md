@@ -2055,18 +2055,21 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
 * **Tooltips**: every control has one (and an accessible description); a test enforces it.
 * **Log and reports** (`report.py`): everything logged goes to `config/app.log` as well (put aside at 2 MB),
   including the message list, errors nobody caught (`sys.excepthook`, `threading.excepthook`) and, after a crash
-  inside a library, `faulthandler`'s trace, noticed at the next start. An error inside the program is shown
-  once per place in the code in the message list, and logged at most ten times. *Report a problem*
+  inside a library, `faulthandler`'s trace, noticed at the next start. An error inside the program (not an `OSError` or an
+  `OutsideError` that was caught) is shown once per place in the code in the message list, and logged at most ten times. *Report a problem*
   (`gui/report_dialog.py`) composes a text to edit and post; nothing is sent. The site, the observer and the
   home folder's name are left out.
 * **Notices** (`notices.py`): `tell(text)` puts one line in the message list, from any module and any thread. For
   what fails outside the program while nobody waits for the answer: settings, a frame log or a mosaic's list of
-  tiles that cannot be saved, a GoTo or a guide pulse that the mount refuses in the background, a timed move whose
+  tiles that cannot be saved, a recording's `.txt` file (the recording itself is fine), a GoTo or a guide pulse that the mount refuses in the background, a timed move whose
   end the mount did not confirm. With a `key` (for what comes back by itself, like a pulse every second) it is said
   once in ten minutes. What is told before the window opens is shown when it does. Whether the settings can be
   saved is tried at the start: they are saved when the window closes, when nobody reads the list any more. The Mount
   tab says so when the mount has not answered for 5 s, and when it answers again. A mosaic ends with an error when
-  not one frame of a tile could be recorded (a full disk).
+  not one frame of a tile could be recorded (a full disk). `OutsideError` is the base of `MountError`,
+  `CameraError`, the camera libraries' own errors and `MosaicError`: a cable, a refusal, a Moon behind clouds. Their
+  texts are for the user, and they are never called an error in the program. A pulled cable is a `MountError` too:
+  `transport.py` turns pyserial's and the sockets' errors into one.
 * **Folders** (`config.py`): the downloaded program writes nothing next to itself. Settings, the log file and
   downloaded data go to `user_dir()` (`%LOCALAPPDATA%\Planetary Imager`, `~/.local/share/planetary-imager`),
   recordings to `recordings_dir()`: the user's Videos folder, unless OneDrive synchronises it. Running from
@@ -2142,7 +2145,7 @@ keeps them away from the real `config/settings.json`):
 | `test_weather.py` | Open-Meteo's answer (the fastest level, missing values, refused answers), the hour now and the calmest, the rule of thumb, the position rounded in the request, the Object view's row; the main window asking only when turned on, once, and dropping the forecast when turned off |
 | `test_clock.py` | SNTP against a local fake server: a clock slow, fast and right; refused answers (not synchronised, wrong mode, another request's reply, short); the corrected times in a recording; the main window's warning and correction |
 | `test_report.py` | errors nobody caught reach the log and, once, the message list; a crash is noticed at the next start; the report: last messages and errors, no user name, site or observer; GitHub's address with the text |
-| `test_notices.py` | what fails in the background reaches the message list: before there is a window, once for what repeats, each time for what was asked for; settings, frame log, mosaic tiles, ASCOM and Sky-Watcher moves; nothing for a move the user stopped |
+| `test_notices.py` | what fails in the background reaches the message list: before there is a window, once for what repeats, each time for what was asked for; settings, frame log, mosaic tiles, ASCOM and Sky-Watcher moves; nothing for a move the user stopped; a good recording is not called failed for its `.txt` or `.csv` file; a pulled cable is the mount's error |
 | `test_start_view.py` | the start screen: the simulator with one press; the camera plugged in, none, several |
 | `test_sun_safety.py` | the solar filter question: once each session, when the Sun is picked or typed with a real camera and before one is connected; never in the simulator; Enter and Escape mean no. The warnings when a real mount is near the Sun |
 | `test_update.py` | version order, GitHub's answers (release, pre-release, none, errors), the update bar (shown, skipped, hidden while recording, offline), the version in a recording's `.txt` |

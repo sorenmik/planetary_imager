@@ -92,6 +92,41 @@ def test_frame_log_that_cannot_be_saved(told, cam, tmp_path, monkeypatch):
     assert told == [f"⚠ The frame log (.csv) of {done[0].path.name} could not be saved: [Errno 13] Permission denied"]
 
 
+@pytest.mark.parametrize("what", ["the .txt file", "a frame log that a virus scanner holds"])
+def test_a_good_recording_is_not_called_failed(told, cam, tmp_path, monkeypatch, what):
+    from pathlib import Path
+
+    from planetary_imager.capture import engine
+
+    if what == "the .txt file":
+        def refuse(path, info):
+            raise PermissionError(13, "Permission denied")
+
+        monkeypatch.setattr(engine, "write_sidecar", refuse)
+    else:
+        for name in ("replace", "unlink"):
+            real = getattr(Path, name)
+
+            def held(self, *a, _real=real, **k):
+                if ".csv" in self.name:
+                    raise PermissionError(13, "Permission denied")
+                return _real(self, *a, **k)
+
+            monkeypatch.setattr(Path, name, held)
+    eng = engine.CaptureEngine(cam)
+    eng.start()
+    try:
+        done = []
+        eng.start_recording(engine.RecordSpec(out_dir=str(tmp_path), max_frames=5), on_done=done.append)
+        assert _wait(lambda: done, 10)
+    finally:
+        eng.stop()
+    r = done[0]
+    assert r.error is None and r.frames == 5 and r.path.exists() and r.path.suffix == ".ser"
+    assert len(told) == 1 and r.path.name in told[0]
+    assert ("is fine, but its .txt file" if what == "the .txt file" else "The frame log (.csv)") in told[0]
+
+
 def test_a_mosaic_that_cannot_record_ends(told, cam, tmp_path):
     """On a full disk it went through all its tiles without a picture, and said "mosaic complete"."""
     from types import SimpleNamespace
@@ -168,6 +203,35 @@ def test_a_move_that_may_not_have_ended(told):
         assert _wait(lambda: not t.active())
         time.sleep(0.05)
     assert len(told) == 1 and "switch off its power" in told[0]
+
+
+def test_a_pulled_cable_is_an_error_of_the_mounts():
+    """pyserial's own error went past every "except MountError": a GoTo's thread died of it."""
+    import socket
+
+    serial = pytest.importorskip("serial")
+    from planetary_imager.hardware.transport import SerialTransport, TcpTransport
+
+    class Pulled:
+        timeout = 0.0
+
+        def _gone(self, *a):
+            raise serial.SerialException("ClearCommError failed (the device does not recognize the command)")
+
+        write = read = reset_input_buffer = _gone
+
+    t = SerialTransport.__new__(SerialTransport)
+    t._s, t._port = Pulled(), "COM5"
+    for call in (lambda: t.write(b"x"), lambda: t.read(1, 0.1), t.flush_input):
+        with pytest.raises(MountError, match=r"the connection to the mount \(COM5\) is lost: ClearCommError"):
+            call()
+    with socket.create_server(("127.0.0.1", 0)) as srv:
+        t = TcpTransport("127.0.0.1", srv.getsockname()[1])
+        t.close()
+        with pytest.raises(MountError, match="is lost"):
+            t.write(b"x")
+        with pytest.raises(MountError, match="is lost"):
+            t.read(1, 0.1)
 
 
 def test_sky_watcher_goto_and_tracking(told, monkeypatch):

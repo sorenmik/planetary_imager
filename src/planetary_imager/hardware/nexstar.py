@@ -221,7 +221,7 @@ class CelestronMount(Mount):
         return self._pulses.active()
 
     def goto(self, ra_h: float, dec_deg: float) -> None:
-        if not self.aligned():
+        if self.command(b"J", 1)[0] != 1:  # (not aligned(): without an answer the cable is to blame)
             raise MountError("the mount is not aligned: do the hand controller's alignment first")
         self.command(f"r{_turns(ra_h / 24.0):08X},{_turns(dec_deg / 360.0):08X}".encode("ascii"), 0)
 

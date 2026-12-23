@@ -15,6 +15,12 @@ log = logging.getLogger(__name__)
 
 AGAIN_AFTER_S = 600.0  # what comes back by itself is not said again before this
 
+
+class OutsideError(RuntimeError):
+    """What failed is outside the program: a cable, a mount or a camera that refuses, a Moon behind clouds. Whoever
+    catches it says so in plain words; it is never called an error in the program (see report._Filter)."""
+
+
 _lock = threading.Lock()
 _show: Callable[[str], None] | None = None
 _waiting: list[str] = []  # said before there was a window

@@ -511,7 +511,9 @@ class CaptureEngine:
             write_sidecar(path.with_suffix(".txt"), info)
         except OSError as e:
             log.exception("sidecar")
-            err = err or str(e)
+            if err is None:
+                tell(f"The recording {path.name} is fine, but its .txt file (the settings it was made with) could not "
+                     f"be saved: {e}")
         return RecordResult(path, n, dropped, dur, (n - 1) / dur if n > 1 else 0.0, error=err)
 
     # -- acquisition -----------------------------------------------------------------

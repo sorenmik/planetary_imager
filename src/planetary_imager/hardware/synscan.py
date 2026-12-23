@@ -173,7 +173,7 @@ class SkyWatcherMount(Mount):
                     break
                 except MountError:
                     if attempt:
-                        raise MountError(f"no reply to :{cmd}{axis}") from None
+                        raise MountError(f"the mount does not answer (no reply to :{cmd}{axis})") from None
         if r.startswith("="):
             return r[1:]
         if r.startswith("!"):

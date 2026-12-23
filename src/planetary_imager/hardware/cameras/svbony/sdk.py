@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from ctypes import POINTER, Structure, byref, c_char, c_char_p, c_float, c_int, c_long, c_ubyte, c_uint
 
+from ....notices import OutsideError
 from ...native import LibSpec, load
 
 LIB = LibSpec("svbony", "SVBCameraSDK.dll", "libSVBCameraSDK.so", env="SVBONY_LIB")
@@ -54,7 +55,7 @@ class SerialNumber(Structure):
     _fields_ = [("id", c_ubyte * 64)]
 
 
-class SvbError(RuntimeError):
+class SvbError(OutsideError):
     def __init__(self, func: str, code: int) -> None:
         self.code = code
         name = ERRORS[code] if 0 <= code < len(ERRORS) else str(code)

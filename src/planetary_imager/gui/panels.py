@@ -2121,8 +2121,9 @@ class MountPanel(Panel):
         self._no_answer = [*self._no_answer[:9], now]
         if not self._no_answer_told and len(self._no_answer) >= 3 and now - self._no_answer[0] >= NO_ANSWER_S:
             self._no_answer_told = True
+            why = "" if "does not answer" in str(e) else f" ({e})"
             self.win.log_threadsafe("⚠ The mount does not answer. Check its cable and its power, then disconnect and "
-                                    f"connect it again ({e})")
+                                    f"connect it again{why}")
 
     def radec(self) -> tuple[float, float] | None:
         """Where the mount said it points when it was last asked (RA hours, Dec degrees), half a second or so ago."""

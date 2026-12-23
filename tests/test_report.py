@@ -24,7 +24,7 @@ def _run(tmp_path, code):
 
 def test_uncaught_errors_are_logged_and_told_once(tmp_path):
     """An error in the window's code or in a thread is in the log file, and the user hears of it once; one that comes
-    back with every frame neither fills the disk nor the message list. No bug: a caught network error."""
+    back with every frame neither fills the disk nor the message list. No bug: a caught network or device error."""
     r, text = _run(tmp_path, """
 import logging, sys, threading
 from planetary_imager import report
@@ -44,6 +44,14 @@ for _ in range(50):
         raise OSError("offline")
     except OSError:
         logging.getLogger("x").exception("network")
+from planetary_imager.hardware.cameras.zwo.sdk import AsiError
+from planetary_imager.hardware.mount import MountError
+from planetary_imager.control.mosaic import MosaicError
+for e in (MountError("no cable"), AsiError("ASIGetVideoData", 5), MosaicError("is the Moon in view?")):
+    try:
+        raise e
+    except Exception:
+        logging.getLogger("x").exception("device")
 logging.getLogger("x").info("the end")
 print("TOLD", told)
 report.stop()
@@ -53,6 +61,9 @@ report.stop()
     assert text.count("OSError: offline") == report.MAX_SAME_ERROR
     told = next(line for line in r.stdout.splitlines() if line.startswith("TOLD"))
     assert told.count("ValueError") == 1 and told.count("ZeroDivisionError") == 1 and "offline" not in told
+    # nor a cable that fell out, a camera that is gone, a Moon behind clouds: the user is not asked to report them
+    assert "no cable" in text and "AsiError" in text and "is the Moon in view?" in text
+    assert not any(kind in told for kind in ("MountError", "AsiError", "MosaicError"))
     assert not (tmp_path / "config" / "crash.log").exists()  # it ended normally
 
 

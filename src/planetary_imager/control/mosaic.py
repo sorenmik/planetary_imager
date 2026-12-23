@@ -23,13 +23,15 @@ from ..hardware.mount import Mount
 from ..imaging.autoexpose import AutoExposure, AutoExposureSettings, ExposureLevel, measure_level
 from ..imaging.debayer import bin2_luma
 from ..imaging.moon import MoonPhase, SkyOrientation, lit_mask
-from ..notices import tell
+from ..notices import OutsideError, tell
 from .field import SkyAngle, sensor_turn, wrap180
 
 if TYPE_CHECKING:
     from ..lunar.frame import MoonFrame
 
 log = logging.getLogger(__name__)
+
+NO_PICTURES = "no pictures from the camera"
 
 
 # --------------------------------------------------------------------------- planning
@@ -712,7 +714,7 @@ class MosaicRunner:
             off = 0.25 * min(self.plan.tile_w, self.plan.tile_h) * self.scale
         ref = average_ds(tap, self.s.preview_frames, k)
         if ref is None:
-            raise RuntimeError("no frames")
+            raise MosaicError(NO_PICTURES)
         samples: list[tuple[np.ndarray, np.ndarray]] = []
         at = np.zeros(2)  # how far the picture is from where it began (px)
 
@@ -721,10 +723,10 @@ class MosaicRunner:
             self._goto(*cmd)
             cur = average_ds(tap, self.s.preview_frames, k)
             if cur is None:
-                raise RuntimeError("no frames")
+                raise MosaicError(NO_PICTURES)
             dx, dy, resp = phase_shift(highpass(ref[0]), highpass(cur[0]))
             if resp < 0.03:
-                raise RuntimeError(f"calibration: no feature match (response {resp:.3f}) — is the Moon in view?")
+                raise MosaicError(f"calibration: no feature match (response {resp:.3f}) — is the Moon in view?")
             before, at = at, np.array([dx, dy]) / k
             samples.append((cmd, at - before))
             return at - before
@@ -740,7 +742,7 @@ class MosaicRunner:
             # with a slipping clutch or a wrong scale the GoTos planned from it would go anywhere
             moved = per * self.scale
             if not (0.6 if axis else 0.5) < moved < 1.6:
-                raise RuntimeError(f"calibration: the picture moved {moved * 100:.0f} % of what the mount was told. Is "
+                raise MosaicError(f"calibration: the picture moved {moved * 100:.0f} % of what the mount was told. Is "
                                    "the clutch tight, and are focal length and pixel size right (Setup)?")
             go(2 * d)
             go(-d)
@@ -851,7 +853,7 @@ class MosaicRunner:
             self._check_stop()
             got = average_ds(tap, self.s.preview_frames, self.s.k)
             if got is None:
-                raise RuntimeError("no frames")
+                raise MosaicError(NO_PICTURES)
             img = got[0]
             try:
                 frame = self._solve_ds(img, False)
@@ -862,7 +864,7 @@ class MosaicRunner:
             if frame is not None:
                 break
         if frame is None:
-            raise RuntimeError("could not find where on the Moon the telescope points (the plate solve failed "
+            raise MosaicError("could not find where on the Moon the telescope points (the plate solve failed "
                                f"{self.s.start_attempts} times). Check the focus and the image scale (Setup tab: "
                                "Image scale → Measure), or start from a part of the Moon with more detail")
         given = self.scale / self.s.k  # arcsec per downsampled px, as the solve was given it
@@ -1007,7 +1009,7 @@ class MosaicRunner:
             self._check_stop()
             got = average_ds(tap, self.s.preview_frames, self.s.k)
             if got is None:
-                raise RuntimeError("no frames")
+                raise MosaicError(NO_PICTURES)
             img, valid = self._derotate(got[0])
             if first_tile:
                 status, tile.score = "done", 1.0
@@ -1104,7 +1106,7 @@ class MosaicRunner:
         r = res.get("r")
         if r is not None and r.error:
             if not r.frames:  # (no such folder, a full disk: the next tile would fail as well)
-                raise RuntimeError(f"tile {tile.index + 1} could not be recorded: {r.error}")
+                raise MosaicError(f"tile {tile.index + 1} could not be recorded: {r.error}")
             tell(f"The recording of mosaic tile {tile.index + 1} broke off after {r.frames} frames: {r.error}")
         if r is not None and r.path is not None:
             tile.file = str(r.path)
@@ -1134,6 +1136,10 @@ class MosaicRunner:
             tell(f"The mosaic's preview picture and list of tiles could not be saved: {e}")
         except Exception:  # noqa: BLE001
             log.exception("saving mosaic metadata")
+
+
+class MosaicError(OutsideError):
+    """The mosaic cannot go on; the text says why, and what to do."""
 
 
 class _Stopped(Exception):

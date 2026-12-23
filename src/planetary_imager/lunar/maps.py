@@ -26,6 +26,7 @@ import cv2
 import numpy as np
 
 from ..config import user_dir
+from ..notices import OutsideError
 
 log = logging.getLogger(__name__)
 
@@ -166,7 +167,7 @@ def build_cache(albedo_tif: Path, dem_tif: Path, out: Path) -> None:
     if rgb is None or dem is None:
         for f in (albedo_tif, dem_tif):
             f.unlink(missing_ok=True)  # (else every later start would try the same damaged file)
-        raise RuntimeError("the downloaded maps are damaged")
+        raise OutsideError("the downloaded maps are damaged")
     # the kit's colour map is close to proportional to the albedo already (maria about half as bright as the
     # highlands, as on the real Moon); decoding it as sRGB would exaggerate that to about 1:7
     c = rgb.astype(np.float32) / 255.0

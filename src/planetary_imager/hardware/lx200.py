@@ -116,7 +116,7 @@ class Lx200Mount(Mount):
             if reply == "char":
                 c = self._t.read(1, timeout)
                 if not c:
-                    raise MountError(f"no reply to {cmd}")
+                    raise MountError(f"the mount does not answer (no reply to {cmd})")
                 return c.decode("ascii", "replace")
             return self._t.read_until(b"#", timeout).decode("ascii", "replace")[:-1]
 

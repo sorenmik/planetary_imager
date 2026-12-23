@@ -10,6 +10,8 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
+from ..notices import OutsideError
+
 BAYER_PATTERNS = ("RGGB", "BGGR", "GRBG", "GBRG")
 
 
@@ -133,7 +135,7 @@ class Frame:
         return self.timestamp - self.exposure_us * 1e-6
 
 
-class CameraError(RuntimeError):
+class CameraError(OutsideError):
     pass
 
 

@@ -77,12 +77,12 @@ class FrameLog:
         self._w.writerow(row)
 
     def abort(self) -> None:
-        """Close and delete the file."""
-        try:
-            self._f.close()
-        except OSError:  # (a full disk)
-            pass
-        self.path.unlink(missing_ok=True)
+        """Close and delete the file. One that cannot be deleted stays: that is no reason to call a recording failed."""
+        for step in (self._f.close, lambda: self.path.unlink(missing_ok=True)):
+            try:
+                step()
+            except OSError:  # (a full disk; a virus scanner that holds the file)
+                pass
 
     def close(self, final: Path | None = None) -> Path:
         self._f.close()

@@ -100,6 +100,11 @@ def test_goto_needs_alignment():
     m, _, srv = _make(aligned=False)
     try:
         assert m.aligned() is False
+        real, m.command = m.command, lambda *a, **k: (_ for _ in ()).throw(MountError("the mount does not answer"))
+        assert m.aligned() is None  # a cable that fell out is no missing alignment
+        with pytest.raises(MountError, match="does not answer"):
+            m.goto(1.0, 10.0)
+        m.command = real
         with pytest.raises(MountError, match="not aligned"):
             m.goto(1.0, 10.0)
     finally:

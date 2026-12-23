@@ -248,6 +248,33 @@ def test_a_mount_that_stops_answering_is_told_once(app, window, with_mount, monk
     assert box.toPlainText().count("The mount does not answer") == 1
 
 
+def test_a_cable_that_falls_out_is_not_called_a_fault_of_the_program(app, window, with_mount, monkeypatch):
+    import logging
+
+    from planetary_imager import report
+    from planetary_imager.control.guiding import Calibration
+    from planetary_imager.hardware.mount import MountError
+
+    def pulled(*a, **k):
+        raise MountError("the mount does not answer")
+
+    monkeypatch.setattr(report, "_errors", {})
+    handler = logging.NullHandler()
+    handler.addFilter(report._Filter())  # (as report.start() does)
+    handler.handle = handler.filter
+    logging.getLogger().addHandler(handler)
+    try:
+        window.ctx.calibration = Calibration(np.eye(2) * 0.04)
+        window.mount_panel.lock_b.setChecked(True)
+        monkeypatch.setattr(with_mount, "pulse_guide", pulled)
+        monkeypatch.setattr(with_mount, "wait_idle", pulled)
+        assert pump(app, 20, lambda: "⚠ Lock-on stopped: the mount does not answer" in window.logbox.toPlainText())
+        pump(app, 0.3)
+        assert report._errors and "inside the program" not in window.logbox.toPlainText()
+    finally:
+        logging.getLogger().removeHandler(handler)
+
+
 def test_a_mount_that_is_not_aligned_is_told(app, window, with_mount):
     with_mount.aligned = lambda: False
     window._mount_ready("Simulator", {"protocol": "Direct"}, with_mount, None)

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from ctypes import POINTER, Structure, byref, c_char, c_char_p, c_double, c_float, c_int, c_long, c_ubyte
 
+from ....notices import OutsideError
 from ...native import LibSpec, load
 
 LIB = LibSpec("zwo", "ASICamera2.dll", "libASICamera2.so", env="ZWO_ASI_LIB")
@@ -71,7 +72,7 @@ class ASI_ID(Structure):
     _fields_ = [("id", c_ubyte * 8)]
 
 
-class AsiError(RuntimeError):
+class AsiError(OutsideError):
     def __init__(self, func: str, code: int) -> None:
         self.code = code
         name = ASI_ERRORS[code] if 0 <= code < len(ASI_ERRORS) else str(code)

@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import config, update
+from .notices import OutsideError
 
 log = logging.getLogger(__name__)
 
@@ -30,7 +31,8 @@ MAX_URL = 7000  # GitHub refuses longer addresses (about 8 kB)
 FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 
 #: called with one line about an error inside the program, from any thread, once for each place in the code (the
-#: main window shows it). Not for an OSError that was caught: a missing file or network is not a bug
+#: main window shows it). Not for an OSError or an OutsideError that was caught: a missing file, a network that is
+#: down or a cable that fell out is not a bug
 on_error: Callable[[str], None] | None = None
 
 _errors: dict[tuple, int] = {}  # (kind, file, line) -> how often it was logged
@@ -98,7 +100,7 @@ class _Filter(logging.Filter):
         own = [f for f in frames if "planetary_imager" in f.filename] or frames
         name, line = (Path(own[-1].filename).name, own[-1].lineno) if own else ("?", 0)
         n = _errors[kind, name, line] = _errors.get((kind, name, line), 0) + 1
-        if n == 1 and on_error is not None and (record.levelno > logging.ERROR or not issubclass(kind, OSError)):
+        if n == 1 and on_error is not None and (record.levelno > logging.ERROR or not issubclass(kind, (OSError, OutsideError))):
             try:
                 on_error(f"{kind.__name__} in {name}, line {line}: {value}")
             except Exception:  # noqa: BLE001  (the window is gone)

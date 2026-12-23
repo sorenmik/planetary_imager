@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from ctypes import POINTER, Structure, Union, byref, c_char, c_char_p, c_double, c_int, c_long, c_ubyte
 
+from ....notices import OutsideError
 from ...native import LibSpec, load
 
 LIB = LibSpec("playerone", "PlayerOneCamera.dll", "libPlayerOneCamera.so", env="PLAYERONE_LIB")
@@ -52,7 +53,7 @@ class POAConfigAttributes(Structure):
     ]
 
 
-class PoaError(RuntimeError):
+class PoaError(OutsideError):
     def __init__(self, func: str, code: int) -> None:
         self.code = code
         name = ERRORS[code] if 0 <= code < len(ERRORS) else str(code)

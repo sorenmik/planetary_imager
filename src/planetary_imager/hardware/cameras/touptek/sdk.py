@@ -18,6 +18,7 @@ from ctypes import (POINTER, Structure, byref, c_char, c_char_p, c_float, c_int,
                     c_ushort, c_void_p, c_wchar, c_wchar_p)
 from dataclasses import dataclass
 
+from ....notices import OutsideError
 from ...native import LibSpec, load
 
 WINDOWS = sys.platform.startswith("win")
@@ -120,7 +121,7 @@ FRAMEINFO_FLAG_SEQ = 0x1
 EVENT_CALLBACK = (ctypes.WINFUNCTYPE if WINDOWS else ctypes.CFUNCTYPE)(None, c_uint, c_void_p)
 
 
-class ToupError(RuntimeError):
+class ToupError(OutsideError):
     def __init__(self, func: str, code: int) -> None:
         self.code = code & 0xFFFFFFFF
         super().__init__(f"{func} failed: {ERRORS.get(self.code, hex(self.code))}")

@@ -10,6 +10,7 @@ from __future__ import annotations
 import threading
 from ctypes import POINTER, byref, c_bool, c_char_p, c_double, c_uint8, c_uint32, c_void_p, create_string_buffer
 
+from ....notices import OutsideError
 from ...native import LibSpec, load
 
 LIB = LibSpec("qhy", "qhyccd.dll", "libqhyccd.so", env="QHY_LIB")
@@ -32,7 +33,7 @@ _init_lock = threading.Lock()
 _initialised: set[str] = set()
 
 
-class QhyError(RuntimeError):
+class QhyError(OutsideError):
     def __init__(self, func: str, code: int) -> None:
         self.code = code
         super().__init__(f"{func} failed: {'QHYCCD_ERROR' if code == ERROR else hex(code)}")
