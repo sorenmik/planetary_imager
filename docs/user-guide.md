@@ -450,7 +450,8 @@ rather than continuous Auto.
    latitude and longitude (the mount's own site is used when it reports one). If the mount says it is
    set up differently from the type chosen here, the messages tell you.
 2. With the target in view, press **Calibrate**. A few guide pulses measure how the mount moves the
-   image. The calibration is kept for later sessions; calibrate again only after turning the camera in
+   image. Backlash in the gears and a slow drift are allowed for, and the messages tell when they are large. A
+   measurement that cannot be right (the mount does not track, wind or clouds) is refused, with the reason. The calibration is kept for later sessions; calibrate again only after turning the camera in
    the focuser or changing the Barlow.
 3. Press **Lock** (it turns solid orange while on, with its state beside it). *Hold at* chooses the
    sensor centre or where the object is now; *Gain* is how much of the error each correction takes
@@ -718,6 +719,8 @@ the complete log, `app.log`.
 | "Calibrate first" / click does nothing | Calibrate on the Mount tab; a click centres only in Surface mode and not while recording. |
 | "No pictures from the camera" | Its cable or USB port: disconnect and connect it again. A running recording ends after 10 s and keeps the frames it has. |
 | "The mount does not answer" | Its cable, its power or the network: disconnect and connect it again. "The mount answers again" means it came back by itself. |
+| "Calibration failed: the object moves by itself" | Switch **Tracking on** (Mount tab) and choose the right rate (Lunar for the Moon). Wind or clouds can cause it too: try again. |
+| "Calibration failed: … did not bring the object back" / "should be at right angles" | Very large backlash, a clutch that slips, a cable that pulls, wind or clouds. Tighten the clutches and try again. |
 | "The mount is not aligned yet" | Do the alignment on the hand controller. Until then a Celestron mount refuses every GoTo. |
 | "Your settings cannot be saved" | The folder it names is full or may not be written to (see [Files and settings](#14-files-and-settings)). |
 | The mosaic stops: "tile … could not be recorded" | The Output folder (Capture tab) cannot be written to, or its disk is full. |

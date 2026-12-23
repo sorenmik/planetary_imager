@@ -239,52 +239,116 @@ class CalibrationError(RuntimeError):
     pass
 
 
+MAX_DRIFT = 0.5  # of the speed of the pulses: more than this is no drift, the mount does not track (or it was no pulse)
+TELL_DRIFT = 0.15
+MAX_NOT_SQUARE_DEG = 25.0  # RA and Dec are at right angles on the sky
+TELL_BACKLASH_MS = 700
+
+
+@dataclass
+class _Step:
+    """One pulse of the calibration: its length, the time until the next position, and how far the object went."""
+    ms: int
+    s: float
+    d: np.ndarray
+
+
+def _steady(progress: list[float]) -> int:
+    """The first pulses in a direction are lost while the gears turn round (backlash), and one more in part. The number of
+    the first pulse that moved the telescope in full: the one after the first that did at least half as much as the
+    best."""
+    best = max(progress, default=0.0)
+    return next((i + 1 for i, p in enumerate(progress) if p >= best / 2), len(progress))
+
+
 def calibrate(mount: Mount, tap: FrameTap, src: PositionSource, step_ms: int = 1000, min_px: float = 40.0,
               max_steps: int = 15, log_cb: Callable[[str], None] | None = None,
               sky: SkyAngle | None = None, stop: threading.Event | None = None) -> Calibration:
-    """Learn how the object moves on the sensor when the mount is nudged. `stop` ends it (CalibrationError)."""
+    """Learn how the object moves on the sensor when the mount is nudged. `stop` ends it (CalibrationError).
+
+    Each axis goes out and comes back in half steps of step_ms. Only pulses that moved the telescope in full are
+    counted (_steady), and those of both ways together tell the pulses from a drift, which goes on in one direction."""
     say = log_cb or (lambda s: log.info(s))
     stop = stop or threading.Event()
+    ms, longest = max(100, step_ms // 2), max_steps * step_ms
 
-    def pulse(direction: str, ms: int) -> None:
+    def pulse(direction: str) -> None:
         if not stop.is_set():
             mount.pulse_guide(direction, ms)
             stop.wait(ms / 1000 + 0.05)
             mount.wait_idle(timeout=30)
         if stop.is_set():
             raise CalibrationError("stopped")
+
+    def where(missing: str = "object lost during calibration") -> tuple[np.ndarray, float]:
+        times: list[float] = []
+        p = average_position(tap, src, seconds=0.4, on_point=lambda f, _p: times.append(f.exposure_start))
+        if p is None:
+            raise CalibrationError("stopped" if stop.is_set() else missing)
+        return np.array(p), float(np.median(times))
+
+    def go(direction: str, progress: Callable[[_Step], float], enough: Callable[[list[_Step], int], bool]
+           ) -> tuple[list[_Step], int]:
+        """Pulses until it is enough: all of them, and the number of the first that counts."""
+        nonlocal p, t
+        steps: list[_Step] = []
+        while True:
+            pulse(direction)
+            q, u = where()
+            steps.append(_Step(ms, u - t, q - p))
+            p, t = q, u
+            first = _steady([progress(x) for x in steps])
+            if enough(steps, first):
+                return steps, first
+            if len(steps) * ms >= longest:
+                return steps, len(steps)
+
     angle = sky.read() if sky is not None else None
     meridian = sky.meridian if sky is not None else None
     cols = []
     for plus, minus in (("E", "W"), ("N", "S")):
-        p0 = average_position(tap, src)
-        if p0 is None:
-            raise CalibrationError("object not found")
-        total = 0
-        p1 = p0
-        for _ in range(max_steps):
-            pulse(plus, step_ms)
-            total += step_ms
-            p1 = average_position(tap, src, seconds=0.4)
-            if p1 is None:
-                raise CalibrationError("object lost during calibration")
-            if math.dist(p0, p1) >= min_px:
-                break
-        dist = math.dist(p0, p1)
-        if dist < min_px * 0.5:
-            raise CalibrationError(f"{plus} pulses moved the object only {dist:.1f}px")
-        v = (np.array(p1) - np.array(p0)) / total
-        say(f"{plus}: {dist:.1f}px in {total}ms -> {np.hypot(*v) * 1000:.1f}px/s")
+        # how it drifts, roughly: enough to tell a pulse that moved the telescope from one that did not
+        p0, t0 = where("object not found")
+        stop.wait(0.5)
+        p, t = where()
+        rough = (p - p0) / max(t - t0, 0.1)
+
+        def by_pulses(steps: list[_Step]) -> np.ndarray:
+            return sum((x.d - rough * x.s for x in steps), np.zeros(2))
+
+        out, i = go(plus, lambda x: float(np.hypot(*by_pulses([x]))),
+                    lambda s, n: (np.hypot(*by_pulses(s)) >= min_px and np.hypot(*by_pulses(s[n:])) >= min_px * 0.4))
+        gone = by_pulses(out)
+        far = float(np.hypot(*gone))
+        if far < min_px * 0.5 or i == len(out):
+            raise CalibrationError(f"{plus} pulses moved the object only {far:.1f}px")
+        u = gone / far
+        need = far - far / (len(out) - i + 1) / 4  # (back to within a quarter of a step or so)
+        back, j = go(minus, lambda x: float(-u @ by_pulses([x])),
+                     lambda s, n: -u @ by_pulses(s) >= need and -u @ by_pulses(s[n:]) >= min_px * 0.4)
+        if j == len(back):
+            raise CalibrationError(f"{minus} pulses did not bring the object back: it went {far:.0f}px with {plus}, and "
+                                   f"{max(0.0, float(-u @ by_pulses(back))):.0f}px back")
+        # D = ± v ms + drift s, for the pulses that count out and back
+        a = np.array([[sum(x.ms for x in out[i:]), sum(x.s for x in out[i:])],
+                      [-sum(x.ms for x in back[j:]), sum(x.s for x in back[j:])]], float)
+        v, drift = np.linalg.solve(a, np.array([sum(x.d for x in out[i:]), sum(x.d for x in back[j:])]))
+        speed, drifts = float(np.hypot(*v)) * 1000, float(np.hypot(*drift))
+        if drifts > MAX_DRIFT * speed:
+            raise CalibrationError(
+                f"the object moves by itself ({drifts:.0f}px/s, and {speed:.0f}px/s with the {plus} and {minus} pulses). Is "
+                "the mount tracking, and nothing else moving it? Or clouds or wind disturbed it: try again")
+        lost = max(0.0, sum(x.ms for x in back) - float(-u @ sum(x.d - drift * x.s for x in back)) / speed * 1000)
+        say(f"{plus}: {far:.1f}px in {sum(x.ms for x in out)}ms -> {speed:.1f}px/s"
+            + (f". The object drifts {drifts:.1f}px/s by itself (allowed for): is the tracking rate right for it?"
+               if drifts > TELL_DRIFT * speed else "")
+            + (f". Turning round from {plus} to {minus} takes {lost / 1000:.1f}s of pulses (backlash, allowed for): lock-on "
+               "is slower there" if lost > TELL_BACKLASH_MS else ""))
         cols.append(v)
-        # return
-        left = total
-        while left > 0:
-            ms = min(left, 5000)
-            pulse(minus, ms)
-            left -= ms
     cal = Calibration(np.column_stack(cols), angle, meridian)
-    if abs(np.linalg.det(cal.J)) < 1e-9:
-        raise CalibrationError("axes are parallel")
+    if cal.orthogonality_error_deg > MAX_NOT_SQUARE_DEG:
+        raise CalibrationError(f"RA and Dec should be at right angles, but these are {cal.orthogonality_error_deg:.0f}° off. "
+                               "Wind, clouds or a cable that pulls? Try again")
     say(f"camera angle {cal.angle_deg:.1f}°, orthogonality error {cal.orthogonality_error_deg:.1f}°")
     return cal
 

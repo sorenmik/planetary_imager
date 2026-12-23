@@ -31,6 +31,8 @@ class SimMount(Mount):
         self._slew_v = 0.0  # current GoTo speed, arcsec/s
         self.slew_percent = 100
         self._track_rate = "sidereal"
+        self.dec_backlash_arcsec = 0.0  # Dec stands still for this long a way after it turned round
+        self._dec_slack = 0.0  # where in that way it is (0: goes south at once)
         self.tracking = True  # off: the telescope stands still and the sky runs west through the view
         self.product = "Simulated mount"
         self.commands: list[str] = []  # log for tests
@@ -93,7 +95,9 @@ class SimMount(Mount):
         if axis == 0:
             self._ra = (self._ra + coord_arcsec / 54000.0) % 24
         else:
-            self._dec = max(-90.0, min(90.0, self._dec + coord_arcsec / 3600.0))
+            at = self._dec_slack + coord_arcsec
+            self._dec_slack = max(0.0, min(self.dec_backlash_arcsec, at))
+            self._dec = max(-90.0, min(90.0, self._dec + (at - self._dec_slack) / 3600.0))
 
     def true_radec(self, t: float | None = None) -> tuple[float, float]:
         with self._lock:

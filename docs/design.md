@@ -1166,13 +1166,29 @@ sequenceDiagram
     participant C as Camera (tap)
     G->>C: average object position → p0
     loop each axis (RA then Dec)
-        G->>M: pulse +axis (1 s steps) until moved ≥ 40 px or 15 steps
-        G->>C: position → p1
-        G->>M: pulse back the same total
-        Note over G: v_axis = (p1 − p0) / total_ms   [px/ms]
+        G->>C: position again after 1 s → rough drift
+        loop out: + pulses of 0.5 s, until moved ≥ 40 px (at most 15 s)
+            G->>M: pulse
+            G->>C: position
+        end
+        loop back: − pulses of 0.5 s, until it is back
+            G->>M: pulse
+            G->>C: position
+        end
+        Note over G: fit out = v·ms + drift·s and back = −v·ms + drift·s   [px/ms]
     end
-    Note over G: J = [v_RA v_Dec] (2×2), check it is not singular<br/>camera angle = atan2(v_RA), orthogonality check
+    Note over G: J = [v_RA v_Dec] (2×2), refused when not at right angles<br/>camera angle = atan2(v_RA)
 ```
+
+**Backlash and drift** (`calibrate`, `_steady`). The first pulses in a direction are lost while the gears turn round, and
+one more in part. They are not counted, only the ones after them: with 15″ of Dec backlash (2 s of pulses) the simulated
+mount's Dec speed used to come out at half the real one, and lock-on corrected twice too much. A drift goes on in one
+direction while the pulses go out and back, so the two ways together tell them apart. What is found is said in the
+messages: the backlash above 0.7 s of pulses, a drift above 15 % of the speed of the pulses. The way back goes on until
+the object is back, also when backlash took some of it. It takes about 3 s longer than one step out and back.
+
+**Refused**, with the reason: a drift of more than half the speed of the pulses (the mount does not track, or something
+disturbed it), an object that does not come back, and axes more than 25° from a right angle.
 
 The calibration is saved (in bin-1 pixels, with the sky angle it was made at) and restored when the
 same camera and mount connect.

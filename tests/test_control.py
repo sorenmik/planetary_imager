@@ -1,4 +1,5 @@
 import math
+import re
 import time
 from datetime import datetime, timezone
 
@@ -6,8 +7,8 @@ import numpy as np
 import pytest
 
 from planetary_imager.capture.engine import CaptureEngine
-from planetary_imager.control.guiding import (DiskSource, LockOn, LockSettings, SurfaceSource, average_position,
-                                               calibrate)
+from planetary_imager.control.guiding import (CalibrationError, DiskSource, LockOn, LockSettings, SurfaceSource,
+                                               average_position, calibrate)
 from planetary_imager.control.mosaic import GotoCalibration, MosaicRunner, MosaicSettings, plan_mosaic
 from planetary_imager.hardware.camera import Roi
 from planetary_imager.hardware.sim.camera import SimCamera
@@ -96,6 +97,64 @@ def test_calibration_and_lock():
         lock.start()
         assert _held(lock)  # (the drift alone would carry the object 36 px in 4 s)
         lock.stop()
+    finally:
+        eng.stop()
+
+
+@pytest.mark.parametrize("fault, says", [("backlash", r"from N to S takes (1\.[6-9]|2\.[0-4])s of pulses"),
+                                         ("drift", "drifts .*px/s by itself")], ids=["backlash", "drift"])
+def test_calibration_allows_for_backlash_and_drift(fault, says):
+    """Both went into the speeds without a word: with 15" of backlash (2 s of pulses) the Dec speed was half of the
+    real one, and lock-on then corrected twice too much."""
+    sky, mount, cam, eng = _rig(roi=Roi(1048, 640, 1000, 800))
+    sky.optics.drift_ra = sky.optics.drift_dec = sky.optics.pe_amplitude = 0.0
+    if fault == "backlash":
+        mount.dec_backlash_arcsec = 15.0
+    else:
+        sky.optics.drift_ra, sky.optics.drift_dec = 1.2, -1.2
+    said = []
+    tap = eng.add_tap(32)
+    try:
+        t0, (_, dec0) = time.time(), mount.true_radec()
+        cal = calibrate(mount, tap, DiskSource(), step_ms=1000, log_cb=said.append)
+        m = np.linalg.inv(sky.sensor_to_sky_matrix(cam.info))  # sky arcsec -> px
+        cosd = math.cos(math.radians(dec0))
+        true = np.hypot(*(m * (cosd, 1.0))) * 7.52  # px/s, of pulses at half the sidereal rate
+        assert cal.px_per_s == pytest.approx(true, rel=0.12), said
+        assert cal.orthogonality_error_deg < 8
+        assert re.search(says, "\n".join(said)), said
+        assert abs(mount.true_radec()[1] - dec0) * 3600 < 5  # and the object is back where it was
+        assert time.time() - t0 < 90
+    finally:
+        eng.stop()
+
+
+def test_calibration_says_when_the_object_moves_by_itself():
+    """A mount that does not track gave a "calibration" that was mostly the turning of the sky."""
+    sky, mount, cam, eng = _rig(roi=Roi(1048, 640, 1000, 800))
+    sky.optics.drift_ra, sky.optics.drift_dec = 6.0, 0.0
+    tap = eng.add_tap(32)
+    try:
+        with pytest.raises(CalibrationError, match="moves by itself .*Is the mount tracking"):
+            calibrate(mount, tap, DiskSource(), step_ms=1000)
+    finally:
+        eng.stop()
+
+
+def test_calibration_refuses_axes_that_are_not_square(monkeypatch):
+    """Dec pulses that also turn RA (a gust, a cable that pulls): no correction fits then."""
+    sky, mount, cam, eng = _rig(roi=Roi(1048, 640, 1000, 800))
+    pulse = mount.pulse_guide
+
+    def both(d, ms):
+        pulse(d, ms)
+        if d in "NS":
+            pulse({"N": "E", "S": "W"}[d], ms)
+
+    monkeypatch.setattr(mount, "pulse_guide", both)
+    try:
+        with pytest.raises(CalibrationError, match="right angles"):
+            calibrate(mount, eng.add_tap(32), DiskSource(), step_ms=1000)
     finally:
         eng.stop()
 

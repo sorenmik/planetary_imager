@@ -150,7 +150,7 @@ planetary-imager --camera-probe <kind> --probe-report probe-<model>.txt
 | Manual moves | N, S, E and W move the mount while held down, at each rate, in the directions the buttons say; ■ stops. Through ASCOM the directions may be swapped on some drivers: note which. |
 | Tracking | **Tracking on** shows the mount's own state and switches it. Sidereal, lunar and solar rates are taken. |
 | GoTo | The Moon tab's **Go to** (a feature by name) and the Moon mosaic's moves end where intended. The GoTo speed is taken (OnStep only; other mounts keep their own). ■ stops a GoTo. |
-| Guide pulses and calibration | Mount tab → **Calibrate** on a planet or the Moon finishes, and its result (the image's angle, mirrored or not) matches the camera's orientation. |
+| Guide pulses and calibration | Mount tab → **Calibrate** on a planet or the Moon finishes, and its result (the image's angle, mirrored or not) matches the camera's orientation. The messages give the backlash when Dec has much of it: is that about what you know of the mount? With tracking switched off it is refused ("moves by itself"). |
 | Lock-on | **Lock** holds a planet (Planet) or the Moon's surface (Surface) for 15 minutes or more. Note the error graph's size and any steps. |
 | Click to centre | On the Moon, a click on a crater brings it to the centre of the image. |
 | Pier side | The side shown matches the telescope (German equatorial mounts; Sky-Watcher and Meade report none). |
