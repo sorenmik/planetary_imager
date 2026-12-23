@@ -521,7 +521,8 @@ Setup tab (Image scale → Measure) so that everything else uses it too. Much fu
   named features at that spot (with the origin of the name).
 * **Find a feature**: type a name. If it is in view it is outlined in white; if not, an arrow points to
   it with the distance. **Go to** moves the mount there (needs the Mount tab calibration) and then
-  centres it precisely. Not while a Moon mosaic or a calibration moves the mount: only one of them can.
+  centres it precisely. Not while a Moon mosaic or a calibration moves the mount: only one of them can. Close to the
+  meridian it asks first, as some mounts turn the telescope over to the other side of the pier there.
 
 If the solves keep failing with "no clear match", the status line suggests measuring the image scale
 (Setup tab): a Barlow factor a few percent off is the most common reason. If it says that the image shows only
@@ -550,7 +551,8 @@ Point at any part of the Moon and press **Start mosaic**. The mosaic switches to
 ROI comes back afterwards), calibrates the mount with a few small GoTo moves, plate solves the field to
 find where it starts, places each tile by matching lunar features with the tiles already taken, and
 returns to the Moon's centre at the end. **Stop** ends it at once: the mount stays where it is, and the
-tiles recorded so far are kept. While it runs, the live video is plate solved about once a
+tiles recorded so far are kept. When the Moon is close to the meridian, or will be within half an hour, the mosaic asks
+before it starts: some mounts turn the telescope over to the other side of the pier there. While it runs, the live video is plate solved about once a
 second: the map shows the camera's field of view (magenta) and the path it has taken.
 
 Every tile is placed relative to where the mosaic starts, so that start has to be right. If the field

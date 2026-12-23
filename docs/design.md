@@ -1234,7 +1234,9 @@ flowchart LR
 * Pulses go the whole way when the mount refuses the GoTo (said in the messages), and when `goto_may_flip`: an
   equatorial mount that has tracked the object to the meridian or past it changes sides of the pier at its next
   GoTo, however small. That is from 6 minutes before the meridian until the mount tells that it has changed sides,
-  or for an hour when it does not tell.
+  or for an hour when it does not tell. The Moon tab's Go to and the mosaic need the GoTo: they ask first
+  (`MainWindow.may_move_at_meridian`), the mosaic also when the Moon gets there within half an hour. "Go on" counts for
+  that object and side of the pier, for three hours.
 
 ### Mount type: field rotation and meridian flips
 

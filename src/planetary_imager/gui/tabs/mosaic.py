@@ -12,6 +12,8 @@ from ...config import resolve_out_dir
 from ...hardware.mount import TRACK_RATES
 from ..widgets import Panel, _pair_grid, _spin, fmt_selen, style, tip
 
+MOSAIC_TAKES_H = 0.5  # hours: the Moon may come to the meridian while it runs
+
 
 class MosaicPanel(Panel):
     title = "Moon mosaic"
@@ -288,7 +290,9 @@ class MosaicPanel(Panel):
             return
         if not self.win.mount_panel.free_for("Moon mosaic"):
             return
-        if not self.win.may_move_near_sun("The Moon mosaic"):
+        if (not self.win.may_move_near_sun("The Moon mosaic")
+                or not self.win.may_move_at_meridian("The Moon mosaic", "Or start it when the Moon is well past the "
+                                                     "meridian, and the telescope on the other side.", MOSAIC_TAKES_H)):
             return
         self.win.mount_panel.let_go()
         if self.win.capture.body_key() == "moon":

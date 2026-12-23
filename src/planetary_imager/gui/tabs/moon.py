@@ -540,7 +540,9 @@ class MoonPanel(Panel):
         cal = self.ctx.calibration
         cal = cal.at(sa.read()) if sa is not None else cal
         cmd = np.linalg.solve(cal.px_per_arcsec(fr.px_to_sky, self.win.mount_panel.declination()), d)
-        if not self.win.may_move_near_sun("Go to", float(cmd[0]), float(cmd[1])):
+        if (not self.win.may_move_near_sun("Go to", float(cmd[0]), float(cmd[1]))
+                or not self.win.may_move_at_meridian("Go to", "A click on the Moon in the live view does not do this: "
+                                                              "there it moves with small corrections.")):
             return
         self.win.mount_panel.let_go()
         eng = self.ctx.engine

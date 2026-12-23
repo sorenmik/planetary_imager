@@ -778,12 +778,12 @@ def test_near_the_meridian_a_click_uses_pulses(app, window, moon, monkeypatch):
     monkeypatch.setattr(window, "body_view", lambda: SimpleNamespace(ra=view.ra, dec=view.dec))
     sky = window.ctx.sky
 
-    def flips(ha, pier_side, mount_type="eq"):
+    def flips(ha, pier_side, mount_type="eq", **kw):
         monkeypatch.setattr(mount, "local_sidereal_time", lambda lon, when=None: (view.ra / 15 + ha) % 24)
         window.ctx.sky = None  # (as with a real mount)
         window.ctx.sky_angle = SimpleNamespace(mount_type=mount_type, pier_side=pier_side, read=lambda: None)
         try:
-            return p.goto_may_flip()
+            return p.goto_may_flip(**kw)
         finally:
             window.ctx.sky = sky
 
@@ -792,6 +792,7 @@ def test_near_the_meridian_a_click_uses_pulses(app, window, moon, monkeypatch):
     assert [flips(ha, "W") for ha in (-3, 0.05, 0.6, 1.5)] == [False, True, True, True]  # not turned over yet
     assert [flips(ha, "E") for ha in (0.05, 0.6, 1.5)] == [True, False, False]  # turned over
     assert not flips(0.05, None, "altaz")
+    assert not flips(-0.4, "W") and flips(-0.4, "W", within_h=0.5)  # a mosaic asks about the next half hour
     window.ctx.sky_angle = real
     monkeypatch.setattr(p, "goto_may_flip", lambda: True)
     spot = moon.at(35, 0)
@@ -799,6 +800,41 @@ def test_near_the_meridian_a_click_uses_pulses(app, window, moon, monkeypatch):
     assert "Slowly, with small corrections: a GoTo this close to the meridian" in moon.log()
     assert pump(app, 40, lambda: "Clicked spot centred" in moon.log())
     assert moon.gotos == [] and moon.off(*spot) < 3
+
+
+@pytest.mark.parametrize("what", ["Go to", "The Moon mosaic"])
+def test_near_the_meridian_go_to_and_the_mosaic_ask_first(app, window, goto, monkeypatch, what):
+    """A click avoids the GoTo there; these two made it without a word."""
+    from planetary_imager.gui import main_window
+
+    asked, answer, within = [], [False], []
+    monkeypatch.setattr(main_window, "ask_meridian", lambda parent, w, instead: asked.append(w) or answer[0])
+    monkeypatch.setattr(goto.panel, "goto_may_flip", lambda h=0.1: within.append(h) or True)
+    monkeypatch.setattr(window.mosaic, "_settings", lambda *a: pytest.fail("the mosaic goes on"))
+    start = {"Go to": window.moon.goto_target, "The Moon mosaic": window.mosaic.start}[what]
+    start()
+    pump(app, 0.5)
+    assert asked == [what] and goto.sent == [] and f"{what} cancelled: close to the meridian" in goto.log()
+    assert within == [0.5 if what == "The Moon mosaic" else 0.1]  # (a mosaic takes a while: the Moon may get there)
+    answer[0] = True
+    assert window.may_move_at_meridian(what, "") and window.may_move_at_meridian(what, "")
+    assert asked == [what, what]  # and not again after "Go on"
+    window._meridian_ok = window._meridian_ok[0], window._meridian_ok[1] - 4 * 3600
+    assert window.may_move_at_meridian(what, "") and len(asked) == 3  # but another night
+    if what == "Go to":
+        start()
+        assert pump(app, 5, lambda: goto.sent) and len(asked) == 3
+
+
+def test_the_meridian_question(app, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    from planetary_imager.gui import main_window
+
+    seen = []
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: seen.append(box.text() + box.informativeText()))
+    assert main_window.ask_meridian(None, "Go to", "Or click.") is False  # (closed without an answer)
+    assert "other side of the pier" in seen[0] and "Or click." in seen[0]
 
 
 # ------------------------------------------------------------------ one move at a time

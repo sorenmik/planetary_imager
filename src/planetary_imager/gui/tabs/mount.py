@@ -625,9 +625,9 @@ class MountPanel(Panel):
             return at[1]
         return self.win.body_view().dec if self.win.capture.body_key() else 0.0
 
-    def goto_may_flip(self) -> bool:
-        """Whether even a small GoTo could take the telescope to the other side of the pier: an equatorial mount that
-        has tracked the object to the meridian, or past it, does that at its next GoTo."""
+    def goto_may_flip(self, within_h: float = 0.1) -> bool:
+        """Whether even a small GoTo could take the telescope to the other side of the pier, now or in the next within_h
+        hours: an equatorial mount that has tracked the object to the meridian, or past it, does that at its next GoTo."""
         from ...hardware.mount import local_sidereal_time
 
         sa = self.ctx.sky_angle
@@ -638,7 +638,7 @@ class MountPanel(Panel):
         if ra_h is None:
             return True
         ha = (local_sidereal_time(self.win.lunar_site().longitude) - ra_h + 12.0) % 24.0 - 12.0
-        if ha < -0.1:
+        if ha < -within_h:
             return False
         if ha < 0.1 or sa.pier_side is None:
             return ha < 1.0  # (a mount that does not tell its side has changed it by then: few track on for longer)

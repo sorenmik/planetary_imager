@@ -41,6 +41,7 @@ messages = logging.getLogger("planetary_imager.messages")  # (the message list, 
 
 #: the last entry of the camera and mount lists: not a device, it opens the setup window
 OTHER = "__other__"
+MERIDIAN_OK_S = 3 * 3600.0  # "Go on" near the meridian counts for this long (the next night, ask again)
 MOUNT_SITE_EVERY_S = 60.0  # how often a connected mount is asked for its site
 
 
@@ -143,6 +144,22 @@ def ask_near_sun(parent, distance_deg: float, what: str) -> bool:
         f"{what} moves the telescope by itself. Sunlight in the telescope destroys the camera, and blinds anybody who "
         "looks through it. If the mount changes sides of the pier on the way, it can swing right across the Sun.\n\n"
         "Go on only if you stay at the telescope and can switch the mount off at once.")
+    go = box.addButton("Go on", QMessageBox.ButtonRole.AcceptRole)
+    no = box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
+    box.setDefaultButton(no)
+    box.setEscapeButton(no)
+    box.exec()
+    return box.clickedButton() is go
+
+
+def ask_meridian(parent, what: str, instead: str) -> bool:
+    box = QMessageBox(QMessageBox.Icon.Warning, "Close to the meridian",
+                      "The telescope could turn over to the other side of the pier.", parent=parent)
+    box.setInformativeText(
+        f"{what} moves the telescope with a GoTo, and the object is close to the meridian (its highest point, in the "
+        "south or north). Some mounts use the next GoTo there, however small, to swing the telescope over to the other "
+        "side of the pier. The picture is upside down afterwards.\n\nGo on only if you stay at the telescope and see to it "
+        f"that no cable is caught and nothing is hit. {instead}")
     go = box.addButton("Go on", QMessageBox.ButtonRole.AcceptRole)
     no = box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
     box.setDefaultButton(no)
@@ -906,6 +923,7 @@ class MainWindow(QMainWindow):
         return self._solar_filter
 
     _near_sun_ok: str | None = None  # the object for which "Go on" was the answer
+    _meridian_ok: tuple[tuple | None, float] = (None, 0.0)  # the same: (object, side of the pier), and when
 
     def _sun_matters(self) -> bool:
         """Whether a real mount could point at the Sun by mistake: not when the Sun is the object (the solar filter was
@@ -943,6 +961,20 @@ class MainWindow(QMainWindow):
             self.log(f"{what} cancelled: the Sun is {d:.0f}° away")
             return False
         self._near_sun_ok = key
+        return True
+
+    def may_move_at_meridian(self, what: str, instead: str, within_h: float = 0.1) -> bool:
+        """Before a GoTo that could take the telescope to the other side of the pier, now or in the next within_h hours:
+        ask, once for each object and side of the pier. instead: what else the user can do."""
+        sa = self.ctx.sky_angle
+        key = (self.capture.body_key(), sa.pier_side if sa is not None else None)
+        ok, when = self._meridian_ok
+        if ok == key and time.monotonic() - when < MERIDIAN_OK_S or not self.mount_panel.goto_may_flip(within_h):
+            return True
+        if not ask_meridian(self, what, instead):
+            self.log(f"{what} cancelled: close to the meridian the telescope could turn over to the other side of the pier")
+            return False
+        self._meridian_ok = key, time.monotonic()
         return True
 
     def _disconnect_mount_if_sim(self) -> None:
