@@ -123,24 +123,26 @@ fi
 
 # --- leave out what the program never uses (about 75 MB) -------------------------------
 # OpenCV's video I/O plugin (the SER writer is the program's own), Qt's software OpenGL, and the Qt Quick / QML /
-# PDF / virtual keyboard libraries that only the PDF image plugin and the virtual keyboard input plugin pull in.
+# PDF / virtual keyboard libraries that only the PDF image plugin and the virtual keyboard input plugin pull in
+# (the virtual keyboard is only free under the GPL). On Linux Qt's plugins are in PySide6/Qt/plugins.
 # The smoke test below starts the trimmed program, so anything still needed shows up there.
 if [ $ONEFILE = 0 ]; then
     INT="dist/$NAME/_internal"
     for f in "$INT"/cv2/opencv_videoio_ffmpeg*.dll \
              "$INT"/PySide6/opengl32sw.dll \
-             "$INT"/PySide6/plugins/imageformats/qpdf.dll "$INT"/PySide6/plugins/imageformats/libqpdf.so \
+             "$INT"/PySide6/plugins/imageformats/qpdf.dll "$INT"/PySide6/Qt/plugins/imageformats/libqpdf.so \
              "$INT"/PySide6/plugins/platforminputcontexts/qtvirtualkeyboardplugin.dll \
-             "$INT"/PySide6/plugins/platforminputcontexts/libqtvirtualkeyboardplugin.so \
-             "$INT"/PySide6/Qt6Pdf.dll "$INT"/PySide6/Qt6VirtualKeyboard.dll "$INT"/PySide6/Qt6Quick.dll \
+             "$INT"/PySide6/Qt/plugins/platforminputcontexts/libqtvirtualkeyboardplugin.so \
+             "$INT"/PySide6/Qt6Pdf.dll "$INT"/PySide6/Qt6VirtualKeyboard*.dll "$INT"/PySide6/Qt6Quick.dll \
              "$INT"/PySide6/Qt6Qml.dll "$INT"/PySide6/Qt6QmlMeta.dll "$INT"/PySide6/Qt6QmlModels.dll \
              "$INT"/PySide6/Qt6QmlWorkerScript.dll \
-             "$INT"/PySide6/Qt/lib/libQt6Pdf.so.6 "$INT"/PySide6/Qt/lib/libQt6VirtualKeyboard.so.6 \
+             "$INT"/PySide6/Qt/lib/libQt6Pdf.so.6 "$INT"/PySide6/Qt/lib/libQt6VirtualKeyboard*.so.6 \
              "$INT"/PySide6/Qt/lib/libQt6Quick.so.6 "$INT"/PySide6/Qt/lib/libQt6Qml.so.6 \
              "$INT"/PySide6/Qt/lib/libQt6QmlMeta.so.6 "$INT"/PySide6/Qt/lib/libQt6QmlModels.so.6 \
              "$INT"/PySide6/Qt/lib/libQt6QmlWorkerScript.so.6; do
         [ -e "$f" ] && rm -f "$f"
     done
+    [ "$OS" = windows ] || find "$INT" -xtype l -delete   # (PyInstaller's links to the libraries just removed)
 fi
 
 # --- smoke test: the frozen app must start and report its version --------------------
