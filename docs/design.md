@@ -1902,7 +1902,7 @@ Result: a solve while following takes **~0.01–0.06 s** (was 0.25–1.5 s every
 
 Measured with `tools/perf/bench.py` on a standard laptop (AMD Ryzen AI 7 PRO 450, 64 GB RAM, Windows 11,
 Python 3.14, OpenCV 5.1, NumPy 2.5), on simulator frames. "Before" is the code just before the
-optimisation work (commit `c7f611e`), "after" is the current code, same benchmark, same machine, same
+optimisation work (commit `8dce568`), "after" is the current code, same benchmark, same machine, same
 day. Median per call.
 
 **Planet (Jupiter), per frame, ms**
