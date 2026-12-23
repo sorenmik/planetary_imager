@@ -648,7 +648,7 @@ Nothing is written into the program's own folder, so you can replace or delete i
 |---|---|
 | Recordings | `Planetary Imager` in your Videos folder (in your home folder if OneDrive copies Videos to the internet), or the Output folder you choose on the Capture tab |
 | Settings | `config/settings.json` in the user folder |
-| The log file | `config/app.log` in the user folder (Windows) |
+| The log file | `config/app.log` in the user folder |
 | Moon maps, today's Sun | `data/lunar/` and `data/sun/` in the user folder |
 
 Running from source, all of it is in the repository folder instead: `images/`, `config/` and `data/`. To keep
@@ -667,6 +667,13 @@ that folder.
 
 
 ## 15. When something does not work
+
+**Report a problem** (bottom right of the window, and on the Setup tab) is for errors, and just as much for
+what is missing or confusing. It opens a text with the version, the camera, the settings that matter, the last
+messages and the last errors. Write at the top what happened, delete what you do not want to share, then
+**Open GitHub** (needs a free account) or **Copy** it into the forum where you found the program. The program
+sends nothing by itself, and your site and the observer's name are not in the text. **Open log folder** shows
+the complete log, `app.log`.
 
 | Symptom | What to check |
 |---|---|

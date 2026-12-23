@@ -19,7 +19,7 @@ from ..config import Settings
 from ..hardware.camera import Camera, CameraError, sensor_text
 from ..hardware.mount import Mount
 from ..imaging.stack_meter import StackMeter
-from .. import clock, update
+from .. import clock, report, update
 from . import theme
 from .live_view import LiveView, Overlays
 from .object_view import ObjectView, manual_px_to_sky
@@ -30,6 +30,7 @@ from .panels import (
 )
 
 log = logging.getLogger(__name__)
+messages = logging.getLogger("planetary_imager.messages")  # (the message list, in the log file too)
 
 #: the last entry of the camera and mount lists: not a device, it opens the setup window
 OTHER = "__other__"
@@ -321,7 +322,13 @@ class MainWindow(QMainWindow):
         self.st_stack = QLabel("")
         tip(self.st_stack, "Stack meter: the signal-to-noise of the finest detail in a stack of this capture so "
                            "far, against the aim (Sequence tab).")
-        for w in (self.st_clock, self.st_fps, self.st_rec, self.st_seeing, self.st_stack, self.st_lock):
+        self.report_b = QPushButton("Report a problem")
+        self.report_b.setFlat(True)
+        tip(self.report_b, "Something wrong, missing or confusing? Opens a text with what the program knows (version, "
+                           "camera, the last messages), for GitHub or the forum. You can change it, and nothing is "
+                           "sent by itself.")
+        self.report_b.clicked.connect(self.report_problem)
+        for w in (self.st_clock, self.st_fps, self.st_rec, self.st_seeing, self.st_stack, self.st_lock, self.report_b):
             self.statusBar().addPermanentWidget(w)
 
         self._last_seq = -1
@@ -340,6 +347,10 @@ class MainWindow(QMainWindow):
         self.slow.timeout.connect(self._slow_tick)
         self.slow.start(500)
         self.log("Ready. Choose a camera (the simulator works without hardware) and press Connect.")
+        report.on_error = lambda what: self.bridge.call.emit(lambda: self._internal_error(what))
+        if report.crashed_last_time():
+            self.log("⚠ The program stopped unexpectedly the last time. Please report it: \"Report a problem\", at the "
+                     "bottom right (the cause is filled in).")
         self._update_thread: threading.Thread | None = None
         self._update_dismissed = False
         self._grs_thread: threading.Thread | None = None
@@ -520,6 +531,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ logging
     def log(self, msg: str) -> None:
         self.logbox.appendPlainText(time.strftime("%H:%M:%S  ") + msg)
+        messages.info("%s", msg)
 
     def log_threadsafe(self, msg: str) -> None:
         self.bridge.log.emit(msg)
@@ -618,6 +630,42 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, self.camera_setup)
             return
         self._cam_index = index
+
+    # ------------------------------------------------------------------ problems
+    def report_problem(self) -> None:
+        """The text of a problem report, to edit and post (report_dialog)."""
+        from .report_dialog import ReportDialog
+
+        last = self.logbox.toPlainText().splitlines()[-40:]
+        ReportDialog(self, self.report_facts(), last).exec()
+
+    def report_facts(self) -> list[str]:
+        """What a problem report says about the equipment and the settings. Never the site or the observer."""
+        ctx, s = self.ctx, self.ctx.settings
+        cam, eng, mount = ctx.camera, ctx.engine, ctx.mount
+        scr = self.screen()
+        out = [f"Screen {scr.size().width()}×{scr.size().height()} at {scr.devicePixelRatio() * 100:.0f} %, window "
+               f"{self.width()}×{self.height()}, tab {self.tabs.tabText(self.tabs.currentIndex())}"]
+        if cam is None:
+            out.append("Camera: none")
+        else:
+            r = cam.roi
+            line = f"Camera: {cam.info.name}, {r.w}×{r.h} bin {r.bin}, {cam.bit_depth} bit"
+            try:
+                line += f", {cam.get_control('exposure') / 1000:g} ms, gain {cam.get_control('gain')}"
+            except Exception:  # noqa: BLE001  (a camera without gain, or one that no longer answers)
+                pass
+            out.append(line + (f", {eng.fps:.0f} fps, dropped {cam.dropped_frames()}" if eng is not None and eng.running
+                               else ", preview off"))
+        out.append("Mount: " + ("none" if mount is None else s.mount_choice))
+        out.append(f"Telescope: {s.focal_mm:g} mm × {s.barlow:g}, aperture {s.aperture_mm:g} mm")
+        out.append(f"Object: {self.capture.body.currentText()}, {self.capture.object_type()}")
+        return out
+
+    def _internal_error(self, what: str) -> None:
+        """An error inside the program: say so once (the details are in the log file)."""
+        self.log(f"⚠ Something went wrong inside the program ({what}). Please report it: \"Report a problem\", at the "
+                 "bottom right.")
 
     def show_about(self) -> None:
         """The About window: the version, the licence and the credits (every included camera SDK's maker)."""
@@ -1516,6 +1564,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, e) -> None:  # noqa: N802
         ctx = self.ctx
+        report.on_error = None
         self._mount_connecting = None  # a connect still running lets go of the mount when it finishes
         # the mount first, and each step on its own: one that fails must not leave the mount moving or a file open
         steps = [lambda: self.mount_panel.stop_everything(wait=True), self.moon._stop_tracker]

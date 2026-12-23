@@ -190,6 +190,7 @@ flowchart LR
 
 ```
 src/planetary_imager/
+  report.py               the log file, uncaught errors, the text of a problem report
   config.py               settings dataclass + JSON persistence (config/settings.json), the folders written to
   clock.py                the computer clock's error against an internet time server (SNTP)
   weather.py              the jet stream forecast (Open-Meteo, opt-in: the request carries the site's position)
@@ -1948,6 +1949,12 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
   (≤ 15 Hz) and draws the overlays; a 500 ms timer updates panel states and the status bar.
 * **Theme**: dark, black and orange with white text (`gui/theme.py`), applied before any plot is created.
 * **Tooltips**: every control has one (and an accessible description); a test enforces it.
+* **Log and reports** (`report.py`): everything logged goes to `config/app.log` as well (put aside at 2 MB),
+  including the message list, errors nobody caught (`sys.excepthook`, `threading.excepthook`) and, after a crash
+  inside a library, `faulthandler`'s trace, noticed at the next start. An error inside the program is shown
+  once per place in the code in the message list, and logged at most ten times. *Report a problem*
+  (`gui/report_dialog.py`) composes a text to edit and post; nothing is sent. The site, the observer and the
+  home folder's name are left out.
 * **Folders** (`config.py`): the downloaded program writes nothing next to itself. Settings, the log file and
   downloaded data go to `user_dir()` (`%LOCALAPPDATA%\Planetary Imager`, `~/.local/share/planetary-imager`),
   recordings to `recordings_dir()`: the user's Videos folder, unless OneDrive synchronises it. Running from
@@ -2018,6 +2025,7 @@ keeps them away from the real `config/settings.json`):
 | `test_seeing.py` | motion and seeing as inverses (r0 for 1.5″ on 254 mm), a reading through mount drift with its time scale, none without data, scale or after a jump; long exposures corrected or flagged; the simulator's seeing read back through the engine; the look-back buffer starting a file before Record without a gap or a repeated frame, or after the last change of exposure or gain, and its memory cap |
 | `test_weather.py` | Open-Meteo's answer (the fastest level, missing values, refused answers), the hour now and the calmest, the rule of thumb, the position rounded in the request, the Object view's row; the main window asking only when turned on, once, and dropping the forecast when turned off |
 | `test_clock.py` | SNTP against a local fake server: a clock slow, fast and right; refused answers (not synchronised, wrong mode, another request's reply, short); the corrected times in a recording; the main window's warning and correction |
+| `test_report.py` | errors nobody caught reach the log and, once, the message list; a crash is noticed at the next start; the report: last messages and errors, no user name, site or observer; GitHub's address with the text |
 | `test_update.py` | version order, GitHub's answers (release, pre-release, none, errors), the update bar (shown, skipped, hidden while recording, offline), the version in a recording's `.txt` |
 | `test_bodies.py` | planets and the Sun against JPL Horizons (position, size, central meridian, tilt, axis angle), Galilean and Saturn's moons against Horizons, moon events, the rotation limit against Tanga's rule, the Great Red Spot's transit and its online sources (saved answers), the Object view's orientation and rotation arrow, the simulator's planet and Sun scenes |
 | `test_scale.py` | the limb of rendered planets (full, gibbous, crescent, nearly full), the scale measured on the simulated camera with a wrong Barlow, what cannot be measured (Saturn, over-exposed, blurred, cut by the frame, no frames), the Moon close-up scale search |

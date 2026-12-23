@@ -33,6 +33,9 @@ not need Python.
 * Windows may say it *protected your PC*, because the program is not signed: *More info* → *Run anyway*.
 * No telescope at hand? Choose a simulated camera and mount in the program.
 
+Something wrong, missing or confusing? **Report a problem**, at the bottom right of the window, or an
+[issue](https://github.com/sorenmik/planetary_imager/issues).
+
 Then [connect your camera and mount](#connect-your-camera-and-mount). The
 **[user guide](docs/user-guide.md)** walks through every tab, starting with the simulator.
 

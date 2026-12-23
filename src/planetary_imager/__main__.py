@@ -3,11 +3,10 @@ controller for trying other software)."""
 from __future__ import annotations
 
 import argparse
-import logging
 import sys
 import time
 
-from . import __version__
+from . import __version__, report
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -31,9 +30,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
-    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
-                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    report.start(args.verbose)
+    try:
+        return _run(ap, args)
+    finally:
+        report.stop()
 
+
+def _run(ap: argparse.ArgumentParser, args: argparse.Namespace) -> int:
     if args.fake_onstep:
         args.fake_mount = ["onstep", str(args.fake_onstep)]
     if args.fake_mount:

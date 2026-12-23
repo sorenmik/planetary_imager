@@ -173,7 +173,7 @@ The camera makers' SDK libraries are included, each under its maker's licence: s
 $( [ "$OS" = windows ] && echo "Install your camera maker's driver (from the maker's website) before connecting the camera." \
                         || echo "To open the camera without root: sudo cp udev/*.rules /etc/udev/rules.d/ and reconnect it." )
 $( [ "$OS" = windows ] && echo "Recordings: Planetary Imager in your Videos folder. Settings and log: %LOCALAPPDATA%\\Planetary Imager\\config." \
-                        || echo "Recordings: Planetary Imager in your Videos folder. Settings: ~/.local/share/planetary-imager/config." )
+                        || echo "Recordings: Planetary Imager in your Videos folder. Settings and log: ~/.local/share/planetary-imager/config." )
 This folder can be deleted when you have a newer version: nothing of yours is kept in it.
 EOF
 

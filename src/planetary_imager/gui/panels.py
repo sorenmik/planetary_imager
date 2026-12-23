@@ -215,6 +215,12 @@ def controls_family(camera_key: str) -> str:
     return "touptek" if b is not None and b.module == ".touptek" else backend
 
 
+def _open_log_folder() -> None:
+    from .report_dialog import open_log_folder
+
+    open_log_folder()
+
+
 class Panel(QWidget):
     title = ""
     tab_tip = ""
@@ -4019,8 +4025,16 @@ class SetupPanel(Panel):
         self.check_now_b = QPushButton("Check now")
         self.update_state = QLabel("")
         self.update_state.setWordWrap(True)
+        self.report_b = QPushButton("Report a problem")
+        self.log_folder_b = QPushButton("Open log folder")
         _pair_grid(g, [[("Version", self.version_label), (None, self.check_updates)],
-                       [(None, self.update_state), (None, self.check_now_b)]])
+                       [(None, self.update_state), (None, self.check_now_b)],
+                       [(None, self.report_b), (None, self.log_folder_b)]])
+        tip(self.report_b, "Something wrong, missing or confusing? Opens a text to edit and post, with what the "
+                           "program knows. Nothing is sent by itself.")
+        tip(self.log_folder_b, "Open the folder with the log file (app.log) and the settings (settings.json).")
+        self.report_b.clicked.connect(self.win.report_problem)
+        self.log_folder_b.clicked.connect(_open_log_folder)
         tip(self.version_label, "The version of this program (also in the window title and in every "
                                 "recording's .txt file).")
         tip(self.check_updates, "Once a day, ask GitHub whether a newer version has been released, and say so in "
