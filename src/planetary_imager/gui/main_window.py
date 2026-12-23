@@ -169,6 +169,7 @@ class MainWindow(QMainWindow):
         self.mount_btn.setCheckable(True)
         self._mount_connecting = None  # the connect running in the background (a token), None when none
         self._failed_box: QMessageBox | None = None  # see recording_failed
+        self._maps_thread: threading.Thread | None = None  # see ensure_lunar_maps
         self._was_silent = False  # the camera sent no pictures at the last look
         self.preview_btn = QPushButton("▶ Preview")
         self.preview_btn.setCheckable(True)
@@ -942,13 +943,16 @@ class MainWindow(QMainWindow):
 
     # -- the real Moon (lunar package) ---------------------------------------------------------
     def ensure_lunar_maps(self) -> None:
-        """Download the NASA Moon maps in the background, once (about 115 MB; a 40 MB cache is kept)."""
+        """Load the NASA Moon maps in the background; the first time (or when their file turns out to be damaged)
+        download them (about 115 MB; a 40 MB cache is kept)."""
         from ..lunar import maps
 
-        if maps.available() or getattr(self, "_maps_thread", None) is not None:
+        t = self._maps_thread
+        if maps.loaded() or (t is not None and t.is_alive()):  # (after a failure: picking the Moon tries again)
             return
-        self.log("The Moon maps (NASA LRO) are needed for plate solving the Moon and its names: downloading "
-                 "them once in the background (about 115 MB)")
+        if not maps.available():
+            self.log("The Moon maps (NASA LRO) are needed for plate solving the Moon and its names: downloading "
+                     "them once in the background (about 115 MB)")
         self._maps_thread = threading.Thread(target=lambda: maps.ensure(self.log_threadsafe), daemon=True,
                                              name="moon-maps")
         self._maps_thread.start()

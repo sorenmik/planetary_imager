@@ -514,6 +514,7 @@ class MosaicSettings:
     # tab's); target, tag, limits and the debayer choice are the mosaic's own
     record_template: RecordSpec | None = None
     tracking_rate: str = "lunar"
+    tracking_rate_after: str = "sidereal"  # the rate to go back to when the mosaic has ended
     phase: MoonPhase | None = None  # with a phase, only the sunlit part is covered (see skip_night)
     skip_night: bool = True
     orientation: SkyOrientation | None = None  # sensor orientation guess until the goto calibration measures it
@@ -760,6 +761,11 @@ class MosaicRunner:
             self.engine.remove_tap(tap)
             if self._return:
                 self._return_to_centre()
+            if self.s.tracking_rate_after != self.s.tracking_rate:
+                try:
+                    self.mount.set_tracking_rate(self.s.tracking_rate_after)
+                except Exception:  # noqa: BLE001 (disconnected meanwhile, or it has only one rate)
+                    self._say(f"could not set the tracking rate back to {self.s.tracking_rate_after}")
             if self.live is not None:
                 self.live.stop()
             self._save(t_start)

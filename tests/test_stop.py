@@ -182,12 +182,14 @@ def test_mosaic_stopped_without_going_back(tmp_path):
         while not any(t.status == "done" for t in run.plan.tiles) and time.time() - t0 < 60 and run.active:
             time.sleep(0.02)
         assert run.active, logs
+        assert m._track_rate == "lunar"
         run.request_stop(return_to_centre=False)
         m.halt()
         n = len(gotos)
         run.stop(return_to_centre=False)
         assert run.state == "stopped" and len(gotos) <= n + 1 and not any("centre" in x for x in logs[-2:])
         assert not run.active
+        assert m._track_rate == "sidereal"  # (back to the Mount tab's: a planet would drift away at the Moon's)
     finally:
         eng.stop()
 

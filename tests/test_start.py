@@ -60,7 +60,7 @@ def test_starts_on_the_moon_without_its_maps(make_window, monkeypatch):
     monkeypatch.setattr(maps, "available", lambda: False)
     monkeypatch.setattr(maps, "ensure", lambda progress=None: None)
     w = make_window(target="Moon", target_body="moon", object_type="surface")
-    assert w.logbox.toPlainText().count("The Moon maps") == 1
+    assert "The Moon maps (NASA LRO) are needed" in w.logbox.toPlainText()
 
 
 def test_moon_maps_in_any_folder(tmp_path):

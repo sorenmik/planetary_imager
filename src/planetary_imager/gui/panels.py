@@ -24,6 +24,7 @@ from ..capture.sequencer import SequenceSpec
 from ..bodies.catalog import BODIES, ORDER, by_name
 from ..config import resolve_out_dir
 from ..hardware.camera import BAYER_PATTERNS, Frame, sensor_text
+from ..hardware.mount import TRACK_RATES
 from ..hardware.sim.scenes import SCENE_NAMES
 from ..imaging.adc import AdcAssistant
 from ..imaging.autoexpose import AutoExposure, AutoExposureSettings, count_clipped, measure_level
@@ -730,7 +731,7 @@ class CapturePanel(Panel):
         if eng is not None:
             eng.stabilizer.s.mode = kind
             eng.stabilizer.reset()
-        if surface:
+        if surface and self.body_key() != "sun":
             self.win.ensure_lunar_maps()  # (the Moon's plate solving and names; downloaded once)
         mp = getattr(self.win, "mount_panel", None)
         if mp is not None and not mp.lock_b.isChecked():
@@ -781,6 +782,8 @@ class CapturePanel(Panel):
             if announce:
                 self.win.log(f"Object: {body.name}" + (" — the Object view shows it in the corner of the "
                                                         "preview" if self.object_view.isChecked() else ""))
+            if key == "moon":
+                self.win.ensure_lunar_maps()  # (again, if the download failed before)
             if key == "sun" and announce:
                 self.win.log("⚠ The Sun: only with a certified solar filter over the front of the telescope "
                              "(and the finder covered). Never look through the eyepiece without one.")
@@ -2967,7 +2970,9 @@ class MosaicPanel(Panel):
         from ..control.mosaic import MosaicSettings
 
         cp = self.win.capture
-        return MosaicSettings(moon_diam_arcsec=self.diam.value() * 60, min_overlap=self.overlap.value() / 100,
+        after = self.win.mount_panel.track.currentText()  # (the rate the Mount tab shows)
+        return MosaicSettings(tracking_rate_after=after if after in TRACK_RATES else "sidereal",
+                              moon_diam_arcsec=self.diam.value() * 60, min_overlap=self.overlap.value() / 100,
                               limb_margin=self.limb_margin.value() / 100,
                               frames_per_tile=self.frames.value() or None,
                               seconds_per_tile=self.seconds.value() or None,

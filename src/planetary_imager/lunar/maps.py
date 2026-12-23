@@ -14,6 +14,8 @@ import logging
 import math
 import threading
 import urllib.request
+import zipfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -77,6 +79,10 @@ def available() -> bool:
     return _maps is not None or cache_path().exists()
 
 
+def loaded() -> bool:
+    return _maps is not None
+
+
 def get() -> LunarMaps | None:
     """The maps, loaded on first use from the cache; None while they are not downloaded yet."""
     global _maps, _status
@@ -90,6 +96,12 @@ def get() -> LunarMaps | None:
             except Exception as e:  # noqa: BLE001
                 log.exception("loading the Moon maps")
                 _status = f"could not load the Moon maps: {e}"
+                if isinstance(e, (zipfile.BadZipFile, KeyError, ValueError, EOFError, zlib.error)):
+                    # damaged: it would fail at every start. Without it they are downloaded again
+                    try:
+                        cache_path().unlink(missing_ok=True)
+                    except OSError:
+                        log.exception("deleting the damaged Moon maps")
     return _maps
 
 
@@ -118,7 +130,7 @@ def ensure(progress: Callable[[str], None] | None = None) -> LunarMaps | None:
     except Exception as e:  # noqa: BLE001
         log.exception("Moon maps")
         _status = f"Moon maps failed: {e}"
-        say(_status)
+        say(_status + ". Pick the Moon on the Capture tab to try again")
         return None
     return get()
 
@@ -135,6 +147,9 @@ def _download(url: str, dst: Path, say: Callable[[str], None]) -> None:
             if total and done * 4 // total > step:  # every 25 %
                 step = done * 4 // total
                 say(f"  {dst.name}: {done * 100 // total} %")
+    if total and done != total:  # (urllib does not report a connection that broke off)
+        tmp.unlink(missing_ok=True)
+        raise OSError(f"the download of {dst.name} broke off at {done * 100 // total} %")
     tmp.replace(dst)
 
 
@@ -143,7 +158,9 @@ def build_cache(albedo_tif: Path, dem_tif: Path, out: Path) -> None:
     rgb = cv2.imdecode(np.fromfile(albedo_tif, np.uint8), cv2.IMREAD_COLOR)  # BGR uint8, sRGB
     dem = cv2.imdecode(np.fromfile(dem_tif, np.uint8), cv2.IMREAD_UNCHANGED)
     if rgb is None or dem is None:
-        raise RuntimeError("could not read the downloaded maps")
+        for f in (albedo_tif, dem_tif):
+            f.unlink(missing_ok=True)  # (else every later start would try the same damaged file)
+        raise RuntimeError("the downloaded maps are damaged")
     # the kit's colour map is close to proportional to the albedo already (maria about half as bright as the
     # highlands, as on the real Moon); decoding it as sRGB would exaggerate that to about 1:7
     c = rgb.astype(np.float32) / 255.0
@@ -156,15 +173,18 @@ def build_cache(albedo_tif: Path, dem_tif: Path, out: Path) -> None:
         return img[:, x0:x1]
 
     out.parent.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(out, albedo=crop(gray).astype(np.float16), dem=crop(dem.astype(np.float32)).astype(np.float16),
+    tmp = out.with_name("building-" + out.name)
+    np.savez_compressed(tmp, albedo=crop(gray).astype(np.float16), dem=crop(dem.astype(np.float32)).astype(np.float16),
                         albedo_ppd=gray.shape[1] / 360.0, dem_ppd=dem.shape[1] / 360.0, lon_max=LON_MAX)
+    tmp.replace(out)  # (only a complete file gets the real name)
 
 
 def _load(path: Path) -> LunarMaps:
-    z = np.load(path)
-    albedo = z["albedo"].astype(np.float32)
-    dem = z["dem"].astype(np.float32)
-    ppd, dppd = float(z["albedo_ppd"]), float(z["dem_ppd"])
+    # (opened here: np.load leaves a file that is cut short open, and Windows then refuses to delete it)
+    with open(path, "rb") as fh, np.load(fh) as z:
+        albedo = z["albedo"].astype(np.float32)
+        dem = z["dem"].astype(np.float32)
+        ppd, dppd = float(z["albedo_ppd"]), float(z["dem_ppd"])
     # slopes on the elevation grid: dh/dx with x the ground distance (km) east / north
     km_deg = math.radians(1.0) * 1737.4
     h, w = dem.shape

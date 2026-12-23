@@ -493,6 +493,7 @@ If the solves keep failing with "no clear match", the status line suggests measu
 
 The Moon maps (NASA LRO, public domain) are downloaded once, in the background, the first time the
 Moon is used: about 115 MB, of which a 40 MB cache is kept in `data/lunar/` next to the program.
+If that fails (no internet), pick the Moon again on the Capture tab to try again.
 
 ## 11. Moon mosaic
 
