@@ -17,7 +17,7 @@ def open_log_folder() -> None:
 class ReportDialog(QDialog):
     def __init__(self, parent, facts: list[str], messages: list[str]) -> None:
         super().__init__(parent)
-        from .panels import tip
+        from .widgets import tip
 
         self.setWindowTitle("Report a problem")
         self.resize(720, 560)

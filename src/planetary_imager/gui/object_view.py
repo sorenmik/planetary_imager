@@ -25,7 +25,7 @@ from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, Q
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QToolButton, QVBoxLayout, QWidget
 
 from . import theme
-from .panels import style, tip
+from .widgets import style, tip
 
 if TYPE_CHECKING:
     from .main_window import MainWindow

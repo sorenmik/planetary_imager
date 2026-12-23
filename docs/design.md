@@ -2037,7 +2037,8 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
   (`Settings.view_zoom`).
 * **Messages** below the live view; **status bar**: frame rate, size, frames, dropped; recording
   progress and write-queue fill; lock-on state.
-* **Tabs** (right), each a `Panel` in `gui/panels.py`:
+* **Tabs** (right), each a `Panel` in `gui/panels.py`. What they share with each other and with the other windows
+  (tooltips, number boxes, graphs, `Panel` itself) is in `gui/widgets.py`:
 
 | Tab | Panel | Holds |
 |---|---|---|

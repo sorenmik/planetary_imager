@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 from ..hardware import connections
 from ..hardware.connections import KINDS, SIM_PROTOCOLS
 from .device_dialog import DeviceDialog
-from .panels import tip
+from .widgets import tip
 
 log = logging.getLogger(__name__)
 

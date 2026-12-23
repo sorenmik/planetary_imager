@@ -159,7 +159,7 @@ def test_decimals_typed_with_a_point_or_a_comma(app, language):
     from PySide6.QtCore import QLocale
     from PySide6.QtTest import QTest
 
-    from planetary_imager.gui.panels import _spin
+    from planetary_imager.gui.widgets import _spin
 
     before = QLocale()
     QLocale.setDefault(QLocale(language))

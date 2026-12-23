@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from ..credits import HOMEPAGE
 from . import theme
-from .panels import style, tip
+from .widgets import style, tip
 
 GUIDE_URL = f"{HOMEPAGE}/blob/main/docs/user-guide.md"
 WIDTH = 400

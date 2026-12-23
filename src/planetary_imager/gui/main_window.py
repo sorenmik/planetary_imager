@@ -27,8 +27,8 @@ from .start_view import StartView
 from .panels import (
     AdcPanel, CapturePanel, CollimationPanel, FocusPanel, MoonPanel, MosaicPanel, MountPanel, SequencePanel,
     SetupPanel, SimulatorPanel,
-    copy_tips_to_labels, style, tip, wheel_scrolls_only,
 )
+from .widgets import copy_tips_to_labels, style, tip, wheel_scrolls_only
 
 log = logging.getLogger(__name__)
 messages = logging.getLogger("planetary_imager.messages")  # (the message list, in the log file too)

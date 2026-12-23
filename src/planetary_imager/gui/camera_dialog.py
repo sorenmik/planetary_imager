@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QFileDialog, QFormLayout, QHBoxLayout, QHeaderVie
 
 from ..hardware.cameras import registry
 from .device_dialog import DeviceDialog
-from .panels import tip
+from .widgets import tip
 
 _HOW = {"bundled": "comes with the app", "installed": "found (the maker's software)", "chosen": "chosen here",
         "missing": "not found"}

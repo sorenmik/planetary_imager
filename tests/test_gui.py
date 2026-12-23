@@ -73,7 +73,7 @@ def test_every_control_has_a_tooltip(tmp_path):
         from PySide6.QtWidgets import QWidget
         unscoped = [f"{type(c).__name__} {c.objectName()!r}: {c.styleSheet()!r}" for c in w.findChildren(QWidget)
                     if c.styleSheet() and "{" not in c.styleSheet()]
-        assert not unscoped, "use panels.style() (scoped by object name):\n" + "\n".join(unscoped)
+        assert not unscoped, "use widgets.style() (scoped by object name):\n" + "\n".join(unscoped)
     finally:
         w.close()
 
