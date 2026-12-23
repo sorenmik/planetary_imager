@@ -867,3 +867,28 @@ def test_lock_on_lets_go_before_something_else_moves_the_mount(app, window, goto
     assert not lock.active and window.ctx.lock is None and not goto.panel.lock_b.isChecked()
     assert goto.panel._centring is None and not goto.panel._reaiming
     goto.panel.stop_everything(wait=True)
+
+
+@pytest.mark.parametrize("when", ["starting", "moving", "arrived"])
+def test_stop_ends_a_go_to(app, window, goto, with_mount, when):
+    """It said "at Plato", and went on to centre it as soon as the picture was solved."""
+    window.ctx.sky.optics.goto_deg_s = 1.0 if when == "arrived" else 0.05
+    if when == "starting":  # a slow link: the move begins after the stop
+        go = with_mount.goto_offset
+        with_mount.goto_offset = lambda *a: (time.sleep(0.6), go(*a))
+    window.moon.goto_target()
+    if when == "arrived":
+        assert pump(app, 10, lambda: "Moon: at Plato" in goto.log())
+    elif when == "moving":
+        assert pump(app, 5, with_mount.is_slewing)
+        pump(app, 0.5)
+    _stop_button(window).click()
+    if when == "starting":
+        assert goto.sent == [] and pump(app, 5, lambda: goto.sent)
+        pump(app, 0.2)
+    assert not with_mount.is_slewing()
+    n, at = len(goto.sent), with_mount.true_radec()
+    pump(app, 4)
+    assert len(goto.sent) == n and with_mount.true_radec() == pytest.approx(at, abs=1e-5)
+    assert ("Moon: stopped on the way to Plato" in goto.log()) == (when != "arrived")
+    assert ("Moon: at Plato" in goto.log()) == (when == "arrived")

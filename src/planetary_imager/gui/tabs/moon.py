@@ -52,6 +52,7 @@ class MoonPanel(Panel):
         self.target = None  # features.Feature searched for
         self._refine_after: float | None = None  # Go to done at this time.time(): centre precisely once solved
         self._goto_thread: threading.Thread | None = None
+        self._goto_stop = threading.Event()  # ends a running Go to
         self.info: tuple | None = None  # (lat, lon or None, sx, sy, lines, monotonic time) of the last click
         lay = QVBoxLayout(self)
 
@@ -495,6 +496,15 @@ class MoonPanel(Panel):
         """No centring any more after the last Go to."""
         self._refine_after = None
 
+    def stop_goto(self) -> None:
+        """The mount was stopped: end a running Go to, and do not centre anything after one that has arrived."""
+        self._goto_stop.set()
+        self.forget_goto()
+
+    def wait_for_goto(self) -> None:
+        if self._goto_thread is not None:
+            self._goto_thread.join(timeout=5)
+
     def goto_target(self) -> None:
         """Move the mount so the searched feature comes to the field centre (open loop: which way from the mount
         calibration, how far from the plate solve); the labels solve again once the field is still."""
@@ -536,22 +546,35 @@ class MoonPanel(Panel):
         if eng is not None:
             eng.stabilizer.pause(True)  # let the field move; the stabiliser holds the new one afterwards
 
+        stop = self._goto_stop = threading.Event()
+
         def run() -> None:
+            failed = None
             try:
                 m.goto_offset(float(cmd[0]), float(cmd[1]))
-                time.sleep(0.2)
-                m.wait_idle(timeout=120)
-                time.sleep(1.0)
-                msg = f"Moon: at {t.name}"
-                self._refine_after = time.time()
+                if stop.is_set():  # pressed while the mount was being told to go
+                    m.halt()
+                stop.wait(0.2)
+                m.wait_idle(timeout=120)  # (soon over when the mount was stopped)
+                stop.wait(1.0)
             except Exception as e:  # noqa: BLE001
-                msg = f"Moon: Go to failed: {e}"
+                failed = e
             finally:
                 if eng is not None:
                     eng.stabilizer.pause(False)  # (and hold the field seen now)
+            arrived = time.time()
             if self.tracker is not None:
                 self.tracker.t_solved = 0.0  # solve the new field now
-            self.win.bridge.post(lambda: self.win.log(msg))
+            self.win.bridge.post(lambda: ended(failed, arrived))
+
+        def ended(failed: Exception | None, arrived: float) -> None:  # (in the window's thread, as the stop button)
+            if stop.is_set():
+                self.win.log(f"Moon: stopped on the way to {t.name}")
+            elif failed is not None:
+                self.win.log(f"Moon: Go to failed: {failed}")
+            else:
+                self.win.log(f"Moon: at {t.name}")
+                self._refine_after = arrived
 
         self._goto_thread = threading.Thread(target=run, name="moon-goto", daemon=True)
         self._goto_thread.start()

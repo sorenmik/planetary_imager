@@ -290,6 +290,9 @@ class MountPanel(Panel):
         lock, mosaic, movers = self.ctx.lock, self.ctx.mosaic, []
         # first nothing new may be sent, then the mount stops
         self._cal_stop.set()
+        if self.win.moon.going():
+            movers.append(self.win.moon.wait_for_goto)
+        self.win.moon.stop_goto()
         for lk in (lock, self._centring):
             if lk is not None:
                 lk.request_stop()
