@@ -114,8 +114,9 @@ def _moon_drift_run(crop: bool, keeper: bool, margin: int, seconds: float, drift
 
 
 def test_surface_stabilizer_holds_the_moon_still():
-    moved_off, _ = _moon_drift_run(crop=False, keeper=False, margin=64, seconds=4)
-    moved_on, st = _moon_drift_run(crop=True, keeper=False, margin=64, seconds=4)
+    # (a margin of 128 px lasts for 14 s of this drift: on a busy computer the 4 s take longer)
+    moved_off, _ = _moon_drift_run(crop=False, keeper=False, margin=128, seconds=4)
+    moved_on, st = _moon_drift_run(crop=True, keeper=False, margin=128, seconds=4)
     assert moved_off > 15  # the drift is really there
     assert moved_on < 3, (moved_on, st.surface_response)
 

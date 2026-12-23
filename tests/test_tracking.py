@@ -1,6 +1,9 @@
 
 from planetary_imager.hardware.sim import scenes
-from planetary_imager.imaging.tracking import find_disk, phase_shift
+import numpy as np
+import pytest
+
+from planetary_imager.imaging.tracking import FOLLOW_MIN_RESPONSE, find_disk, follow_shift, phase_shift
 
 
 def _moon_patch(dx=0, dy=0):
@@ -13,6 +16,48 @@ def test_phase_shift_sign():
     b = _moon_patch(-7, 4)  # content moves +7 in x, -4 in y
     dx, dy, r = phase_shift(a, b)
     assert abs(dx - 7) < 0.5 and abs(dy + 4) < 0.5
+
+
+@pytest.mark.parametrize("scene, roi", [("moon", (250, 1150)), ("sun", (1228, 800))])
+def test_every_blurred_frame_of_a_surface_is_followed(scene, roi):
+    """In poor seeing phase_shift() takes a noise pixel for the match in 5-24 % of the frames (the crop jumps)."""
+    from datetime import datetime, timezone
+
+    from planetary_imager.hardware.camera import Roi
+    from planetary_imager.hardware.sim.camera import SimCamera
+    from planetary_imager.hardware.sim.sky import SimSky
+    from planetary_imager.imaging.tracking import frame_small_luma
+
+    clock = [100.0]
+    sky = SimSky(scene, seed=3, clock=lambda: clock[0])
+    sky.set_time(datetime(2026, 12, 21, 20, tzinfo=timezone.utc))
+    if scene == "moon":
+        sky.set_moon_lit(0.85, 90.0)
+    sky.optics.focus_pos, sky.optics.seeing_fwhm = sky.optics.best_focus, 2.2
+    sky.optics.drift_ra = sky.optics.drift_dec = sky.optics.pe_amplitude = 0.0
+    cam = SimCamera(sky, realtime=False)
+    cam.open()
+    cam.set_control("exposure", 4000)
+    cam.set_control("gain", 70)
+    cam.set_roi(Roi(*roi, 640, 480, 1))
+    cam.start()
+    small = []
+    for _ in range(80):
+        clock[0] += 0.03
+        small.append(frame_small_luma(cam.read_frame(), 320)[0])
+    cam.close()
+    found = [follow_shift(small[0], s) for s in small[1:]]
+    assert min(r for _, _, r in found) > FOLLOW_MIN_RESPONSE
+    assert max(np.hypot(dx, dy) for dx, dy, _ in found) < 25  # (the seeing's motion; a noise pixel is anywhere)
+    noise = np.random.default_rng(1).normal(small[0].mean(), small[0].std(), small[0].shape).astype(np.float32)
+    assert follow_shift(small[0], noise)[2] < FOLLOW_MIN_RESPONSE
+
+
+def test_follow_shift_sign_and_flat_pictures():
+    dx, dy, r = follow_shift(_moon_patch(), _moon_patch(-7, 4))  # content moves +7 in x, -4 in y
+    assert abs(dx - 7) < 0.5 and abs(dy + 4) < 0.5 and r > 0.3
+    flat = np.full((240, 320), 40.0, np.float32)
+    assert follow_shift(flat, flat)[2] < FOLLOW_MIN_RESPONSE  # (clouds)
 
 
 def test_find_disk(cam):

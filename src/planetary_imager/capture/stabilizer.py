@@ -14,10 +14,10 @@ from dataclasses import dataclass, replace
 import numpy as np
 
 from ..hardware.camera import Camera, Frame, Roi, shift_bayer
-from ..imaging.tracking import frame_small_luma, locate_disk, phase_shift
+from ..imaging.tracking import FOLLOW_MIN_RESPONSE, follow_shift, frame_small_luma, locate_disk
 
 SURFACE_WIDTH = 320  # width of the small copy used for surface matching (px)
-SURFACE_MIN_RESPONSE = 0.06  # phase-correlation peak below this: no reliable match (cloud, blur)
+SURFACE_MIN_RESPONSE = FOLLOW_MIN_RESPONSE  # phase-correlation peak below this: no reliable match (cloud, blur)
 SURFACE_GOOD_RESPONSE = 0.3  # above this the match is solid (shown as "good")
 SURFACE_RESET_S = 3.0  # no reliable match for this long: start again from a new reference
 
@@ -77,8 +77,8 @@ class Stabilizer:
             self._ref, self._last_good = small, now
             self.surface_response = 1.0
             return roi.w / 2, roi.h / 2  # the reference defines the spot to hold still
-        dx, dy, r = phase_shift(self._ref, small)
-        self.surface_response = r if np.isfinite(r) else 0.0
+        dx, dy, r = follow_shift(self._ref, small)
+        self.surface_response = max(0.0, r) if np.isfinite(r) else 0.0  # (below 0 the legend reads "paused")
         if not (np.isfinite(r) and np.isfinite(dx) and np.isfinite(dy)) or r < SURFACE_MIN_RESPONSE:
             if now - self._last_good > SURFACE_RESET_S:
                 self._ref = None  # lost for a while (clouds, a slew): hold the field seen next instead

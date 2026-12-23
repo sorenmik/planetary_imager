@@ -14,7 +14,7 @@ from ..capture.engine import CaptureEngine, FrameTap
 from ..hardware.camera import Frame
 from ..hardware.mount import Mount
 from ..imaging.debayer import luma
-from ..imaging.tracking import find_disk, frame_small_luma, phase_shift
+from ..imaging.tracking import FOLLOW_MIN_RESPONSE, find_disk, follow_shift, frame_small_luma
 from .field import SkyAngle, rotate_sky, wrap180
 
 log = logging.getLogger(__name__)
@@ -45,7 +45,7 @@ class SurfaceSource(PositionSource):
     be lost. Reports where a chosen point of the surface is now (binned sensor px): by default the
     reference frame's centre, i.e. "hold this field"."""
 
-    def __init__(self, width: int = 320, min_response: float = 0.06) -> None:
+    def __init__(self, width: int = 320, min_response: float = FOLLOW_MIN_RESPONSE) -> None:
         self.width, self.min_response = width, min_response
         self._ref: np.ndarray | None = None
         self._ref_roi = None
@@ -72,7 +72,7 @@ class SurfaceSource(PositionSource):
         small, sc = frame_small_luma(f, self.width)
         if small.shape != ref.shape:
             return None  # other frame size (ROI changed): needs a new reference
-        dx, dy, r = phase_shift(ref, small)
+        dx, dy, r = follow_shift(ref, small)
         r = r if np.isfinite(r) else 0.0
         if not (np.isfinite(dx) and np.isfinite(dy)) or r < self.min_response:
             return None

@@ -839,7 +839,9 @@ switching methods in the middle of a recording would make the frame jump.
 * *Planet*: the disk centre is found in every frame (`locate_disk`, section 17).
 * *Surface* (Moon, Sun): each frame is matched against a reference frame by phase correlation on a copy
   320 px wide, and the crop follows the measured shift. ROI moves of the keeper are included in the
-  measured shift, so the reference stays valid. A poor match (clouds, blur) keeps the last crop; 3 s
+  measured shift, so the reference stays valid. The peak of the match map is looked for after a light
+  smoothing (`tracking.follow_shift`): the highest single pixel is a noise pixel in 4–24 % of the frames of a
+  seeing-blurred Moon or Sun, while the true peak is a few pixels wide. A poor match (clouds, blur) keeps the last crop; 3 s
   without a good match takes a new reference. While the mount moves the field on purpose (calibration,
   centring a clicked spot, Go to) the surface stabiliser pauses and then holds the new field.
 
@@ -1958,7 +1960,7 @@ keeps them away from the real `config/settings.json`):
 | File | Covers |
 |---|---|
 | `test_ser.py`, `test_bayer.py` | SER round trip and header layout; Bayer pattern for odd ROI positions, debayer channel order, preview conversion against a plain NumPy version |
-| `test_analysis.py`, `test_tracking.py`, `test_moon.py` | focus metric peaks at best focus, auto exposure converges, ADC vector matches the injected dispersion; disk finding, small copies and their exact scales; Moon phase |
+| `test_analysis.py`, `test_tracking.py`, `test_moon.py` | focus metric peaks at best focus, auto exposure converges, ADC vector matches the injected dispersion; disk finding, small copies and their exact scales, every blurred frame of a surface followed; Moon phase |
 | `test_collimation.py` | donut offset, brightness cross-check, limb hint; learning the screws through the GUI and following the advice |
 | `test_engine.py`, `test_settings_persist.py` | capture engine, recording, sequencer, a capture cut into files (none lost between them, until stopped); settings saved and restored |
 | `test_onstep.py`, `test_lx200.py` | OnStep, ZWO AM and Meade drivers ↔ the fake LX200 server in each dialect (parsing, low precision, GoTo, pulses in pieces or as timed moves, tracking, site, pier side, errors) |

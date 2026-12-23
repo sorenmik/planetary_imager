@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 
 import cv2
 import numpy as np
@@ -160,3 +161,43 @@ def phase_shift(a: np.ndarray, b: np.ndarray) -> tuple[float, float, float]:
     win = cv2.createHanningWindow((a.shape[1], a.shape[0]), cv2.CV_32F)
     (dx, dy), r = cv2.phaseCorrelate(a, b, win)
     return dx, dy, r
+
+
+#: follow_shift(): a true match gives 0.18 (a faint Sun in 2.5" seeing) to 1, clouds and other places mostly less than
+#: 0.12 (a place right next to it on the Moon up to 0.26: after a jump of a whole field, take a new reference)
+FOLLOW_MIN_RESPONSE = 0.15
+
+
+def follow_shift(a: np.ndarray, b: np.ndarray) -> tuple[float, float, float]:
+    """phase_shift() for following a surface frame by frame, where every frame counts. cv2.phaseCorrelate takes the
+    highest single pixel of the match map, and in 4-24 % of the frames of a seeing-blurred Moon or Sun a lone noise
+    pixel is higher than the true peak, which is a few pixels wide. So here the peak is looked for in a smoothed
+    map (2 px: with 1 px, 6 % of the frames of a faint Sun still went wrong; none with 1.5 to 3). The response is on another scale than phase_shift()'s: see FOLLOW_MIN_RESPONSE."""
+    h, w = a.shape
+    size = cv2.getOptimalDFTSize(w), cv2.getOptimalDFTSize(h)
+    p = cv2.mulSpectrums(_spectrum(b, size), _spectrum(a, size), 0, conjB=True)
+    p /= cv2.max(cv2.magnitude(p[..., 0], p[..., 1]), 1e-12)[..., None]
+    q = cv2.dft(p, flags=cv2.DFT_INVERSE | cv2.DFT_SCALE | cv2.DFT_REAL_OUTPUT)
+    cx, cy = size[0] // 2, size[1] // 2
+    q = np.roll(q, (cy, cx), (0, 1))
+    _, _, _, (x, y) = cv2.minMaxLoc(cv2.GaussianBlur(q, (9, 9), 2.0))
+    x0, y0 = max(0, x - 2), max(0, y - 2)
+    k = q[y0:y + 3, x0:x + 3]
+    pos = np.maximum(k, 0.0)
+    total = max(1e-9, float(pos.sum()))
+    dx = x0 + float(pos.sum(0) @ np.arange(k.shape[1])) / total - cx
+    dy = y0 + float(pos.sum(1) @ np.arange(k.shape[0])) / total - cy
+    return dx, dy, float(k.sum())
+
+
+@lru_cache(maxsize=4)
+def _window(w: int, h: int) -> np.ndarray:
+    return cv2.createHanningWindow((w, h), cv2.CV_32F)
+
+
+def _spectrum(img: np.ndarray, size: tuple[int, int]) -> np.ndarray:
+    h, w = img.shape
+    x = (img.astype(np.float32) - float(img.mean())) * _window(w, h)
+    if size != (w, h):
+        x = cv2.copyMakeBorder(x, 0, size[1] - h, 0, size[0] - w, cv2.BORDER_CONSTANT, value=0)
+    return cv2.dft(x, flags=cv2.DFT_COMPLEX_OUTPUT)
