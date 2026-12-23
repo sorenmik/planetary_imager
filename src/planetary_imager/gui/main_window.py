@@ -23,6 +23,7 @@ from .. import clock, report, update
 from . import theme
 from .live_view import LiveView, Overlays
 from .object_view import ObjectView, manual_px_to_sky
+from .start_view import StartView
 from .panels import (
     AdcPanel, CapturePanel, CollimationPanel, FocusPanel, MoonPanel, MosaicPanel, MountPanel, SequencePanel,
     SetupPanel, SimulatorPanel,
@@ -297,6 +298,8 @@ class MainWindow(QMainWindow):
         self.tabs.setCornerWidget(det, Qt.Corner.TopRightCorner)
         self.object_view = ObjectView(self.view, self)  # the inset in the live view's top right corner
         self.object_view_changed()
+        self.start_view = StartView(self.view, self.object_view, self.start_simulator, self.connect_my_camera,
+                                    self.camera_setup)
         tip(self.view, "Live image from the camera.\nClick: pick a lunar feature for lock-on.\n"
                        "Mouse wheel: zoom around the pointer, in steps from 12.5 % to 1600 % and Fit (100 % = "
                        "one camera pixel per screen pixel). Drag: move the image when it is larger than the "
@@ -368,7 +371,7 @@ class MainWindow(QMainWindow):
         self.slow = QTimer(self)
         self.slow.timeout.connect(self._slow_tick)
         self.slow.start(500)
-        self.log("Ready. Choose a camera (the simulator works without hardware) and press Connect.")
+        self.log("Ready. Start with one of the two buttons, or choose a camera at the top and press Connect camera.")
         report.on_error = lambda what: self.bridge.call.emit(lambda: self._internal_error(what))
         if report.crashed_last_time():
             self.log("⚠ The program stopped unexpectedly the last time. Please report it: \"Report a problem\", at the "
@@ -408,9 +411,48 @@ class MainWindow(QMainWindow):
             self.log(f"Hardware mode: mount preselected as '{self.mount_combo.currentText()}' — "
                      "check it (⟳ looks for mounts, ⚙ sets one up), then press Connect mount.")
         else:
-            self.cam_btn.setChecked(True)
-            if self.ctx.camera is not None:
-                self.mount_btn.setChecked(True)
+            self.start_simulator()
+
+    # ------------------------------------------------------------------ the start screen's two buttons
+    def start_simulator(self) -> None:
+        """Connect a simulated camera and mount."""
+        ref = self._cam_refs.get(self.cam_combo.currentData())
+        if ref is None or ref.backend != "sim":
+            self.select_camera("sim:ASI178MC")
+        self.cam_btn.setChecked(True)
+        if self.ctx.camera is None:
+            return
+        if self.ctx.mount is None:
+            self.mount_combo.setCurrentIndex(self.mount_combo.findData("Simulator"))
+            self.mount_btn.setChecked(True)
+        self.log("This is the simulator. The image starts out of focus, as on a real night: the Focus tab shows how "
+                 "sharp it is, and the Simulator tab has the focuser, the seeing and the wind.")
+
+    def connect_my_camera(self) -> None:
+        """Look for cameras, then connect the one there is."""
+        self.start_view.say("Looking for cameras …")
+        self._after_scan.append(self._connect_found_camera)
+        self._fill_cameras(announce=True)
+
+    def _connect_found_camera(self) -> None:
+        if self.ctx.camera is not None:
+            return
+        found = [r for r in self._last_scan if r.backend != "sim"]
+        if not found:
+            self.start_view.say("No camera found. Is it plugged in, and is the maker's driver installed? Then try again.",
+                                setup=True)
+            return
+        mine = [r for r in found if r.matches(self.ctx.settings.camera_choice)]  # (the one used the last time)
+        if len(found) > 1 and len(mine) != 1:
+            self.start_view.say(f"{len(found)} cameras found: choose yours in the list at the top, then press Connect "
+                                "camera.")
+            self.cam_combo.showPopup()
+            return
+        self.start_view.say("")
+        self.select_camera((mine if len(found) > 1 else found)[0].key)
+        self.cam_btn.setChecked(True)
+        if self.ctx.camera is not None and self.ctx.mount is None:
+            self.log("A mount too? Press ⟳ next to the mount list: it looks for yours.")
 
     # ------------------------------------------------------------------ new versions
     def check_for_update(self, manual: bool = False) -> None:
@@ -738,6 +780,10 @@ class MainWindow(QMainWindow):
             self.log("Camera disconnected")
             for p in self.panels:
                 p.on_connected()
+            self.view.clear()
+            self.view.empty_text = ""
+            self.start_view.say("")
+            self.start_view.show()
             return
         from ..hardware.cameras import registry
 
@@ -765,6 +811,8 @@ class MainWindow(QMainWindow):
             self.cam_btn.setChecked(False)
             return
         ctx.camera = cam
+        self.start_view.hide()
+        self.view.empty_text = "No image yet: press ▶ Preview"
         ctx.driver_pixel_um = cam.info.pixel_um
         self.apply_optics(quiet=True)
         ctx.engine = CaptureEngine(cam)

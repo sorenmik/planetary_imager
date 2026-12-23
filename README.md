@@ -31,7 +31,7 @@ not need Python.
   ([where](docs/user-guide.md#14-files-and-settings)), so a new version finds them, and an old folder can be
   deleted.
 * Windows may say it *protected your PC*, because the program is not signed: *More info* → *Run anyway*.
-* No telescope at hand? Choose a simulated camera and mount in the program.
+* No telescope at hand? Press **Try it with the simulator** when the program has started.
 
 Something wrong, missing or confusing? **Report a problem**, at the bottom right of the window, or an
 [issue](https://github.com/sorenmik/planetary_imager/issues).

@@ -1895,6 +1895,9 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
   camera and the mount are chosen the same way: `Camera [list] ⟳ ⚙ [Connect camera]
   Mount [list] ⟳ ⚙ [Connect mount]`, then ▶ Preview, ● Record, and ⓘ (About) at the right end. It fits a window
   1300 px wide.
+* **Start screen** (`gui/start_view.py`): over the live view while no camera is connected, left of the Object view:
+  *Try it with the simulator* (`MainWindow.start_simulator`, what `--sim` does too) and *Connect my camera* (a scan,
+  then the only camera, the one used the last time, or the list; none: Camera setup).
 * **One button records and stops** (`MainWindow.toggle_record`): ● Record starts what the Sequence tab says, and is
   ■ Stop while anything records, a Moon mosaic included. Its tooltip and the Sequence tab say when a recording ends
   by itself; without a limit it runs until Stop.
@@ -2040,6 +2043,7 @@ keeps them away from the real `config/settings.json`):
 | `test_weather.py` | Open-Meteo's answer (the fastest level, missing values, refused answers), the hour now and the calmest, the rule of thumb, the position rounded in the request, the Object view's row; the main window asking only when turned on, once, and dropping the forecast when turned off |
 | `test_clock.py` | SNTP against a local fake server: a clock slow, fast and right; refused answers (not synchronised, wrong mode, another request's reply, short); the corrected times in a recording; the main window's warning and correction |
 | `test_report.py` | errors nobody caught reach the log and, once, the message list; a crash is noticed at the next start; the report: last messages and errors, no user name, site or observer; GitHub's address with the text |
+| `test_start_view.py` | the start screen: the simulator with one press; the camera plugged in, none, several |
 | `test_sun_safety.py` | the solar filter question: once each session, when the Sun is picked or typed with a real camera and before one is connected; never in the simulator; Enter and Escape mean no |
 | `test_update.py` | version order, GitHub's answers (release, pre-release, none, errors), the update bar (shown, skipped, hidden while recording, offline), the version in a recording's `.txt` |
 | `test_bodies.py` | planets and the Sun against JPL Horizons (position, size, central meridian, tilt, axis angle), Galilean and Saturn's moons against Horizons, moon events, the rotation limit against Tanga's rule, the Great Red Spot's transit and its online sources (saved answers), the Object view's orientation and rotation arrow, the simulator's planet and Sun scenes |

@@ -25,14 +25,18 @@ at your desk before a night out. For how the program works inside, see [design.m
 
 ## 1. First start
 
-[Download the program](../README.md#download), unpack it and start `planetary-imager`. To try it without
-hardware, start it with `--sim` (in a terminal in its folder: `.\planetary-imager.exe --sim` on Windows,
-`./planetary-imager --sim` on Linux). It connects the simulated camera (an ASI178MC) and a simulated mount,
-and shows Jupiter.
+[Download the program](../README.md#download), unpack it and start `planetary-imager`. While no camera is
+connected, two buttons lie over the live view:
 
-To connect devices yourself, choose a camera in the toolbar (the *Simulator …* entries work without
+* **Try it with the simulator** connects a simulated camera (an ASI178MC) and a simulated mount, and shows Jupiter
+  as a telescope would: out of focus at first. The [Simulator](#12-simulator) tab has the focuser, the seeing and
+  the wind; the other tabs work as they would at the telescope.
+* **Connect my camera** looks for cameras and connects the one it finds. With several, it takes the one used the
+  last time, or opens the list for you to choose. If it finds none, **Camera setup** says what your camera needs.
+
+You can also choose a camera in the toolbar (the *Simulator …* entries work without
 hardware) and press **Connect camera**; the preview starts. Then choose a mount and press
-**Connect mount**.
+**Connect mount**. Started with `--sim` in a terminal, the program goes straight to the simulator.
 
 The camera and the mount are chosen the same way. Each list holds what can be connected now: the cameras
 found and the simulated ones; for mounts *None*, *Simulator*, the mounts you have set up and the ones

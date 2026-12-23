@@ -225,6 +225,13 @@ class LiveView(QWidget):
         self.mark_clipped = True  # stripes over over-exposed areas
         self.has_clipped = False  # the shown frame has some
         self._target_rect = QRectF()
+        self.empty_text = ""  # shown while there is no image
+
+    def clear(self) -> None:
+        """No camera any more: no image."""
+        self._frame = self._qimg = self._buf = None
+        self.overlays = Overlays()
+        self.update()
 
     def set_frame(self, frame: Frame) -> None:
         # (the preview is made as large as it is drawn, in physical pixels; never larger than the frame)
@@ -440,7 +447,7 @@ class LiveView(QWidget):
         p.fillRect(self.rect(), theme.BG_QCOLOR)
         if self._qimg is None or self._frame is None:
             p.setPen(QColor(150, 150, 150))
-            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "No image — connect a camera and start preview")
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.empty_text)
             return
         s, ox, oy = self._geometry()
         fw, fh = self._frame.data.shape[1], self._frame.data.shape[0]
