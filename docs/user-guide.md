@@ -245,6 +245,10 @@ burst frames. If the best is the burst's own exposure, shorter ones may be bette
 deliver frames close together: make the region of interest small (a frame rate of a few hundred frames
 a second is ideal). It works on a planet's disk, the Moon and the Sun.
 
+In the simulator the frame rate is what your computer can draw, not what a camera can deliver. The advice
+is then often close to that limit, so do not carry the number over to a real camera; the result says how
+many frames a second it was measured at.
+
 ### The Object view
 
 ![The Object view: Jupiter, its axis, the way it turns and its moons, turned like the camera's image](media/object_view.webp)

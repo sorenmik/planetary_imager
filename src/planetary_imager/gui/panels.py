@@ -996,14 +996,21 @@ class CapturePanel(Panel):
             self._loading = True  # (the burst set the exposure back on the camera: show it)
             self.exp.setValue(cam.get_control("exposure") / 1000)
             self._loading = False
+        sim = self.ctx.sky is not None
         if "error" in st:
             msg = "stopped" if st["error"] == "stopped" else f"could not measure: {st['error']}"
+            if sim and "frames/s" in msg:
+                msg += ". In the simulator that is this computer's speed, not a camera's"
             self.adv_label.setText(msg[0].upper() + msg[1:] + ".")
             self.win.log(f"Exposure advice: {msg}")
             return
         a = self._advice = st["result"]
-        self.adv_label.setText(a.summary())
-        self.win.log(f"Exposure advice: {a.summary()}")
+        txt = a.summary()
+        if sim:
+            txt += (f" Simulator: this computer drew {a.fps_cap:.0f} frames/s, which sets the limit here. A real "
+                    "camera is often faster, and may then be advised a shorter exposure.")
+        self.adv_label.setText(txt)
+        self.win.log(f"Exposure advice: {txt}")
         pts = sorted(a.snr.items())
         self.adv_curve.setData([t * 1e3 for t, _ in pts], [v for _, v in pts])
         self.adv_now.setValue(math.log10(a.current_exposure_s * 1e3))

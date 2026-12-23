@@ -764,6 +764,7 @@ def test_exposure_advice_on_the_simulator(tmp_path):
         assert w.rec_btn.isEnabled() and cp.exp.isEnabled() and cp.apply_b.isEnabled()
         a = cp._advice
         assert a is not None and "Best exposure" in cp.adv_label.text(), cp.adv_label.text()
+        assert f"this computer drew {a.fps_cap:.0f} frames/s" in cp.adv_label.text()  # (not a camera's limit)
         assert a.best_exposure_s < 0.02 and a.gain_vs_current > 1.1
         assert w.ctx.camera.get_control("exposure") == 30000  # set back after the burst
         assert cp.adv_fix_b.isVisibleTo(cp) and not cp.adv_plot.isHidden()
