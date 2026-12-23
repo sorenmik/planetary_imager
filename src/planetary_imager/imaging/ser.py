@@ -6,8 +6,10 @@ field is written as 0, matching FireCapture/SharpCap/AutoStakkert practice.
 """
 from __future__ import annotations
 
+import errno
 import os
 import struct
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -30,6 +32,9 @@ def ticks_to_unix(ticks: int) -> float:
     return (ticks - _EPOCH_TICKS) / 1e7
 
 
+HEADER_EVERY_S = 1.0  # how often the frame count in the header is brought up to date while recording
+
+
 class SerWriter:
     def __init__(self, path: str | os.PathLike, width: int, height: int, color: str, bit_depth: int,
                  observer: str = "", instrument: str = "", telescope: str = "") -> None:
@@ -42,13 +47,25 @@ class SerWriter:
         self.bytes_pp = 1 if bit_depth <= 8 else 2
         self.observer, self.instrument, self.telescope = observer, instrument, telescope
         self.timestamps: list[int] = []
-        self._f = open(self.path, "wb")
+        # (unbuffered: frames are large anyway, and after a failed write on a full disk nothing is left behind in a
+        # buffer that would fail again when the header is written)
+        self._f = open(self.path, "wb", buffering=0)
         self._start: float | None = None
-        self._f.write(b"\0" * HEADER_SIZE)
+        self._put(self._header())  # (kept up to date, so the file can be read even if the program dies)
+        self._header_t = time.monotonic()
+        self._frame_bytes = self.width * self.height * self.planes * self.bytes_pp
 
     @property
     def frame_count(self) -> int:
         return len(self.timestamps)
+
+    def _put(self, data) -> None:
+        left = memoryview(data).cast("B")
+        while left:
+            n = self._f.write(left)  # (an unbuffered file may take less than it is given)
+            if not n:
+                raise OSError(errno.ENOSPC, "nothing more could be written", str(self.path))
+            left = left[n:]
 
     def write(self, data: np.ndarray, timestamp: float) -> None:
         expect = (self.height, self.width) if self.planes == 1 else (self.height, self.width, 3)
@@ -59,8 +76,13 @@ class SerWriter:
             data = data.astype(dt)
         if self._start is None:
             self._start = timestamp
-        self._f.write(memoryview(np.ascontiguousarray(data)))  # (no copy: .tobytes() costs ~1-2 ms a frame)
+        self._put(np.ascontiguousarray(data))  # (no copy: .tobytes() costs ~1-2 ms a frame)
         self.timestamps.append(unix_to_ticks(timestamp))
+        if time.monotonic() - self._header_t > HEADER_EVERY_S:
+            self._header_t = time.monotonic()
+            self._f.seek(0)
+            self._put(self._header())
+            self._f.seek(0, os.SEEK_END)
 
     def _header(self) -> bytes:
         start = self._start if self._start is not None else datetime.now(timezone.utc).timestamp()
@@ -76,11 +98,28 @@ class SerWriter:
     def close(self) -> None:
         if self._f.closed:
             return
-        if self.timestamps:
-            self._f.write(np.asarray(self.timestamps, "<i8").tobytes())
-        self._f.seek(0)
-        self._f.write(self._header())
+        end = HEADER_SIZE + self.frame_count * self._frame_bytes
+        try:
+            # the header first: it needs no new space, so a full disk still leaves a file that can be read (the
+            # frame times at the end are optional in SER). Half a frame written before an error is cut off
+            self._f.seek(0)
+            self._put(self._header())
+            self._f.seek(end)
+            self._f.truncate()
+            if self.timestamps:
+                try:
+                    self._put(np.asarray(self.timestamps, "<i8"))
+                except OSError:
+                    self._f.seek(end)
+                    self._f.truncate()
+                    raise
+        finally:
+            self._f.close()
+
+    def abort(self) -> None:
+        """Close and delete the file."""
         self._f.close()
+        self.path.unlink(missing_ok=True)
 
     def __enter__(self):
         return self

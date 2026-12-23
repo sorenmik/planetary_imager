@@ -8,7 +8,7 @@ import queue
 import threading
 import time
 from concurrent.futures import Future
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
@@ -65,6 +65,7 @@ class RecordResult:
 
 
 SILENT_AFTER_S = 3.0  # no frame for this long: say so (later for long exposures or a slow camera, see _check_silence)
+RENAME_WAITS_S = (0.2, 0.5, 1.0, 2.0)  # a virus scanner or a sync program may hold a new file for a moment
 STALLED_AFTER_S = 10.0  # ... and for this long: the recording ends, so that its file is finished
 
 
@@ -277,7 +278,7 @@ class CaptureEngine:
 
     @staticmethod
     def _frame_bytes(f: Frame) -> int:
-        """Memory a frame keeps (a software crop keeps the whole frame read from the sensor)."""
+        """Memory a frame keeps (a view keeps the whole array it was cut from)."""
         base = f.data.base if isinstance(f.data.base, np.ndarray) else f.data
         return int(base.nbytes)
 
@@ -293,7 +294,7 @@ class CaptureEngine:
                 self._clear_lookback()
             return
         lb = self._lookback
-        lb.append(f)
+        lb.append(_light(f))
         self._lookback_bytes += self._frame_bytes(f)
         while lb and (lb[0].timestamp < f.timestamp - self.lookback_s or self._lookback_bytes > LOOKBACK_MAX_BYTES):
             self._lookback_bytes -= self._frame_bytes(lb.popleft())
@@ -331,7 +332,7 @@ class CaptureEngine:
             rec.split_pending = True
         rec.last_t = f.timestamp
         try:
-            rec.q.put_nowait((f, rec.split_pending))
+            rec.q.put_nowait((_light(f), rec.split_pending))
             rec.enqueued += 1
             rec.split_pending = False
         except queue.Full:
@@ -347,7 +348,7 @@ class CaptureEngine:
         first = last = start = None
         n = total = 0
         meta: dict = {}
-        err = None
+        err = late = None
         drop0 = 0  # rec.dropped when the current file was started
         segmented = bool(rec.spec.segment_s)
         try:
@@ -359,6 +360,7 @@ class CaptureEngine:
                 if split and writer is not None:
                     rec.saved.append(self._finish_file(rec, writer, tmp, first, last, n, meta,
                                                        rec.dropped - drop0, None, len(rec.saved) + 1, flog))
+                    late = late or rec.saved[-1].error  # (reported at the end: the frames go on meanwhile)
                     writer, flog, n, drop0 = None, None, 0, rec.dropped
                 data = f.data
                 if rec.spec.debayer and data.ndim == 2 and f.bayer:  # (mono frames stay as they are)
@@ -372,7 +374,8 @@ class CaptureEngine:
                                        observer=rec.spec.observer, instrument=getattr(self.camera.info, "name", ""),
                                        telescope=rec.spec.telescope)
                     if rec.spec.frame_log:
-                        flog = FrameLog(tmp.with_name(tmp.name.replace(".ser.part", ".csv.part")))
+                        # (".ser" alone: next to a file left behind from the same second the name ends in .ser_1.part)
+                        flog = FrameLog(tmp.with_name(tmp.name.replace(".ser", ".csv")))
                     first = ts
                     if start is None:
                         start = ts
@@ -393,13 +396,29 @@ class CaptureEngine:
         except Exception as e:  # noqa: BLE001
             log.exception("writer")
             err = str(e)
+            with self._rec_lock:
+                rec.stopping = True  # nothing more is queued: nobody would take it out again
             # drain so the acquirer never blocks
             while not rec.q.empty():
                 rec.q.get_nowait()
-        err = err or rec.why
+        err = err or late or rec.why
+        part = None
         if writer is not None:
-            part = self._finish_file(rec, writer, tmp, first, last, n, meta, rec.dropped - drop0, err,
-                                     len(rec.saved) + 1 if segmented else None, flog)
+            try:
+                if n:
+                    part = self._finish_file(rec, writer, tmp, first, last, n, meta, rec.dropped - drop0, err,
+                                             len(rec.saved) + 1 if segmented else None, flog)
+                else:  # not one frame could be written: leave nothing behind
+                    writer.abort()
+                    if flog is not None:
+                        flog.abort()
+            except Exception as e:  # noqa: BLE001 (a recording that cannot be finished must still end)
+                log.exception("closing the recording")
+                err = err or str(e)
+                if n:
+                    part = RecordResult(tmp, n, rec.dropped - drop0, last - first, 0.0, error=err)
+        if part is not None:
+            err = err or part.error
             if segmented:
                 rec.saved.append(part)
             files = [r.path for r in rec.saved] if segmented else [part.path]
@@ -407,7 +426,7 @@ class CaptureEngine:
             res = RecordResult(part.path, total, rec.dropped + rec.camera_lost, dur,
                                (total - 1) / dur if total > 1 else 0.0, error=err, segments=files)
         else:
-            res = RecordResult(None, 0, rec.dropped, 0.0, 0.0, aborted=True, error=err,
+            res = RecordResult(None, total, rec.dropped + rec.camera_lost, 0.0, 0.0, aborted=True, error=err,
                                segments=[r.path for r in rec.saved])
         rec.result = res
         self.last_result = res
@@ -425,19 +444,33 @@ class CaptureEngine:
                      meta: dict, dropped: int, err: str | None, segment: int | None,
                      flog: FrameLog | None = None) -> RecordResult:
         """Close one SER file: its WinJUPOS name (from its own mid time), its .txt file and its frame log."""
-        writer.close()
+        try:
+            writer.close()
+        except OSError as e:  # (a full disk: the frames are there, only their times are missing)
+            log.exception("closing %s", tmp)
+            err = err or str(e)
         count = self.camera.dropped_frames()
         lost = max(0, count - rec.camera_dropped)  # (less: the camera was restarted and counts from 0 again)
         rec.camera_dropped, rec.camera_lost = count, rec.camera_lost + lost
         dropped += lost
         mid = (first + last) / 2
         path = unique(tmp.parent / (winjupos_stem(rec.spec.target, mid, rec.spec.tag) + ".ser"))
-        tmp.rename(path)
+        for wait in (*RENAME_WAITS_S, None):
+            try:
+                tmp.rename(path)
+                break
+            except PermissionError as e:
+                if wait is None:
+                    log.exception("renaming %s", tmp)
+                    err, path = err or f"the file could not be renamed ({e})", tmp
+                    break
+                time.sleep(wait)
         if flog is not None:
             try:
                 flog.close(path.with_suffix(".csv"))
             except OSError:
                 log.exception("frame log")
+                flog.abort()
                 flog = None
         dur = max(1e-6, last - first)
         info = {
@@ -463,7 +496,11 @@ class CaptureEngine:
                 info[k] = self.camera.get_control(k)
             except Exception:  # noqa: BLE001
                 pass
-        write_sidecar(path.with_suffix(".txt"), info)
+        try:
+            write_sidecar(path.with_suffix(".txt"), info)
+        except OSError as e:
+            log.exception("sidecar")
+            err = err or str(e)
         return RecordResult(path, n, dropped, dur, (n - 1) / dur if n > 1 else 0.0, error=err)
 
     # -- acquisition -----------------------------------------------------------------
@@ -541,6 +578,14 @@ class CaptureEngine:
 def _taken_with(f: Frame) -> tuple:
     """What must stay the same within one file."""
     return f.data.shape, f.data.dtype, f.bayer, f.exposure_us, f.gain
+
+
+def _light(f: Frame) -> Frame:
+    """The frame without the small copy for the surface match in its meta, which would keep the whole sensor frame in
+    memory for as long as the frame waits (in the look-back or the record queue)."""
+    meta = dict(f.meta)  # (copied in one go: other threads add to it)
+    meta.pop("small_luma", None)
+    return replace(f, meta=meta)
 
 
 def _iso(t: float) -> str:

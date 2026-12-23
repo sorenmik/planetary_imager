@@ -657,6 +657,7 @@ Which other cameras are planned: [README](../README.md#supported-hardware) and
 | "Calibrate first" / click does nothing | Calibrate on the Mount tab; a click centres only in Surface mode and not while recording. |
 | "No pictures from the camera" | Its cable or USB port: disconnect and connect it again. A running recording ends after 10 s and keeps the frames it has. |
 | "Refused a relative GoTo" / "the picture moved … of what the mount was told" | The mount's clutches are tight, and focal length, Barlow and pixel size are right (Setup tab); then calibrate again. |
+| A file named `.recording-….ser.part` | A recording that was cut short (the program or the computer stopped), or that another program held open. Rename it to end in `.ser`: the frames can be read, but may lack their times. |
 | Frames dropped while recording | The disk is too slow: watch the queue % in the status bar; use a smaller ROI or 8 bit. |
 | Lock-on drifts away after turning the camera | Calibrate again (the calibration is in pixels). |
 | The Object view is turned or mirrored wrong | Calibrate lock-on (Mount tab); without it, drag the picture to match and use ⇋ (or set it on the Setup tab). |

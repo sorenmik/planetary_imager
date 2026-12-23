@@ -8,6 +8,7 @@ Two modes:
 """
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import dataclass, replace
 
@@ -16,10 +17,13 @@ import numpy as np
 from ..hardware.camera import Camera, Frame, Roi, shift_bayer
 from ..imaging.tracking import FOLLOW_MIN_RESPONSE, follow_shift, frame_small_luma, locate_disk
 
+log = logging.getLogger(__name__)
+
 SURFACE_WIDTH = 320  # width of the small copy used for surface matching (px)
 SURFACE_MIN_RESPONSE = FOLLOW_MIN_RESPONSE  # phase-correlation peak below this: no reliable match (cloud, blur)
 SURFACE_GOOD_RESPONSE = 0.3  # above this the match is solid (shown as "good")
 SURFACE_RESET_S = 3.0  # no reliable match for this long: start again from a new reference
+KEEPER_MATCH_S = 0.12  # only the ROI keeper needs the match (at most 2 moves a second): no need for every frame
 
 
 @dataclass
@@ -38,6 +42,7 @@ class Stabilizer:
     def __init__(self, settings: StabilizerSettings | None = None) -> None:
         self.s = settings or StabilizerSettings()
         self._last_move = 0.0
+        self._last_match = 0.0
         self._last_xy: tuple[int, int] | None = None
         self.roi_moves = 0
         # surface mode: small reference image, the frame centre it was taken at and when matching last worked
@@ -96,7 +101,10 @@ class Stabilizer:
             if self.paused:
                 px, py = roi.w / 2, roi.h / 2  # plain centre crop, no ROI moves
                 frame.meta["surface_match"] = -1.0  # (legend: paused)
+            elif not self.s.crop_enabled and time.monotonic() - self._last_match < KEEPER_MATCH_S:
+                frame.meta["surface_match"] = self.surface_response
             elif self.s.crop_enabled or self.s.roi_keeper:  # nothing to do otherwise: save the time
+                self._last_match = time.monotonic()
                 pos = self._track_surface(frame)
                 frame.meta["surface_match"] = self.surface_response  # for the live view's legend
                 if pos is not None:
@@ -123,7 +131,8 @@ class Stabilizer:
         x0 = max(0, min(roi.w - w, x0)) & ~1
         y0 = max(0, min(roi.h - h, y0)) & ~1
         self._last_xy = (x0, y0)
-        cropped = data[y0:y0 + h, x0:x0 + w]
+        # (a copy: a view would keep the whole sensor frame in memory for as long as the crop waits to be saved)
+        cropped = data[y0:y0 + h, x0:x0 + w].copy()
         return replace(frame, data=cropped, roi=Roi(roi.x + x0, roi.y + y0, w, h, roi.bin),
                        bayer=shift_bayer(frame.bayer, x0, y0), meta=frame.meta)
 
@@ -141,8 +150,12 @@ class Stabilizer:
         dx, dy = px - roi.w / 2, py - roi.h / 2
         if abs(dx) > self.s.keep_fraction * slack_x or abs(dy) > self.s.keep_fraction * slack_y:
             nx, ny = int(round(roi.x + dx)) & ~1, int(round(roi.y + dy)) & ~1
-            new = camera.move_roi(nx, ny)
+            self._last_move = now
+            try:
+                new = camera.move_roi(nx, ny)
+            except Exception:  # noqa: BLE001 (one refused move must not end the recording: the next one may work)
+                log.exception("moving the ROI")
+                return
             if (new.x, new.y) != (roi.x, roi.y):
                 self.roi_moves += 1
                 self._last_xy = None
-            self._last_move = now

@@ -782,7 +782,11 @@ flowchart LR
   little-endian pixel data, width, height, bit depth, frame count, observer, instrument and telescope
   strings, and the local and UTC start times.
 * After the frames comes a trailer with one int64 UTC timestamp per frame, in .NET ticks (100 ns since
-  0001-01-01). The frame count in the header is patched when the file is closed.
+  0001-01-01). The frame count in the header is brought up to date once a second while recording
+  (`HEADER_EVERY_S`) and when the file is closed, so a file the program never closed (a crash, a power cut)
+  can still be read, only without the frame times.
+* The file is written unbuffered. When a write fails (a full disk), `close()` cuts off the half frame and
+  writes the header first: that needs no new space, so the whole frames before it are kept.
 * The *LittleEndian* field is written as `0` with little-endian data. This is what FireCapture, SharpCap
   and AutoStakkert actually use; the original spec meant the opposite.
 * **Raw Bayer is the default** (the best input for AutoStakkert). **Debayered** recording stores BGR
@@ -965,6 +969,13 @@ stateDiagram-v2
 both N and T are set, whichever is reached first ends the capture. The interval is measured **start to
 start**, so timelapse frames are evenly spaced.
 
+**A recording always ends** with a `RecordResult`. An error in the writer thread stops the recording,
+empties the queue and ends up in `RecordResult.error`, together with the frames saved until then; if not one
+frame was saved, no file is left behind. A finished file that another program holds for a moment (a virus
+scanner, a sync folder) is renamed again after `RENAME_WAITS_S`; if that never works it keeps its
+`.recording-….ser.part` name and the error says so. A ROI move the camera refuses is logged, and the
+recording goes on.
+
 **Cutting a capture into files** (`RecordSpec.segment_s`, the Sequence tab's *Files*). The acquisition
 thread marks the first frame at or past `segment_s` after the current file's first frame; the marker
 travels with that frame through the write queue (a frame dropped because the queue is full passes it on
@@ -977,8 +988,9 @@ when the capture starts, rounded down to a whole second (at least 10 s).
 
 **Look-back buffer** (`CaptureEngine.lookback_s`, `RecordSpec.lookback_s`). While not recording, the
 acquisition thread keeps the processed frames of the last `lookback_s` seconds in a deque, at most
-`LOOKBACK_MAX_BYTES` (512 MB, counting the whole sensor frame a software crop keeps alive). Frames are fresh
-arrays from the drivers (the write queue holds them the same way), so nothing is copied. `start_recording`
+`LOOKBACK_MAX_BYTES` (512 MB). Frames are fresh arrays from the drivers (the write queue holds them the same
+way), so nothing is copied; a software crop is copied out of its sensor frame, and `_light` leaves the small
+copy for the surface match out, so neither keeps the whole sensor frame in memory. `start_recording`
 sets up the recording and then, through `call()` (in the acquisition thread, between two frames), moves the
 buffered frames of the last `RecordSpec.lookback_s` seconds into the write queue, back to the last change of
 image size, exposure or gain at most (one file, one setting: `_taken_with`),
@@ -1959,9 +1971,10 @@ keeps them away from the real `config/settings.json`):
 
 | File | Covers |
 |---|---|
-| `test_ser.py`, `test_bayer.py` | SER round trip and header layout; Bayer pattern for odd ROI positions, debayer channel order, preview conversion against a plain NumPy version |
+| `test_ser.py`, `test_bayer.py` | SER round trip and header layout, a file read while it is written, a full disk; Bayer pattern for odd ROI positions, debayer channel order, preview conversion against a plain NumPy version |
 | `test_analysis.py`, `test_tracking.py`, `test_moon.py` | focus metric peaks at best focus, auto exposure converges, ADC vector matches the injected dispersion; disk finding, small copies and their exact scales, every blurred frame of a surface followed; Moon phase |
 | `test_collimation.py` | donut offset, brightness cross-check, limb hint; learning the screws through the GUI and following the advice |
+| `test_recording_ends.py` | a recording ends with a readable file and a reason: a full disk, a file held by another program, a refused ROI move; what waiting frames keep in memory |
 | `test_engine.py`, `test_settings_persist.py` | capture engine, recording, sequencer, a capture cut into files (none lost between them, until stopped); settings saved and restored |
 | `test_onstep.py`, `test_lx200.py` | OnStep, ZWO AM and Meade drivers ↔ the fake LX200 server in each dialect (parsing, low precision, GoTo, pulses in pieces or as timed moves, tracking, site, pier side, errors) |
 | `test_nexstar.py`, `test_ioptron.py`, `test_synscan.py` | Celestron, iOptron, Sky-Watcher ↔ their fake devices: identify, coordinates, GoTo, pulses in each sky direction (and the fallbacks for old firmware), tracking, moves; Sky-Watcher's model (round trip, home, south), a fresh controller, alt-az refused |

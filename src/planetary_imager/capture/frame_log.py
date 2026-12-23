@@ -76,6 +76,14 @@ class FrameLog:
             row += [f"{sh:.6g}", "" if x is None else f"{x:.1f}", "" if y is None else f"{y:.1f}", f"{lv:.1f}"]
         self._w.writerow(row)
 
+    def abort(self) -> None:
+        """Close and delete the file."""
+        try:
+            self._f.close()
+        except OSError:  # (a full disk)
+            pass
+        self.path.unlink(missing_ok=True)
+
     def close(self, final: Path | None = None) -> Path:
         self._f.close()
         if final is not None and final != self.path:
