@@ -1922,8 +1922,9 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
   fills the page in. Each kind keeps its own settings.
 * **About window** (ⓘ, `gui/about_dialog.py`): the version, the MIT licence, the camera SDKs included (each
   maker, the SDK and its version, its licence or permission; a library chosen instead in Camera setup is
-  noted), the data sources and the libraries the app is built with; a *Licences* tab with the app's licence
-  and every included SDK's licence and permission files.
+  noted), the data sources and the libraries the app is built with; a *Licences* tab with the app's licence,
+  every included SDK's licence and permission files and, in a downloaded program, the licence texts of the
+  libraries inside it (from its `THIRD-PARTY-NOTICES.txt`).
 * **Live view** (left) with overlays: read-out frame, frame centre, detected planet centre, crop box,
   lock-on target and held spot, ADC arrow, collimation circles, Moon labels, crater outlines, grid and
   the right-click callout, and a legend that explains whatever is drawn. Wheel: zoom around the pointer
@@ -2033,7 +2034,8 @@ keeps them away from the real `config/settings.json`):
 | `test_probe.py`, `test_update_sdks.py` | `--camera-probe` passes a good driver and finds an ROI start in unbinned pixels and right-aligned 16-bit data on a still fake scene; the report file. The SDK packing script: permission files (fields, quote, vendors, versions), packing refused without a licence that allows redistribution or a permission, a notice in every zip, never the maker's email (zips, release notes, manifest) |
 | `test_alpaca_ascom.py`, `test_indi.py` | Alpaca ↔ fake Alpaca server (discovery, devices, GoTo, pulses, moves); the COM thread with a stand-in driver; the ASCOM Platform download (picked, checked, cleaned up); INDI ↔ fake INDI server (connect, GoTo, pulses, tracking, failures), install hints, driver names |
 | `test_detect.py`, `test_gui_mount.py`, `test_gui_devices.py` | Find my mount on fake serial ports and addresses; every simulator protocol; settings migration and per-kind settings; Mount setup (tooltips, Find, Use), background connect, failures, Tracking on; the camera and mount chosen the same way (one setup layout with Simulator in both, *Other …* entries, Camera setup's libraries, servers and Find, the mount ⟳ finding and connecting a mount, mount labels) |
-| `test_credits.py` | the About window: every included SDK credited with its maker and version (the brands' copies also credit ToupTek), the licence and permission texts, a library chosen in Camera setup, every maker the packing script knows has a credit, the toolbar's ⓘ |
+| `test_credits.py` | the About window: every included SDK credited with its maker and version (the brands' copies also credit ToupTek), the licence and permission texts, the libraries' licences of a downloaded program, a library chosen in Camera setup, every maker the packing script knows has a credit, the toolbar's ⓘ |
+| `test_third_party_notices.py` | the download's licence notices, from PyInstaller's lists of a small build: each package once with its texts, Qt with the LGPL and its third-party notices, Microsoft's runtime; the build stops on a file from an unknown place, a package without a licence text and Qt's GPL-only parts |
 | `test_gui_layout.py` | every form on the main window's tabs and on each page of the setup windows: the labelled fields start at one x and each label is level with its field |
 | `test_control.py`, `test_field.py` | calibration recovers the camera angle, the loop holds a drifting target; surface lock and click to centre; mosaic planning, night side, past the limb, brightest tile, a full simulated run; field rotation and flips |
 | `test_lunar.py` | ephemeris against Meeus, round trips, feature names and outlines, grid; solver (known, turned, blind, refused, near), on simulated cameras, the tracker; the mosaic finding its start |

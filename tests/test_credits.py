@@ -106,6 +106,17 @@ def test_built_with_data_and_app_licence():
     assert credits.app_licence().startswith("MIT License")
 
 
+def test_libraries_licences_of_the_downloaded_program(tmp_path, monkeypatch):
+    monkeypatch.setattr(credits, "app_dir", lambda: tmp_path)
+    assert credits.library_licences() == []  # from source: separate packages, with their own licences
+    rule = "=" * 78
+    (tmp_path / "THIRD-PARTY-NOTICES.txt").write_text(
+        f"It includes:\n\n  zwo SDK 1.42 - MIT\n  Qt 6 - LGPL v3\n\n{rule}\nzwo SDK 1.42 - MIT (zwo)\n{rule}\n\nMIT\n"
+        f"\n{rule}\nQt 6 - LGPL v3\n{rule}\n\nThe LGPL\n{rule[:40]}\nmore\n", encoding="utf-8")
+    assert credits.library_licences() == [("Qt 6 - LGPL v3", f"The LGPL\n{rule[:40]}\nmore")]
+    assert credits.licence_texts()[-1][0] == "Qt 6 - LGPL v3"  # (the camera SDKs have their own entries)
+
+
 # --------------------------------------------------------------------------- the window
 pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")

@@ -79,7 +79,8 @@ mounts' WiFi, Alpaca and INDI, so it runs only when you press it). **⚙**, or t
   seconds and how full the write buffer is; the lock-on state.
 * **ⓘ** (right end of the toolbar): the About window: the version, the licence, and the credits: the
   camera makers whose libraries come with the app (with each library's version), the data the app
-  downloads and the software it is built with. Its *Licences* tab holds the licence texts.
+  downloads and the software it is built with. Its *Licences* tab holds the licence texts, also of the
+  libraries inside the download (Qt, Python, OpenCV and others).
 
 Hover over any control for an explanation.
 

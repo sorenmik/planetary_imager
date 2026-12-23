@@ -52,7 +52,10 @@ def about_html(settings=None) -> str:
     parts.append("<h3>Data</h3><ul>" + "".join(f"<li>{e(t)}</li>" for t in credits.data_credits()) + "</ul>")
     parts.append("<h3>Built with</h3><ul>"
                  + "".join(f"<li>{e(name)}{' ' + e(v) if v else ''} ({e(lic)})</li>"
-                           for name, v, lic in credits.built_with()) + "</ul>")
+                           for name, v, lic in credits.built_with()) + "</ul>"
+                 "<p>Qt is used unchanged under the LGPL v3; its source code is at "
+                 '<a href="https://download.qt.io/archive/qt/">download.qt.io</a>. The licence texts are on the '
+                 "Licences tab.</p>" if credits.library_licences() else "</ul>")
     return "\n".join(parts)
 
 

@@ -4,6 +4,7 @@ and the libraries it is built with. No Qt here, so it can be tested and used wit
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -187,9 +188,22 @@ def app_licence() -> str:
     return f"MIT License\n\n{COPYRIGHT}\n\nThe full text: {HOMEPAGE}/blob/main/LICENSE"
 
 
+def library_licences() -> list[tuple[str, str]]:
+    """(title, licence texts) of the libraries inside the downloaded program (Qt, Python, OpenCV ...), from the
+    THIRD-PARTY-NOTICES.txt next to it (written by scripts/third_party_notices.py). Empty in a source checkout,
+    which contains none of them: there they are separate Python packages, each with its own licence."""
+    p = app_dir() / "THIRD-PARTY-NOTICES.txt"
+    if not p.is_file():
+        return []
+    rule = re.escape("=" * 78)
+    parts = re.split(rf"^{rule}\n(.+)\n{rule}\n", p.read_text(encoding="utf-8", errors="replace"), flags=re.M)
+    return [(t, b.strip()) for t, b in zip(parts[1::2], parts[2::2], strict=True)
+            if not re.match(r"\w+ SDK ", t)]  # (the camera SDKs have their own entries)
+
+
 def licence_texts(settings=None) -> list[tuple[str, str]]:
-    """(title, text) of every licence to show: the app's, each included SDK's licence and permission files, then
-    a note for every other supported maker's SDK (not included: the maker's own terms apply)."""
+    """(title, text) of every licence to show: the app's, each included SDK's licence and permission files, a note
+    for every other supported maker's SDK (not included: the maker's own terms apply), then the libraries'."""
     out = [("Planetary Imager", app_licence())]
     for c in included_sdks(settings):
         for f in c.licence_files:
@@ -199,4 +213,4 @@ def licence_texts(settings=None) -> list[tuple[str, str]]:
     for s in supported_sdks(settings):
         if s.included is None:
             out.append((f"{s.maker.name} {s.maker.sdk}: not included", NOT_INCLUDED.format(maker=s.maker.name)))
-    return out
+    return out + library_licences()

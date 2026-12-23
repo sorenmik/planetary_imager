@@ -49,6 +49,8 @@ ARGS=(
     --exclude-module matplotlib
     --exclude-module PySide6.QtWebEngineCore  # not used; keeps the bundle smaller
     --exclude-module PySide6.Qt3DCore
+    --exclude-module pytest --exclude-module _pytest  # pulled in by the libraries' own tests and examples
+    --exclude-module setuptools --exclude-module pygments
     --collect-submodules planetary_imager.hardware.cameras  # the camera drivers are imported by name
 )
 # the Moon maps (from NASA, public domain): into lunar/data, which goes into the build as it is
@@ -186,30 +188,16 @@ else
     ARCHIVE="dist/$STEM.tar.gz"
 fi
 rm -f "$ARCHIVE"
+# the licence of everything in the build that is not our own; stops when something has none
+NOTICES="build/THIRD-PARTY-NOTICES.txt"
+"$PY" scripts/third_party_notices.py "build/$NAME" "dist/$NAME" "$OS-$ARCH" "$NOTICES" ||
+    die "the build contains something without a licence text (scripts/third_party_notices.py)"
 # python's shutil keeps executable bits in tar and works the same on both OSes
-SDK_PLATFORM="$OS-$ARCH" "$PY" - "$PAYLOAD" "$ARCHIVE" "$STEM" "$README_TXT" <<'PYEOF'
+SDK_PLATFORM="$OS-$ARCH" "$PY" - "$PAYLOAD" "$ARCHIVE" "$STEM" "$README_TXT" "$NOTICES" <<'PYEOF'
 import os, sys, tarfile, zipfile
-import glob, json
-payload, archive, stem, readme = sys.argv[1:]
-plat = os.environ["SDK_PLATFORM"]
-sdk = "src/planetary_imager/sdk"
-manifest = json.load(open(os.path.join(sdk, "manifest.json"), encoding="utf-8"))
-# every SDK in the build: maker, version, licence, and the licence text itself
-parts = ["Planetary Imager includes the camera makers' SDK libraries listed below, unchanged, each under its "
-         "maker's licence.\n"]
-for vendor, e in sorted(manifest.get("sdks", {}).items()):
-    folder = os.path.join(sdk, vendor, plat)
-    if not os.path.isdir(folder):
-        continue
-    # a platform may pin its own version, licence and source (see sdk_store.for_platform)
-    e = {**e, **{k: v for k, v in e.get("platforms", {}).get(plat, {}).items()
-                 if k in ("version", "tag", "licence", "licence_source", "source")}}
-    parts.append("=" * 78 + f"\n{vendor} SDK {e['version']} - {e['licence']} ({e['source']})\n" + "=" * 78)
-    for lic in sorted(glob.glob(os.path.join(folder, "LICENSE*"))):
-        parts.append(open(lic, encoding="utf-8", errors="replace").read().strip() + "\n")
-notices = os.path.join(os.path.dirname(readme), "THIRD-PARTY-NOTICES.txt")
-open(notices, "w", encoding="utf-8").write("\n".join(parts))
-rules = sorted(glob.glob(os.path.join(sdk, "*", plat, "*.rules")))
+import glob
+payload, archive, stem, readme, notices = sys.argv[1:]
+rules = sorted(glob.glob(os.path.join("src/planetary_imager/sdk", "*", os.environ["SDK_PLATFORM"], "*.rules")))
 def items():
     if os.path.isdir(payload):
         for root, _, files in os.walk(payload):

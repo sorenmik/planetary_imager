@@ -1,0 +1,7 @@
+Microsoft Visual C++ runtime
+
+The files vcruntime140*.dll, msvcp140*.dll and vcomp140.dll are Microsoft Distributable Code, copyright (C) Microsoft
+Corporation, all rights reserved. They come unchanged with Python, Qt for Python and NumPy, which are built with
+Microsoft Visual C++, and are passed on under the terms for Distributable Code in the Microsoft Software License
+Terms for Visual Studio (https://visualstudio.microsoft.com/license-terms/). They are for use with this program on
+Windows; do not remove Microsoft's notices from them.

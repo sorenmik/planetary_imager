@@ -256,8 +256,9 @@ Other mounts go through their maker's driver, which you install:
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). Free to use, change and share; no warranty. The licences of the included
-camera libraries are in the download's `THIRD-PARTY-NOTICES.txt`.
+MIT, see [LICENSE](LICENSE). Free to use, change and share; no warranty. The download also holds the camera
+makers' libraries, Qt (under the LGPL v3), Python, OpenCV, NumPy and others, unchanged: their licences are in its
+`THIRD-PARTY-NOTICES.txt` and in the About window (ⓘ).
 
 Moon data: NASA's Scientific Visualization Studio, "CGI Moon Kit" (LROC WAC mosaic, NASA/GSFC/Arizona
 State University; LOLA elevation, NASA/GSFC), and the IAU/USGS Gazetteer of Planetary Nomenclature for

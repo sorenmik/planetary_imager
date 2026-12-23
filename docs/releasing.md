@@ -45,5 +45,12 @@ for any 64-bit ARM computer, not only the Raspberry Pi; there is no 32-bit one. 
 `git checkout v0.2.0 && scripts/make_release.sh 0.2.0 --upload-only`. The included camera libraries (those
 in the manifest) for that platform go into each, with their licences.
 
+**Licences.** `scripts/third_party_notices.py` writes the download's `THIRD-PARTY-NOTICES.txt`: it goes through
+everything PyInstaller put into the build, finds the package each file came from and adds its licence texts. The
+build stops when something has none, comes from an unknown place, or is a part of Qt that is only free under the
+GPL. The texts that the packages leave out (Qt's LGPL and its third-party notices, Python's OpenSSL and others,
+pySerial) are in `packaging/licences/`: when the build warns that they are for another version of Qt, run
+`python scripts/update_licences.py` and commit the result.
+
 The README's screenshots and animations are made by the program itself, with the simulator:
 `python tools/docs/make_media.py` ([tools/docs](../tools/docs/make_media.py)).

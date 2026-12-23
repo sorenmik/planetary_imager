@@ -20,7 +20,7 @@ The first release. For Windows (x64), Linux (x64) and Linux on ARM64 (Raspberry 
   (frame rates, 16-bit data, where ROI moves land) and writes a report for an issue.
 - **About window** (ⓘ at the right end of the toolbar): the version and licence, and credits for the
   camera makers whose libraries come with the app (with each library's version), the data sources and the
-  software it is built with; the licence texts on its second tab.
+  software it is built with; the licence texts, also of every library in the download, on its second tab.
 - **Capture**: SER recording (raw Bayer or debayered), WinJUPOS file names, region of
   interest and binning, sequences (N frames or T seconds, repeated every X minutes).
 - **Captures cut at the rotation limit**: one recording without a break, saved as files no longer
