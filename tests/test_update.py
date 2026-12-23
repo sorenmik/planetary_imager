@@ -79,45 +79,45 @@ def test_update_bar(tmp_path, monkeypatch):
 
     app = QApplication.instance() or QApplication([])
 
-    def pump(sec):
+    def pump(until, sec=20):  # (the bar follows twice a second, later on a busy computer)
         t = time.time()
-        while time.time() - t < sec:
+        while time.time() - t < sec and not until():
             app.processEvents()
             time.sleep(0.01)
+        return until()
+
+    def shown():
+        return w.update_bar.isVisible()
 
     newer = "99.0.0"
     s = Settings(out_dir=str(tmp_path), update_latest=newer, update_checked_at=time.time())
     w = MainWindow(s)
     w.show()
     try:
-        pump(0.8)
-        assert w.update_bar.isVisible() and newer in w.update_bar.text.text()
+        assert pump(shown) and newer in w.update_bar.text.text()
         w.update_bar.skip_b.click()
-        pump(0.6)
-        assert not w.update_bar.isVisible() and s.update_skip == newer
+        assert pump(lambda: not shown()) and s.update_skip == newer
 
         # "Check now" finds an even newer one: shown again, and logged
         monkeypatch.setattr(update, "latest_release", lambda: update.Release("99.1.0", "https://example.org/r"))
         w.setup.check_now_b.click()
-        pump(0.8)
-        assert w.update_bar.isVisible() and s.update_latest == "99.1.0"
+        assert pump(shown) and s.update_latest == "99.1.0"
         assert "99.1.0 is available" in w.logbox.toPlainText() and "99.1.0 is available" in w.setup.update_state.text()
 
         # not while recording
         w.cam_combo.setCurrentText("Simulator ASI120MC")
         w.cam_btn.setChecked(True)
-        pump(0.8)
-        w.sequence.frames.setValue(400)
+        assert pump(lambda: w.ctx.engine.frames > 0)
+        w.sequence.frames.setValue(1_000_000)  # (until it is stopped below)
         w.sequence.start()
-        pump(1.0)
-        assert w.ctx.engine.recording and not w.update_bar.isVisible()
+        assert pump(lambda: w.ctx.engine.recording and not shown())
         w.ctx.sequencer.stop()
-        pump(1.5)
-        assert w.update_bar.isVisible()
+        assert pump(shown)
 
         w.update_bar.close_b.click()  # ✕: gone until the next start
-        pump(0.6)
-        assert not w.update_bar.isVisible()
+        assert pump(lambda: not shown())
+        pump(lambda: False, 1.2)  # (two more turns of the window's timer)
+        assert not shown()
 
         # GitHub not reachable: nothing changes, the Setup tab says so
         def offline():
@@ -125,17 +125,16 @@ def test_update_bar(tmp_path, monkeypatch):
 
         monkeypatch.setattr(update, "latest_release", offline)
         w.setup.check_now_b.click()
-        pump(0.8)
-        assert "could not reach GitHub" in w.setup.update_state.text() and s.update_latest == "99.1.0"
+        assert pump(lambda: "could not reach GitHub" in w.setup.update_state.text())
+        assert s.update_latest == "99.1.0"
 
         # off: no bar at all
         w._update_dismissed = False
         w.setup.check_updates.setChecked(False)
-        pump(0.6)
-        assert not w.update_bar.isVisible()
+        pump(lambda: False, 1.2)
+        assert not shown()
     finally:
         w.close()
-        pump(0.2)
 
 
 def test_recording_notes_the_software_version(tmp_path, cam):
