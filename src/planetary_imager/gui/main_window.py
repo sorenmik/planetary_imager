@@ -159,7 +159,7 @@ class MainWindow(QMainWindow):
         tb.setMovable(False)
         self.addToolBar(tb)
         self.cam_combo = QComboBox()
-        self.cam_combo.setMinimumWidth(230)
+        self.cam_combo.setMinimumWidth(190)
         self._cam_refs: dict = {}  # combo item data (CameraRef.key) -> CameraRef
         self._scan_token = 0  # the camera scan running in the background (its number), see _fill_cameras
         self._after_scan: list = []  # called (on the GUI thread) when that scan is done
@@ -167,7 +167,7 @@ class MainWindow(QMainWindow):
         self.cam_btn = QPushButton("Connect camera")
         self.cam_btn.setCheckable(True)
         self.mount_combo = QComboBox()
-        self.mount_combo.setMinimumWidth(190)
+        self.mount_combo.setMinimumWidth(150)
         self._found_mounts: list = []  # what the toolbar's ⟳ found (detect.Found)
         self._finding_mounts = False
         self._mount_index = 0  # the list's entry before "Other mount…" was picked
@@ -188,6 +188,7 @@ class MainWindow(QMainWindow):
         self.rec_btn = QPushButton("● Record")
         self.rec_btn.setCheckable(True)
         self.rec_btn.setStyleSheet(theme.record_button_stylesheet())
+        self.rec_btn.setMinimumWidth(self.rec_btn.sizeHint().width() + 8)  # (it does not jump when it says Stop)
         refresh = QPushButton("⟳")
         refresh.setAccessibleName("Rescan cameras")
         refresh.clicked.connect(lambda: self._fill_cameras(announce=True))
@@ -208,8 +209,7 @@ class MainWindow(QMainWindow):
                                   "mount'.")
         tip(self.mount_btn, "Connect or disconnect the selected mount.")
         tip(self.preview_btn, "Start or stop the live image from the camera.")
-        tip(self.rec_btn, "Start or stop recording a SER file, using the frame/duration/repeat settings on the "
-                          "Sequence tab.")
+
         self.about_btn = QPushButton("ⓘ")
         self.about_btn.setAccessibleName("About Planetary Imager")
         self.about_btn.clicked.connect(self.show_about)
@@ -258,14 +258,16 @@ class MainWindow(QMainWindow):
         self.collimation = CollimationPanel(self)
         self.setup = SetupPanel(self)
         self.simulator = SimulatorPanel(self)
-        # tab order: recording (capture, sequence), mount (mount, Moon labels, Moon mosaic), optics helpers
-        # (focus, ADC, collimation), then the setup (telescope and camera) and the simulator.
-        # The capture panel stays first: on connect it applies the ROI before the others see the camera.
+        # The capture panel comes first: on connect it applies the ROI before the others see the camera.
         self.panels = [self.capture, self.sequence, self.mount_panel, self.moon, self.mosaic, self.focus, self.adc,
                        self.collimation, self.setup, self.simulator]
+        # the tabs, in the order of a night: the equipment, the mount, the optics, then recording, and what is
+        # only for the Moon. The simulator's own tab last
+        self.tab_order = [self.setup, self.mount_panel, self.collimation, self.focus, self.adc, self.capture,
+                          self.sequence, self.moon, self.mosaic, self.simulator]
         self._scroll: dict = {}  # panel -> its scroll area (the page in the tab widget / detached window)
         self._detached: dict = {}  # panel -> DetachedPanel window
-        for p in self.panels:
+        for p in self.tab_order:
             sc = QScrollArea()
             sc.setWidgetResizable(True)
             sc.setWidget(p)
@@ -275,6 +277,12 @@ class MainWindow(QMainWindow):
             copy_tips_to_labels(p)
             theme.caps_group_titles(p)
             wheel_scrolls_only(p)
+        self.tabs.setCurrentWidget(self._scroll[self.capture])
+        # the object comes first in the toolbar: the first choice of the night, and much follows from it
+        before = tb.actions()[0]
+        tb.insertWidget(before, QLabel(" Object "))
+        tb.insertWidget(before, self.capture.body)
+        self.sequence.show_plan()  # (what Record will do, in its tooltip)
         # detaching tabs: double-click a tab, right-click → Detach, or the ⇱ button at the end of the tab bar
         bar = self.tabs.tabBar()
         bar.tabBarDoubleClicked.connect(lambda i: self.detach_panel(self._panel_at(i)))
@@ -1348,23 +1356,25 @@ class MainWindow(QMainWindow):
             self.preview_btn.setText("▶ Preview")
 
     def toggle_record(self) -> None:
-        seq = self.ctx.sequencer
-        if seq is None:
-            self.rec_btn.setChecked(False)
-            return
-        if seq.active or (self.ctx.engine and self.ctx.engine.recording):
+        """The one button for every recording: it starts what the Sequence tab says, and stops whatever records."""
+        ctx = self.ctx
+        if ctx.mosaic is not None and ctx.mosaic.active:
+            self.mosaic.stop()
+        elif (ctx.sequencer is not None and ctx.sequencer.active) or (ctx.engine is not None and ctx.engine.recording):
             self.sequence.stop()
         else:
             self.sequence.start()
         self.show_recording()
 
     def show_recording(self) -> None:
-        """The Record button: pressed while recording, greyed out while the best exposure is measured (the
+        """The Record button: "■ Stop" while something records, greyed out while the best exposure is measured (the
         exposure jumps about then)."""
         ctx = self.ctx
-        busy = (ctx.engine is not None and ctx.engine.recording) or \
-            (ctx.sequencer is not None and ctx.sequencer.active)
+        busy = ((ctx.engine is not None and ctx.engine.recording)
+                or (ctx.sequencer is not None and ctx.sequencer.active)
+                or (ctx.mosaic is not None and ctx.mosaic.active))
         self.rec_btn.setChecked(busy)
+        self.rec_btn.setText("■ Stop" if busy else "● Record")
         self.rec_btn.setEnabled(busy or not self.capture.measuring())
 
     def recording_failed(self, why: str, frames: int) -> None:
@@ -1419,7 +1429,7 @@ class MainWindow(QMainWindow):
             return
         sc = self._scroll[p]
         # put it back in its original position among the tabs that are still attached
-        idx = sum(1 for q in self.panels[:self.panels.index(p)] if q not in self._detached)
+        idx = sum(1 for q in self.tab_order[:self.tab_order.index(p)] if q not in self._detached)
         i = self.tabs.insertTab(idx, sc, p.title)
         self.tabs.setTabToolTip(i, p.tab_tip + "\nDouble-click or right-click to open it in its own window.")
         self.tabs.setCurrentIndex(i)
@@ -1568,8 +1578,7 @@ class MainWindow(QMainWindow):
                      else "The camera sends pictures again")
         rs = eng.record_status()
         self.show_recording()
-        self.st_rec.setText(f"  ● REC {rs['frames']} f / {rs['elapsed']:.1f} s  queue {rs['queue'] * 100:.0f}%"
-                            if rs else "")
+        self.st_rec.setText(self.sequence.progress_text(rs) + f"  queue {rs['queue'] * 100:.0f}%" if rs else "")
         lk = ctx.lock
         self.st_lock.setText(f"  lock: {lk.state}" if lk else "")
 

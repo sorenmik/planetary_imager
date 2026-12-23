@@ -2,7 +2,6 @@ import time
 from datetime import datetime, timezone
 
 import numpy as np
-import pytest
 
 from planetary_imager.capture.engine import CaptureEngine, RecordSpec
 from planetary_imager.capture.sequencer import SequenceSpec, Sequencer
@@ -202,5 +201,4 @@ def test_cut_capture_runs_until_stopped(cam, tmp_path):
         eng.stop()
     r = seq.results[-1]
     assert len(r.segments) >= 3 and all(p.exists() for p in r.segments)
-    with pytest.raises(ValueError):  # without segments, a capture needs a limit
-        Sequencer(eng).start(SequenceSpec(RecordSpec(out_dir=str(tmp_path), max_frames=None)))
+

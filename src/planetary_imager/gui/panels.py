@@ -441,11 +441,12 @@ class CapturePanel(Panel):
         for key in ORDER:
             self.body.addItem(BODIES[key].name, key)
         self.body.setMinimumContentsLength(8)
+        # (the main window puts the list at the start of its toolbar: the first choice of the night)
         orow = QHBoxLayout()
-        orow.addWidget(self.body, 1)
         orow.addWidget(self.planet_b)
         orow.addWidget(self.surface_b)
-        f.addRow("Object", orow)
+        orow.addStretch(1)
+        f.addRow("Follow", orow)
         f.addRow("Target", self.target)
         f.addRow("Folder", row)
         f.addRow(self.debayer)
@@ -568,7 +569,7 @@ class CapturePanel(Panel):
                            "air; shorter ones freeze it but add read noise and, at high frame rates, may be "
                            "limited by the camera.")
         tip(self.target, "Name of the object, used in the file names (e.g. Jupiter).\n"
-                         "A planet's, the Moon's or the Sun's name also picks it under Object.")
+                         "A planet's, the Moon's or the Sun's name also picks it as the object (top left).")
         tip(self.body, "What you are imaging. A planet, the Moon or the Sun gets the Object view in the corner "
                        "of the preview: a simulation of it as it looks now (phase, axis, moons, the Great Red "
                        "Spot, today's sunspots), turned and mirrored like your camera shows it, with facts such "
@@ -576,7 +577,7 @@ class CapturePanel(Panel):
                        "detail.\nPicking one also fills in the target name and Planet or Surface.\n"
                        "Generic: any other object (no Object view).")
         tip(self.object_view, "Show the Object view in the top right corner of the preview (when a planet, the "
-                              "Moon or the Sun is picked under Object on the Capture tab).")
+                              "Moon or the Sun is picked as the object, at the top left).")
         tip(self.out_dir, "Folder where the SER files and their capture logs are saved.")
         tip(self.planet_b, "Planet: software stabilising, ROI following and lock-on follow the centre of the "
                            "planet's disk (the green +).")
@@ -789,8 +790,8 @@ class CapturePanel(Panel):
         if mp is not None and not mp.lock_b.isChecked():
             mp.update_track_mode()
         if changed and announce:
-            self.win.log("Object: surface — stabilising and ROI following use surface features" if surface
-                         else "Object: planet — stabilising and ROI following use the planet's disk")
+            self.win.log("Follow: surface — stabilising and ROI following use surface features" if surface
+                         else "Follow: planet — stabilising and ROI following use the planet's disk")
 
     def _target_edited(self) -> None:
         """Preset the object type from the target name (Moon, Sun -> surface). Can be overridden. A body's
@@ -1301,7 +1302,7 @@ class SequencePanel(Panel):
                         "below). Each file can be stacked as it is; WinJUPOS derotates the stacks and adds them "
                         "up. No frame is lost between two files, and each is named by its own mid time.\n"
                         "Cut every …: the same with a length of your own.\n"
-                        "With both limits above off, a cut capture runs until you stop it.")
+                        "With both limits above off, a capture runs until you press Stop.")
         tip(self.split_s, "Length of each file when cutting every so many seconds.")
         g = QGroupBox("Repeat (timelapse)")
         f = QFormLayout(g)
@@ -1312,14 +1313,9 @@ class SequencePanel(Panel):
         f.addRow("Captures", self.repeat)
         f.addRow("Every (start to start)", self.interval)
         lay.addWidget(g)
-        row = QHBoxLayout()
-        self.start_b = QPushButton("● Start")
-        self.stop_b = QPushButton("■ Stop")
-        self.start_b.clicked.connect(self.start)
-        self.stop_b.clicked.connect(self.stop)
-        row.addWidget(self.start_b)
-        row.addWidget(self.stop_b)
-        lay.addLayout(row)
+        self.plan = QLabel("")
+        self.plan.setWordWrap(True)
+        lay.addWidget(self.plan)
         self.status = QLabel("idle")
         self.status.setWordWrap(True)
         lay.addWidget(self.status)
@@ -1331,22 +1327,20 @@ class SequencePanel(Panel):
         lay.addStretch(1)
         self.frames.valueChanged.connect(self._hint)
         self.seconds.valueChanged.connect(self._hint)
-        tip(self.frames, "Stop each capture after this many frames. 'off' = no frame limit.")
+        tip(self.frames, "Stop each capture after this many frames. 'off' = no frame limit. With both limits off, "
+                         "Record runs until you press Stop.")
         tip(self.seconds, "Stop each capture after this many seconds. 'off' = no time limit.\n"
                           "Stay within the planet's rotation limit (shown in orange below).")
         tip(self.repeat, "Number of captures. 1 = a single capture.\n"
                          "More, or 'until stopped', repeats the capture for a timelapse.")
         tip(self.interval, "Time from the start of one capture to the start of the next.\n"
                            "'back to back' starts the next capture straight away.")
-        tip(self.start_b, "Start recording with the settings above (the preview must be running).\n"
-                          "Same as ● Record in the toolbar.")
-        tip(self.stop_b, "Stop the current capture and any remaining repeats. "
-                         "The SER file recorded so far is kept.")
+        tip(self.plan, "What ● Record at the top of the window does with these settings.")
         tip(self.status, "Progress of the sequence and a summary of the last saved file.")
         tip(self.hint, "Planets (and the Sun) rotate: a capture longer than this smears detail when stacked. "
                        "The limit is how long a feature at the centre of the disk takes to move by the finest "
                        "detail the telescope resolves (Dawes' limit, or one pixel if that is coarser); the user "
-                       "guide shows how it is worked out. Pick the object on the Capture tab.")
+                       "guide shows how it is worked out. Pick the object at the top left.")
         self._hint_key: tuple | None = None
         self._segments_logged = 0
         self._results_seen = 0
@@ -1443,16 +1437,13 @@ class SequencePanel(Panel):
         if self.split.currentData() == "rotation" and seg is None:
             name = self.win.capture.body.currentText()
             self.win.log(f"No rotation limit for {name}: each capture is one file")
-        if not self.frames.value() and not self.seconds.value() and seg is None:
-            self.win.log("Set a frame count or a duration")
-            return
         rec = self.win.capture.record_spec(self.frames.value(), self.seconds.value())
         rec.segment_s = seg
         spec = SequenceSpec(rec, repeat_count=self.repeat.value(), interval_s=self.interval.value() * 60 or None)
         self._segments_logged = self._results_seen = 0
         try:
             self.ctx.sequencer.start(spec)
-            self.win.log("Recording started")
+            self.win.log(f"Recording: {self.plan_text()}")
         except Exception as e:  # noqa: BLE001
             self.win.log(f"Sequence: {e}")
         self.win.capture.show_locked()
@@ -1461,7 +1452,42 @@ class SequencePanel(Panel):
         if self.ctx.sequencer:
             threading.Thread(target=self.ctx.sequencer.stop, daemon=True).start()
 
+    def plan_text(self) -> str:
+        """When a recording started now ends: "stops by itself after 3000 frames (about 30 s)"."""
+        frames, seconds = int(self.frames.value()), self.seconds.value()
+        eng = self.ctx.engine
+        fps = eng.fps if eng is not None and eng.running else 0.0
+        ends = []
+        if frames:
+            ends.append(f"{frames} frames" + (f" (about {fmt_duration_s(frames / fps)})" if fps > 0.5 else ""))
+        if seconds:
+            ends.append(fmt_duration_s(seconds))
+        txt = "stops by itself after " + " or ".join(ends) if ends else "runs until you press Stop"
+        if len(ends) > 1:
+            txt += ", whichever comes first"
+        n, every = int(self.repeat.value()), self.interval.value()
+        if n != 1 and ends:
+            start = f", a new one every {every:g} min" if every else ""
+            txt += f"; then the next capture{start}, " + (f"{n} in all" if n else "until you press Stop")
+        return txt
+
+    def show_plan(self) -> None:
+        txt = f"● Record {self.plan_text()}."
+        if self.plan.text() != txt:
+            self.plan.setText(txt)
+            tip(self.win.rec_btn, f"Record a SER file with the settings on the Sequence tab. Now set: it "
+                                  f"{self.plan_text()}.\nWhile recording this button is ■ Stop: it ends the capture and "
+                                  "any repeats, or the Moon mosaic. What is recorded so far is kept.")
+
+    def progress_text(self, rs: dict) -> str:
+        """For the status bar: "● REC 512 of 3000 f / 5.1 s" (rs: the engine's record_status)."""
+        mosaic = self.ctx.mosaic is not None and self.ctx.mosaic.active  # (it has limits of its own)
+        frames, seconds = (0, 0.0) if mosaic else (int(self.frames.value()), self.seconds.value())
+        return (f"  ● REC {rs['frames']}" + (f" of {frames}" if frames else "") + f" f / {rs['elapsed']:.1f}"
+                + (f" of {seconds:g}" if seconds else "") + " s")
+
     def on_tick(self) -> None:
+        self.show_plan()
         seq = self.ctx.sequencer
         if seq is None:
             return
@@ -1920,7 +1946,7 @@ class MountPanel(Panel):
         self._cal_stop = threading.Event()  # ends a running calibration
         self._reaiming = False  # a clicked spot is on its way to the centre (stabiliser paused)
         tip(self.pos_label, "Mount position (RA / Dec) as reported by the mount.")
-        tip(self.track_label, "What lock-on follows, set by the Object switch on the Capture tab:\n"
+        tip(self.track_label, "What lock-on follows, set by Follow on the Capture tab:\n"
                               "Planet: the planet's disk, found automatically.\n"
                               "Surface (Moon, Sun): the whole field, matched frame by frame. Click a spot in "
                               "the live view to bring it to the centre.")
@@ -2107,7 +2133,7 @@ class MountPanel(Panel):
         self.field_label.setText(txt)
 
     def update_track_mode(self) -> None:
-        """Follow the Object switch of the Capture tab."""
+        """As Follow on the Capture tab says."""
         if self._surface():
             self.track_label.setText("Whole field (Object: Surface). Click a spot in the live view to "
                                      "centre it.")
@@ -2618,7 +2644,7 @@ class MoonPanel(Panel):
         tr = self.tracker
         if tr is None:
             self.status.setText("Labels off." if not self.on.isChecked()
-                                else "Labels pause in Planet mode (Capture → Object)." if not surface
+                                else "Labels pause in Planet mode (Capture → Follow)." if not surface
                                 else "Start the preview to see labels.")
         else:
             fr = tr.frame
@@ -4249,7 +4275,7 @@ class SetupPanel(Panel):
         eng, cam = ctx.engine, ctx.camera
         key = win.capture.body_key()
         why = ("Start the preview first." if eng is None or not eng.running or cam is None
-               else "Pick the object on the Capture tab first (Jupiter, Mars, Venus, the Sun, the Moon …)."
+               else "Pick the object at the top left first (Jupiter, Mars, Venus, the Sun, the Moon …)."
                if not key
                else "Not while the Moon mosaic runs." if ctx.mosaic is not None and ctx.mosaic.active else "")
         if why:

@@ -838,7 +838,7 @@ flowchart TB
 3. **The mount (lock-on)** keeps the object near the sensor centre, so steps 1 and 2 never run out of
    room.
 
-The stabiliser has two modes, chosen with the Object switch on the Capture tab. It is not detected
+The stabiliser has two modes, chosen with Follow on the Capture tab. It is not detected
 automatically: at the Moon's limb a disk finder would find the lit patch and chase its centre, and
 switching methods in the middle of a recording would make the frame jump.
 
@@ -1085,7 +1085,7 @@ How the measurement stays at 1–5 ms per frame even on a full 6 Mpx frame: [sec
 
 ### What is tracked
 
-Set by the Object switch (Capture tab):
+Set by Follow (Capture tab):
 
 * **Planet**: the disk centre (`DiskSource`), taken from what the stabiliser already measured.
 * **Surface** (Moon, Sun): the whole field (`SurfaceSource`). Each frame is matched against a reference
@@ -1408,7 +1408,7 @@ step is a local "plate solve" against real lunar features. Tuned against the sim
 
 ## 15. The planets, the Sun and the Object view
 
-`bodies/`. The Capture tab's object (`Settings.target_body`) picks a body; the Object view
+`bodies/`. The object (toolbar, `Settings.target_body`) picks a body; the Object view
 (`gui/object_view.py`) shows it in the corner of the live view, turned like the camera's image, with its
 facts. The same renderer draws the simulator's planets.
 
@@ -1891,8 +1891,16 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
 
 ![The main window](media/hero.png)
 
-* **Toolbar**: the camera and the mount are chosen the same way: `Camera [list] ⟳ ⚙ [Connect camera]
-  Mount [list] ⟳ ⚙ [Connect mount]`, then ▶ Preview, ● Record, and ⓘ (About) at the right end. Each list holds the devices that can be
+* **Toolbar**: the object first (`CapturePanel.body`: the first choice of the night, much follows from it). The
+  camera and the mount are chosen the same way: `Camera [list] ⟳ ⚙ [Connect camera]
+  Mount [list] ⟳ ⚙ [Connect mount]`, then ▶ Preview, ● Record, and ⓘ (About) at the right end. It fits a window
+  1300 px wide.
+* **One button records and stops** (`MainWindow.toggle_record`): ● Record starts what the Sequence tab says, and is
+  ■ Stop while anything records, a Moon mosaic included. Its tooltip and the Sequence tab say when a recording ends
+  by itself; without a limit it runs until Stop.
+* **Tab order** (`MainWindow.tab_order`): as a night goes: Setup, Mount, Collimation, Focus, ADC, Capture, Sequence,
+  Moon, Moon mosaic, Simulator. The program opens on Capture.
+* **Device lists**: each holds the devices that can be
   connected now (cameras: found and simulated; mounts: None, Simulator, the ones set up, the ones found),
   and ends with *Other camera…* / *Other mount…*, which opens the setup window and leaves the list as it
   was. ⟳ looks for devices: the camera scan (also at the start), or Find my mount in the background (only
@@ -2041,7 +2049,7 @@ keeps them away from the real `config/settings.json`):
 | `test_moon_maps.py` | the Moon maps that come with the program (no download, exact enough, damaged), those of an older version; the download broken off, damaged or offline: nothing half is kept, the next try works; damaged maps downloaded again; not for the Sun |
 | `test_stop.py` | stopping: `halt`, the limit on a relative GoTo, long guide pulses, Sky-Watcher tracking on after a disconnect; a calibration and a mosaic stopped (and the tracking rate put back), a slipping clutch; a camera that goes silent during a recording; the dropped-frame count |
 | `test_live_view.py` | the zoom steps with Fit in its place; zooming out through 100 % to 12.5 %, the label and the sky per screen pixel; the point under the pointer kept; drag to pan (clamped at the edges) without a click; a click sent after the double-click wait; double-click Fit ↔ 100 % without a click |
-| `test_gui.py` | the whole window: connect, preview, tabs, recording; tooltips everywhere; crop margin; detaching tabs; ADC arrow; Setup tab scale; mosaic map; Moon labels only on a followed Moon; the object picker, Object view and rotation warning; measuring the image scale and using it |
+| `test_gui.py` | the whole window: connect, preview, tabs, recording; tooltips everywhere; crop margin; detaching tabs; ADC arrow; Setup tab scale; mosaic map; Moon labels only on a followed Moon; the object picker, Object view and rotation warning; one button to record and stop, with and without a limit, also for a mosaic; measuring the image scale and using it |
 
 Tools:
 

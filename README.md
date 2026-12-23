@@ -140,7 +140,7 @@ More: user guide: [click to centre](docs/user-guide.md#9-mount-lock-on-and-click
 
 ### What you are looking at, turned like your camera sees it
 
-Pick the planet, the Moon or the Sun on the Capture tab. A small window in the corner of the live view
+Pick the planet, the Moon or the Sun at the top left. A small window in the corner of the live view
 shows it as it looks now: its phase and tilt, Jupiter's Great Red Spot and moons, Saturn's rings, Mars'
 markings and polar cap, today's sunspots (NASA SDO, with NOAA's numbers). It is turned and mirrored like
 your camera's image, with the rotation axis and an arrow for the way it turns. Below: its size, altitude,

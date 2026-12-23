@@ -55,10 +55,16 @@ mounts' WiFi, Alpaca and INDI, so it runs only when you press it). **⚙**, or t
     switches between Fit and 100 %. The zoom is kept for the next start.
   * **Drag** with the left button to move the image when it is larger than the view (the pointer turns
     into a hand). A click acts after a moment's wait, so that a double-click does not also centre a spot.
-* **Object view** (top right corner of the live view): the planet, the Moon or the Sun picked on the
-  Capture tab, as it looks now and turned like the image ([more](#the-object-view)).
-* **Tabs** (right): Capture, Sequence, Mount, Moon, Moon mosaic, Focus, ADC, Collimation, Setup and
-  Simulator. Any tab can be opened in its own window: double-click the tab, right-click → *Detach*, or
+* **Object** (first in the toolbar): what you are imaging, **Generic**, the **Sun**, the **Moon** or a planet from
+  Mercury to Neptune. Pick it first: it fills in the target name for the files, chooses how the object is followed
+  (Planet or Surface), and shows the **Object view**. The simulator's sky follows. *Generic* is for anything else
+  (a star, a comet): no Object view.
+* **● Record** (toolbar) starts a recording and becomes **■ Stop** while anything records, a Moon mosaic too. Its
+  tooltip says when the recording will stop by itself ([more](#5-sequence-recording)).
+* **Object view** (top right corner of the live view): the planet, the Moon or the Sun picked in the
+  toolbar, as it looks now and turned like the image ([more](#the-object-view)).
+* **Tabs** (right), in the order of a night: Setup, Mount, Collimation, Focus and ADC, then Capture and Sequence for
+  the recording, Moon and Moon mosaic, and the Simulator. Any tab can be opened in its own window: double-click the tab, right-click → *Detach*, or
   the ⇱ button at the end of the tab bar. That way you can keep the Focus graph or the Simulator in
   view while working in another tab. Close the window to put the tab back.
   The mouse wheel scrolls a tab; it changes a number, list or slider only after you click into it.
@@ -179,14 +185,11 @@ of its own and start it: it finds your settings by itself. The old folder can th
   drift and most of the image motion disappear from the recording. **Move ROI to follow planet** moves
   the read-out area on the sensor when the planet wanders further. The saved size is always the ROI
   size you chose.
-* **Object**: what you are imaging: **Generic**, the **Sun**, the **Moon** or a planet from Mercury to
-  Neptune. Picking one fills in the target name, chooses Planet or Surface, and shows the **Object
-  view** (below). The simulator's sky follows. *Generic* is for anything else (a star, a comet): no
-  Object view. Typing a body's name as the target (*Jupiter*, *jup IR*, *Moon*) also picks it.
-* **Planet / Surface** (next to the object): **Planet** follows the planet's disk. **Surface** (Moon,
+* **Follow**: **Planet** follows the planet's disk. **Surface** (Moon,
   Sun) locks on to the surface features instead, so stabilising and following also work when the frame
-  is full of craters. Picking the Moon or the Sun selects Surface; you can override it.
+  is full of craters. Picking the Moon or the Sun as the object selects Surface; you can override it.
 * **Output**: target name, output folder (with a button to open it), and raw or debayered recording.
+  Typing a body's name as the target (*Jupiter*, *jup IR*, *Moon*) also picks it as the object.
   Raw Bayer (the default) is the best input for stacking programs. A mono camera's frames are always saved
   as they are (there is nothing to debayer), so the choice is greyed out.
 * **Display**: stretch, gamma, the legend, **Object view** on or off, and **Clipping**: clipped
@@ -307,7 +310,9 @@ in about 4 days, while the planet below takes 243). The Moon keeps its face to u
 ## 5. Sequence: recording
 
 Set a number of frames and/or a duration (whichever comes first ends the capture), and optionally
-repeat every N minutes for a timelapse (measured start to start). Press **● Record** in the toolbar.
+repeat every N minutes for a timelapse (measured start to start). With both set to *off*, a capture runs until
+you stop it. The line below the settings says what **● Record** in the toolbar will do with them: *stops by itself
+after 3000 frames (about 30 s)*. While recording the button is **■ Stop**; what is recorded so far is kept.
 
 Files are saved as `<Target>/YYYY-MM-DD/YYYY-MM-DD-HHMM_T-<Target>.ser`, where the time is the
 **midpoint** of the capture in UTC and T is tenths of a minute: WinJUPOS reads it directly. Each file
@@ -317,7 +322,7 @@ telescope and the program's version.
 While recording, the analysis tabs (Focus, ADC, Collimation) pause and the preview slows to about 10
 frames a second, so the camera and the disk get the computer's time.
 
-With a planet or the Sun picked on the Capture tab, a line below the settings gives the **longest
+With a planet or the Sun picked as the object, a line below the settings gives the **longest
 capture** before the rotation smears detail ([how it is worked out](#how-the-longest-capture-is-worked-out)),
 and adds a short orange warning when the frames or seconds set here take longer.
 
@@ -331,7 +336,7 @@ and adds a short orange warning when the frames or seconds set here take longer.
   Moon, which has no rotation limit, each capture stays one file.
 * *Cut every …*: the same with a length you choose.
 
-Frames and Duration then count the whole capture. With both set to *off*, a cut capture runs until you
+Frames and Duration then count the whole capture. With both set to *off* it runs until you
 press ■ Stop, so you never have to restart the recording between files.
 
 **Look back** (10 s by default) starts each recording that many seconds *before* you press Record: when
@@ -446,7 +451,7 @@ rather than continuous Auto.
    away, and errors smaller than the *Deadband* are left alone (seeing). The graph shows the error of
    every frame.
 
-What is tracked follows Capture → Object: the planet's disk, or (Surface) the whole field.
+What is tracked follows Capture → Follow: the planet's disk, or (Surface) the whole field.
 
 On the Moon (Surface), **click a crater in the live view** to bring it to the centre. With Lock on it is
 held there afterwards; without, the mount stops once it is centred. Centring moves the mount with guide
@@ -475,7 +480,7 @@ After a meridian flip made with the hand controller or another program, calibrat
 
 ![Feature names, crater outlines and a latitude/longitude grid; a right-click shows what is at a spot](media/moon_labels.png)
 
-Turn on **Show labels on the preview** (Capture → Object must be *Surface*). The video is plate solved
+Turn on **Show labels on the preview** (Capture → Follow must be *Surface*). The video is plate solved
 against a map of the Moon as it looks now. The first time without a known orientation takes a few
 seconds; with a calibrated mount it is quicker. After that it solves again in the background every
 ~10 s, and the labels follow the image in between. After a slew (Go to, a mosaic tile) the labels go
@@ -500,7 +505,7 @@ If the solves keep failing with "no clear match", the status line suggests measu
 
 The Moon maps (NASA LRO, public domain) come with the program: no internet is needed. Running from source, they
 are downloaded in the background the first time the Moon is used (about 115 MB, of which 21 MB are kept). If
-that fails, pick the Moon again on the Capture tab to try again.
+that fails, pick the Moon again to try again.
 
 ## 11. Moon mosaic
 
@@ -541,7 +546,7 @@ the solved path) are saved next to the SER files, to help with stitching (Micros
 ## 12. Simulator
 
 Active when a simulated camera is connected. **Scene**: Jupiter, Saturn, Mars, Venus, Mercury, Uranus,
-Neptune, the Moon, the Sun or a star. It follows the object picked on the Capture tab (and picks it), and the
+Neptune, the Moon, the Sun or a star. It follows the object picked in the toolbar (and picks it), and the
 exposure and gain are set for it once (with a real camera, press **Auto once** when the object is in view).
 The planets and the Sun are drawn as they really look at the **date and time** set here: Jupiter turns
 (the Great Red Spot comes round) and its moons move, with their shadows; Saturn's rings are tilted as on
@@ -683,7 +688,7 @@ the complete log, `app.log`.
 | The Moon plate solve fails ("no clear match", "the image scale looks … off") | The image scale: focal length and especially the Barlow factor on the Setup tab (measure it: Setup → Image scale → Measure). Focus, and enough lit surface in view. |
 | The Moon tab says the image scale is a few % off | The labels already use the measured scale. Measure it on the Setup tab and use it, so the mosaic and the rest do too. |
 | The mosaic stops: "could not find where on the Moon the telescope points" | As for a failing plate solve (above). Or start it from a part of the Moon with more detail than a smooth mare. |
-| No Moon labels | Capture → Object must be *Surface*; the preview must run. From source: the Moon maps must have finished downloading (see the messages). |
+| No Moon labels | Capture → Follow must be *Surface*; the preview must run. From source: the Moon maps must have finished downloading (see the messages). |
 | "Calibrate first" / click does nothing | Calibrate on the Mount tab; a click centres only in Surface mode and not while recording. |
 | "No pictures from the camera" | Its cable or USB port: disconnect and connect it again. A running recording ends after 10 s and keeps the frames it has. |
 | "Refused a relative GoTo" / "the picture moved … of what the mount was told" | The mount's clutches are tight, and focal length, Barlow and pixel size are right (Setup tab); then calibrate again. |

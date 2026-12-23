@@ -147,7 +147,7 @@ def ensure(progress: Callable[[str], None] | None = None) -> LunarMaps | None:
     except Exception as e:  # noqa: BLE001
         log.exception("Moon maps")
         _status = f"Moon maps failed: {e}"
-        say(_status + ". Pick the Moon on the Capture tab to try again")
+        say(_status + ". Pick the Moon (top left) to try again")
         return None
     return get()
 

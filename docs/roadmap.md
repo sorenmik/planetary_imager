@@ -69,7 +69,7 @@ against simulated SDKs and devices only, so trying them on real equipment comes 
 | **Filter wheels** | ZWO EFW natively; other wheels through ASCOM and INDI. A filter list with names. The filter goes into the file name and the `.txt` file (`2026-12-20-2112_4-Jupiter-R.ser`). | Needed for mono imaging, and to keep track of which capture is which when WinJUPOS combines R, G and B. |
 | **Settings per filter** | Exposure, gain and a focus offset for each filter, applied when the filter changes. | Each filter passes a different amount of light and may focus at a different position. |
 | **Filter sequences** | Record through a list of filters in turn (R, G, B · IR, R, G, B · CH4 …) and repeat it every X minutes, on the Sequence tab. | The usual way to capture a planet in colour with a mono camera, and the input WinJUPOS derotation expects. |
-| **Settings per target** | Profiles: camera, ROI, exposure, gain, display and filter settings saved for each target (Jupiter, Mars, the Moon, the Sun in H-alpha …). Picking the object on the Capture tab loads its profile. | Today the settings are shared by all targets, so they have to be set again when switching from Jupiter to Saturn. |
+| **Settings per target** | Profiles: camera, ROI, exposure, gain, display and filter settings saved for each target (Jupiter, Mars, the Moon, the Sun in H-alpha …). Picking the object loads its profile. | Today the settings are shared by all targets, so they have to be set again when switching from Jupiter to Saturn. |
 
 ## 4. The Sun
 

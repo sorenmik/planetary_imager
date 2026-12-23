@@ -94,7 +94,7 @@ class Settings:
     out_dir: str = DEFAULT_OUT_DIR
     target: str = "Jupiter"
     object_type: str = "planet"  # "planet" (follow the disk) or "surface" (Moon, Sun: follow surface features)
-    # the object imaged (bodies.catalog key, e.g. "jupiter"): its Object view and facts on the Capture tab.
+    # the object imaged (bodies.catalog key, e.g. "jupiter"): its Object view and facts.
     # "" = generic (no Object view); None = from the target name (a body's name picks the body)
     target_body: str | None = None
     object_view: bool = True  # show the Object view in the corner of the preview

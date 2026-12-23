@@ -204,10 +204,10 @@ def test_detach_tab_into_window_and_back(tmp_path):
         w._detached[sim].close()  # closing the window puts the tab back where it was
         pump(0.2)
         assert sim not in w._detached
-        assert w.tabs.indexOf(w._scroll[sim]) == w.panels.index(sim) - 1  # focus is still detached
+        assert w.tabs.indexOf(w._scroll[sim]) == w.tab_order.index(sim) - 1  # focus is still detached
         w._detached[focus].close()
         pump(0.2)
-        assert [w._panel_at(i) for i in range(w.tabs.count())] == w.panels
+        assert [w._panel_at(i) for i in range(w.tabs.count())] == w.tab_order
     finally:
         w.cam_btn.setChecked(False)
         w.close()
@@ -831,6 +831,84 @@ def test_camera_settings_are_locked_while_recording(tmp_path):
         cp.exp.setValue(3.0)
         assert cam.get_control("exposure") == 3000
     finally:
+        w.close()
+
+
+def test_one_button_records_and_stops(tmp_path):
+    """● Record says what it will do, becomes ■ Stop while something records, and records until then when no limit
+    is set. The object is chosen in the toolbar, before anything else."""
+    from PySide6.QtWidgets import QApplication, QToolBar
+
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow(Settings(out_dir=str(tmp_path), lookback_s=0))
+
+    def pump(sec, until=None):
+        t = time.time()
+        while time.time() - t < sec:
+            app.processEvents()
+            if until is not None and until():
+                return
+            time.sleep(0.01)
+
+    try:
+        w.show()
+        bar = w.findChild(QToolBar)
+        assert bar.widgetForAction(bar.actions()[1]) is w.capture.body
+        w.rec_btn.click()
+        assert "Start the preview first" in w.logbox.toPlainText() and w.rec_btn.text() == "● Record"
+        w.cam_combo.setCurrentText("Simulator ASI178MC")
+        w.cam_btn.setChecked(True)
+        seq = w.sequence
+        seq.frames.setValue(30)
+        seq.seconds.setValue(0)
+        pump(10, until=lambda: "about" in seq.plan.text())
+        assert "stops by itself after 30 frames (about" in seq.plan.text()
+        assert "30 frames" in w.rec_btn.toolTip()
+        w.rec_btn.click()
+        assert w.rec_btn.text() == "■ Stop"
+        pump(20, until=lambda: w.rec_btn.text() == "● Record")  # it stops by itself
+        assert not w.ctx.sequencer.active and len(list(tmp_path.rglob("*.ser"))) == 1
+        assert w.ctx.sequencer.results[-1].frames == 30
+        seq.repeat.setValue(3)
+        assert "3 in all" in seq.plan_text()
+        # no limit: until Stop is pressed
+        seq.repeat.setValue(1)
+        seq.frames.setValue(0)
+        assert seq.plan_text() == "runs until you press Stop"
+        w.rec_btn.click()
+        pump(10, until=lambda: w.ctx.engine.record_status().get("frames", 0) > 40)
+        pump(0.6)
+        assert w.ctx.engine.recording and w.rec_btn.text() == "■ Stop" and "● REC" in w.st_rec.text()
+        w.rec_btn.click()
+        pump(10, until=lambda: w.rec_btn.text() == "● Record")
+        assert not w.ctx.engine.recording and w.ctx.sequencer.results[-1].frames > 40
+    finally:
+        w.close()
+
+
+def test_the_record_button_stops_a_mosaic(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from PySide6.QtWidgets import QApplication
+
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])  # noqa: F841
+    w = MainWindow(Settings(out_dir=str(tmp_path)))
+    try:
+        stopped = []
+        w.ctx.mosaic = SimpleNamespace(active=True)
+        monkeypatch.setattr(w.mosaic, "stop", lambda: stopped.append(1))
+        w.show_recording()
+        assert w.rec_btn.text() == "■ Stop"
+        w.rec_btn.click()
+        assert stopped == [1]
+    finally:
+        w.ctx.mosaic = None
         w.close()
 
 

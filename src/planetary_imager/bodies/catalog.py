@@ -75,7 +75,7 @@ BODIES: dict[str, Body] = {b.key: b for b in (
     Body("neptune", "Neptune", 24_764.0, 24_341.0, "planet", _neptune_pole, _neptune_w, "16 h 6 m", False),
 )}
 
-# the order of the Capture tab's Object list
+# the order of the Object list (toolbar)
 ORDER = ("sun", "moon", "mercury", "venus", "mars", "jupiter", "saturn", "uranus", "neptune")
 
 # Jupiter's cloud systems (degrees, d = days from J2000 TDB); System III is the IAU W above

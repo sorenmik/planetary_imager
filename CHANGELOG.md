@@ -74,7 +74,7 @@ The first release. For Windows (x64), Linux (x64) and Linux on ARM64 (Raspberry 
   INDI, and the mounts that answer join the list. The camera and the mount are chosen the same way: a
   list of devices, ⟳ to look for more, and a setup window with one layout for both (⚙, or *Other …* at
   the end of the list), each with a Simulator. Mount settings are kept per kind of mount; a mount connects in the background, and the Mount tab can switch tracking on and off.
-- **Object view**: pick the Sun, the Moon or a planet on the Capture tab and a corner of the live view
+- **Object view**: pick the Sun, the Moon or a planet and a corner of the live view
   shows it as it looks now (phase, axis, Jupiter's Great Red Spot and moons, Saturn's rings, Mars'
   markings, today's sunspots from NASA SDO with NOAA's numbers), turned and mirrored like the camera's
   image, with its rotation axis and direction, and facts: size, altitude, central meridian, moon events,
