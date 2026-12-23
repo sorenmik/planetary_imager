@@ -159,7 +159,7 @@ tonight's Moon, so none is wasted on the night side. During the run, the exposur
 brightest tile, each tile is placed by matching lunar features, and the map shows the live field of view.
 Below, a whole run in the simulator with the feature names on: they follow the field from tile to tile.
 
-![A whole Moon mosaic in the simulator: the GoTo calibration, the exposure set on the brightest tile, then 15 tiles, with the feature names following the field and the map filling in](docs/media/mosaic_run.webp)
+![A whole Moon mosaic in the simulator: the GoTo calibration, the exposure set on the brightest tile, then tile after tile, with the feature names following the field and the map filling in](docs/media/mosaic_run.webp)
 
 The plan adapts as the focal length changes:
 

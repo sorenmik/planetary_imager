@@ -28,7 +28,8 @@ import numpy as np  # noqa: E402
 
 import planetary_imager.config as config  # noqa: E402
 
-TMP = Path(tempfile.mkdtemp(prefix="pi-media-"))
+# (on Windows not in the user's own Temp folder: the pictures show the paths, and with them the user's name)
+TMP = Path(tempfile.mkdtemp(prefix="pi-media-", dir=os.environ.get("PUBLIC") if sys.platform == "win32" else None))
 config.CONFIG_DIR = TMP / "config"  # never touch the user's settings (the window saves them on close)
 config.SETTINGS_FILE = TMP / "config" / "settings.json"
 config.LEGACY_SETTINGS_FILES = []

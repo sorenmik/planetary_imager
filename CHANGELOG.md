@@ -18,6 +18,12 @@ The first release. For Windows (x64), Linux (x64) and Linux on ARM64 (Raspberry 
   ASCOM, ASCOM Alpaca or INDI (single exposures). **Camera setup** (⚙ next to the camera list) shows
   which library each maker's cameras use and lets you choose one. `--camera-probe` tests a real camera
   (frame rates, 16-bit data, where ROI moves land) and writes a report for an issue.
+- **A start screen**: *Try it with the simulator* or *Connect my camera*. The object is chosen at the left end
+  of the toolbar, the tabs follow the order of a night, and one Record / Stop button starts and ends everything.
+- **Report a problem** (status bar and Setup tab) opens a GitHub issue with the version, system and equipment
+  filled in, or copies the text for those without an account; *Open log folder* is next to it.
+- **Nothing of yours is in the program's folder**: recordings go to *Planetary Imager* in your Videos folder,
+  settings and the log to your user folder, so a new version can simply replace the old one.
 - **About window** (ⓘ at the right end of the toolbar): the version and licence, and credits for the
   camera makers whose libraries come with the app (with each library's version), the data sources and the
   software it is built with; the licence texts, also of every library in the download, on its second tab.
@@ -59,7 +65,7 @@ The first release. For Windows (x64), Linux (x64) and Linux on ARM64 (Raspberry 
   lock-on (planet disk or the Moon's surface), with field rotation and meridian flips handled.
 - **Focus, ADC and collimation helpers**: live sharpness meter with memory, blue–red dispersion arrow,
   defocused-star donut, in-focus star and planet-limb collimation with learned screws.
-- **The Moon**: lunar plate solving against NASA maps, live feature names on the video, click a spot to
+- **The Moon**: lunar plate solving against NASA maps (they come with the app: no internet needed), live feature names on the video, click a spot to
   centre it, Go to a feature by name.
 - **Moon mosaics** fitted to the sunlit Moon, with automatic slews and tiles placed by matching lunar
   features.
