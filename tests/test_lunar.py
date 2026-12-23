@@ -249,6 +249,45 @@ def test_solver_finds_small_fields():
     assert not sol.ok and sol.message.startswith("no clear match") and "larger image size" in sol.message
 
 
+def test_names_follow_a_small_noisy_image():
+    """The names are placed by each frame's own shift. In a small image at high gain a quarter of the frames had no
+    match (a noise pixel was taken for the peak), and their names jumped."""
+    from planetary_imager.hardware.camera import Roi
+    from planetary_imager.hardware.sim.camera import SimCamera
+    from planetary_imager.hardware.sim.sky import SimSky
+    from planetary_imager.imaging.tracking import frame_small_luma
+    from planetary_imager.lunar.tracker import TRACK_WIDTH, MoonTracker
+
+    sky = SimSky("moon", seed=1)
+    sky.set_time(datetime(2026, 12, 21, 20, tzinfo=timezone.utc))
+    sky.optics.drift_ra = sky.optics.drift_dec = 0.0
+    sky.optics.focus_pos, sky.optics.seeing_fwhm = sky.optics.best_focus, 3.0
+    sky.manual_offset = np.array([350.0, 200.0])
+    cam = SimCamera(sky, realtime=False)
+    cam.open()
+    cam.set_control("exposure", 300)
+    cam.set_control("gain", 350)
+    cam.set_roi(Roi(1228, 800, 640, 480))
+    cam.start()
+
+    def where() -> np.ndarray:
+        return np.asarray(sky.object_sensor_pos(cam.info), float)
+
+    tr = MoonTracker(lambda: None, sky.moon_view, lambda: None, lambda: 0.2)
+    f = cam.read_frame(10000)
+    tr._solved = MoonFrame(sky.moon_view(), sky.sensor_to_sky_matrix(cam.info), tuple(where()))
+    tr._ref, tr._ref_roi = frame_small_luma(f, TRACK_WIDTH)[0], f.roi
+    missed = 0
+    for i in range(40):
+        sky.manual_offset = np.array([350.0 + 0.1 * i, 200.0 - 0.1 * i])
+        fr = tr.frame_for(cam.read_frame(10000), fallback=False)
+        if fr is None:
+            missed += 1
+        else:  # (the seeing moves the picture by a few arcseconds)
+            assert math.dist(fr.centre, where()) < 40
+    assert missed <= 1
+
+
 @needs_maps
 def test_solver_near_the_expected_place():
     """With the Moon's expected place (from following the image since the last solve) only that

@@ -1,7 +1,7 @@
 """Where the Moon is in the live preview, all the time: the backend of the live feature labels.
 
 A thread plate solves the newest frame every few seconds (lunar.solver) and, in between, follows the
-image's shift by phase correlation against the solved frame (a few ms). The result is a MoonFrame in
+image's shift against the solved frame (tracking.follow_shift, a few ms). The result is a MoonFrame in
 sensor px (binned, as the live view's overlays), so it stays right when the ROI moves. While the following
 holds, a solve only has to confirm the place it gives (~0.05 s); the whole disk is searched (~0.5 s) at the
 start, when the field was lost, and once a minute.
@@ -21,7 +21,8 @@ from typing import Callable
 import numpy as np
 
 from ..hardware.camera import Frame
-from ..imaging.tracking import frame_small_luma, frame_to_small, phase_shift, small_luma, small_to_frame
+from ..imaging.tracking import (FOLLOW_MIN_RESPONSE, follow_shift, frame_small_luma, frame_to_small, small_luma,
+                                small_to_frame)
 from .ephemeris import MoonView
 from .frame import MoonFrame
 from .maps import LunarMaps
@@ -39,11 +40,11 @@ def conformal(m: np.ndarray, scale: float | None = None) -> np.ndarray:
 
 SOLVE_WIDTH = 800  # px: the frame is shrunk to this width for the solve (the solver works at ~2 km/px)
 TRACK_WIDTH = 320  # px: small copies for following the shift between solves
-# Following by phase correlation, which is circular: after a move of 80 % of the frame (a mosaic step) it
-# can report -20 % with a response of ~0.07, and the labels would sit a whole frame off. Right matches gave
-# >= 0.16 up to moves of half the frame, and ~0.9 for the usual small drift. So: below MIN_RESPONSE never;
-# below STRONG_RESPONSE only a shift close to the last one followed (a jump that big is a slew: solve again)
-MIN_RESPONSE = 0.1
+# The matching is circular: after a move of 80 % of the frame (a mosaic step) it can report -20 % with a
+# response of up to 0.15, and the labels would sit a whole frame off. Right matches gave >= 0.21 for the usual
+# small drift (640 x 480, noisy, in 5" seeing; ~0.9 at full frame). So: below MIN_RESPONSE never; below
+# STRONG_RESPONSE only a shift close to the last one followed (a jump that big is a slew: solve again)
+MIN_RESPONSE = FOLLOW_MIN_RESPONSE
 STRONG_RESPONSE = 0.3
 JUMP = 0.15  # of the frame's shorter side, from the last shift followed
 # ... and never a shift of more than this much of the frame along either axis: the correlation is circular,
@@ -132,7 +133,7 @@ class MoonTracker:
                ) -> np.ndarray | None:
         """The content's shift (sensor px) of frame f against the solved frame, or None if the match is not
         to be trusted (see MIN_RESPONSE)."""
-        dx, dy, r = phase_shift(ref, small)
+        dx, dy, r = follow_shift(ref, small)
         if not (np.isfinite(r) and r >= MIN_RESPONSE and np.isfinite(dx) and np.isfinite(dy)):
             return None
         if abs(dx) > MAX_SHIFT * small.shape[1] or abs(dy) > MAX_SHIFT * small.shape[0]:
