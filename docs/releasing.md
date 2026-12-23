@@ -36,7 +36,7 @@ To try the builds without a release: *Actions → Release → Run workflow*; the
 the run's page for 7 days.
 
 The build also makes the Moon maps (21 MB, from 115 MB downloaded from NASA; `scripts/make_moon_maps.py`), on GitHub
-in a job of their own. If NASA's server does not answer, run that job again.
+in a job of their own. The tests there use them too. If NASA's server does not answer, run that job again.
 
 PyInstaller cannot cross-compile, so each archive is built on its own system. A Linux archive needs
 a system at least as new as the one it was built on: the x64 one is built on Ubuntu 22.04 (glibc 2.35), the

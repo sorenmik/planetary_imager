@@ -121,6 +121,7 @@ def test_after_a_goto_only_the_same_field_is_taken_for_it():
     """In a wrong field a shift is always found too, and over many frames its score is now and then good enough: once a
     click ended "centred" on a spot 700" away."""
     from planetary_imager.hardware.camera import Roi
+    from planetary_imager.lunar import maps
 
     sky = SimSky("moon")
     sky.optics.drift_ra = sky.optics.drift_dec = sky.optics.pe_amplitude = 0.0
@@ -146,6 +147,8 @@ def test_after_a_goto_only_the_same_field_is_taken_for_it():
             src.set_reference(ref, spot)
             assert src.jumped(f, tuple(p - p0)), to
             assert np.hypot(*(np.array(src.point) - spot - (p - p0))) < 6, to
+        if not maps.available():
+            pytest.skip("the Moon maps are not downloaded, and the made-up Moon has places that look alike")
         for to in ((-250, -330), (-300, 200)):  # another field, whatever was expected
             f, _ = frame(*to)
             for _ in range(60):

@@ -25,6 +25,7 @@ env:
 jobs:
   test:
     name: Test ${{ matrix.os }} (${{ matrix.part }}/4)
+    needs: moon-maps
     strategy:
       fail-fast: false
       matrix:
@@ -41,6 +42,12 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
+      # as in the program people download. Without them the simulator has a made-up Moon, and the plate solving is not
+      # tested
+      - uses: actions/download-artifact@v8
+        with:
+          name: moon-maps
+          path: src/planetary_imager/lunar/data
       - name: Qt's system libraries
         if: runner.os == 'Linux'
         run: |
@@ -56,7 +63,7 @@ jobs:
           python -m pytest -q -rfsR --reruns 2 --durations=5 "${files[@]}"
 
   moon-maps:
-    name: Moon maps (downloaded from NASA once for all builds)
+    name: Moon maps (downloaded from NASA once for all tests and builds)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
