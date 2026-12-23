@@ -1,6 +1,7 @@
 """Mount abstraction."""
 from __future__ import annotations
 
+import math
 import threading
 import time
 from abc import ABC, abstractmethod
@@ -8,6 +9,7 @@ from datetime import datetime, timezone
 
 DIRECTIONS = ("N", "S", "E", "W")
 SIDEREAL_ARCSEC_PER_S = 15.041
+MAX_OFFSET_DEG = 5.0  # a relative GoTo never needs more (the Moon is 0.5° wide): a bigger one is a wrong calibration
 SLEW_SPEEDS = (50, 75, 100, 150, 200)  # GoTo speed choices, % of the mount's GoTo rate (OnStep's presets)
 TRACK_RATES = ("sidereal", "lunar", "solar")
 MOVE_RATES = ("guide", "center", "find", "slew")  # the manual N/S/E/W buttons, slowest first
@@ -124,6 +126,17 @@ class Mount(ABC):
         mount cannot set it."""
         return False
 
+    def halt(self) -> Exception | None:
+        """Stop everything the mount is doing: a GoTo, button moves and guide pulses. Both commands are always
+        tried; returns the first error."""
+        err = None
+        for cmd in (self.abort, self.stop):
+            try:
+                cmd()
+            except Exception as e:  # noqa: BLE001
+                err = err or e
+        return err
+
     def goto_offset(self, d_ra_arcsec: float, d_dec_arcsec: float) -> None:
         """GoTo relative to the current position.
 
@@ -131,6 +144,9 @@ class Mount(ABC):
         callers calibrate the coordinate->pixel mapping empirically, so cos(dec) never matters.
         """
         ra, dec = self.get_radec()
+        sky = math.hypot(d_ra_arcsec * math.cos(math.radians(dec)), d_dec_arcsec) / 3600.0
+        if not sky <= MAX_OFFSET_DEG:  # (also refuses nan)
+            raise MountError(f"refused a relative GoTo of {sky:.1f}° (the most allowed is {MAX_OFFSET_DEG:g}°)")
         ra_new = (ra + d_ra_arcsec / 15.0 / 3600.0) % 24.0
         dec_new = max(-90.0, min(90.0, dec + d_dec_arcsec / 3600.0))
         self.goto(ra_new, dec_new)

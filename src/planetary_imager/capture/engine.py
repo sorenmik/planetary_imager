@@ -64,6 +64,10 @@ class RecordResult:
     segments: list = field(default_factory=list)  # every file of a capture cut into segments, in order
 
 
+SILENT_AFTER_S = 3.0  # no frame for this long: say so (later for long exposures or a slow camera, see _check_silence)
+STALLED_AFTER_S = 10.0  # ... and for this long: the recording ends, so that its file is finished
+
+
 class FrameTap:
     """A bounded per-consumer queue of processed frames."""
 
@@ -103,7 +107,10 @@ class _Recording:
         self.on_done = on_done
         self.q: queue.Queue = queue.Queue(maxsize=max(8, int(1.0e9 / max(1, frame_bytes))))
         self.enqueued = 0
-        self.dropped = 0
+        self.dropped = 0  # the write queue was full
+        self.camera_dropped = 0  # the camera's own count when the current file began
+        self.camera_lost = 0  # ... and the frames it lost in the files finished so far
+        self.why: str | None = None  # it was ended for this reason, before its time
         self.first_t: float | None = None
         self.last_t: float | None = None
         self.seg_first_t: float | None = None  # the first frame of the current segment
@@ -134,7 +141,10 @@ class CaptureEngine:
         self._last_frame_t: float | None = None
         self.on_record_done: list[Callable[[RecordResult], None]] = []
         self.last_result: RecordResult | None = None
-        self.error: str | None = None
+        self.error: str | None = None  # why the camera's last read failed
+        self.silent_s = 0.0  # no frame for this long although one was due (0: all is well)
+        self._interval_s = 0.0  # between the last two frames
+        self._wait_from = 0.0  # when the first frame was asked for (monotonic)
         # the planet's centre in every frame, for the seeing reading (imaging.seeing)
         self.seeing = SeeingMonitor()
         # the look-back buffer: the last lookback_s seconds of frames while not recording (0: off), at most
@@ -154,6 +164,8 @@ class CaptureEngine:
             return
         self.camera.start()
         self._stop.clear()
+        self._last_frame_t, self._wait_from, self._interval_s = None, time.monotonic(), 0.0
+        self.silent_s, self.error = 0.0, None
         self._thread = threading.Thread(target=self._acquire_loop, name="acquire", daemon=True)
         self._thread.start()
 
@@ -255,6 +267,7 @@ class CaptureEngine:
     def _begin(self, rec: _Recording) -> None:
         lb = self._lookback
         self._clear_lookback()
+        rec.camera_dropped = self.camera.dropped_frames()  # (it counts since the preview began)
         rec.open = True
         if rec.spec.lookback_s > 0 and lb:
             since, now = lb[-1].timestamp - rec.spec.lookback_s, _taken_with(lb[-1])
@@ -383,6 +396,7 @@ class CaptureEngine:
             # drain so the acquirer never blocks
             while not rec.q.empty():
                 rec.q.get_nowait()
+        err = err or rec.why
         if writer is not None:
             part = self._finish_file(rec, writer, tmp, first, last, n, meta, rec.dropped - drop0, err,
                                      len(rec.saved) + 1 if segmented else None, flog)
@@ -390,8 +404,8 @@ class CaptureEngine:
                 rec.saved.append(part)
             files = [r.path for r in rec.saved] if segmented else [part.path]
             dur = max(1e-6, last - start)
-            res = RecordResult(part.path, total, rec.dropped, dur, (total - 1) / dur if total > 1 else 0.0,
-                               error=err, segments=files)
+            res = RecordResult(part.path, total, rec.dropped + rec.camera_lost, dur,
+                               (total - 1) / dur if total > 1 else 0.0, error=err, segments=files)
         else:
             res = RecordResult(None, 0, rec.dropped, 0.0, 0.0, aborted=True, error=err,
                                segments=[r.path for r in rec.saved])
@@ -412,6 +426,10 @@ class CaptureEngine:
                      flog: FrameLog | None = None) -> RecordResult:
         """Close one SER file: its WinJUPOS name (from its own mid time), its .txt file and its frame log."""
         writer.close()
+        count = self.camera.dropped_frames()
+        lost = max(0, count - rec.camera_dropped)  # (less: the camera was restarted and counts from 0 again)
+        rec.camera_dropped, rec.camera_lost = count, rec.camera_lost + lost
+        dropped += lost
         mid = (first + last) / 2
         path = unique(tmp.parent / (winjupos_stem(rec.spec.target, mid, rec.spec.tag) + ".ser"))
         tmp.rename(path)
@@ -424,7 +442,7 @@ class CaptureEngine:
         dur = max(1e-6, last - first)
         info = {
             "Camera": self.camera.info.name, "Target": rec.spec.target, "Frames": n,
-            "Dropped": dropped + self.camera.dropped_frames(), "Duration_s": f"{dur:.2f}",
+            "Dropped": dropped, "Duration_s": f"{dur:.2f}",
             "FPS": f"{(n - 1) / dur:.2f}" if n > 1 else "0", "Start_UTC": _iso(first), "Mid_UTC": _iso(mid),
             "End_UTC": _iso(last), "Exposure_ms": meta["exposure_ms"], "Gain": meta["gain"],
             "ROI": f"{meta['roi'].x},{meta['roi'].y},{meta['roi'].w}x{meta['roi'].h} bin{meta['roi'].bin}",
@@ -449,6 +467,26 @@ class CaptureEngine:
         return RecordResult(path, n, dropped, dur, (n - 1) / dur if n > 1 else 0.0, error=err)
 
     # -- acquisition -----------------------------------------------------------------
+    def _check_silence(self) -> None:
+        """The camera sends nothing (unplugged, stalled): show it, and later end a running recording."""
+        since = time.monotonic() - (self._last_frame_t or self._wait_from)
+        if since < SILENT_AFTER_S:
+            return
+        exposure = self._latest_raw.exposure_us if self._latest_raw is not None else 0
+        try:
+            exposure = max(exposure, self.camera.get_control("exposure"))
+        except Exception:  # noqa: BLE001
+            pass
+        # (two exposures and the reading, or several times what a frame took until now: ASCOM cameras are slow)
+        limit = max(SILENT_AFTER_S, 2e-6 * exposure + 2.0, 4 * self._interval_s)
+        if since < limit:
+            return
+        self.silent_s, self.fps = since, 0.0
+        rec = self._rec
+        if rec is not None and rec.open and not rec.stopping and since > max(STALLED_AFTER_S, 2 * limit):
+            rec.why = f"no pictures from the camera for {since:.0f} s"
+            self._end_recording(rec)
+
     def _acquire_loop(self) -> None:
         while not self._stop.is_set():
             while not self._calls.empty():
@@ -460,15 +498,19 @@ class CaptureEngine:
             try:
                 f = self.camera.read_frame(timeout_ms=500)
             except Exception as e:  # noqa: BLE001
-                log.exception("read_frame")
+                if str(e) != self.error:  # (once, not 5 times a second while the camera is unplugged)
+                    log.exception("read_frame")
                 self.error = str(e)
+                self._check_silence()
                 time.sleep(0.2)
                 continue
             if f is None:
+                self._check_silence()
                 continue
+            self.silent_s, self.error = 0.0, None
             now = time.monotonic()
             if self._last_frame_t is not None:
-                dt = now - self._last_frame_t
+                dt = self._interval_s = now - self._last_frame_t
                 if dt > 0:
                     self.fps = 0.9 * self.fps + 0.1 / dt if self.fps else 1 / dt
             self._last_frame_t = now

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 
 import numpy as np
 
@@ -59,6 +60,8 @@ class ZwoCamera(PullVideoCamera):
                     caps[name] = ControlRange(name, c.MinValue, c.MaxValue, c.DefaultValue, bool(c.IsWritable),
                                               bool(c.IsAutoSupported), c.Description.decode(errors="replace"),
                                               _UNITS.get(name, ""))
+        if "ASI120" in self.info.name and "gain" in caps:  # the ASI120's gain (0-100) is not in 0.1 dB steps
+            caps["gain"] = replace(caps["gain"], unit="")
         # planetary defaults: no auto (setting a control's value also turns its auto off)
         for name in ("gain", "exposure", "wb_r", "wb_b", "bandwidth"):
             if name in caps and caps[name].writable:

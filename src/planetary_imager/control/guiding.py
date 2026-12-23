@@ -164,8 +164,18 @@ class CalibrationError(RuntimeError):
 
 def calibrate(mount: Mount, tap: FrameTap, src: PositionSource, step_ms: int = 1000, min_px: float = 40.0,
               max_steps: int = 15, log_cb: Callable[[str], None] | None = None,
-              sky: SkyAngle | None = None) -> Calibration:
+              sky: SkyAngle | None = None, stop: threading.Event | None = None) -> Calibration:
+    """Learn how the object moves on the sensor when the mount is nudged. `stop` ends it (CalibrationError)."""
     say = log_cb or (lambda s: log.info(s))
+    stop = stop or threading.Event()
+
+    def pulse(direction: str, ms: int) -> None:
+        if not stop.is_set():
+            mount.pulse_guide(direction, ms)
+            stop.wait(ms / 1000 + 0.05)
+            mount.wait_idle(timeout=30)
+        if stop.is_set():
+            raise CalibrationError("stopped")
     angle = sky.read() if sky is not None else None
     cols = []
     for plus, minus in (("E", "W"), ("N", "S")):
@@ -175,10 +185,8 @@ def calibrate(mount: Mount, tap: FrameTap, src: PositionSource, step_ms: int = 1
         total = 0
         p1 = p0
         for _ in range(max_steps):
-            mount.pulse_guide(plus, step_ms)
+            pulse(plus, step_ms)
             total += step_ms
-            time.sleep(step_ms / 1000 + 0.05)
-            mount.wait_idle(timeout=30)
             p1 = average_position(tap, src, seconds=0.4)
             if p1 is None:
                 raise CalibrationError("object lost during calibration")
@@ -194,9 +202,7 @@ def calibrate(mount: Mount, tap: FrameTap, src: PositionSource, step_ms: int = 1
         left = total
         while left > 0:
             ms = min(left, 5000)
-            mount.pulse_guide(minus, ms)
-            time.sleep(ms / 1000 + 0.05)
-            mount.wait_idle(timeout=30)
+            pulse(minus, ms)
             left -= ms
     cal = Calibration(np.column_stack(cols), angle)
     if abs(np.linalg.det(cal.J)) < 1e-9:
@@ -245,6 +251,10 @@ class LockOn:
         self._stop.clear()
         self._thread = threading.Thread(target=self._run, name="lock-on", daemon=True)
         self._thread.start()
+
+    def request_stop(self) -> None:
+        """Stop without waiting for it."""
+        self._stop.set()
 
     def stop(self) -> None:
         self._stop.set()
@@ -314,6 +324,8 @@ class LockOn:
                 ms_ra = float(np.clip(ms_ra, -self.s.max_pulse_ms, self.s.max_pulse_ms))
                 ms_dec = float(np.clip(ms_dec, -self.s.max_pulse_ms, self.s.max_pulse_ms))
                 self.last_pulses = (ms_ra, ms_dec)
+                if self._stop.is_set():
+                    break
                 if abs(ms_ra) >= 10:
                     self.mount.pulse_guide("E" if ms_ra > 0 else "W", int(abs(ms_ra)))
                 if abs(ms_dec) >= 10:

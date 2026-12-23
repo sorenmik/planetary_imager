@@ -74,6 +74,7 @@ OPTION_BITDEPTH = 0x06
 OPTION_TRIGGER = 0x0B
 OPTION_BLACKLEVEL = 0x15
 OPTION_BINNING = 0x17
+OPTION_UPSIDEDOWN = 0x23  # default 1 on Windows, 0 on Linux: then the ROI's y is counted from the bottom
 OPTION_NOPACKET_TIMEOUT = 0x2B
 OPTION_FLUSH = 0x3D
 OPTION_ZERO_PADDING = 0x78  # 0: the zeros in the high bits (data right-aligned), 1: in the low bits

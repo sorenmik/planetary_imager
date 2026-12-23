@@ -615,6 +615,7 @@ class MosaicRunner:
         self.state = "idle"
         self.current_tile: Tile | None = None
         self._stop = threading.Event()
+        self._return = True  # point back at the Moon's centre at the end
         self._thread: threading.Thread | None = None
         self.on_update: Callable[[], None] | None = None
         self.out_path: Path | None = None
@@ -635,11 +636,17 @@ class MosaicRunner:
 
     def start(self) -> None:
         self._stop.clear()
+        self._return = True
         self._thread = threading.Thread(target=self._run, name="mosaic", daemon=True)
         self._thread.start()
 
-    def stop(self) -> None:
+    def request_stop(self, return_to_centre: bool = True) -> None:
+        """Stop without waiting for it. return_to_centre=False: leave the mount where it is (the user stopped it)."""
+        self._return = self._return and return_to_centre
         self._stop.set()
+
+    def stop(self, return_to_centre: bool = True) -> None:
+        self.request_stop(return_to_centre)
         self.engine.stop_recording(wait=True)
         if self._thread:
             self._thread.join(timeout=30)
@@ -659,13 +666,18 @@ class MosaicRunner:
             raise _Stopped()
 
     # -- steps ---------------------------------------------------------------------
-    def _move(self, d_obj_px: np.ndarray) -> np.ndarray:
-        """GoTo so the object moves by d_obj_px; returns the commanded coordinate offset."""
-        cmd = np.array(self.cal.command_for(d_obj_px))
-        self.mount.goto_offset(cmd[0], cmd[1])
+    def _goto(self, dra: float, ddec: float) -> None:
+        """A relative GoTo (coordinate arcsec), until the picture is still."""
+        self._check_stop()
+        self.mount.goto_offset(dra, ddec)
         time.sleep(0.2)
         self.mount.wait_idle(timeout=120)
         self._sleep(self.s.settle_s)
+
+    def _move(self, d_obj_px: np.ndarray) -> np.ndarray:
+        """GoTo so the object moves by d_obj_px; returns the commanded coordinate offset."""
+        cmd = np.array(self.cal.command_for(d_obj_px))
+        self._goto(*cmd)
         return cmd
 
     def _sleep(self, s: float) -> None:
@@ -682,10 +694,7 @@ class MosaicRunner:
         if ref is None:
             raise RuntimeError("no frames")
         def go(dra: float, ddec: float) -> np.ndarray:
-            self.mount.goto_offset(dra, ddec)
-            time.sleep(0.2)
-            self.mount.wait_idle(timeout=120)
-            self._sleep(self.s.settle_s)
+            self._goto(dra, ddec)
             cur = average_ds(tap, self.s.preview_frames, k)
             dx, dy, resp = phase_shift(highpass(ref[0]), highpass(cur[0]))
             if resp < 0.03:
@@ -701,10 +710,13 @@ class MosaicRunner:
             cols.append((s_plus - s_minus) / (2 * off))
             self._say(f"goto calibration {'RA' if axis == 0 else 'Dec'}: "
                       f"{np.hypot(*cols[-1]) * off:.0f}px per {off:.0f}\"")
-            self.mount.goto_offset(*d)
-            time.sleep(0.2)
-            self.mount.wait_idle(timeout=120)
-            self._sleep(self.s.settle_s)
+            # the picture must have moved about as far as the mount was told to (RA: less, away from the equator);
+            # with a slipping clutch or a wrong scale the GoTos planned from it would go anywhere
+            moved = float(np.hypot(*cols[-1])) * self.scale
+            if not (0.6 if axis else 0.5) < moved < 1.6:
+                raise RuntimeError(f"calibration: the picture moved {moved * 100:.0f} % of what the mount was told. Is "
+                                   "the clutch tight, and are focal length and pixel size right (Setup)?")
+            self._goto(*d)
         self.cal = GotoCalibration(np.column_stack(cols))
         ang = math.degrees(math.atan2(self.cal.G[1, 0], self.cal.G[0, 0]))
         self._say(f"goto calibration done: RA axis at {ang:.1f}° on the sensor")
@@ -746,7 +758,8 @@ class MosaicRunner:
             self._say(f"mosaic error: {e}")
         finally:
             self.engine.remove_tap(tap)
-            self._return_to_centre()
+            if self._return:
+                self._return_to_centre()
             if self.live is not None:
                 self.live.stop()
             self._save(t_start)
@@ -864,6 +877,8 @@ class MosaicRunner:
             self.mount.goto_offset(dra, ddec)
             time.sleep(0.2)
             self.mount.wait_idle(timeout=120)
+            if not self._return:  # (stopped on the way)
+                return
             self.current = np.zeros(2)
             self._say("back at the Moon's centre")
         except Exception:  # noqa: BLE001

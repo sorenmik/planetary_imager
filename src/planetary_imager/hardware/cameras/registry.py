@@ -204,6 +204,8 @@ def legacy_key(choice: str) -> str:
 def migrate(settings) -> None:
     """Bring older settings to the keys and the per-maker library paths."""
     settings.camera_choice = legacy_key(settings.camera_choice or "") or "sim:ASI178MC"
+    if settings.camera_choice.startswith("sim:") and getattr(settings, "controls_backend", "") == "zwo":
+        settings.controls_backend = "sim"  # (saved as ZWO's until 0.1.0: tried on the simulator, not for a camera)
     if getattr(settings, "guide_cal_camera", ""):
         settings.guide_cal_camera = legacy_key(settings.guide_cal_camera)
     paths = dict(getattr(settings, "sdk_paths", None) or {})

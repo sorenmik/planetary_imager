@@ -73,6 +73,10 @@ class ToupCamera(PullVideoCamera):
             s.set_resolution(self.h, 0)  # the largest
             s.set_option(self.h, sdk.OPTION_RAW, 1)
             try:
+                s.set_option(self.h, sdk.OPTION_UPSIDEDOWN, 0)
+            except sdk.ToupError:
+                pass
+            try:
                 s.set_option(self.h, sdk.OPTION_TRIGGER, 0)  # video
             except sdk.ToupError:
                 pass

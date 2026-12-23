@@ -119,6 +119,19 @@ def test_touptek_disconnect_is_reported():
         cam.close()
 
 
+def test_touptek_picture_is_the_right_way_up():
+    """The SDK turns it upside down on Windows by default, and counts the ROI's y from the bottom then."""
+    from planetary_imager.hardware.cameras.touptek import sdk as tp
+
+    toup = FakeToupSdk()
+    cam = _toup(toup)
+    cam.open()
+    try:
+        assert cam.sdk.handles[cam.h]["opt"][tp.OPTION_UPSIDEDOWN] == 0
+    finally:
+        cam.close()
+
+
 def test_touptek_brands():
     from planetary_imager.hardware.cameras.touptek import sdk as tp
 
@@ -212,6 +225,10 @@ def test_zwo_serial_and_units():
     cam = ZwoCamera(0, asi=FakeAsiSdk(serials=False))
     cam.open()
     assert cam.info.serial == ""
+    cam.close()
+    cam = ZwoCamera(0, asi=FakeAsiSdk([FakeSensor(fake_info("ZWO ASI120MM", 1280, 960, 3.75))]))
+    cam.open()
+    assert cam.controls()["gain"].unit == ""  # the ASI120's gain (0-100) is not in 0.1 dB steps
     cam.close()
 
 
@@ -367,6 +384,20 @@ def test_legacy_settings_are_migrated():
     s.camera_choice = ""
     registry.migrate(s)
     assert s.camera_choice == "sim:ASI178MC"
+
+
+def test_values_tried_on_the_simulator_are_not_for_a_real_camera():
+    from planetary_imager.gui.panels import controls_family
+
+    assert controls_family("sim:ASI178MC") != controls_family("zwo:ASI120MM") == controls_family("")
+    assert controls_family("altaircam:X") == controls_family("toupcam:Y")
+    s = Settings()
+    s.camera_choice, s.controls_backend = "sim:ASI178MC", "zwo"  # as saved before
+    registry.migrate(s)
+    assert s.controls_backend == "sim"
+    s.camera_choice, s.controls_backend = "zwo:ASI120MM", "zwo"
+    registry.migrate(s)
+    assert s.controls_backend == "zwo"
 
 
 def test_settings_file_migrates(tmp_path):

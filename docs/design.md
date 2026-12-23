@@ -486,6 +486,7 @@ Rules every driver keeps:
   the mount points (`goto_offset`), so a mount's epoch (J2000 or JNow) or a constant offset in its RA/Dec
   does not matter.
 * **All I/O is thread-safe**: one lock per connection (or one thread, for COM).
+* **`abort` and `stop` leave the mount tracking**, and `abort` also ends a guide pulse (`PulseTimer.cancel`).
 
 ### LX200 family (OnStep, ZWO AM, Meade)
 
@@ -1932,7 +1933,18 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
 * Background threads never touch widgets: they hand results to the GUI through a Qt signal
   (`Bridge.call`) or through state the GUI reads on its timers.
 * Stopping always happens in this order: controllers, then recording (the file is closed cleanly), then
-  the stream, then the camera.
+  the stream, then the camera. Each step runs even when the one before failed.
+* **The mount stops first.** `MountPanel.stop_everything` (the ■ button, *Disconnect*, closing the program)
+  tells lock-on, centring, a calibration and the mosaic to send nothing more (`request_stop`), halts the mount
+  (`Mount.halt`: `abort` for a GoTo, `stop` for button moves, both always tried), waits for them outside the
+  window's thread, and halts once more for a move one of them had just begun. Most mounts finish a move by
+  themselves after the link is closed. A mosaic stopped this way does not point back at the Moon's centre.
+* **A relative GoTo of more than 5° is refused** (`mount.MAX_OFFSET_DEG`; the Moon is half a degree wide): it can
+  only come from a wrong calibration. The mosaic also checks that the picture moved about as far as the mount
+  was told to (a slipping clutch, a wrong focal length) before it plans any GoTo from it.
+* **A camera that goes silent** (`CaptureEngine._check_silence`): after 3 s (more for long exposures or a slow
+  camera) the status bar and the messages say so; after 10 s a running recording ends, so its file is finished
+  and the reason is reported.
 * Recording has priority: auto exposure never changes exposure or gain inside a SER file, analysis tabs
   pause, the preview slows down, and plate solves pause (following continues).
 
@@ -1970,7 +1982,8 @@ keeps them away from the real `config/settings.json`):
 | `test_update.py` | version order, GitHub's answers (release, pre-release, none, errors), the update bar (shown, skipped, hidden while recording, offline), the version in a recording's `.txt` |
 | `test_bodies.py` | planets and the Sun against JPL Horizons (position, size, central meridian, tilt, axis angle), Galilean and Saturn's moons against Horizons, moon events, the rotation limit against Tanga's rule, the Great Red Spot's transit and its online sources (saved answers), the Object view's orientation and rotation arrow, the simulator's planet and Sun scenes |
 | `test_scale.py` | the limb of rendered planets (full, gibbous, crescent, nearly full), the scale measured on the simulated camera with a wrong Barlow, what cannot be measured (Saturn, over-exposed, blurred, cut by the frame, no frames), the Moon close-up scale search |
-| `test_gui_use.py` | the window in use: where a recording was saved, a recording that fails reported and not repeated for ever, the mouse wheel scrolling a tab without changing a value, *Go to* with a name as typed |
+| `test_gui_use.py` | the window in use: where a recording was saved, a recording that fails reported and not repeated for ever, the mouse wheel scrolling a tab without changing a value, *Go to* with a name as typed; the ■ button during a GoTo and a calibration, the mount stopped on disconnect and on closing, an unplugged camera |
+| `test_stop.py` | stopping: `halt`, the limit on a relative GoTo, long guide pulses, Sky-Watcher tracking on after a disconnect; a calibration and a mosaic stopped, a slipping clutch; a camera that goes silent during a recording; the dropped-frame count |
 | `test_live_view.py` | the zoom steps with Fit in its place; zooming out through 100 % to 12.5 %, the label and the sky per screen pixel; the point under the pointer kept; drag to pan (clamped at the edges) without a click; a click sent after the double-click wait; double-click Fit ↔ 100 % without a click |
 | `test_gui.py` | the whole window: connect, preview, tabs, recording; tooltips everywhere; crop margin; detaching tabs; ADC arrow; Setup tab scale; mosaic map; Moon labels only on a followed Moon; the object picker, Object view and rotation warning; measuring the image scale and using it |
 

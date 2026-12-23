@@ -26,6 +26,7 @@ import numpy as np
 from ..camera import Camera, Frame, Roi
 
 OK, WARN, FAIL, INFO, SKIP = "OK", "WARN", "FAIL", "INFO", "SKIP"
+STALE_FRAMES = 4  # after an ROI move: the last of this many is judged
 
 
 @dataclass
@@ -277,14 +278,16 @@ class Probe:
         for x, y in targets:
             t0 = time.monotonic()
             moved = cam.move_roi(int(x), int(y))
-            got = self._frames(1, moved, timeout_s=self.move_timeout_s)
+            self._frames(1, moved, timeout_s=self.move_timeout_s)
+            waits.append(time.monotonic() - t0)
+            # the first ones may still show the old place: read before the move, and labelled with the new ROI
+            got = self._frames(STALE_FRAMES, moved, timeout_s=self.move_timeout_s)
             if not got:
                 self.add(name, FAIL, f"no frame with the moved ROI ({moved.x}, {moved.y}) within "
                                      f"{self.move_timeout_s:g} s")
                 cam.stop()
                 return
-            waits.append(time.monotonic() - t0)
-            tpl = got[0].data.astype(np.float32)
+            tpl = got[-1].data.astype(np.float32)
             if tpl.std() < 1.5:  # a flat patch (sky, a wall): nothing to find it by
                 unjudged += 1
                 continue

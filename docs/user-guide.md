@@ -452,7 +452,9 @@ keep working without a new calibration.
 slower moves shake the telescope less. Only OnStep and the simulated mount take it from here; other mounts
 keep the speed set on the mount.
 
-**Manual**: the N/S/E/W buttons move the mount while held down, at the chosen rate. **Tracking** sets the
+**Manual**: the N/S/E/W buttons move the mount while held down, at the chosen rate. **■** stops everything:
+a GoTo, button moves, lock-on, a calibration and a mosaic. The mount stays where it is and goes on tracking
+(*Disconnect mount* and closing the program stop it in the same way). **Tracking** sets the
 tracking rate (sidereal, lunar, solar), and **Tracking on** starts or stops tracking; it shows the
 mount's own state and is greyed out when the mount cannot tell. Through ASCOM the buttons' east/west (or
 north/south) can be swapped on some drivers, because ASCOM leaves the direction to the driver; lock-on
@@ -653,6 +655,8 @@ Which other cameras are planned: [README](../README.md#supported-hardware) and
 | The mosaic stops: "could not find where on the Moon the telescope points" | As for a failing plate solve (above). Or start it from a part of the Moon with more detail than a smooth mare. |
 | No Moon labels | Capture → Object must be *Surface*; the preview must run; the Moon maps must have finished downloading (see the messages). |
 | "Calibrate first" / click does nothing | Calibrate on the Mount tab; a click centres only in Surface mode and not while recording. |
+| "No pictures from the camera" | Its cable or USB port: disconnect and connect it again. A running recording ends after 10 s and keeps the frames it has. |
+| "Refused a relative GoTo" / "the picture moved … of what the mount was told" | The mount's clutches are tight, and focal length, Barlow and pixel size are right (Setup tab); then calibrate again. |
 | Frames dropped while recording | The disk is too slow: watch the queue % in the status bar; use a smaller ROI or 8 bit. |
 | Lock-on drifts away after turning the camera | Calibrate again (the calibration is in pixels). |
 | The Object view is turned or mirrored wrong | Calibrate lock-on (Mount tab); without it, drag the picture to match and use ⇋ (or set it on the Setup tab). |

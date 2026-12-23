@@ -186,10 +186,10 @@ def fmt_duration_s(s: float) -> str:
 
 
 def controls_family(camera_key: str) -> str:
-    """Cameras whose gain, offset, white balance and bandwidth mean the same: the simulator is ZWO-like, the
-    ToupTek-made brands share one SDK."""
+    """Cameras whose gain, offset, white balance and bandwidth mean the same: the ToupTek-made brands share one
+    SDK. (The simulator's scales are ZWO's, but values tried on it are not for a real camera.)"""
     backend = camera_key.split(":", 1)[0]
-    if backend in ("sim", "zwo", ""):
+    if backend == "":
         return "zwo"
     from ..hardware.cameras.registry import BACKENDS
 
@@ -1703,8 +1703,9 @@ class MountPanel(Panel):
         stop = QPushButton("■")
         stop.setFixedSize(44, 32)
         stop.setAccessibleName("Stop mount")
-        tip(stop, "Stop all manual mount motion.")
-        stop.clicked.connect(lambda: self._stop(None))
+        tip(stop, "Stop the mount: a GoTo, button moves, lock-on, a calibration and a mosaic. The mount stays where "
+                  "it is and goes on tracking.")
+        stop.clicked.connect(lambda: self.stop_everything())
         grid.addWidget(stop, 1, 1)
         tip(self.rate, "Speed of the N/S/E/W buttons: guide (slowest, for fine centring), center, find, "
                        "slew (fastest).")
@@ -1791,6 +1792,7 @@ class MountPanel(Panel):
         self.cal_b.clicked.connect(self.calibrate)
         self.lock_b.toggled.connect(self.toggle_lock)
         self._centring = None  # one-off LockOn that brings a clicked spot to the centre
+        self._cal_stop = threading.Event()  # ends a running calibration
         self._reaiming = False  # a clicked spot is on its way to the centre (stabiliser paused)
         tip(self.pos_label, "Mount position (RA / Dec) as reported by the mount.")
         tip(self.track_label, "What lock-on follows, set by the Object switch on the Capture tab:\n"
@@ -1835,6 +1837,41 @@ class MountPanel(Panel):
                 m.stop(d)
             except Exception as e:  # noqa: BLE001
                 self.win.log(f"stop: {e}")
+
+    def stop_everything(self, wait: bool = False) -> None:
+        """Stop the mount and everything in the program that moves it. `wait`: until all of it has ended."""
+        m = self.ctx.mount
+        if m is None:
+            return
+        lock, mosaic, movers = self.ctx.lock, self.ctx.mosaic, []
+        # first nothing new may be sent, then the mount stops
+        self._cal_stop.set()
+        for lk in (lock, self._centring):
+            if lk is not None:
+                lk.request_stop()
+                movers.append(lk.stop)
+        if mosaic is not None and mosaic.active:
+            mosaic.request_stop(return_to_centre=False)
+            movers.append(lambda: mosaic.stop(return_to_centre=False))
+        errors = [m.halt()]
+
+        def finish() -> None:
+            for stop in movers:
+                stop()
+            if movers:
+                errors.append(m.halt())  # (a move that one of them had just begun)
+            if lock is not None:
+                self.win.bridge.call.emit(lambda: self.ctx.lock is lock and self.lock_b.setChecked(False))
+            err = next((e for e in errors if e is not None), None)
+            if err is not None:
+                self.win.log_threadsafe(f"⚠ The mount did not confirm the stop: {err}. If it still moves, switch off "
+                                        "its power.")
+
+        if wait:
+            finish()
+        else:  # (a mosaic in the middle of a plate solve needs seconds: not in the window's thread)
+            threading.Thread(target=finish, name="mount-stop", daemon=True).start()
+        self.win.log("Mount stopped")
 
     def _track(self, rate: str) -> None:
         m = self.ctx.mount
@@ -2026,11 +2063,12 @@ class MountPanel(Panel):
             return
         self.cal_b.setEnabled(False)
         self.cal_info.setText("calibrating…")
+        stop = self._cal_stop = threading.Event()
 
         def run():
             tap = eng.add_tap(32)
             try:
-                cal = calibrate(m, tap, src, log_cb=self.win.log_threadsafe, sky=self.ctx.sky_angle)
+                cal = calibrate(m, tap, src, log_cb=self.win.log_threadsafe, sky=self.ctx.sky_angle, stop=stop)
                 self.ctx.calibration = cal
                 self.win.bridge.call.emit(lambda: (self._show_cal(cal), self._store_cal(cal)))
             except Exception as e:  # noqa: BLE001

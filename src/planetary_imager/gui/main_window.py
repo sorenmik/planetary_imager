@@ -169,6 +169,7 @@ class MainWindow(QMainWindow):
         self.mount_btn.setCheckable(True)
         self._mount_connecting = None  # the connect running in the background (a token), None when none
         self._failed_box: QMessageBox | None = None  # see recording_failed
+        self._was_silent = False  # the camera sent no pictures at the last look
         self.preview_btn = QPushButton("▶ Preview")
         self.preview_btn.setCheckable(True)
         self.rec_btn = QPushButton("● Record")
@@ -849,11 +850,8 @@ class MainWindow(QMainWindow):
         ctx, s = self.ctx, self.ctx.settings
         if not on:
             self._mount_connecting = None  # a connect still running is dropped when it finishes
-            if ctx.lock:
-                self.mount_panel.lock_b.setChecked(False)
-            if ctx.mosaic and ctx.mosaic.active:
-                ctx.mosaic.stop()
             if ctx.mount:
+                self.mount_panel.stop_everything(wait=True)  # (else a move goes on after the link is closed)
                 try:
                     ctx.mount.disconnect()
                 except Exception:  # noqa: BLE001
@@ -1287,8 +1285,11 @@ class MainWindow(QMainWindow):
             self._failed_box.close()  # (one at a time, the newest)
         what = f"The recording broke off after {frames} frames" if frames else "Nothing was recorded"
         self._failed_box = box = QMessageBox(
-            QMessageBox.Icon.Warning, "Recording", f"{what}:\n{why}\n\nCheck the output folder on the Capture tab and "
-            "the free disk space.", QMessageBox.StandardButton.Ok, self)
+            QMessageBox.Icon.Warning, "Recording", f"{what}:\n{why}\n\nCheck "
+            + ("the camera's cable, then disconnect and connect it again."
+               if self.ctx.engine is not None and self.ctx.engine.silent_s else
+               "the output folder on the Capture tab and the free disk space."),
+            QMessageBox.StandardButton.Ok, self)
         box.open()  # (not exec: the live view goes on)
 
     def _clicked(self, x: float, y: float) -> None:
@@ -1463,11 +1464,18 @@ class MainWindow(QMainWindow):
         eng = ctx.engine
         if eng is None:
             self.st_fps.setText("–")
+            self._was_silent = False
             return
         f = eng.latest()
         roi = f"{f.data.shape[1]}×{f.data.shape[0]}" if f is not None else ""
-        self.st_fps.setText(f"{eng.fps:6.1f} fps  {roi}  frames {eng.frames}  "
+        self.st_fps.setText(f"⚠ no pictures for {eng.silent_s:.0f} s" if eng.silent_s else
+                            f"{eng.fps:6.1f} fps  {roi}  frames {eng.frames}  "
                             f"dropped {ctx.camera.dropped_frames() if ctx.camera else 0}")
+        if bool(eng.silent_s) != self._was_silent:
+            self._was_silent = bool(eng.silent_s)
+            self.log(f"⚠ No pictures from the camera for {eng.silent_s:.0f} s. Check its cable, then disconnect and "
+                     f"connect it again.{' (' + eng.error + ')' if eng.error else ''}" if eng.silent_s
+                     else "The camera sends pictures again")
         rs = eng.record_status()
         busy = eng.recording or (ctx.sequencer is not None and ctx.sequencer.active)
         self.rec_btn.setChecked(busy)
@@ -1482,6 +1490,8 @@ class MainWindow(QMainWindow):
             self._tabs_fitted = True
             QTimer.singleShot(0, self._fit_tabs_width)
 
+
+
     def _fit_tabs_width(self) -> None:
         """Make the side pane just wide enough to show every tab (no scroll arrows in the tab bar)."""
         bar = self.tabs.tabBar()
@@ -1495,24 +1505,19 @@ class MainWindow(QMainWindow):
     def closeEvent(self, e) -> None:  # noqa: N802
         ctx = self.ctx
         self._mount_connecting = None  # a connect still running lets go of the mount when it finishes
-        try:
-            if ctx.lock:
-                ctx.lock.stop()
-            if ctx.mosaic and ctx.mosaic.active:
-                ctx.mosaic.stop()
-            self.moon._stop_tracker()
-            if ctx.sequencer and ctx.sequencer.active:
-                ctx.sequencer.stop()
-            if ctx.engine:
-                ctx.engine.stop()
-            if ctx.camera:
-                ctx.camera.close()
-            if ctx.mount:
-                ctx.mount.disconnect()
-            if ctx.fake_server:
-                ctx.fake_server.close()
-        finally:
-            self.save_settings()
+        # the mount first, and each step on its own: one that fails must not leave the mount moving or a file open
+        steps = [lambda: self.mount_panel.stop_everything(wait=True), self.moon._stop_tracker]
+        if ctx.sequencer and ctx.sequencer.active:
+            steps.append(ctx.sequencer.stop)
+        steps += [x.stop for x in (ctx.engine,) if x]
+        steps += [x.close for x in (ctx.camera,) if x]
+        steps += [x.disconnect for x in (ctx.mount,) if x]
+        steps += [x.close for x in (ctx.fake_server,) if x]
+        for step in steps + [self.save_settings]:
+            try:
+                step()
+            except Exception:  # noqa: BLE001
+                log.exception("closing")
         super().closeEvent(e)
 
     def save_settings(self) -> None:

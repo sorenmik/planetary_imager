@@ -230,6 +230,7 @@ class Lx200Mount(Mount):
         return self.command(":D#", "hash").strip() != ""
 
     def abort(self) -> None:
+        self._pulses.cancel()  # (the rest of a long pulse; a timed move's end is this very command)
         self.command(":Q#")
 
     def set_tracking_rate(self, rate: str) -> None:

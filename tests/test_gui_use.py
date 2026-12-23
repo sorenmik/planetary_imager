@@ -107,3 +107,90 @@ def test_go_to_takes_the_name_as_typed(app, window):
     moon.find.setText("Nowhere at all")
     moon.goto_target()
     assert moon.target is None and "no feature called “Nowhere at all”" in window.logbox.toPlainText()
+
+
+@pytest.fixture
+def with_mount(app, window):
+    window.mount_combo.setCurrentText("Simulator")
+    window.mount_btn.setChecked(True)
+    assert window.ctx.mount is not None
+    window.ctx.sky.optics.goto_deg_s = 1.0
+    window.ctx.settings.slew_percent = 100
+    return window.ctx.mount
+
+
+def _stop_button(window):
+    from PySide6.QtWidgets import QPushButton
+
+    return next(b for b in window.mount_panel.findChildren(QPushButton) if b.accessibleName() == "Stop mount")
+
+
+def test_stop_button_stops_a_goto(app, window, with_mount):
+    m = with_mount
+    dec = m.true_radec()[1]
+    m.goto_offset(0, 4 * 3600)
+    pump(app, 0.5)
+    assert m.is_slewing()
+    _stop_button(window).click()
+    assert not m.is_slewing()
+    at = m.true_radec()[1]
+    pump(app, 0.5)
+    assert m.true_radec()[1] == pytest.approx(at, abs=1e-4) and at < dec + 2
+
+
+def test_stop_button_stops_a_calibration(app, window, with_mount):
+    m = with_mount
+    pulses = []
+    pulse = m.pulse_guide
+    m.pulse_guide = lambda d, ms: (pulses.append(d), pulse(d, ms))
+    window.mount_panel.calibrate()
+    assert pump(app, 20, lambda: pulses)
+    _stop_button(window).click()
+    assert pump(app, 10, lambda: window.mount_panel.cal_b.isEnabled())
+    assert len(pulses) == 1 and window.ctx.calibration is None
+    assert "Calibration failed: stopped" in window.logbox.toPlainText()
+
+
+@pytest.mark.parametrize("how", ["close", "disconnect"])
+def test_mount_is_stopped_before_the_link_closes(app, window, with_mount, how):
+    """A direction button held down (or a GoTo): without a stop the mount would move on by itself."""
+    m = with_mount
+    calls = []
+    for name in ("abort", "stop", "disconnect"):
+        real = getattr(m, name)
+        setattr(m, name, lambda *a, _n=name, _r=real: (calls.append(_n), _r(*a))[1])
+    window.mount_panel._move("E")
+    if how == "close":
+        window.close()
+    else:
+        window.mount_btn.setChecked(False)
+    assert calls[-1] == "disconnect" and {"abort", "stop"} <= set(calls[:-1])
+    a = m.true_radec()[0]
+    time.sleep(0.2)
+    assert abs(m.true_radec()[0] - a) * 54000 < 1
+
+
+def test_closing_goes_on_after_a_failure(app, window, with_mount):
+    m, cam = with_mount, window.ctx.camera
+    m.abort = m.stop = lambda *a: (_ for _ in ()).throw(RuntimeError("no answer"))
+    window.moon._stop_tracker = m.abort
+    done = []
+    window.save_settings = lambda: done.append("settings")
+    close = cam.close
+    cam.close = lambda: (done.append("camera"), close())
+    window.close()
+    assert {"settings", "camera"} <= set(done) and not window.ctx.engine.running
+
+
+def test_unplugged_camera_is_told(app, window, monkeypatch):
+    from planetary_imager.capture import engine
+
+    monkeypatch.setattr(engine, "SILENT_AFTER_S", 0.5)
+    cam = window.ctx.camera
+    read = cam.read_frame
+    cam.read_frame = lambda timeout_ms=1000: time.sleep(0.05)
+    assert pump(app, 15, lambda: "No pictures from the camera" in window.logbox.toPlainText())
+    assert "no pictures" in window.st_fps.text()
+    cam.read_frame = read
+    assert pump(app, 15, lambda: "sends pictures again" in window.logbox.toPlainText())
+    assert "fps" in window.st_fps.text()

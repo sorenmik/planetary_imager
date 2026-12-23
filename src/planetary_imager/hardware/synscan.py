@@ -122,6 +122,7 @@ class SkyWatcherMount(Mount):
         self._lon = longitude
         self._lst_fn = lst  # a different clock for the sidereal time (the simulator's)
         self._pulses = PulseTimer()
+        self._resume_thread: threading.Thread | None = None
         self.product = ""
         self.cpr = [0, 0]
         self.tmr = 0
@@ -281,6 +282,9 @@ class SkyWatcherMount(Mount):
     def disconnect(self) -> None:
         self._abort.set()
         self._pulses.cancel()
+        t = self._resume_thread
+        if t is not None:
+            t.join(5.0)  # (stopped a moment ago: the mount goes on tracking the sky after the program is closed)
         with self._lock:
             if self._t:
                 self._t.close()
@@ -413,6 +417,11 @@ class SkyWatcherMount(Mount):
         self.command("K", 1)
         self.command("K", 2)
 
+        self._resume_tracking()
+
+    def _resume_tracking(self) -> None:
+        """Track again once the RA axis stands still (slowing down from a fast move takes a moment)."""
+
         def resume() -> None:
             try:
                 self._join_goto()
@@ -421,7 +430,8 @@ class SkyWatcherMount(Mount):
             except MountError:
                 log.exception("Sky-Watcher: tracking after a stop")
 
-        threading.Thread(target=resume, daemon=True, name="skywatcher-resume").start()
+        self._resume_thread = threading.Thread(target=resume, daemon=True, name="skywatcher-resume")
+        self._resume_thread.start()
 
     # -- tracking and manual moves ---------------------------------------------------
     def set_tracking_rate(self, rate: str) -> None:
@@ -453,15 +463,7 @@ class SkyWatcherMount(Mount):
         if 1 in axes:
             st = self._status(1)
             if st.running and (st.fast or not st.tracking_mode):
-                self.command("K", 1)  # slowing down from a fast move takes a moment: resume tracking after it
-
-                def resume() -> None:
-                    try:
-                        self._stop_wait(1)
-                        self._track()
-                    except MountError:
-                        log.exception("Sky-Watcher: tracking after a move")
-
-                threading.Thread(target=resume, daemon=True, name="skywatcher-resume").start()
+                self.command("K", 1)
+                self._resume_tracking()
             else:
                 self._track()

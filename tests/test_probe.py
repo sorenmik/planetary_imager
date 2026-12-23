@@ -48,6 +48,20 @@ class StillScene:
         return top if self.right_aligned else top << (16 - info.bit_depth)
 
 
+class LateScene(StillScene):
+    """Each picture is two frames old, though labelled with the ROI of now: the camera's own buffers."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._late: list[tuple] = []
+
+    def render(self, info, roi: Roi, *settings) -> np.ndarray:
+        if self._late and (self._late[-1][0].w, self._late[-1][0].h, self._late[-1][0].bin) != (roi.w, roi.h, roi.bin):
+            self._late.clear()  # (a new size restarts the camera)
+        self._late.append((roi, *settings))
+        return super().render(info, *self._late.pop(0) if len(self._late) > 2 else self._late[0])
+
+
 def _zwo(scene: StillScene) -> ZwoCamera:
     return ZwoCamera(0, asi=FakeAsiSdk([FakeSensor(fake_info("ZWO ASI462MC"), scene)]))
 
@@ -76,6 +90,12 @@ def test_probe_passes_a_good_camera():
     assert res["Restart"][0].status == OK
     rates = res["Frame rate"][0].detail
     assert "full bin 2" in rates and "16 bit" in rates
+
+
+def test_probe_leaves_out_frames_from_before_a_move():
+    res = _run(_zwo(LateScene()))
+    assert res["ROI bin 1"][0].status == OK, res["ROI bin 1"][0].detail
+    assert res["ROI bin 2"][0].status == OK, res["ROI bin 2"][0].detail
 
 
 def test_probe_finds_a_start_in_unbinned_pixels():
