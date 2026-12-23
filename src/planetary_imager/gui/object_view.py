@@ -16,6 +16,7 @@ import logging
 import math
 import threading
 import time
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -33,7 +34,8 @@ log = logging.getLogger(__name__)
 
 CANVAS = 232  # px, the picture
 REFRESH_S = 2.0  # how often the picture is drawn again
-EVENTS_EVERY_S = 600.0  # Jupiter's moon events: searched again this often
+EVENTS_HOURS = 12.0  # Jupiter's moon events: how far ahead they are searched
+EVENTS_EVERY = timedelta(minutes=10)  # ... and how often, in the time shown (the simulator's can jump)
 # the rows shown without the details (the ⓘ button shows all)
 KEY_ROWS = ("Size", "Phase", "Altitude", "Central meridian", "Great Red Spot", "Libration",
             "Sunspot groups", "Longest capture", "Jet stream")
@@ -285,8 +287,7 @@ class ObjectView(QFrame):
         self._busy = False
         self._last = 0.0
         self._events: list | None = None
-        self._events_at = 0.0
-        self._events_key = ""
+        self._events_from: datetime | None = None  # the time shown when they were searched
         self._events_busy = False
         self._bv = None
         view.installEventFilter(self)
@@ -425,39 +426,43 @@ class ObjectView(QFrame):
 
     def _maybe_events(self, bv) -> None:
         """Jupiter's moons: transits, shadows, eclipses and occultations in the next 12 hours (searched in a
-        thread every 10 minutes)."""
-        if bv.body.key != "jupiter":
+        thread every 10 minutes, and at once when the simulated time was changed)."""
+        if bv.body.key != "jupiter" or self._events_busy:
             return
-        k = f"{bv.when:%Y%m%d%H}"
-        if self._events_busy or (time.monotonic() - self._events_at < EVENTS_EVERY_S and self._events_key[:8] == k[:8]
-                                 and self._events is not None):
+        if self._events_from is not None and timedelta(0) <= bv.when - self._events_from < EVENTS_EVERY:
             return
         self._events_busy = True
-        self._events_at = time.monotonic()
-        self._events_key = k
 
         def run() -> None:
             from ..bodies.moons import events
 
             try:
-                ev = events(bv.when, 12.0)
+                ev = events(bv.when, EVENTS_HOURS)
             except Exception:  # noqa: BLE001
+                log.exception("Jupiter's moon events")
                 ev = []
 
             def done() -> None:
-                self._events, self._events_busy = ev, False
+                self._events, self._events_from, self._events_busy = ev, bv.when, False
                 self._facts_from(self._bv)
 
             _post(self.win, done)
 
         threading.Thread(target=run, name="moon-events", daemon=True).start()
 
+    def _next_events(self, bv) -> list | None:
+        """The events still to come at the time shown; None while they are being searched for that time."""
+        t0 = self._events_from
+        if bv.body.key != "jupiter" or t0 is None or not t0 <= bv.when < t0 + timedelta(hours=EVENTS_HOURS):
+            return None
+        return [e for e in self._events if e.when >= bv.when]
+
     def _facts_from(self, bv) -> None:
         if bv is None:
             return
         from ..bodies.info import capture_warning, info_lines
 
-        ctx = self.win.info_context(bv, self._events if bv.body.key == "jupiter" else None)
+        ctx = self.win.info_context(bv, self._next_events(bv))
         rows = info_lines(bv, ctx)
         if not self.info_b.isChecked():
             rows = [r for r in rows if r[0] in KEY_ROWS]

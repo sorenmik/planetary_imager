@@ -1,9 +1,9 @@
 """Moons of the planets: where they are next to the disk, and their shadows on it.
 
-* Jupiter's Galilean moons: Meeus, "Astronomical Algorithms" ch. 44, the lower-accuracy method (the main
-  mutual perturbations; a few hundredths of Jupiter's radius).
-* The bright moons of Saturn, Uranus and Neptune: mean Keplerian orbits with turning nodes and apsides,
-  fitted to JPL Horizons positions over 2024-2032 (scripts/fit_satellite_orbits.py writes data/satellites.json).
+The bright moons of Jupiter, Saturn, Uranus and Neptune: mean Keplerian orbits with turning nodes and apsides,
+fitted to JPL Horizons positions over 2022-2034 (scripts/fit_satellite_orbits.py writes data/satellites.json).
+Io's and Europa's pericentres turn with their pull on each other, so the ellipse takes that in too. Jupiter's
+moons are within 0.03 radii of Jupiter (their events: a minute or two, 5 at most).
 
 Positions are vectors in units of the planet's equatorial radius on the sky: (east, north, toward the
 observer). From them: in front of or behind the disk, in the planet's shadow, and where a moon's shadow
@@ -38,40 +38,6 @@ class Satellite:
     @property
     def visible(self) -> bool:
         return not (self.occulted or self.eclipsed)
-
-
-# name, radius km, mean opposition magnitude
-_GALILEAN = (("Io", 1821.6, 5.0), ("Europa", 1560.8, 5.3), ("Ganymede", 2634.1, 4.6), ("Callisto", 2410.3, 5.7))
-
-
-def _galilean_u(jde: float) -> tuple[list[float], list[float]]:
-    """Meeus 44 (lower accuracy): angles u from the inferior conjunction (toward the Earth) and the radii r
-    (Jupiter equatorial radii) of the four moons."""
-    d = jde - 2451545.0
-    V = 172.74 + 0.00111588 * d
-    M = 357.529 + 0.9856003 * d
-    N = 20.020 + 0.0830853 * d + 0.329 * math.sin(math.radians(V))
-    J = 66.115 + 0.9025179 * d - 0.329 * math.sin(math.radians(V))
-    A = 1.915 * math.sin(math.radians(M)) + 0.020 * math.sin(math.radians(2 * M))
-    B = 5.555 * math.sin(math.radians(N)) + 0.168 * math.sin(math.radians(2 * N))
-    K = J + A - B
-    R = 1.00014 - 0.01671 * math.cos(math.radians(M)) - 0.00014 * math.cos(math.radians(2 * M))
-    r = 5.20872 - 0.25208 * math.cos(math.radians(N)) - 0.00611 * math.cos(math.radians(2 * N))
-    delta = math.sqrt(r * r + R * R - 2 * r * R * math.cos(math.radians(K)))
-    psi = math.degrees(math.asin(R / delta * math.sin(math.radians(K))))
-    t = d - delta / 173.0
-    base = psi - B
-    u1 = 163.8069 + 203.4058646 * t + base
-    u2 = 358.4140 + 101.2916335 * t + base
-    u3 = 5.7176 + 50.2345180 * t + base
-    u4 = 224.8092 + 21.4879800 * t + base
-    G = math.radians(331.18 + 50.310482 * t)
-    H = math.radians(87.45 + 21.569231 * t)
-    s12, s23 = math.radians(2 * (u1 - u2)), math.radians(2 * (u2 - u3))
-    u = [u1 + 0.473 * math.sin(s12), u2 + 1.065 * math.sin(s23), u3 + 0.165 * math.sin(G), u4 + 0.843 * math.sin(H)]
-    rr = [5.9057 - 0.0244 * math.cos(s12), 9.3966 - 0.0882 * math.cos(s23), 14.9883 - 0.0216 * math.cos(G),
-          26.3627 - 0.1939 * math.cos(H)]
-    return u, rr
 
 
 def _hit_ellipsoid(p: np.ndarray, d: np.ndarray, pole: np.ndarray, f: float) -> float | None:
@@ -111,24 +77,7 @@ def _status(name: str, pos: np.ndarray, radius: float, mag: float, bv: BodyView)
     return Satellite(name, pos, radius, mag, in_front_disk, behind and not in_front_disk, eclipsed, shadow)
 
 
-def galilean(bv: BodyView) -> list[Satellite]:
-    """Io, Europa, Ganymede and Callisto for this view of Jupiter."""
-    jde = julian_day(bv.when) + DELTA_T_S / 86400.0
-    u, rr = _galilean_u(jde)
-    pole = bv.pole_sky()
-    toward = np.array([0.0, 0.0, 1.0])
-    a = toward - (toward @ pole) * pole
-    a /= np.linalg.norm(a)
-    b = np.cross(a, pole)  # u = 90: west of the planet (checked against JPL Horizons; the sky frame is left-handed)
-    out = []
-    for (name, rad_km, mag), ui, ri in zip(_GALILEAN, u, rr):
-        ur = math.radians(ui)
-        pos = ri * (math.cos(ur) * a + math.sin(ur) * b)
-        out.append(_status(name, pos, rad_km / bv.body.radius_km, mag, bv))
-    return out
-
-
-# --------------------------------------------------------------------------- fitted orbits (other planets)
+# --------------------------------------------------------------------------- fitted orbits
 DATA = Path(__file__).with_name("data") / "satellites.json"
 
 
@@ -162,8 +111,8 @@ def _kepler_pos(el: dict, jde: float) -> np.ndarray:
     return np.array(el["frame"]).T @ v
 
 
-def fitted(bv: BodyView) -> list[Satellite]:
-    """The fitted moons of Saturn, Uranus or Neptune for this view."""
+def satellites(bv: BodyView) -> list[Satellite]:
+    """The planet's bright moons for this view (none for the other bodies)."""
     sats = _fitted().get(bv.body.key, [])
     if not sats:
         return []
@@ -180,14 +129,6 @@ def fitted(bv: BodyView) -> list[Satellite]:
     return out
 
 
-def satellites(bv: BodyView) -> list[Satellite]:
-    if bv.body.key == "jupiter":
-        return galilean(bv)
-    if bv.body.key in ("saturn", "uranus", "neptune"):
-        return fitted(bv)
-    return []
-
-
 # --------------------------------------------------------------------------- events (Jupiter)
 @dataclass(frozen=True)
 class Event:
@@ -200,21 +141,27 @@ _STATES = (("transit", "transit"), ("shadow", "shadow transit"), ("occulted", "b
            ("eclipsed", "in Jupiter's shadow"))
 
 
-def events(start: datetime, hours: float = 12.0, step_min: float = 2.0) -> list[Event]:
-    """Transits, shadow transits, occultations and eclipses of the Galilean moons in the next `hours`
-    (their starts and ends, to about the step)."""
+def _states(t: datetime) -> dict[str, dict[str, bool]]:
+    return {s.name: {"transit": s.transit, "shadow": s.shadow is not None, "occulted": s.occulted,
+                     "eclipsed": s.eclipsed} for s in satellites(view("jupiter", t))}
+
+
+def events(start: datetime, hours: float = 12.0, step_min: float = 4.0) -> list[Event]:
+    """Transits, shadow transits, occultations and eclipses of the Galilean moons in the next `hours`: when
+    the moon's (or its shadow's) centre crosses the edge. Looked for in steps, then halved down to seconds."""
     out: list[Event] = []
-    prev = None
-    n = int(hours * 60 / step_min) + 1
-    for k in range(n):
+    prev, t0 = None, start
+    for k in range(int(math.ceil(hours * 60 / step_min)) + 1):
         t = start + timedelta(minutes=k * step_min)
-        bv = view("jupiter", t)
-        now = {s.name: {"transit": s.transit, "shadow": s.shadow is not None, "occulted": s.occulted,
-                        "eclipsed": s.eclipsed} for s in galilean(bv)}
-        if prev is not None:
-            for name, st in now.items():
-                for key, label in _STATES:
-                    if st[key] != prev[name][key]:
-                        out.append(Event(t, name, f"{label} {'starts' if st[key] else 'ends'}"))
-        prev = now
-    return out
+        now = _states(t)
+        for name in now if prev is not None else ():
+            for key, label in _STATES:
+                if now[name][key] == prev[name][key]:
+                    continue
+                a, b = t0, t
+                while b - a > timedelta(seconds=10):
+                    m = a + (b - a) / 2
+                    a, b = (a, m) if _states(m)[name][key] == now[name][key] else (m, b)
+                out.append(Event(b, name, f"{label} {'starts' if now[name][key] else 'ends'}"))
+        prev, t0 = now, t
+    return sorted(out, key=lambda e: e.when)

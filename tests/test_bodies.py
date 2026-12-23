@@ -63,12 +63,11 @@ SATURN_MOONS = {T1: {"Titan": (69.682, -21.770), "Rhea": (-78.186, 4.046)},
 
 @pytest.mark.parametrize("t", [T1, T2], ids=["dec20", "jan11"])
 def test_galilean_moons_match_horizons(t):
-    # (Meeus' shorter method leaves out the orbits' small tilts: Europa can be 1.5" off in latitude)
     v = view("jupiter", t)
     got = {s.name: s.pos[:2] * v.radius_arcsec for s in moons.satellites(v)}
     for name, (x, y) in GALILEAN[t].items():
         err = math.hypot(got[name][0] - x, got[name][1] - y)
-        assert err < 2.0 + 0.008 * math.hypot(x, y), (name, got[name], (x, y))
+        assert err < 1.0, (name, got[name], (x, y))
 
 
 @pytest.mark.parametrize("t", [T1, T2], ids=["dec20", "jan11"])
@@ -76,7 +75,25 @@ def test_saturn_moons_match_horizons(t):
     v = view("saturn", t)
     got = {s.name: s.pos[:2] * v.radius_arcsec for s in moons.satellites(v)}
     for name, (x, y) in SATURN_MOONS[t].items():
-        assert math.hypot(got[name][0] - x, got[name][1] - y) < 0.6, (name, got[name], (x, y))
+        assert math.hypot(got[name][0] - x, got[name][1] - y) < 0.3, (name, got[name], (x, y))
+
+
+# transits of Jupiter's moons in February 2027: day, hour and minute when the moon first and last touches the disk (JPL
+# Horizons' visibility flags)
+TRANSITS = {"Io": ((1, 5, 19), (1, 7, 39)), "Europa": ((3, 3, 27), (3, 6, 23)),
+            "Ganymede": ((5, 5, 29), (5, 9, 15)), "Callisto": ((16, 5, 57), (16, 10, 45))}
+
+
+@pytest.mark.parametrize("name", TRANSITS)
+def test_moon_transits_when_jpl_says(name):
+    """The middle of the transit (JPL counts from the moon's edge, the app from its centre). Callisto and Ganymede
+    were 3 to 10 minutes off."""
+    first, last = (datetime(2027, 2, *x, tzinfo=timezone.utc) for x in TRANSITS[name])
+    ev = moons.events(first - timedelta(hours=1), 7.0)
+    start, end = (next(e.when for e in ev if e.moon == name and e.what == f"transit {w}") for w in ("starts", "ends"))
+    assert first < start < end < last
+    off = (start + (end - start) / 2) - (first + (last - first) / 2)
+    assert abs(off) < timedelta(minutes=2.5), off
 
 
 # when the Moon crosses the meridian of Greenwich (UTC, to the minute) and its altitude there (JPL Horizons)

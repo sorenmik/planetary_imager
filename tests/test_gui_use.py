@@ -272,3 +272,32 @@ def test_a_real_camera_keeps_its_exposure_for_another_object(app, window, monkey
     pump(app, 0.5)
     assert not window.capture._ae_once
     assert before == (window.ctx.camera.get_control("exposure"), window.ctx.camera.get_control("gain"))
+
+
+def test_moon_events_follow_the_time_shown(app, window):
+    """After a change of the simulated time those of the old time stayed for ten minutes."""
+    from datetime import datetime, timedelta, timezone
+
+    ov, sky = window.object_view, window.ctx.sky
+    window.capture.set_body("jupiter")
+    t0 = datetime(2027, 2, 16, 4, 0, tzinfo=timezone.utc)
+
+    def show(t):
+        sky.set_time(t)
+        assert pump(app, 20, lambda: not ov._busy)
+        ov.refresh(force=True)
+        return ov._events_from
+
+    show(t0)
+    assert pump(app, 20, lambda: ov._events_from is not None and abs(ov._events_from - t0) < timedelta(minutes=1))
+    first = ov._next_events(window.body_view())
+    assert any(e.moon == "Callisto" and e.what == "transit starts" for e in first)
+    # three hours on: what has happened meanwhile is gone at once, and the search starts again from there
+    show(t0 + timedelta(hours=3))
+    assert not any(e.what == "transit starts" and e.moon == "Callisto" for e in ov._next_events(window.body_view()) or [])
+    assert pump(app, 20, lambda: abs(ov._events_from - t0) > timedelta(hours=2.9))
+    # back: none of the later time's
+    ov._events_busy = True  # (as while the search runs)
+    show(t0 - timedelta(hours=5))
+    assert ov._next_events(window.body_view()) is None
+    ov._events_busy = False
