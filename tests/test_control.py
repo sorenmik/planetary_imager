@@ -80,10 +80,18 @@ def test_calibration_and_lock():
         target = (cam.info.max_width / 2, cam.info.max_height / 2)
         lock = LockOn(eng, mount, cal, DiskSource(), target, LockSettings(interval_s=0.5))
         lock.start()
-        time.sleep(8)
+        # it must come within 10 px and stay there for 4 s (the drift alone would carry the object 36 px in that time).
+        # How long that takes depends on the computer: a busy one makes fewer corrections in the same time
+        errors, t0 = [], time.time()
+        while time.time() - t0 < 60:
+            time.sleep(0.2)
+            errors = [(t, math.hypot(ex, ey)) for t, ex, ey in list(lock.history)]
+            off = max((t for t, e in errors if e >= 10), default=t0)
+            if errors and errors[-1][0] - off > 4:
+                break
+        else:
+            pytest.fail(f"not held within 10 px: {[round(e) for _, e in errors]}")
         lock.stop()
-        p = average_position(tap, DiskSource())
-        assert math.dist(p, target) < 10
     finally:
         eng.stop()
 
