@@ -227,6 +227,29 @@ def test_first_picture_is_in_the_middle_of_the_sensor(app, window):
     assert cam.roi == middle
 
 
+def test_auto_once_ends_in_daylight(app, window):
+    """An ASI120MM goes no shorter than 64 µs: Auto once ends there, says so, and the box shows the real value."""
+    from dataclasses import replace
+
+    import numpy as np
+
+    _settled(app, window)
+    cam, cap = window.ctx.camera, window.capture
+    cam._controls = dict(cam._controls, exposure=replace(cam._controls["exposure"], min=64))
+    read = cam.read_frame
+
+    def daylight(timeout_ms=1000):
+        f = read(timeout_ms)
+        return None if f is None else replace(f, data=np.full_like(f.data, 255))
+
+    cam.read_frame = daylight
+    pump(app, 0.5)  # (the pictures from before are gone)
+    cap._ae_start_once()
+    assert pump(app, 30, lambda: not cap._ae_once)
+    assert (cam.get_control("exposure"), cam.get_control("gain")) == (64, 0)
+    assert cap.exp.value() == pytest.approx(0.064) and "too bright" in cap.ae_status.text()
+
+
 def test_first_picture_leaves_what_was_set_by_hand(app, window):
     cap = window.capture
     _settled(app, window)

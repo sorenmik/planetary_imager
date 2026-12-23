@@ -905,8 +905,10 @@ class CapturePanel(Panel):
 
     def _ae_settings(self) -> AutoExposureSettings:
         cam = self.ctx.camera
-        g = cam.controls().get("gain") if cam else None
+        controls = cam.controls() if cam else {}
+        g, e = controls.get("gain"), controls.get("exposure")
         return AutoExposureSettings(target=self.ae_target.value() / 100, max_exposure_us=int(self.ae_max.value() * 1000),
+                                    min_exposure_us=e.min if e else AutoExposureSettings.min_exposure_us,
                                     min_gain=g.min if g else 0, max_gain=g.max if g else 450, gain_range=g,
                                     fixed_exposure=self.ae_fixed_b.isChecked())
 
@@ -1120,8 +1122,8 @@ class CapturePanel(Panel):
             try:
                 cam.set_control("exposure", ch[0])
                 cam.set_control("gain", ch[1])
-                self.exp.setValue(ch[0] / 1000)
-                self.gain.setValue(ch[1])
+                self.exp.setValue(cam.get_control("exposure") / 1000)  # (what the camera made of it)
+                self.gain.setValue(cam.get_control("gain"))
             finally:
                 self._loading = False  # (else the exposure and gain boxes would stay dead)
             self._ae_skip = 2

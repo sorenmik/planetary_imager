@@ -491,6 +491,33 @@ def test_auto_exposure_with_a_fixed_exposure_sets_only_the_gain():
     assert exp == 8_000 and gain == 100
 
 
+@pytest.mark.parametrize("told", [64, 50])
+def test_auto_exposure_ends_at_the_cameras_shortest_exposure(told):
+    """Daylight: the camera's shortest exposure (64 µs here) at the lowest gain is still too bright. Auto ends
+    there and says so, also when the camera goes no shorter than it says; it used to ask for 50 µs for ever."""
+    ae = AutoExposure(AutoExposureSettings(min_exposure_us=told))
+    bright = np.full((480, 640), 255, np.uint8)
+    exp, gain = 5000, 100
+    for _ in range(30):
+        ch = ae.step(bright, 8, exp, gain)
+        if ch is None:
+            break
+        exp, gain = max(64, ch[0]), ch[1]
+    assert ae.converged and ae.limited == "bottom" and (exp, gain) == (64, 0)
+    dark = np.full((480, 640), 40, np.uint8)  # a filter goes in: it goes on from there
+    assert ae.step(dark, 8, exp, gain)[0] > 64
+
+
+def test_auto_exposure_with_a_shortest_exposure_above_the_users_maximum():
+    """A slow camera (10 ms at least, Max exposure 5 ms): the exposure stays at what the camera can do."""
+    ae = AutoExposure(AutoExposureSettings(target=0.8, min_exposure_us=10_000, max_exposure_us=5_000,
+                                           damping=1.0))
+    data = np.full((100, 100), 10, np.uint8)
+    data[40:60, 40:60] = 51
+    exp, gain = ae.step(data, 8, 10_000, 100)
+    assert exp == 10_000 and gain == pytest.approx(220, abs=3)
+
+
 # --------------------------------------------------------------------------- frame queue
 def test_frame_queue_keeps_newest_and_counts_drops():
     q = FrameQueue(depth=2)

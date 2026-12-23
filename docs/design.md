@@ -881,6 +881,10 @@ and go to the highest gain. On dark sky the object is what is brighter than the 
 of fewer than 20 000 such pixels, the ones without neighbours are hot pixels and do not count. When the
 object fills the frame (the Moon, the Sun) it is the brighter part of it. 2–7 ms for a whole sensor.
 
+**As far as the camera goes**: the shortest exposure is the camera's own (`ControlRange.min`). When a camera
+stays where it was although a change was asked for twice in a row, Auto has converged there too: in daylight
+it ends, and says that the picture stays too bright.
+
 Modes: **Once** (converges, then stops; an exposure or gain set by hand stops it too) and **Continuous**
 (preview only, never while recording). The Moon mosaic sets one exposure for all tiles itself (section 14).
 

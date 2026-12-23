@@ -29,7 +29,7 @@ def count_clipped(data: np.ndarray, bit_depth: int) -> int:
 class AutoExposureSettings:
     target: float = 0.75  # histogram peak level as fraction of full scale
     max_exposure_us: int = 10_000
-    min_exposure_us: int = 50
+    min_exposure_us: int = 50  # (the camera's own shortest one: asking for less changes nothing)
     min_gain: int = 0
     max_gain: int = 450
     #: the camera's gain control: its unit turns gain steps into decibels (None: ZWO-like 0.1 dB steps)
@@ -82,7 +82,7 @@ def measure_level(data: np.ndarray, bit_depth: int) -> ExposureLevel:
         obj = _compact(img, first * width, data.shape[2] if data.ndim == 3 else 1) if count else np.empty(0)
         if obj.size >= 4:
             return ExposureLevel(float(np.percentile(obj, 99.5)) / maxv,
-                                 np.count_nonzero(obj >= CLIP_LEVEL * maxv) / obj.size)
+                                 int(np.count_nonzero(obj >= CLIP_LEVEL * maxv)) / obj.size)
         count = 0  # (hot pixels only)
     if count < max(50.0, MIN_BRIGHT_SHARE * n):
         first, count = 0, n
@@ -112,6 +112,8 @@ class AutoExposure:
         #: "top" / "bottom" when the level is off but the gain (and, unless the exposure is fixed, the
         #: exposure) can go no further that way; None otherwise
         self.limited: str | None = None
+        self._asked: tuple[int, int, bool] | None = None  # the setting it was called with, and "brighter?"
+        self._refused = 0  # calls in a row that found the camera where it was, although a change was asked for
 
     def step(self, data: np.ndarray, bit_depth: int, exposure_us: int, gain: int) -> tuple[int, int] | None:
         """Returns new (exposure_us, gain) or None if no change is needed."""
@@ -128,7 +130,16 @@ class AutoExposure:
             self.converged = True
             return None
         self.converged = False
+        self._refused = self._refused + 1 if self._asked == (exposure_us, gain, f > 1) else 0
+        self._asked = None
+        if self._refused >= 2:  # the camera goes no further that way, whatever its stated range says
+            self.converged = True
+            if abs(math.log(f)) > 0.25:  # (else it is just the camera's coarse steps)
+                self.limited = "top" if f > 1 else "bottom"
+            self._asked = exposure_us, gain, f > 1
+            return None
         f = f**s.damping
+        longest = max(s.max_exposure_us, s.min_exposure_us)
         gr = s.gain_range or ControlRange("gain", s.min_gain, s.max_gain, s.min_gain, unit=GAIN_DB10)
         exp, g = float(exposure_us), gr.to_db(float(gain))  # the gain in dB from here on
         lo, hi = gr.to_db(float(s.min_gain)), gr.to_db(float(s.max_gain))
@@ -136,7 +147,7 @@ class AutoExposure:
             new_exp = exp
             new_g = min(hi, max(lo, g + 20 * math.log10(f)))
         elif f > 1:
-            new_exp = min(float(s.max_exposure_us), exp * f)
+            new_exp = min(float(longest), exp * f)
             new_exp = max(new_exp, exp)  # never shorten when too dark
             rem = f * exp / new_exp
             new_g = max(g, min(hi, g + 20 * math.log10(rem)))
@@ -145,17 +156,18 @@ class AutoExposure:
             rem = f / 10 ** ((new_g - g) / 20)
             new_exp = max(float(s.min_exposure_us), exp * rem)
         # if the exposure is above the user's max, pull it down and compensate with gain
-        if not s.fixed_exposure and new_exp > s.max_exposure_us:
-            comp = new_exp / s.max_exposure_us
-            new_exp = s.max_exposure_us
+        if not s.fixed_exposure and new_exp > longest:
+            comp = new_exp / longest
+            new_exp = longest
             new_g = min(hi, new_g + 20 * math.log10(comp))
         new_g = min(float(s.max_gain), max(float(s.min_gain), gr.from_db(new_g)))
         ne, ng = int(round(new_exp)), int(round(new_g))
-        if f > 1 and ng >= s.max_gain and (s.fixed_exposure or ne >= s.max_exposure_us):
+        if f > 1 and ng >= s.max_gain and (s.fixed_exposure or ne >= longest):
             self.limited = "top"
         elif f < 1 and ng <= s.min_gain and (s.fixed_exposure or ne <= s.min_exposure_us):
             self.limited = "bottom"
         if ne == exposure_us and ng == gain:
             self.converged = True  # (as far as it can go: see limited)
             return None
+        self._asked = exposure_us, gain, f > 1
         return ne, ng
