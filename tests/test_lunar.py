@@ -340,6 +340,7 @@ def test_solver_on_the_simulated_camera(focal, sensor):
     sky.set_time(datetime(2026, 12, 21, 20, tzinfo=timezone.utc))
     sky.optics.focal_mm = focal
     sky.optics.drift_ra = sky.optics.drift_dec = 0.0
+    sky.MOON_RATE = 0.0  # it stands still while it is solved (3 px a second, a lot on a busy computer)
     sky.optics.focus_pos = sky.optics.best_focus
     sky.manual_offset = np.array([350.0, -250.0]) * min(1.0, 2500.0 / focal)  # off the Moon's centre (E, N)
     if sensor is None:
@@ -397,6 +398,7 @@ def test_solver_checks_the_image_scale(err_pct, offset):
     sky.set_time(datetime(2026, 12, 21, 20, tzinfo=timezone.utc))
     sky.optics.focal_mm = 2742.5
     sky.optics.drift_ra = sky.optics.drift_dec = 0.0
+    sky.MOON_RATE = 0.0  # it stands still while it is solved (3 px a second, a lot on a busy computer)
     sky.optics.focus_pos = sky.optics.best_focus
     sky.manual_offset = np.array(offset)
     cam = SimCamera(sky, realtime=False)

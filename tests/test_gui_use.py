@@ -57,6 +57,7 @@ def test_focus_is_green_only_after_moving_through_it(app, window, monkeypatch):
     monkeypatch.setattr(focus, "sharpness", lambda lum, metric: now[0])
     tab = window.focus
     window.tabs.setCurrentWidget(window._scroll[tab])
+    assert pump(app, 20, lambda: not window.capture._ae_once)  # (it changes the exposure of the first picture)
 
     def turn(value, until):
         now[0] = value
