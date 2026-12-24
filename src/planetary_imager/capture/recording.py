@@ -11,6 +11,7 @@ import logging
 import queue
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -53,6 +54,9 @@ class RecordSpec:
     # the good moment that made you press it is in the file. The capture's limits count these frames too, and at most half
     # of a capture comes from before Record
     lookback_s: float = 0.0
+    # asked for more lines of the .txt when a file is finished, in the writer thread: (the time of the recording's first
+    # frame as in CaptureEngine.record_status, the file's frames) -> {name: value}
+    measured: Callable[[float, int], dict] | None = None
 
 
 @dataclass
@@ -174,6 +178,7 @@ class Recording:
     def _finish_segment(self, file: RecordingFile) -> None:
         """The recording goes on in a new file."""
         self._count_lost(file)
+        self._add_measured(file)
         self.saved.append(file.finish(segment=len(self.saved) + 1))
         self._late = self._late or self.saved[-1].error  # (told at the end: the frames go on meanwhile)
         self._file = None
@@ -185,6 +190,7 @@ class Recording:
                 file.abort()
                 return None, err
             self._count_lost(file)
+            self._add_measured(file)
             part = file.finish(err, len(self.saved) + 1 if self.spec.segment_s else None)
         except Exception as e:  # noqa: BLE001 (a recording that cannot be finished must still end)
             log.exception("closing the recording")
@@ -201,6 +207,14 @@ class Recording:
         lost = max(0, count - self._camera_count)  # (less: the camera was restarted and counts from 0 again)
         file.lost += dropped - self._dropped_told + lost
         self._dropped_told, self._camera_count, self._camera_lost = dropped, count, self._camera_lost + lost
+
+    def _add_measured(self, file: RecordingFile) -> None:
+        if self.spec.measured is None:
+            return
+        try:
+            file.settings |= self.spec.measured(self.first_t, file.frames)
+        except Exception:  # noqa: BLE001 (a line in the .txt is never worth losing the recording)
+            log.exception("measured")
 
     def _summary(self, last: RecordResult | None, err: str | None) -> RecordResult:
         """The whole recording; last: its last file, if it could be finished."""

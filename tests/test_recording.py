@@ -136,6 +136,27 @@ def test_a_file_whose_frame_log_cannot_be_opened_leaves_nothing(tmp_path, monkey
 
 
 # ------------------------------------------------------------------ the whole
+def test_what_was_measured_goes_into_the_txt_of_each_file(tmp_path):
+    asked = []
+
+    def measured(start, frames):
+        asked.append((start - T0, frames))
+        return {"StackSNR": f"{frames}.5"}
+
+    rec = _recording(_spec(tmp_path, segment_s=1.0, measured=measured), times=(0, 0.4, 0.8, 1.2, 1.6))
+    rec.end()
+    res = rec.write()
+    assert [_txt(p)["StackSNR"] for p in res.segments] == ["3.5", "2.5"] and asked == [(0, 3), (0, 2)]
+
+    def fails(start, frames):
+        raise RuntimeError("no number")
+
+    rec = _recording(_spec(tmp_path, measured=fails), times=(5, 6))
+    rec.end()
+    res = rec.write()
+    assert res.error is None and res.frames == 2 and "StackSNR" not in _txt(res.path)
+
+
 def test_a_recording_cut_into_files(tmp_path):
     rec = _recording(_spec(tmp_path, segment_s=1.0), times=[i * 0.3 for i in range(10)])
     rec.end()

@@ -1760,6 +1760,17 @@ class MainWindow(QMainWindow):
             return  # (flat white has no detail)
         self.stack_meter.add(detail.measure(f.data, f.bayer, band, box))
 
+    def stack_snr(self, start: float | None, frames: int) -> float | None:
+        """The S/N of a stack of this many frames of the recording that began at start; None: not measured (yet), or that of
+        another recording."""
+        est = self.stack_meter.estimate() if start is not None and start == self._meter_key else None
+        return est.snr(frames) if est is not None else None
+
+    def measured_lines(self, start: float, frames: int) -> dict[str, str]:
+        """For the .txt of a recorded file (RecordSpec.measured; in the writer's thread)."""
+        snr = self.stack_snr(start, frames)
+        return {} if snr is None else {"StackSNR": f"{snr:.1f}"}
+
     @staticmethod
     def _surface_legend(ov, r: float) -> None:
         """What the surface stabiliser is locked on to, and how well the current frame matches."""

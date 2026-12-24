@@ -156,9 +156,8 @@ class RecordBar(QWidget):
         which = f"{seq.index} of {n}" if n else f"{seq.index}"
         if st.get("spec") is not None:
             self._saved = None
-            est = self.win.stack_meter.estimate()
             frames = st["frames"] - sum(r.frames for r in st["segments"])  # (this file's, when the capture is cut)
-            return recording_state(st, eng.fps, f"capture {which}" if n != 1 else "", est.snr(frames) if est else None)
+            return recording_state(st, eng.fps, f"capture {which}" if n != 1 else "", self.win.stack_snr(st["start"], frames))
         if seq is not None and seq.active and seq.state == "seeing":
             return seeing_state(seq.spec.trigger, eng, eng.lookback_s, f"capture {which}" if n != 1 else "")
         if seq is not None and seq.active and seq.state == "waiting" and seq.next_start:

@@ -962,6 +962,8 @@ def test_stack_snr_and_frame_log(tmp_path):
         pump(15, until=lambda: not w.ctx.engine.recording and w.ctx.sequencer.state == "idle")
         ser = sorted(tmp_path.rglob("*.ser"))
         assert len(ser) == 1
+        txt = dict(line.split("=", 1) for line in ser[0].with_suffix(".txt").read_text(encoding="utf-8").splitlines())
+        assert float(txt["StackSNR"]) > 1.2 * first  # the whole file's
         rows = list(csv.DictReader(ser[0].with_suffix(".csv").open(encoding="utf-8")))
         assert len(rows) > 10 and rows[-1]["frame"] == str(len(rows))
         seq.frame_log.setChecked(False)
@@ -979,6 +981,7 @@ def test_stack_snr_and_frame_log(tmp_path):
         pump(10, until=lambda: not w.ctx.sequencer.active)
         pump(1)
         assert w.stack_meter.estimate() is None
+        assert sum("StackSNR" in p.read_text(encoding="utf-8") for p in tmp_path.rglob("*.txt")) == 1  # (nor in one of 1 s)
     finally:
         w.close()
 

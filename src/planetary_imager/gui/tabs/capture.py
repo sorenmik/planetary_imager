@@ -1029,7 +1029,7 @@ class CapturePanel(Panel):
                           frame_log=self.win.sequence.frame_log.isChecked() if hasattr(self.win, "sequence")
                           else s.frame_log,
                           lookback_s=self.win.sequence.lookback.value() if hasattr(self.win, "sequence")
-                          else s.lookback_s)
+                          else s.lookback_s, measured=self.win.measured_lines)
 
     def debayer_on(self) -> bool:
         """Record debayered RGB: chosen, and the camera is a colour one (a mono camera has nothing to debayer)."""

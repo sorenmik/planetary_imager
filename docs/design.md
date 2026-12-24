@@ -1117,7 +1117,8 @@ half side) so the limb's edge, which has a great deal of fine-scale power that i
 stays out; the Moon and the Sun use the middle of the frame. A box with more than 0.1 % of its pixels
 clipped is not measured. The best quarter of the samples since the start (by `rank`) give the detail
 power s and noise power n per frame; a stack of N recorded frames has S/N = √(N / 4 × s / n) in the fine
-detail. `RecordBar` shows it for the current file. It has no aim: there was a box on the Sequence tab that said how many
+detail. `RecordBar` shows it for the current file, and the writer thread asks for it
+(`RecordSpec.measured`) when it closes a file, for the `.txt` (`StackSNR`). It has no aim: there was a box on the Sequence tab that said how many
 frames S/N 10 takes, but nobody knows what to aim for, the 10 was never checked on real stacks, and it was reached after 30
 frames of a bright planet or asked for 20 000 in bad seeing, where more frames do not help.
 

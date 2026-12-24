@@ -454,6 +454,9 @@ captures of the same object: another exposure or gain, another filter, another n
 too, as the detail is gone then, and more frames do not bring that back: *0* means there is no fine
 detail in the picture. It is not shown when the object is over-exposed.
 
+Each file's `.txt` has the S/N of the whole file (`StackSNR`), so captures can be compared later. A capture of
+less than about 2 seconds has none.
+
 ## 6. Focus
 
 Turn the focuser (in the simulator: the *Focus knob* on the Simulator tab) slowly one way and watch

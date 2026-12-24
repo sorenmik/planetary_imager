@@ -68,7 +68,7 @@ The first release. For Windows (x64), Linux (x64) and Linux on ARM64 (Raspberry 
 - **A bar under the live view** shows what the look-back buffer holds, and during a recording the percent done, the time
   so far and the time left.
 - **Stack S/N and frame log**: while recording, the bar shows how far the fine detail stands above the noise in a
-  stack so far, to compare captures with. Each SER file gets a `.csv` frame log with every frame's time, sharpness,
+  stack so far, to compare captures with (also in the `.txt` file). Each SER file gets a `.csv` frame log with every frame's time, sharpness,
   position and brightness.
 - **Keeping the object centred**: software crop, moving the region of interest on the sensor, and mount
   lock-on (planet disk or the Moon's surface), with field rotation and meridian flips handled.
