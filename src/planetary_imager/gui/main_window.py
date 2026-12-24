@@ -908,7 +908,7 @@ class MainWindow(QMainWindow):
         ctx.driver_pixel_um = cam.info.pixel_um
         self.apply_optics(quiet=True)
         ctx.engine = CaptureEngine(cam)
-        ctx.engine.lookback_s = self.sequence.lookback.value()
+        ctx.engine.lookback_s = self.sequence.keep_s()
         ctx.sequencer = Sequencer(ctx.engine)
         self.capture._stab(reapply=self.capture.crop.isChecked())
         if ref.backend != "sim" and cam.info.serial:  # remember it by its serial number from now on

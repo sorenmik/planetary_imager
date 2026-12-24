@@ -34,6 +34,10 @@ SEEING_KEPT_S = 900.0
 SEEING_SPANS = (2, 5, 15)
 SEEING_TOPS = (1, 2, 3, 5, 10, 20)
 
+LOOKBACK_WHY = ("The newest pictures are always kept in memory. When you see good seeing and press ● Record, the file begins with "
+                "them, so that moment is saved too.")
+LOOKBACK_TRIGGER = "The seeing trigger is on and sets this itself (below). Your number counts again when it is off."
+
 
 def fmt_duration_s(s: float) -> str:
     from ...bodies.info import fmt_duration
@@ -107,22 +111,21 @@ class SequencePanel(Panel):
         self.buffer = QLabel("")
         self.buffer.setWordWrap(True)
         f.addRow(self.buffer)
-        why = QLabel("The newest pictures are always kept in memory. When you see good seeing and press ● Record, the file "
-                     "begins with them, so that moment is saved too.")
+        self.lookback_why = why = QLabel(LOOKBACK_WHY)
         why.setWordWrap(True)
         style(why, "lookbackWhy", f"color: {theme.MUTED};")
         f.addRow(why)
         lay.addWidget(g)
         tip(self.buffer, "What is in the look-back buffer now. The bar under the live image shows it too. It starts again after "
                          "a recording, and when the exposure, gain or image size changes.")
-        self.lookback.valueChanged.connect(self._lookback_changed)
         tip(self.sound, "The computer's warning sound when a recording has ended by itself: the last capture of a sequence, "
                         "one that failed, or the Moon mosaic. Not when you press Stop.")
         tip(self.lookback, "Start each recording this many seconds before you press Record: the moment of steady "
                            "air that made you press it is in the file. The frames are kept in memory while "
                            "not recording (at most 512 MB: fewer seconds with large frames at a high frame "
                            "rate). Frames and Duration count these seconds too, and at most half of a capture is "
-                           "from before Record. 'off' keeps nothing.")
+                           "from before Record. 'off' keeps nothing.\n"
+                           "With the seeing trigger on this number does not count: the trigger takes what it needs.")
         g = QGroupBox("Seeing trigger")
         f = QFormLayout(g)
         self.trigger = QCheckBox("● Record waits for good seeing")
@@ -138,11 +141,14 @@ class SequencePanel(Panel):
         style(self.trigger_note, "triggerNote", f"color: {theme.MUTED};")
         f.addRow(self.trigger_note)
         lay.addWidget(g)
+        self.lookback.valueChanged.connect(self._set_buffer)
+        self.hold.valueChanged.connect(self._set_buffer)
+        self.trigger.toggled.connect(self._set_buffer)
         self._scale: float | None = None  # arcsec per pixel, for the trigger's thread
         self._was_seeing = False
         tip(self.trigger, "Press ● Record, and the recording starts by itself when the seeing gets good. The bar under the live "
-                          "image shows the seeing and what it waits for. The look-back buffer goes into the file, so the "
-                          "start of the good moment is saved too. With more than one capture, each waits for good seeing.\n"
+                          "image shows the seeing and what it waits for. The file begins with pictures from the buffer, from "
+                          "about when the seeing got good. With more than one capture, each waits for good seeing.\n"
                           "■ Stop ends the waiting. While it waits you can change the numbers; turn this off to start at "
                           "once.\n"
                           "Needs a seeing reading, so a planet: the Moon and the Sun are recorded at once. A capture that has "
@@ -152,7 +158,11 @@ class SequencePanel(Panel):
                         "compare with the graph rather than with a forecast.")
         tip(self.hold, "The seeing must stay that good for this long before the recording starts, so that one lucky reading does "
                        "not start it. Each reading is the mean of 5 seconds.")
-        tip(self.trigger_note, "How often the seeing was good enough in the time the graph shows. If it never was, raise the limit.")
+        tip(self.trigger_note, "How much the recording takes from the buffer: the seconds of good seeing it waited for, and "
+                               f"{WINDOW_S:.0f} s more, as each reading is the mean of {WINDOW_S:.0f} seconds and so shows good "
+                               "seeing late. Up to about 3 of these seconds are from before the seeing got good.\n"
+                               "And how often the seeing was good enough in the time the graph shows. If it never was, raise the "
+                               "limit.")
         g = QGroupBox("Seeing")
         v = QVBoxLayout(g)
         self.seeing = QLabel("Start the preview.")
@@ -458,6 +468,28 @@ class SequencePanel(Panel):
             return "Without the telescope's focal length (Setup tab) there is no seeing reading"
         return ""
 
+    def waiting(self) -> bool:
+        """A capture waits for good seeing now."""
+        seq = self.ctx.sequencer
+        return seq is not None and seq.active and seq.state == "seeing"
+
+    def keep_s(self) -> float:
+        """How many seconds the look-back buffer keeps: what the trigger takes (SeeingTrigger.before_s) when that starts the
+        next recording, else the look back that is set."""
+        by_trigger = self.waits() or (self.waiting() and self.trigger.isChecked())
+        return self.hold.value() + WINDOW_S if by_trigger else self.lookback.value()
+
+    def buffer_when(self) -> str:
+        """What starts the next recording, for the buffer's text."""
+        if self.waiting():
+            return "the seeing gets good"
+        return "the seeing trigger starts a recording" if self.waits() else "you press ● Record"
+
+    def _set_buffer(self) -> None:
+        eng = self.ctx.engine
+        if eng is not None:
+            eng.lookback_s = self.keep_s()
+
     def waits(self) -> bool:
         """A capture started now waits for good seeing."""
         return self.trigger.isChecked() and not self.no_seeing()
@@ -475,7 +507,7 @@ class SequencePanel(Panel):
         """What is changed while a capture waits for good seeing counts for it, and it is told when the waiting ends."""
         self._scale = self.ctx.image_scale()
         t = seq.spec.trigger if seq.spec is not None else None
-        waiting = seq.active and seq.state == "seeing"
+        waiting = self.waiting()
         if t is not None and seq.active:
             t.limit, t.hold_s = self.limit.value(), self.hold.value()
             # (picking the Moon while it waits must not start a recording: only turning the trigger off does)
@@ -491,15 +523,18 @@ class SequencePanel(Panel):
 
     def show_trigger(self) -> None:
         """The note under the trigger, and its limit in the graph."""
-        on, need = self.trigger.isChecked(), self.hold.value() + WINDOW_S
+        on, whole = self.trigger.isChecked(), self.capture_limit_s()
         notes = []
         why = self.no_seeing() if on else ""
         if why:
             notes.append(f"<span style='color:{theme.ORANGE}'>{html.escape(why)}: ● Record starts at once.</span>")
         else:
-            if on and self.lookback.value() < need:
-                notes.append(f"<span style='color:{theme.ORANGE}'>Set the look back to {need:.0f} s or more: then the start of "
-                             "the good moment is in the file too.</span>")
+            if on:
+                need = self.hold.value() + WINDOW_S
+                notes.append(f"The file begins {need:.0f} s before the start: {self.hold.value():.0f} s of good seeing + "
+                             f"{WINDOW_S:.0f} s because the reading is late." if not whole or whole >= 2 * need else
+                             f"The file begins {whole / 2:.0f} s before the start: at most half of a capture comes from the "
+                             f"buffer. With {2 * need:.0f} s or longer it would be {need:.0f} s.")
             notes.append(self.share_text())
         txt = "<br>".join(n for n in notes if n)
         if self.trigger_note.text() != txt:
@@ -507,6 +542,11 @@ class SequencePanel(Panel):
             self.trigger_note.setVisible(bool(txt))
         for w in (self.limit, self.hold):
             w.setEnabled(on)
+        by_trigger = self.waits()
+        self.lookback.setEnabled(not by_trigger)
+        why = LOOKBACK_TRIGGER if by_trigger else LOOKBACK_WHY
+        if self.lookback_why.text() != why:
+            self.lookback_why.setText(why)
         self.limit_line.setVisible(on)
         self.limit_line.setValue(self.limit.value())
         key = self._key + (" &nbsp; ╌ the trigger's limit" if on else "")
@@ -576,9 +616,9 @@ class SequencePanel(Panel):
     def before_s(self) -> float:
         """How much of a capture started now would come from the look-back buffer (s)."""
         eng, whole = self.ctx.engine, self.capture_limit_s()
-        if eng is None or not eng.running or self.lookback.value() <= 0:
+        if eng is None or not eng.running or self.keep_s() <= 0:
             return 0.0
-        have = min(eng.lookback_status()[0], self.lookback.value())
+        have = min(eng.lookback_status()[0], self.keep_s())
         return min(have, whole / 2) if whole else have
 
     def capture_limit_s(self) -> float | None:
@@ -594,7 +634,7 @@ class SequencePanel(Panel):
         """For the plan: "The first 10 s are in the buffer already: it ends 1 min 50 s after you press it"."""
         before, whole = round(self.before_s()), self.capture_limit_s()
         if self.waits():
-            before = round(min(self.lookback.value(), whole / 2) if whole else self.lookback.value())
+            before = round(min(self.keep_s(), whole / 2) if whole else self.keep_s())
             return f" The file begins with the {before} s before that, from the buffer." if before >= 1 else ""
         if before < 1:
             return ""
@@ -630,10 +670,7 @@ class SequencePanel(Panel):
             txt = (f"This recording began {st['before']:.1f} s before {by}." if st["before"] >= 0.05 else
                    "This recording began when it was started.") + " The buffer fills again after it."
         else:
-            seq = self.ctx.sequencer
-            waiting = seq is not None and seq.active and seq.state == "seeing"
-            s = buffer_state(eng, self.lookback.value(), "the seeing gets good") if waiting else \
-                buffer_state(eng, self.lookback.value())
+            s = buffer_state(eng, self.keep_s(), self.buffer_when())
             txt = s.text + (f" ({s.right})" if s.right else "") + "."
         if self.buffer.text() != txt:
             self.buffer.setText(txt)
@@ -641,6 +678,7 @@ class SequencePanel(Panel):
     def on_tick(self) -> None:
         if self.ctx.sequencer is not None:
             self._follow_trigger(self.ctx.sequencer)
+        self._set_buffer()  # (another object or telescope: with or without the trigger)
         self.show_buffer()
         self.show_trigger()
         self.follow_limit()  # (it changes slowly with the distance, at once with the telescope and the image scale)
@@ -693,11 +731,6 @@ class SequencePanel(Panel):
         self._hint()
         self._show_meter(st, saved)
         self._show_seeing()
-
-    def _lookback_changed(self) -> None:
-        eng = self.ctx.engine
-        if eng is not None:
-            eng.lookback_s = self.lookback.value()
 
     def _show_seeing(self) -> None:
         eng = self.ctx.engine

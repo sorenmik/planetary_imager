@@ -1056,7 +1056,11 @@ object, the length or the folder may be another one by then. Choices:
   says so, since a trigger left on from Jupiter would else keep the Moon from being recorded. Picking the Moon *while* it
   waits does not start anything; only turning the trigger off does.
 * **The look-back buffer makes up for the delay.** A reading is the mean of 5 s (`seeing.WINDOW_S`) and must hold for
-  `hold_s`, so the start comes up to `hold_s` + 5 s after the air calmed down. The tab asks for a look-back of that length.
+  `hold_s`, so the start comes up to `hold_s` + 5 s after the air calmed down. The capture takes that much from the buffer
+  (`SeeingTrigger.before_s`), not the look back that is set for one's own Record, and `SequencePanel.keep_s` sets the
+  engine's buffer to it. How late the reading is, from simulated motion on 254 mm with a limit of 1.5″ (median): 2.6 s from
+  2 to 1″, 4.0 s from 3 to 1″, 4.2 s from 4 to 0.6″, 5.4 s when 2.5″ became 1″ over 4 s. So 5 s hardly ever loses
+  good seeing, and leaves 0 to 3 s of the bad seeing before it in the file.
 * **It does not end a capture** when the seeing gets worse: the stacking program sorts the frames by quality anyway, and
   a file cut short may be too short for a clean stack.
 * A reading flagged as too good (a long exposure) counts: the limit is chosen from the graph, which has the same readings.

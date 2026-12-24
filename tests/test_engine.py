@@ -203,7 +203,8 @@ def test_each_capture_waits_for_good_seeing(cam, tmp_path):
     seq = Sequencer(eng)
     now = [2.0]
     trigger = SeeingTrigger(lambda: now[0], limit=1.5, hold_s=0.3)
-    rec = RecordSpec(out_dir=str(tmp_path), max_frames=None, max_seconds=1.2, lookback_s=0.5)
+    assert trigger.before_s == 5.3  # (the good seconds, and the 5 s a reading is the mean of)
+    rec = RecordSpec(out_dir=str(tmp_path), max_frames=None, max_seconds=1.2, lookback_s=0.0)  # (the trigger takes its own)
     try:
         assert _until(lambda: eng.lookback_status()[0] > 0.45)  # (the simulator's first picture takes most of a second)
         seq.start(SequenceSpec(rec, repeat_count=2, trigger=trigger))
@@ -234,6 +235,7 @@ def test_each_capture_waits_for_good_seeing(cam, tmp_path):
 
 def test_stop_ends_the_waiting_and_turning_it_off_starts(cam, tmp_path):
     eng = CaptureEngine(cam)
+    eng.lookback_s = 0.5
     eng.start()
     seq = Sequencer(eng)
     trigger = SeeingTrigger(lambda: None, limit=1.5, hold_s=1)
@@ -247,6 +249,7 @@ def test_stop_ends_the_waiting_and_turning_it_off_starts(cam, tmp_path):
         assert _until(lambda: seq.state == "seeing")
         trigger.on = False
         assert _until(lambda: not seq.active) and seq.results[0].frames == 5
+        assert seq.results[0].before_s == 0  # started by hand: with the look back that is set, here none
     finally:
         seq.stop()
         eng.stop()

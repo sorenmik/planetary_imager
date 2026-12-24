@@ -63,7 +63,7 @@ The first release. For Windows (x64), Linux (x64) and Linux on ARM64 (Raspberry 
 - **Look back**: each recording starts 10 s (you choose) before you press Record, so the moment of
   steady air that made you press it is in the file.
 - **Seeing trigger** (off by default): Record waits until the seeing is as good as you ask for some seconds, and then
-  starts by itself with the pictures of the look-back buffer; in a sequence each capture waits.
+  starts by itself, with the seconds from the buffer since the seeing got good; in a sequence each capture waits.
 - **A bar under the live view** shows what the look-back buffer holds, and during a recording the percent done, the time
   so far and the time left.
 - **Stack meter and frame log**: the Sequence tab says how many frames a stack needs for its fine

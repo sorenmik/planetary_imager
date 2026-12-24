@@ -8,6 +8,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
+from ..imaging.seeing import WINDOW_S
 from .engine import CaptureEngine, RecordResult, RecordSpec
 
 log = logging.getLogger(__name__)
@@ -25,6 +26,12 @@ class SeeingTrigger:
         self.hold_s = hold_s
         self.on = on  # False: do not wait (any longer)
         self.begin()
+
+    @property
+    def before_s(self) -> float:
+        """How long before its start a capture begins, with the pictures of the look-back buffer: the good seconds it waited
+        for, and the delay of the reading, which is the mean of its last WINDOW_S seconds."""
+        return self.hold_s + WINDOW_S
 
     def begin(self) -> None:
         """A capture starts to wait."""
@@ -91,30 +98,32 @@ class Sequencer:
             self._thread.join(timeout=10)
         self.state = "idle"
 
-    def _wait_for_seeing(self, trigger: SeeingTrigger) -> dict[str, str]:
-        """Until the seeing is good or it is stopped; what the capture's .txt says about it."""
+    def _wait_for_seeing(self, spec: SequenceSpec) -> RecordSpec:
+        """Until the seeing is good or it is stopped. The recording to make: with the look-back the trigger needs, and what
+        the .txt says about it."""
+        trigger = spec.trigger
         trigger.begin()
         while not trigger.look(time.monotonic()):
             self.state = "seeing"
             if self._stop.wait(LOOK_EVERY_S):
-                return {}
+                return spec.record
         if not trigger.on or trigger.value is None:  # (turned off meanwhile: started by hand)
-            return {}
-        return {"SeeingTrigger_arcsec": f"{trigger.limit:g}", "SeeingTrigger_s": f"{trigger.hold_s:g}",
-                "SeeingAtStart_arcsec": f"{trigger.value:.2f}"}
+            return spec.record
+        return replace(spec.record, lookback_s=trigger.before_s, extra={
+            **spec.record.extra, "SeeingTrigger_arcsec": f"{trigger.limit:g}", "SeeingTrigger_s": f"{trigger.hold_s:g}",
+            "SeeingAtStart_arcsec": f"{trigger.value:.2f}"})
 
     def _run(self, spec: SequenceSpec) -> None:
         try:
             while not self._stop.is_set():
                 self.index += 1
-                about = self._wait_for_seeing(spec.trigger) if spec.trigger is not None else {}
+                rec = self._wait_for_seeing(spec) if spec.trigger is not None else spec.record
                 if self._stop.is_set():
                     return
                 t_start = time.monotonic()
                 done = threading.Event()
                 total = spec.repeat_count or "∞"
-                tag = spec.record.tag
-                rs = replace(spec.record, extra={**spec.record.extra, "Sequence": f"{self.index}/{total}", **about}, tag=tag)
+                rs = replace(rec, extra={**rec.extra, "Sequence": f"{self.index}/{total}"})
                 self.state = "recording"
                 self.engine.start_recording(rs, on_done=lambda r: (self.results.append(r), done.set()))
                 while not done.wait(0.1):

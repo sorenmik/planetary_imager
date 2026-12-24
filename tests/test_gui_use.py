@@ -592,7 +592,8 @@ def test_the_bar_shows_the_tiles_of_a_mosaic(app, window):
 
 @pytest.fixture
 def seeing(app, window, monkeypatch):
-    """The window with the trigger on (1.5″ for 1 s), a look-back of 2 s, and the seeing in the test's hands."""
+    """The window with the trigger on (1.5″ for 1 s, so 6 s from the buffer), no look back of its own, and the seeing in the
+    test's hands."""
     from planetary_imager.imaging.seeing import SeeingReading
 
     now = {"seeing": 2.0}
@@ -600,7 +601,7 @@ def seeing(app, window, monkeypatch):
                         SeeingReading(now["seeing"], 0.05, 0.3, 10.0, 500))
     seq = window.sequence
     window.capture.set_body("jupiter")
-    seq.lookback.setValue(2)
+    seq.lookback.setValue(0)
     seq.frames.setValue(0)
     seq.seconds.setValue(4)
     seq.limit.setValue(1.5)
@@ -618,13 +619,14 @@ def test_record_waits_for_good_seeing(app, window, seeing, tmp_path):
     window.rec_btn.click()
     assert window.rec_btn.text() == "■ Stop"
     assert pump(app, 5, lambda: bar.state.text == "Waiting for good seeing: 2.0″ now, needs 1.5″"), bar.state
-    assert bar.state.kind == "seeing" and bar.state.right == "the last 2 s are in the buffer"
+    assert bar.state.kind == "seeing" and bar.state.right.endswith(" s are in the buffer")
     assert "Waiting for good seeing (1.5″ or better for 1 s). The recording then stops by itself" in box.toPlainText()
     seeing["seeing"] = None
     assert pump(app, 5, lambda: "needs 1.5″): no reading now" in bar.state.text)
     assert not pump(app, 1, lambda: window.ctx.engine.recording)
     assert "waiting for good seeing" in seq.status.text()
-    assert "Buffer ready: the last 2 s are kept, and saved too when the seeing gets good" in seq.buffer.text()
+    assert pump(app, 8, lambda: "Buffer ready: the last 6 s are kept, and saved too when the seeing gets good" in seq.buffer.text())
+    assert pump(app, 2, lambda: bar.state.right == "the last 6 s are in the buffer")
     seeing["seeing"] = 1.2
     assert pump(app, 5, lambda: bar.state.kind == "good" and bar.state.text.startswith("Good seeing: 1.2″ for "))
     assert pump(app, 5, lambda: bar.state.kind == "recording" and "Good seeing (1.2″): recording" in box.toPlainText())
@@ -688,15 +690,48 @@ def test_the_trigger_helps_to_choose_its_limit(app, window, seeing):
     seq._seeing_hist = [(now - 2 * (100 - i), 1.4 if i < 25 else 2.0) for i in range(100)]
     seq.show_trigger()
     assert "In the last 3 min it was this good 25 % of the time." in seq.trigger_note.text()
-    assert "Set the look back to 6 s or more" in seq.trigger_note.text()  # (1 s good, and readings are the mean of 5 s)
-    seq.lookback.setValue(6)
     seq.limit.setValue(1.0)
     seq.show_trigger()
-    assert seq.trigger_note.text() == "In the last 3 min it was never this good: the best was 1.4″."
+    assert "In the last 3 min it was never this good: the best was 1.4″." in seq.trigger_note.text()
     assert seq.limit_line.isVisible() and seq.limit_line.value() == 1.0 and "limit" in seq.key.text()
     seq.trigger.setChecked(False)
     seq.show_trigger()
     assert not seq.limit_line.isVisible() and not seq.limit.isEnabled() and "limit" not in seq.key.text()
+
+
+def test_the_trigger_takes_what_it_needs_from_the_buffer(app, window):
+    """The good seconds it waited for and the 5 s a reading is late, whatever the look back for one's own Record is."""
+    seq, eng = window.sequence, window.ctx.engine
+    window.capture.set_body("jupiter")
+    seq.frames.setValue(0)
+    seq.seconds.setValue(120)
+    seq.lookback.setValue(10)
+    assert eng.lookback_s == 10
+    seq.hold.setValue(3)
+    seq.trigger.setChecked(True)
+    seq.on_tick()
+    assert eng.lookback_s == 8 and seq.lookback.value() == 10
+    assert not seq.lookback.isEnabled() and "The seeing trigger is on and sets this itself" in seq.lookback_why.text()
+    assert "The file begins 8 s before the start: 3 s of good seeing + 5 s because the reading is late." in seq.trigger_note.text()
+    assert "The file begins with the 8 s before that, from the buffer." in seq.plan.text()
+    assert pump(app, 12, lambda: window.record_bar.state.text == "Buffer ready: the last 8 s are kept, and saved too when the "
+                                                                 "seeing trigger starts a recording"), window.record_bar.state
+    seq.seconds.setValue(10)
+    seq.on_tick()
+    assert ("The file begins 5 s before the start: at most half of a capture comes from the buffer. With 16 s or longer it "
+            "would be 8 s.") in seq.trigger_note.text()
+    seq.lookback.setValue(0)  # off: for one's own Record only
+    seq.hold.setValue(4)
+    assert eng.lookback_s == 9
+    window.capture.set_body("moon")  # no trigger there
+    seq.on_tick()
+    assert eng.lookback_s == 0 and seq.lookback.isEnabled() and "always kept in memory" in seq.lookback_why.text()
+    window.capture.set_body("jupiter")
+    seq.trigger.setChecked(False)
+    seq.lookback.setValue(7)
+    assert eng.lookback_s == 7
+    window.save_settings()
+    assert window.ctx.settings.lookback_s == 7
 
 
 def test_the_trigger_is_remembered(app, window):
@@ -721,17 +756,22 @@ def test_the_simulated_air_calms_down_and_it_records(app, window):
     seq, optics = window.sequence, window.ctx.sky.optics
     window.capture.set_body("jupiter")
     optics.seeing_fwhm = 4.0
-    seq.lookback.setValue(8)
     seq.frames.setValue(0)
-    seq.seconds.setValue(3)
+    seq.seconds.setValue(30)
     seq.trigger.setChecked(True)
     seq.limit.setValue(1.8)
     seq.hold.setValue(1)
     window.rec_btn.click()
     assert pump(app, 20, lambda: window.record_bar.state.text.startswith("Waiting for good seeing: ")), window.record_bar.state
-    assert not pump(app, 3, lambda: window.ctx.engine.recording)
+    eng = window.ctx.engine
+    assert pump(app, 10, lambda: eng.lookback_status()[0] > 5.7) and not eng.recording
+    calm = time.time()
     optics.seeing_fwhm = 0.6
-    assert pump(app, 20, lambda: window.ctx.engine.recording), window.record_bar.state
+    assert pump(app, 20, lambda: eng.recording and eng.record_status().get("start")), window.record_bar.state
+    st = eng.record_status()
+    assert 5.5 < st["before"] < 6.2
+    assert -3.5 < st["start"] - calm < 1.0  # the file begins about when the air calmed down
+    window.rec_btn.click()
     assert pump(app, 15, lambda: "Saved" in window.logbox.toPlainText())
 
 

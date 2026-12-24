@@ -390,8 +390,14 @@ With **● Record waits for good seeing** on (it is off by default), the program
 2. Press **● Record**. Nothing is recorded yet. The bar under the live image says *Waiting for good seeing: 2.4″ now,
    needs 1.5″*, the buffer goes on keeping the newest pictures, and the button is ■ Stop.
 3. When the seeing is good the bar turns green (*Good seeing: 1.3″ for 2 of 3 s*), and then the recording starts by
-   itself. It begins with the pictures in the buffer, so with the start of the good moment. For that the look back must be
-   at least 5 s longer than *For at least*; the tab says so when it is not.
+   itself. The file begins with pictures from the buffer, from about when the seeing got good.
+
+**How much comes from the buffer:** *For at least* + 5 s, so 8 s with the 3 s it is set to at first. The 3 s are the good
+seeing it waited for. The other 5 s are there because the reading is late: it is the mean of the last 5 seconds, so when the
+air calms down it takes 2 to 5 s until the number is good. The file can therefore begin with up to about 3 s from before the
+seeing got good; the stacking program leaves the bad frames out. The trigger sets this itself, and *Look back* counts only
+when you start a recording yourself. As always, at most half of a capture comes from the buffer, so a short one (under 16 s
+here) begins later; the tab says so.
 
 A capture that has started goes on to its end, also when the seeing gets worse again: set a shorter Duration if the good
 moments are short. With more than one capture (*Repeat*), each waits for good seeing. With *Captures* on *until stopped*

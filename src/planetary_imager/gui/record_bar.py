@@ -160,7 +160,7 @@ class RecordBar(QWidget):
                             1 - min(1.0, left / every))
         if self._saved is not None and time.monotonic() - self._saved[0] < SAVED_SHOWN_S:
             return self._saved[1]
-        return buffer_state(eng, eng.lookback_s)
+        return buffer_state(eng, eng.lookback_s, self.win.sequence.buffer_when())
 
     def refresh(self) -> None:
         s = self.now()
