@@ -1068,11 +1068,11 @@ acquisition thread keeps the processed frames of the last `lookback_s` seconds i
 way), so nothing is copied; a software crop is copied out of its sensor frame, and `_light` leaves the small
 copy for the surface match out, so neither keeps the whole sensor frame in memory. `start_recording`
 sets up the recording and then, through `call()` (in the acquisition thread, between two frames), moves the
-buffered frames of the last `RecordSpec.lookback_s` seconds into the write queue, back to the last change of
-image size, exposure or gain at most (one file, one setting: `_taken_with`),
-and opens the recording: the next frame read follows the last buffered one, so none is lost or written twice.
-Until then `_enqueue` takes nothing. The capture's limits count the buffered frames. A new ROI empties the
-buffer; the mosaic records without it (its tiles start after a slew).
+buffered frames of the last `RecordSpec.lookback_s` seconds into the write queue, and opens the recording: the next frame read follows the last buffered one, so none is lost or written twice.
+Until then `_enqueue` takes nothing. A change of image size, exposure or gain empties the buffer (one file, one setting:
+`_taken_with`), so `lookback_status` is what a recording would get now. The capture's limits count the buffered frames, and
+at most half of a capture is taken from them, the newest: a 5 s capture with a look-back of 10 s took the oldest 5 s and
+ended at once, with nothing from after Record. `RecordResult.before_s` and the `.txt` (`LookBack_s`) tell how much it was. The mosaic records without it (its tiles start after a slew).
 
 **Frame log** (`capture/frame_log.py`, `RecordSpec.frame_log`). The writer thread writes a `.csv.part` beside
 each `.ser.part` and renames it with the SER file: per frame its number, time (as written to the SER file),

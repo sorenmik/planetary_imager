@@ -50,7 +50,8 @@ class RecordSpec:
     segment_s: float | None = None
     frame_log: bool = True  # a .csv beside each SER file: every frame's time, sharpness, position, brightness
     # start the file with the frames of this many seconds before Record (CaptureEngine.lookback_s keeps them):
-    # the good moment that made you press it is in the file. The capture's limits count these frames too
+    # the good moment that made you press it is in the file. The capture's limits count these frames too, and at most half
+    # of a capture comes from before Record
     lookback_s: float = 0.0
 
 
@@ -63,6 +64,7 @@ class RecordResult:
     fps: float
     error: str | None = None
     segments: list = field(default_factory=list)  # every file of a capture cut into segments, in order
+    before_s: float = 0.0  # how much of it is from before Record (the look-back buffer)
 
 
 class Recording:
@@ -79,7 +81,8 @@ class Recording:
         self.dropped = 0  # the write queue was full
         self.first_t: float | None = None
         self.last_t: float | None = None
-        self._cut_t = 0.0  # the first frame of the current file
+        self.cut_t = 0.0  # the first frame of the current file
+        self.before_s = 0.0  # it starts this long before Record (set before its first frame)
         self._cut = False  # the next frame queued starts a new file
         self._end_lock = threading.Lock()
         # the writer thread's
@@ -104,9 +107,9 @@ class Recording:
             return
         s = self.spec
         if self.first_t is None:
-            self.first_t = self._cut_t = f.timestamp
-        elif s.segment_s and f.timestamp - self._cut_t >= s.segment_s:
-            self._cut_t = f.timestamp
+            self.first_t = self.cut_t = f.timestamp
+        elif s.segment_s and f.timestamp - self.cut_t >= s.segment_s:
+            self.cut_t = f.timestamp
             self._cut = True
         self.last_t = f.timestamp
         try:
@@ -155,6 +158,8 @@ class Recording:
             self._start = ts
         if self._file is None:
             self._file = RecordingFile(self.spec, self.camera, f, data, ts, self._start)
+            if not self._written and self.before_s:
+                self._file.settings["LookBack_s"] = f"{self.before_s:.2f}"
         # (measured for the frame log only while the writer keeps up)
         self._file.write(f, data, ts, measure=self.q.qsize() <= self.q.maxsize // 2)
         self._written += 1
@@ -206,7 +211,7 @@ class Recording:
             self.saved.append(last)
         dur = max(1e-6, self._file.last - self._start)
         return RecordResult(last.path, self._written, dropped, dur, _fps(self._written, dur), error=err,
-                            segments=[r.path for r in self.saved] or [last.path])
+                            segments=[r.path for r in self.saved] or [last.path], before_s=self.before_s)
 
 
 class RecordingFile:

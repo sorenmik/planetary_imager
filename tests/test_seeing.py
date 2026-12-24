@@ -151,13 +151,44 @@ def test_lookback_starts_the_file_before_record(cam, tmp_path):
         assert t_press - ts[0] == pytest.approx(1.0, abs=0.15)
         d = np.diff(ts)
         assert (d > 0).all() and d.max() < 10 * np.median(d)  # in order, none twice, no gap at Record
-        assert res.frames == len(ts)
+        assert res.frames == len(ts) and res.before_s == pytest.approx(t_press - ts[0], abs=0.15)
+        assert f"LookBack_s={res.before_s:.2f}" in res.path.with_suffix(".txt").read_text()
         assert eng.lookback_status()[1] == 0 or not eng.recording  # (emptied into the file)
         time.sleep(0.3)
-        t_press, ts, _ = _record(eng, tmp_path, 0.0)
+        t_press, ts, res = _record(eng, tmp_path, 0.0)
         assert ts[0] >= t_press - 0.05
+        assert res.before_s == 0 and "LookBack" not in res.path.with_suffix(".txt").read_text()
     finally:
         eng.stop()
+
+
+@pytest.mark.parametrize("limit", [{"max_seconds": 1.0, "max_frames": None}, {"max_seconds": None, "max_frames": 60}])
+def test_a_capture_shorter_than_the_buffer_goes_on_after_record(cam, tmp_path, limit):
+    """It took the oldest frames in the buffer and ended at once, with nothing from after Record."""
+    import threading
+    import time
+
+    from planetary_imager.capture.engine import CaptureEngine, RecordSpec
+    from planetary_imager.imaging.ser import SerReader
+
+    eng = CaptureEngine(cam)
+    eng.lookback_s = 2.0
+    eng.start()
+    try:
+        eng.add_tap().frames(3)
+        time.sleep(2.2)
+        assert eng.lookback_status()[0] > 1.5
+        done, got = threading.Event(), []
+        t_press = time.time()
+        eng.start_recording(RecordSpec(out_dir=str(tmp_path), lookback_s=2.0, **limit),
+                            on_done=lambda r: (got.append(r), done.set()))
+        assert done.wait(20)
+    finally:
+        eng.stop()
+    with SerReader(got[0].path) as r:
+        ts = list(r.timestamps)
+    before = sum(t < t_press for t in ts) / len(ts)
+    assert 0.35 < before < 0.65 and got[0].before_s == pytest.approx(t_press - ts[0], abs=0.15)
 
 
 def test_lookback_memory_is_capped(cam, monkeypatch):
@@ -203,6 +234,7 @@ def test_lookback_leaves_out_frames_with_older_settings(cam, tmp_path, control, 
         cam.set_control(control, value)
         t_change = time.time()
         time.sleep(0.6)
+        assert eng.lookback_status()[0] < time.time() - t_change + 0.05  # (it says what a recording would get)
         t_press, ts, res = _record(eng, tmp_path, 5.0)
     finally:
         eng.stop()

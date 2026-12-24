@@ -5,6 +5,7 @@ from __future__ import annotations
 import collections
 import itertools
 import logging
+import math
 import queue
 import threading
 import time
@@ -190,7 +191,8 @@ class CaptureEngine:
             return {}
         el = (r.last_t - r.first_t) if r.first_t and r.last_t else 0.0
         return {"frames": r.enqueued, "dropped": r.dropped, "elapsed": el, "queue": r.q.qsize() / r.q.maxsize,
-                "segments": list(r.saved), "bytes": r.enqueued * r.frame_bytes}
+                "segments": list(r.saved), "bytes": r.enqueued * r.frame_bytes, "before": r.before_s,
+                "in_file": r.last_t - r.cut_t if el else 0.0, "ending": r.stopping, "spec": r.spec}
 
     def start_recording(self, spec: RecordSpec, on_done: Callable[[RecordResult], None] | None = None) -> None:
         with self._rec_lock:
@@ -216,10 +218,16 @@ class CaptureEngine:
         lb = self._lookback
         self._clear_lookback()
         rec.begin()
-        if rec.spec.lookback_s > 0 and lb:
-            since, now = lb[-1].timestamp - rec.spec.lookback_s, _taken_with(lb[-1])
-            keep = list(itertools.takewhile(lambda f: f.timestamp >= since and _taken_with(f) == now, reversed(lb)))
-            for f in reversed(keep):  # (back to the last change of image size, exposure or gain, no further)
+        s = rec.spec
+        if s.lookback_s > 0 and lb:
+            # at most half of a short capture: else it would end at once, with nothing from after Record
+            since = lb[-1].timestamp - min(s.lookback_s, s.max_seconds / 2 if s.max_seconds else math.inf)
+            keep = list(itertools.takewhile(lambda f: f.timestamp >= since, reversed(lb)))
+            if s.max_frames:
+                del keep[s.max_frames // 2:]
+            if keep:
+                rec.before_s = keep[0].timestamp - keep[-1].timestamp
+            for f in reversed(keep):
                 self._enqueue(f)
 
     @staticmethod
@@ -239,6 +247,8 @@ class CaptureEngine:
             if self._lookback:
                 self._clear_lookback()
             return
+        if self._lookback and _taken_with(self._lookback[-1]) != _taken_with(f):
+            self._clear_lookback()  # (one file, one image size, exposure and gain)
         lb = self._lookback
         lb.append(_light(f))
         self._lookback_bytes += self._frame_bytes(f)
@@ -247,7 +257,8 @@ class CaptureEngine:
         self._lookback_span = lb[-1].timestamp - lb[0].timestamp if lb else 0.0
 
     def lookback_status(self) -> tuple[float, int]:
-        """(seconds, bytes) the look-back buffer holds now (numbers kept by the acquisition thread)."""
+        """(seconds, bytes) the look-back buffer holds now (numbers kept by the acquisition thread). Since the last change
+        of image size, exposure or gain, and since the last recording."""
         return self._lookback_span, self._lookback_bytes
 
     def stop_recording(self, wait: bool = True) -> RecordResult | None:

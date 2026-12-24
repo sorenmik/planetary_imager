@@ -360,7 +360,8 @@ the air steadies and you reach for the button, the steady moment is already in t
 kept in memory while you are not recording, at most 512 MB (with large frames at a high frame rate that is
 fewer seconds). If you changed the exposure, the gain or the image size meanwhile, the file starts at that
 change. Frames and Duration count these seconds too, so a capture still keeps within the rotation
-limit. Set it to *off* to keep nothing.
+limit; at most half of a capture comes from before Record, so a short one goes on after it as well. The `.txt` file says how
+much it was (`LookBack_s`). Set it to *off* to keep nothing.
 
 **Frame log (.csv) beside each file** (on by default): one row per frame, in the order of the SER file,
 with its time (`utc`, and `t_s` from the first frame), its `sharpness` (high when the seeing was steady;
