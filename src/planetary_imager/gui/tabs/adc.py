@@ -10,6 +10,8 @@ from ...hardware.camera import Frame
 from ...imaging.adc import AdcAssistant
 from ..widgets import Panel, box_plot, style, tip
 
+GRAPH_S = 30  # the graph shows the readings of the last so many seconds
+
 
 class AdcPanel(Panel):
     title = "ADC"
@@ -62,7 +64,7 @@ class AdcPanel(Panel):
                       "does not count. Adjust the ADC to make it as small as possible.")
         tip(self.info, "Direction of the blue→red shift in the image, whether it is getting better, "
                        "and the best value so far.")
-        tip(self.plot, "Dispersion over time: watch it drop while you adjust the ADC.\n"
+        tip(self.plot, f"Dispersion over the last {GRAPH_S} seconds: watch it drop while you adjust the ADC.\n"
                        "The green dashed line at 0 is the goal (no dispersion); the scale always includes it.")
         tip(b, "Clear the history and the best value.")
         tip(self.always_arrow, "Keep measuring and drawing the dispersion arrow on the live view while other tabs "
@@ -74,9 +76,10 @@ class AdcPanel(Panel):
         return self.always_arrow.isChecked()
 
     def _update_plot(self) -> None:
-        h = self.adc.history[-300:]
-        self.curve.setData(h)
-        top = max(0.5, max(h) * 1.15) if h else 1.0  # at least 0.5 px so seeing jitter is not magnified
+        h = self.adc.history
+        h = [(t, v) for t, v in h if t >= h[-1][0] - GRAPH_S]
+        self.curve.setData([t for t, _ in h], [v for _, v in h])
+        top = max(0.5, max(v for _, v in h) * 1.15) if h else 1.0  # at least 0.5 px so seeing jitter is not magnified
         self.plot.setYRange(-0.04 * top, top, padding=0)  # a little below 0 so the zero line is not on the axis
 
     def on_frame(self, f: Frame) -> None:

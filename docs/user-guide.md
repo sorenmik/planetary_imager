@@ -484,8 +484,8 @@ from red.
 
 1. With the prisms at zero, turn the whole ADC until the arrow is parallel to the horizon's vertical
    (the lever horizontal).
-2. Spread the prisms until the arrow is as short as possible. The graph and *best* help you find the
-   minimum.
+2. Spread the prisms until the arrow is as short as possible. The graph (the last 30 seconds) and *best* help
+   you find the minimum.
 
 *Always show arrow in preview* keeps measuring while other tabs are open.
 

@@ -243,7 +243,7 @@ def test_adc_arrow_always_and_zero_based_plot(tmp_path):
         pump(1.5)
         assert adc_arrows(), "arrow shown on the ADC tab"
         lo, hi = w.adc.plot.getViewBox().viewRange()[1]
-        assert lo <= 0 < hi and hi >= max(w.adc.adc.history[-300:])
+        assert lo <= 0 < hi and hi >= max(v for _, v in w.adc.adc.history)
 
         w.tabs.setCurrentWidget(w._scroll[w.focus])
         pump(0.5)
@@ -255,6 +255,49 @@ def test_adc_arrow_always_and_zero_based_plot(tmp_path):
         w.cam_btn.setChecked(False)
         w.close()
     assert Settings.load().adc_always_arrow is True  # remembered (in the test's temporary settings folder)
+
+
+def test_the_adc_graph_counts_seconds(tmp_path):
+    """Its axis said "time (s)" but counted the readings, about ten a second."""
+    from PySide6.QtWidgets import QApplication
+
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow(Settings(out_dir=str(tmp_path)))
+    w.show()
+    try:
+        w.cam_combo.setCurrentText("Simulator ASI178MC")
+        w.cam_btn.setChecked(True)
+        t0 = time.time()
+        while (f := w.ctx.engine.latest()) is None and time.time() - t0 < 15:
+            app.processEvents()
+            time.sleep(0.01)
+        tab = w.adc
+        assert not tab.adc.history  # (another tab is open: it does not measure)
+        for i in range(8):  # two readings a second, from any time on the computer's clock
+            assert tab.adc.update(f.data, f.bayer, 5000.0 + i / 2) is not None
+        tab._update_plot()
+        x, y = tab.curve.getData()
+        assert list(x) == [i / 2 for i in range(8)] and len(y) == 8
+        for i in range(8, 100):  # only the last half minute is shown
+            tab.adc.update(f.data, f.bayer, 5000.0 + i / 2)
+        tab._update_plot()
+        x, y = tab.curve.getData()
+        assert x[-1] == 49.5 and x[0] == 19.5 and len(x) == 61
+        tab.plot.getViewBox().updateAutoRange()  # (at once: the tab is not open)
+        lo, hi = tab.plot.getViewBox().viewRange()[0]
+        assert 17 < lo <= 19.5 and 49.5 <= hi < 52
+        tab.adc.reset()  # the Reset button: from 0 again
+        tab._update_plot()
+        assert tab.curve.getData()[0] is None or len(tab.curve.getData()[0]) == 0
+        tab.adc.update(f.data, f.bayer, 6000.0)
+        tab.adc.update(f.data, f.bayer)  # (the app's own way: the time now)
+        assert tab.adc.history[0][0] == 0.0
+    finally:
+        w.cam_btn.setChecked(False)
+        w.close()
 
 
 def test_setup_tab_sets_the_image_scale(tmp_path):

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import time
 from dataclasses import dataclass
 
 import cv2
@@ -167,13 +168,15 @@ class AdcAssistant:
         self.alpha = alpha
         self._v: np.ndarray | None = None
         self.best: float | None = None
-        self.history: list[float] = []
+        self.history: list[tuple[float, float]] = []  # (seconds since the first reading, size of the shift in px)
+        self._t0 = 0.0
 
     def reset(self) -> None:
         self._v, self.best = None, None
         self.history.clear()
 
-    def update(self, raw: np.ndarray, bayer: str | None) -> AdcResult | None:
+    def update(self, raw: np.ndarray, bayer: str | None, t: float | None = None) -> AdcResult | None:
+        """t: when, in seconds (None: now)."""
         r = dispersion_vector(raw, bayer)
         if r is None:
             return None
@@ -181,7 +184,10 @@ class AdcAssistant:
         v = np.array([dx, dy])
         self._v = v if self._v is None else (1 - self.alpha) * self._v + self.alpha * v
         res = AdcResult(float(self._v[0]), float(self._v[1]), dx, dy, c)
-        self.history.append(res.magnitude)
+        t = time.monotonic() if t is None else t
+        if not self.history:
+            self._t0 = t
+        self.history.append((t - self._t0, res.magnitude))
         if len(self.history) > 2000:
             del self.history[:1000]
         if len(self.history) > 10:
@@ -191,7 +197,7 @@ class AdcAssistant:
     @property
     def trend(self) -> float:
         """Negative = improving (magnitude falling) over the last ~30 samples."""
-        h = self.history[-30:]
+        h = [v for _, v in self.history[-30:]]
         if len(h) < 10:
             return 0.0
         return float(np.polyfit(np.arange(len(h)), h, 1)[0])
