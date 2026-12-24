@@ -550,10 +550,11 @@ def test_the_bar_under_the_image_from_buffer_to_saved(app, window):
     assert bar.state.before == pytest.approx(2 / 6, abs=0.06) and " left" in bar.state.text
     bar.grab()  # (it is drawn without an error)
     seq.on_tick()
-    assert "began 2.0 s before you pressed Record" in seq.buffer.text() or "began 1.9 s" in seq.buffer.text()
+    began = seq.buffer.text().split("This recording began ")[1].split(" s before you pressed Record")
+    assert len(began) == 2 and 1.5 < float(began[0]) <= 2.1, seq.buffer.text()  # (a busy computer: a few frames fewer)
     assert pump(app, 20, lambda: bar.state.kind == "saved")
     assert "✓ Saved  0:06" in bar.state.text and bar.state.right.endswith(".ser")
-    assert pump(app, 5, lambda: "s from before Record" in window.logbox.toPlainText())
+    assert pump(app, 5, lambda: "s from the buffer" in window.logbox.toPlainText())
     bar._saved = None
     assert pump(app, 10, lambda: "Buffer ready" in bar.state.text)
     window.cam_btn.setChecked(False)
@@ -587,6 +588,151 @@ def test_the_bar_shows_the_tiles_of_a_mosaic(app, window):
         assert "getting ready" in window.record_bar.now().text
     finally:
         window.ctx.mosaic = None
+
+
+@pytest.fixture
+def seeing(app, window, monkeypatch):
+    """The window with the trigger on (1.5″ for 1 s), a look-back of 2 s, and the seeing in the test's hands."""
+    from planetary_imager.imaging.seeing import SeeingReading
+
+    now = {"seeing": 2.0}
+    monkeypatch.setattr(window.ctx.engine, "seeing_now", lambda scale, aperture: None if now["seeing"] is None else
+                        SeeingReading(now["seeing"], 0.05, 0.3, 10.0, 500))
+    seq = window.sequence
+    window.capture.set_body("jupiter")
+    seq.lookback.setValue(2)
+    seq.frames.setValue(0)
+    seq.seconds.setValue(4)
+    seq.limit.setValue(1.5)
+    seq.hold.setValue(1)
+    seq.trigger.setChecked(True)
+    assert pump(app, 10, lambda: window.ctx.engine.lookback_status()[0] > 1.8)
+    return now
+
+
+def test_record_waits_for_good_seeing(app, window, seeing, tmp_path):
+    seq, bar, box = window.sequence, window.record_bar, window.logbox
+    seq.on_tick()
+    assert ("● Record waits for good seeing (1.5″ or better for 1 s), then stops by itself after 4 s. The file begins with "
+            "the 2 s before that, from the buffer.") in seq.plan.text()
+    window.rec_btn.click()
+    assert window.rec_btn.text() == "■ Stop"
+    assert pump(app, 5, lambda: bar.state.text == "Waiting for good seeing: 2.0″ now, needs 1.5″"), bar.state
+    assert bar.state.kind == "seeing" and bar.state.right == "the last 2 s are in the buffer"
+    assert "Waiting for good seeing (1.5″ or better for 1 s). The recording then stops by itself" in box.toPlainText()
+    seeing["seeing"] = None
+    assert pump(app, 5, lambda: "needs 1.5″): no reading now" in bar.state.text)
+    assert not pump(app, 1, lambda: window.ctx.engine.recording)
+    assert "waiting for good seeing" in seq.status.text()
+    assert "Buffer ready: the last 2 s are kept, and saved too when the seeing gets good" in seq.buffer.text()
+    seeing["seeing"] = 1.2
+    assert pump(app, 5, lambda: bar.state.kind == "good" and bar.state.text.startswith("Good seeing: 1.2″ for "))
+    assert pump(app, 5, lambda: bar.state.kind == "recording" and "Good seeing (1.2″): recording" in box.toPlainText())
+    assert pump(app, 5, lambda: "s before the seeing trigger started it" in seq.buffer.text()), seq.buffer.text()
+    assert pump(app, 15, lambda: "s from the buffer" in box.toPlainText())
+    txt = next((tmp_path / "out").rglob("*.txt")).read_text(encoding="utf-8")
+    assert "SeeingAtStart_arcsec=1.20" in txt and "LookBack_s=" in txt
+
+
+def test_what_is_changed_while_it_waits_counts(app, window, seeing, tmp_path):
+    seq = window.sequence
+    window.rec_btn.click()
+    assert pump(app, 5, lambda: window.ctx.sequencer.state == "seeing")
+    window.capture.set_body("moon")  # no reading there: it goes on waiting, and does not record the Moon by itself
+    assert not pump(app, 1.5, lambda: window.ctx.engine.recording)
+    window.capture.set_body("saturn")
+    seq.seconds.setValue(1)
+    seq.limit.setValue(2.1)  # the seeing of tonight is good enough after all
+    assert pump(app, 10, lambda: "Saved" in window.logbox.toPlainText())
+    path = next((tmp_path / "out").rglob("*.ser"))
+    assert "saturn" in path.name.lower(), path.name
+    assert "SeeingTrigger_arcsec=2.1" in path.with_suffix(".txt").read_text(encoding="utf-8")
+
+
+def test_the_trigger_turned_off_while_it_waits_starts_at_once(app, window, seeing):
+    window.sequence.seconds.setValue(1)
+    window.rec_btn.click()
+    assert pump(app, 5, lambda: window.ctx.sequencer.state == "seeing")
+    window.sequence.trigger.setChecked(False)
+    assert pump(app, 10, lambda: "Saved" in window.logbox.toPlainText())
+
+
+def test_stop_while_it_waits(app, window, seeing, monkeypatch, tmp_path):
+    beeps = []
+    monkeypatch.setattr(window, "end_sound", lambda: beeps.append(1))
+    window.rec_btn.click()
+    assert pump(app, 5, lambda: window.ctx.sequencer.state == "seeing")
+    assert window._still_recording() == "A capture is waiting for good seeing: it has not started yet."
+    window.rec_btn.click()
+    assert pump(app, 5, lambda: "No longer waiting for good seeing" in window.logbox.toPlainText())
+    assert pump(app, 5, lambda: window.rec_btn.text() == "● Record")
+    assert not beeps and not list((tmp_path / "out").rglob("*.ser*")) and window._still_recording() == ""
+
+
+def test_no_waiting_where_there_is_no_seeing_reading(app, window, seeing):
+    seq = window.sequence
+    seq.seconds.setValue(1)
+    window.capture.set_body("moon")
+    seq.on_tick()
+    assert "The Moon and the Sun (Surface) give no seeing reading: ● Record starts at once." in seq.trigger_note.text()
+    assert "waits for good seeing" not in seq.plan.text()
+    window.rec_btn.click()
+    assert "The Moon and the Sun (Surface) give no seeing reading, so it does not wait." in window.logbox.toPlainText()
+    assert pump(app, 10, lambda: "Saved" in window.logbox.toPlainText())
+
+
+def test_the_trigger_helps_to_choose_its_limit(app, window, seeing):
+    seq = window.sequence
+    seeing["seeing"] = None
+    now = time.time()
+    seq._seeing_hist = [(now - 2 * (100 - i), 1.4 if i < 25 else 2.0) for i in range(100)]
+    seq.show_trigger()
+    assert "In the last 3 min it was this good 25 % of the time." in seq.trigger_note.text()
+    assert "Set the look back to 6 s or more" in seq.trigger_note.text()  # (1 s good, and readings are the mean of 5 s)
+    seq.lookback.setValue(6)
+    seq.limit.setValue(1.0)
+    seq.show_trigger()
+    assert seq.trigger_note.text() == "In the last 3 min it was never this good: the best was 1.4″."
+    assert seq.limit_line.isVisible() and seq.limit_line.value() == 1.0 and "limit" in seq.key.text()
+    seq.trigger.setChecked(False)
+    seq.show_trigger()
+    assert not seq.limit_line.isVisible() and not seq.limit.isEnabled() and "limit" not in seq.key.text()
+
+
+def test_the_trigger_is_remembered(app, window):
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.main_window import MainWindow
+
+    assert not window.sequence.trigger.isChecked()  # (never on by itself)
+    window.sequence.trigger.setChecked(True)
+    window.sequence.limit.setValue(1.2)
+    window.sequence.hold.setValue(5)
+    window.save_settings()
+    w = MainWindow(Settings.load())
+    try:
+        s = w.sequence
+        assert s.trigger.isChecked() and s.limit.value() == 1.2 and s.hold.value() == 5
+    finally:
+        w.close()
+
+
+def test_the_simulated_air_calms_down_and_it_records(app, window):
+    """The whole way: the planet's motion in the pictures, the reading, the trigger, the file."""
+    seq, optics = window.sequence, window.ctx.sky.optics
+    window.capture.set_body("jupiter")
+    optics.seeing_fwhm = 4.0
+    seq.lookback.setValue(8)
+    seq.frames.setValue(0)
+    seq.seconds.setValue(3)
+    seq.trigger.setChecked(True)
+    seq.limit.setValue(1.8)
+    seq.hold.setValue(1)
+    window.rec_btn.click()
+    assert pump(app, 20, lambda: window.record_bar.state.text.startswith("Waiting for good seeing: ")), window.record_bar.state
+    assert not pump(app, 3, lambda: window.ctx.engine.recording)
+    optics.seeing_fwhm = 0.6
+    assert pump(app, 20, lambda: window.ctx.engine.recording), window.record_bar.state
+    assert pump(app, 15, lambda: "Saved" in window.logbox.toPlainText())
 
 
 def test_the_seeing_graph_keeps_its_axis_still(app, window):

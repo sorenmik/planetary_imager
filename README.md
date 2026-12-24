@@ -185,7 +185,7 @@ More: [user guide](docs/user-guide.md#12-simulator) · [how it works](docs/desig
   or, with the exposure fixed, only the gain. ([user guide](docs/user-guide.md#4-capture-exposure-region-of-interest-stabilising), [how it works](docs/design.md#8-auto-exposure-planetary-style))
 * **Stabilising:** a software crop around the planet, a region of interest that follows it on the sensor,
   and a *Surface* mode that does the same on the Moon or the Sun. ([user guide](docs/user-guide.md#4-capture-exposure-region-of-interest-stabilising), [how it works](docs/design.md#7-keeping-the-object-centred-three-layers))
-* **Sequences:** N frames or T seconds, repeated every X minutes for timelapses. ([user guide](docs/user-guide.md#5-sequence-recording), [how it works](docs/design.md#9-sequencer))
+* **Sequences:** N frames or T seconds, repeated every X minutes for timelapses, or each started by itself when the seeing is good. ([user guide](docs/user-guide.md#5-sequence-recording), [how it works](docs/design.md#9-sequencer))
 * **WinJUPOS-ready files:** `2026-12-20-2112_4-Jupiter.ser` (midpoint UTC) with a `.txt` file of the settings. ([how it works](docs/design.md#file-naming-works-with-winjupos))
 * **Your optics:** telescope, Barlow or reducer, and camera give the image scale that everything uses.
   **Measure** checks it on the live image (a planet's disk or a Moon plate solve) and corrects the

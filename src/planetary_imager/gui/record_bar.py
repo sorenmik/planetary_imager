@@ -1,5 +1,6 @@
 """The bar under the live view. Before a recording: what the look-back buffer holds. During one: how far it is, in percent and
-in time, and which part of it is from before Record."""
+in time, and which part of it is from before Record. While a capture waits for good seeing: the seeing, and what it waits
+for."""
 from __future__ import annotations
 
 import time
@@ -30,28 +31,49 @@ def secs(s: float) -> str:
 
 @dataclass(frozen=True)
 class BarState:
-    kind: str = "off"  # off | buffer | recording | waiting | saved
+    kind: str = "off"  # off | buffer | seeing | good | recording | waiting | saved
     text: str = ""
     right: str = ""
     done: float | None = 0.0  # how much of the bar is filled (None: no end is set, all of it)
     before: float = 0.0  # ... and how much of the bar is from before Record
 
 
-def buffer_state(eng, want_s: float) -> BarState:
-    """What the look-back buffer holds, for a recording started now."""
+def buffered_s(eng, want_s: float) -> float:
+    """How many seconds the look-back buffer holds. A full one is a frame or two short of want_s, and more or less so from
+    frame to frame: that is want_s."""
+    have = eng.lookback_status()[0]
+    return want_s if have >= want_s - max(0.2, 2 * eng.frame_interval_s) else have
+
+
+def buffer_state(eng, want_s: float, when: str = "you press ● Record") -> BarState:
+    """What the look-back buffer holds, for a recording started now. when: what starts a recording."""
     if want_s <= 0:
-        return BarState(text="Buffer off: a recording starts when you press ● Record")
+        return BarState(text=f"Buffer off: a recording starts when {when}")
     if eng is None or not eng.running:
         return BarState(text="Buffer empty: it fills when the preview runs")
-    have, size = eng.lookback_status()
+    have, size = buffered_s(eng, want_s), eng.lookback_status()[1]
     done = min(1.0, have / want_s)
-    if have >= want_s - max(0.2, 2 * eng.frame_interval_s):
-        return BarState("buffer", f"Buffer ready: the last {secs(want_s)} are kept, and saved too when you press ● Record",
+    if have >= want_s:
+        return BarState("buffer", f"Buffer ready: the last {secs(want_s)} are kept, and saved too when {when}",
                         fmt_bytes(size), 1.0)
     if size > 0.95 * engine_mod.LOOKBACK_MAX_BYTES:
         return BarState("buffer", f"Buffer ready: the last {secs(have)} are kept (of {secs(want_s)}: its memory is full), and "
-                                  "saved too when you press ● Record", fmt_bytes(size), done)
+                                  f"saved too when {when}", fmt_bytes(size), done)
     return BarState("buffer", f"Buffer filling: {have:.1f} of {secs(want_s)}", fmt_bytes(size), done)
+
+
+def seeing_state(trigger, eng, want_s: float, capture: str = "") -> BarState:
+    """A capture waits for good seeing: the seeing now, and the buffer it will begin with."""
+    v, since = trigger.value, trigger.good_since  # (set by the sequencer's thread)
+    have = buffered_s(eng, want_s) if want_s else 0.0
+    right = " · ".join(x for x in (capture, f"the last {secs(have)} are in the buffer" if have >= 0.05 else "") if x)
+    if v is not None and since is not None:
+        held = min(trigger.hold_s, time.monotonic() - since)
+        return BarState("good", f"Good seeing: {v:.1f}″ for {held:.0f} of {trigger.hold_s:.0f} s, then it records", right,
+                        held / trigger.hold_s if trigger.hold_s else 1.0)
+    text = (f"Waiting for good seeing: {v:.1f}″ now, needs {trigger.limit:.1f}″" if v is not None else
+            f"Waiting for good seeing (needs {trigger.limit:.1f}″): no reading now. It needs a planet that is held still")
+    return BarState("seeing", text, right, have / want_s if want_s else 0.0)
 
 
 def recording_state(st: dict, fps: float, capture: str = "") -> BarState:
@@ -103,6 +125,8 @@ class RecordBar(QWidget):
                   "seconds as set on the Sequence tab. When you press ● Record the file begins with them, so the steady "
                   "moment that made you press it is saved as well. The buffer starts again after a recording, and when "
                   "the exposure, gain or image size changes.\n"
+                  "With the seeing trigger (Sequence tab) ● Record waits: the bar shows the seeing now and what it waits "
+                  "for, turns green when the seeing is good, and then the recording starts by itself.\n"
                   "During a recording (red): how much is done, the time so far and the time left. The blue part at the "
                   "beginning came from the buffer.")
         self._timer = QTimer(self)
@@ -128,6 +152,8 @@ class RecordBar(QWidget):
         if st.get("spec") is not None:
             self._saved = None
             return recording_state(st, eng.fps, f"capture {which}" if n != 1 else "")
+        if seq is not None and seq.active and seq.state == "seeing":
+            return seeing_state(seq.spec.trigger, eng, eng.lookback_s, f"capture {which}" if n != 1 else "")
         if seq is not None and seq.active and seq.state == "waiting" and seq.next_start:
             left, every = max(0.0, seq.next_start - time.monotonic()), seq.spec.interval_s
             return BarState("waiting", f"The next capture starts in {clock(left)}", f"{which} done",
@@ -151,14 +177,14 @@ class RecordBar(QWidget):
         p = QPainter(self)
         w, h = self.width(), self.height()
         p.fillRect(0, 0, w, h, QColor(theme.PANEL))
-        colour = QColor({"recording": theme.RECORDING, "saved": theme.SAVED}.get(s.kind, theme.BUFFER))
+        colour = QColor({"recording": theme.RECORDING, "saved": theme.SAVED, "good": theme.SAVED}.get(s.kind, theme.BUFFER))
         done = 1.0 if s.done is None else s.done
-        if s.done is None or s.kind in ("waiting", "buffer"):  # (no bright bar all night long)
+        if s.done is None or s.kind in ("waiting", "buffer", "seeing"):  # (no bright bar all night long)
             colour = colour.darker(190)
         if s.kind != "off":
             p.fillRect(QRectF(0, 0, w * done, h), colour)
             p.fillRect(QRectF(0, 0, w * s.before, h), QColor(theme.BUFFER))
-        p.setPen(QColor(theme.MUTED if s.kind == "off" else theme.TEXT))
+        p.setPen(QColor({"off": theme.MUTED, "seeing": theme.ORANGE_HI}.get(s.kind, theme.TEXT)))
         area, fm = self.rect().adjusted(10, 0, -10, 0), self.fontMetrics()
         room = area.width() - fm.horizontalAdvance(s.text)
         p.drawText(area, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,

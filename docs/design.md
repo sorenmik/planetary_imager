@@ -1029,17 +1029,38 @@ frame then lose detail alike.
 stateDiagram-v2
     [*] --> Idle
     Idle --> Recording: start
+    Idle --> Seeing: start, with the seeing trigger
+    Seeing --> Recording: good for long enough, or the trigger turned off
+    Seeing --> Idle: stop
     Recording --> Recording: frame written
     Recording --> Closing: frames ≥ N or elapsed ≥ T or stop
     Closing --> Waiting: repeat left and interval set
     Closing --> Idle: done
     Waiting --> Recording: now ≥ last start + interval
+    Waiting --> Seeing: the same, with the seeing trigger
     Waiting --> Idle: stop
 ```
 
 `SequenceSpec(target, max_frames|None, max_seconds|None, repeat_count (0 = ∞), interval_s|None)`. If
 both N and T are set, whichever is reached first ends the capture. The interval is measured **start to
 start**, so timelapse frames are evenly spaced.
+
+**Seeing trigger** (`SeeingTrigger`, `SequenceSpec.trigger`). Before each capture the sequencer's thread looks at the seeing
+five times a second (state `seeing`), until it has been at the limit or better for `hold_s` seconds without a break; a
+worse reading, or none, starts the count again. A reading is compared as it is shown, with one decimal: with 1.04″ on the
+screen as "1.0″" a limit of 1.0″ is met. `limit`, `hold_s` and `on` may be changed while it waits, and the Sequence tab
+sets them twice a second, together with the `RecordSpec` (`SequencePanel._follow_trigger`): an hour can pass, and the
+object, the length or the folder may be another one by then. Choices:
+
+* **It waits, it does not refuse.** Without any chance of a reading (Surface, no image scale) Record starts at once and
+  says so, since a trigger left on from Jupiter would else keep the Moon from being recorded. Picking the Moon *while* it
+  waits does not start anything; only turning the trigger off does.
+* **The look-back buffer makes up for the delay.** A reading is the mean of 5 s (`seeing.WINDOW_S`) and must hold for
+  `hold_s`, so the start comes up to `hold_s` + 5 s after the air calmed down. The tab asks for a look-back of that length.
+* **It does not end a capture** when the seeing gets worse: the stacking program sorts the frames by quality anyway, and
+  a file cut short may be too short for a clean stack.
+* A reading flagged as too good (a long exposure) counts: the limit is chosen from the graph, which has the same readings.
+* The interval counts from the real start of the last capture; the next one waits for its time first, then for the seeing.
 
 **The code** is in `capture/recording.py`. `Recording` has the queue between the two threads: `take` (acquisition
 thread) queues a frame, marks a cut and ends the recording at its limit; `write` (writer thread) saves the frames until
@@ -1712,7 +1733,7 @@ to show; it is drawn again only when that has changed. `recording_state` makes i
 limits are those of the running `RecordSpec`, not of the Sequence tab, which can be changed meanwhile; of two limits the one that
 comes first counts; without one there is no percentage, except of the current file when the capture is cut. Look-back
 seconds count in the time so far, as they do in the limits (`Recording.before_s`, the blue part). Between recordings
-`buffer_state` tells what `lookback_status` holds.
+`buffer_state` tells what `lookback_status` holds, and `seeing_state` what a waiting capture waits for.
 
 The line below the settings also gives the size (`SequencePanel.room_text`: the bytes of the newest frame, times three when
 debayered, times the frame rate) and the free space (`FreeSpace`: asked in a thread every 10 s, since a network drive that
@@ -2298,7 +2319,7 @@ keeps them away from the real `config/settings.json`):
 | `test_collimation.py` | donut offset, brightness cross-check, limb hint; learning the screws through the GUI and following the advice |
 | `test_recording.py` | the pieces of a recording without a camera or an engine: limits, cuts and a full queue; one file's name, contents and clean-up; an error at any step |
 | `test_recording_ends.py` | a recording ends with a readable file and a reason: a full disk, a file held by another program, a refused ROI move; what waiting frames keep in memory |
-| `test_engine.py`, `test_settings_persist.py` | capture engine, recording, sequencer, a capture cut into files (none lost between them, until stopped); settings saved and restored, and taken over from an older version; the downloaded program keeps nothing in its own folder |
+| `test_engine.py`, `test_settings_persist.py` | capture engine, recording, sequencer, a capture cut into files (none lost between them, until stopped); each capture of a sequence waiting for good seeing, stopped or let go while it waits; settings saved and restored, and taken over from an older version; the downloaded program keeps nothing in its own folder |
 | `test_onstep.py`, `test_lx200.py` | OnStep, ZWO AM and Meade drivers ↔ the fake LX200 server in each dialect (parsing, low precision, GoTo, pulses in pieces or as timed moves, tracking, site, pier side, errors) |
 | `test_nexstar.py`, `test_ioptron.py`, `test_synscan.py` | Celestron, iOptron, Sky-Watcher ↔ their fake devices: identify, coordinates, GoTo, pulses in each sky direction (and the fallbacks for old firmware), tracking, moves; Sky-Watcher's model (round trip, home, south), a fresh controller, alt-az refused |
 | `test_cameras.py`, `camera_contract.py` | the same contract on every camera driver (simulator; ZWO, Player One, QHY, SVBONY and ToupTek against fake SDKs; ASCOM, Alpaca and INDI against fake devices): controls, gain in dB, ROI rules, 8/16 bit, Bayer phase after moves; 16-bit alignment, disconnects, the registry and scan, settings migration, the library search order, the SDK store (hash check, unsafe paths), FITS and ImageBytes |
@@ -2317,7 +2338,7 @@ keeps them away from the real `config/settings.json`):
 | `test_lunar.py` | ephemeris against Meeus, places on the Moon against JPL Horizons, round trips, feature names and outlines, grid, names following a small noisy image; solver (known, turned, blind, refused, near), on simulated cameras, the tracker; the mosaic finding its start |
 | `test_exposure_advice.py` | the detail measure free of noise bias (mono and Bayer), the pixel pairs and band, the planet's box; blur curves of synthetic bursts in slow and fast seeing; shorter advice for a bright target, longer for a faint one; the exposures named as equally good; a camera too slow, no detail; the noise model |
 | `test_stack_meter.py` | the frame log's values (sharpness, position) and rows, a recording writing it; the meter's estimate, its window before recording and all samples while recording; its text (frames needed, the rotation limit, reached, no detail) |
-| `test_seeing.py` | motion and seeing as inverses (r0 for 1.5″ on 254 mm), a reading through mount drift with its time scale, none without data, scale or after a jump; long exposures corrected or flagged; the simulator's seeing read back through the engine; the look-back buffer starting a file before Record without a gap or a repeated frame, or after the last change of exposure or gain, and its memory cap |
+| `test_seeing.py` | motion and seeing as inverses (r0 for 1.5″ on 254 mm), a reading through mount drift with its time scale, none without data, scale or after a jump; long exposures corrected or flagged; the simulator's seeing read back through the engine; no reading behind clouds or without pictures; the trigger's count of good seconds; the look-back buffer starting a file before Record without a gap or a repeated frame, or after the last change of exposure or gain, and its memory cap |
 | `test_weather.py` | Open-Meteo's answer (the fastest level, missing values, refused answers), the hour now and the calmest, the rule of thumb, the position rounded in the request, the Object view's row; the main window asking only when turned on, once, and dropping the forecast when turned off |
 | `test_clock.py` | SNTP against a local fake server: a clock slow, fast and right; refused answers (not synchronised, wrong mode, another request's reply, short); the corrected times in a recording; the main window's warning and correction |
 | `test_report.py` | errors nobody caught reach the log and, once, the message list; a crash is noticed at the next start; the report: last messages and errors, no user name, site or observer; GitHub's address with the text |
@@ -2328,7 +2349,7 @@ keeps them away from the real `config/settings.json`):
 | `test_bodies.py` | planets and the Sun against JPL Horizons (position, size, central meridian, tilt, axis angle), when the Moon is highest, Galilean and Saturn's moons and the middle of the Galilean moons' transits against Horizons, moon events, the rotation limit against Tanga's rule, the Great Red Spot's transit and its online sources (saved answers), the Object view's orientation and rotation arrow, the simulator's planet and Sun scenes |
 | `test_scale.py` | the limb of rendered planets (full, gibbous, crescent, nearly full), the scale measured on the simulated camera with a wrong Barlow, what cannot be measured (Saturn, over-exposed, blurred, cut by the frame, no frames), the Moon close-up scale search |
 | `test_start.py` | the program on any computer: started on the Moon without its maps, folders with letters like ø (maps, today's Sun, mosaic files, the theme's icons), decimals typed with a point or a comma in any language; a minimised window and a hidden tab do no work |
-| `test_gui_use.py` | the window in use: a well exposed first picture of every simulated object, in the middle of the sensor; where a recording was saved, a recording that fails reported and not repeated for ever, the mouse wheel scrolling a tab without changing a value, *Go to* with a name as typed; the ■ button during a GoTo and a calibration, the mount stopped on disconnect and on closing, an unplugged camera; Jupiter's moon events following a changed time; a slow mount never holds up the window; the Moon tab's Go to with mounts of different guide rates; one thing at a time moving the mount; ■ during and after a Go to; a click on the Moon: a GoTo for a long way, pulses for a short one, when the mount refuses and near the meridian; stopped, locked, not found again |
+| `test_gui_use.py` | the window in use: the seeing trigger from the simulated air to the file, what is changed while it waits, no waiting on the Moon; a well exposed first picture of every simulated object, in the middle of the sensor; where a recording was saved, a recording that fails reported and not repeated for ever, the mouse wheel scrolling a tab without changing a value, *Go to* with a name as typed; the ■ button during a GoTo and a calibration, the mount stopped on disconnect and on closing, an unplugged camera; Jupiter's moon events following a changed time; a slow mount never holds up the window; the Moon tab's Go to with mounts of different guide rates; one thing at a time moving the mount; ■ during and after a Go to; a click on the Moon: a GoTo for a long way, pulses for a short one, when the mount refuses and near the meridian; stopped, locked, not found again |
 | `test_moon_maps.py` | the Moon maps that come with the program (no download, exact enough, damaged), those of an older version; the download broken off, damaged or offline: nothing half is kept, the next try works; damaged maps downloaded again; not for the Sun |
 | `test_stop.py` | stopping: `halt`, the limit on a relative GoTo, lock-on letting go with a wrong calibration but not in poor seeing, long guide pulses, Sky-Watcher tracking on after a disconnect; a calibration and a mosaic stopped (and the tracking rate put back), a slipping clutch; a camera that goes silent during a recording; the dropped-frame count |
 | `test_live_view.py` | the zoom steps with Fit in its place; zooming out through 100 % to 12.5 %, the label and the sky per screen pixel; the point under the pointer kept; drag to pan (clamped at the edges) without a click; a click sent after the double-click wait; double-click Fit ↔ 100 % without a click |

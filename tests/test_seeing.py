@@ -114,6 +114,32 @@ def test_simulated_seeing_reads_back():
     assert r.tau_ms == pytest.approx(10, rel=0.4)
 
 
+def test_the_trigger_wants_the_seeing_to_stay_good():
+    from planetary_imager.capture.sequencer import SeeingTrigger
+
+    now = [2.0]
+    t = SeeingTrigger(lambda: now[0], limit=1.5, hold_s=3)
+
+    def look(at, seeing):
+        now[0] = seeing
+        return t.look(at)
+
+    assert not look(0, 2.0) and not look(1, 1.4) and not look(3.9, 1.4)  # good for 2.9 s
+    assert not look(4, 1.6)  # a worse moment: it starts again
+    assert not look(5, 1.4) and not look(7, None)  # and so it does when the planet is lost
+    assert not look(8, 1.54) and t.good_since == 8  # (shown as 1.5″, so it counts as 1.5″)
+    assert look(11, 1.4)
+    t.begin()  # the next capture waits anew
+    assert not t.look(20)
+    t.limit, t.hold_s = 1.3, 1  # changed while it waits
+    assert not t.look(30) and t.good_since is None
+    t.limit = 1.4
+    assert not t.look(31) and t.look(32)
+    t.begin()
+    t.on = False
+    assert t.look(40)
+
+
 def test_no_reading_from_before_the_planet_was_lost():
     """Clouds hide the planet: no new centres come, and the last ones must not go on as the seeing of now."""
     m = SeeingMonitor()

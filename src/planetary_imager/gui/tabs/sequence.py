@@ -14,8 +14,9 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QVBoxLayout
 
-from ...capture.sequencer import SequenceSpec
+from ...capture.sequencer import SeeingTrigger, SequenceSpec
 from ...config import resolve_out_dir
+from ...imaging.seeing import WINDOW_S
 from .. import theme
 from ..moon_map import fmt_bytes
 from ..record_bar import buffer_state, clock
@@ -122,23 +123,36 @@ class SequencePanel(Panel):
                            "not recording (at most 512 MB: fewer seconds with large frames at a high frame "
                            "rate). Frames and Duration count these seconds too, and at most half of a capture is "
                            "from before Record. 'off' keeps nothing.")
-        g = QGroupBox("Files")
+        g = QGroupBox("Seeing trigger")
         f = QFormLayout(g)
-        self.split = QComboBox()
-        self.split.addItem("One file per capture", "off")
-        self.split.addItem("Cut at the rotation limit", "rotation")
-        self.split.addItem("Cut every …", "fixed")
-        self.split.setCurrentIndex(max(0, self.split.findData(s.split_mode)))
-        self.split_s = _spin(10, 3600, s.split_seconds, 10, 0, " s")
-        f.addRow("Files", self.split)
-        f.addRow("Each file", self.split_s)
-        self.frame_log = QCheckBox("Frame log (.csv) beside each file")
-        self.frame_log.setChecked(s.frame_log)
-        f.addRow(self.frame_log)
+        self.trigger = QCheckBox("● Record waits for good seeing")
+        self.trigger.setChecked(s.seeing_trigger)
+        self.limit = _spin(0.3, 10, s.seeing_limit, 0.1, 1, " ″")
+        self.hold = _spin(1, 30, s.seeing_hold_s, 1, 0, " s")
+        f.addRow(self.trigger)
+        f.addRow("This good or better", self.limit)
+        f.addRow("For at least", self.hold)
+        self.trigger_note = QLabel("")
+        self.trigger_note.setWordWrap(True)
+        self.trigger_note.setTextFormat(Qt.TextFormat.RichText)
+        style(self.trigger_note, "triggerNote", f"color: {theme.MUTED};")
+        f.addRow(self.trigger_note)
         lay.addWidget(g)
-        tip(self.frame_log, "A .csv file beside each SER file, one row per frame: its time, sharpness, the "
-                            "planet's position and the brightness. Shows how the seeing went through the "
-                            "capture, and lets you pick its best part, without opening the video.")
+        self._scale: float | None = None  # arcsec per pixel, for the trigger's thread
+        self._was_seeing = False
+        tip(self.trigger, "Press ● Record, and the recording starts by itself when the seeing gets good. The bar under the live "
+                          "image shows the seeing and what it waits for. The look-back buffer goes into the file, so the "
+                          "start of the good moment is saved too. With more than one capture, each waits for good seeing.\n"
+                          "■ Stop ends the waiting. While it waits you can change the numbers; turn this off to start at "
+                          "once.\n"
+                          "Needs a seeing reading, so a planet: the Moon and the Sun are recorded at once. A capture that has "
+                          "started goes on to its end, also when the seeing gets worse.")
+        tip(self.limit, "The seeing it waits for, in arcseconds: lower is better. Choose it from the graph below, where it is the "
+                        "dashed line: a little above the dips of tonight. With a long exposure the readings are too good, so "
+                        "compare with the graph rather than with a forecast.")
+        tip(self.hold, "The seeing must stay that good for this long before the recording starts, so that one lucky reading does "
+                       "not start it. Each reading is the mean of 5 seconds.")
+        tip(self.trigger_note, "How often the seeing was good enough in the time the graph shows. If it never was, raise the limit.")
         g = QGroupBox("Seeing")
         v = QVBoxLayout(g)
         self.seeing = QLabel("Start the preview.")
@@ -159,11 +173,14 @@ class SequencePanel(Panel):
             self._bands[what] = pg.BarGraphItem(x0=[], x1=[], y0=[], y1=[], brush=c, pen=None)
             self.seeing_plot.addItem(self._bands[what])
         self.seeing_curve = self.seeing_plot.plot(pen=pg.mkPen(theme.ORANGE, width=2), connect="finite")
+        self.limit_line = pg.InfiniteLine(s.seeing_limit, angle=0, pen=pg.mkPen(theme.TEXT, style=Qt.PenStyle.DashLine))
+        self.seeing_plot.addItem(self.limit_line)
         self._seeing_axes(SEEING_SPANS[0], SEEING_TOPS[0])
         self._recorded: dict[float, float] = {}  # the recordings the graph shows: start -> end
         v.addWidget(self.seeing_plot)
-        key = QLabel(f"<span style='color:{theme.BUFFER}'>■</span> kept in the buffer now &nbsp; "
+        self._key = (f"<span style='color:{theme.BUFFER}'>■</span> kept in the buffer now &nbsp; "
                      f"<span style='color:{theme.RECORDING}'>■</span> recorded")
+        self.key = key = QLabel(self._key)
         style(key, "seeingKey", f"color: {theme.MUTED};")
         v.addWidget(key)
         lay.addWidget(g)
@@ -177,8 +194,25 @@ class SequencePanel(Panel):
                               "A reading is the mean of 5 seconds, so a dip shows a few seconds late. The buffer "
                               "(blue) has them: a recording started now begins there.")
         tip(key, "Blue: the pictures in the look-back buffer. They become the start of a recording when you press "
-                 "Record. Red: the time that was recorded.")
+                 "Record. Red: the time that was recorded. Dashed: the seeing trigger waits until the curve is below it.")
         self._seeing_hist: list[tuple[float, float]] = []
+        g = QGroupBox("Files")
+        f = QFormLayout(g)
+        self.split = QComboBox()
+        self.split.addItem("One file per capture", "off")
+        self.split.addItem("Cut at the rotation limit", "rotation")
+        self.split.addItem("Cut every …", "fixed")
+        self.split.setCurrentIndex(max(0, self.split.findData(s.split_mode)))
+        self.split_s = _spin(10, 3600, s.split_seconds, 10, 0, " s")
+        f.addRow("Files", self.split)
+        f.addRow("Each file", self.split_s)
+        self.frame_log = QCheckBox("Frame log (.csv) beside each file")
+        self.frame_log.setChecked(s.frame_log)
+        f.addRow(self.frame_log)
+        lay.addWidget(g)
+        tip(self.frame_log, "A .csv file beside each SER file, one row per frame: its time, sharpness, the "
+                            "planet's position and the brightness. Shows how the seeing went through the "
+                            "capture, and lets you pick its best part, without opening the video.")
         g = QGroupBox("Stack meter")
         v = QVBoxLayout(g)
         self.meter = QLabel("Start the preview.")
@@ -285,7 +319,7 @@ class SequencePanel(Panel):
     def follow_limit(self) -> None:
         """Set the duration from the rotation limit, when that is wanted (never during a recording)."""
         seq = self.ctx.sequencer
-        if not self.seconds_auto.isChecked() or (seq is not None and seq.active):
+        if not self.seconds_auto.isChecked() or (seq is not None and seq.active and seq.state != "seeing"):
             return
         s = self.auto_seconds()
         if s != self.seconds.value():
@@ -382,16 +416,23 @@ class SequencePanel(Panel):
         if self.split.currentData() == "rotation" and seg is None:
             name = self.win.capture.body.currentText()
             self.win.log(f"No rotation limit for {name}: each capture is one file")
-        rec = self.win.capture.record_spec(self.frames.value(), self.seconds.value())
-        rec.segment_s = seg
-        spec = SequenceSpec(rec, repeat_count=self.repeat.value(), interval_s=self.interval.value() * 60 or None)
+        why = self.no_seeing() if self.trigger.isChecked() else ""
+        self._scale = self.ctx.image_scale()
+        trigger = SeeingTrigger(self._read_seeing, self.limit.value(), self.hold.value(), self.waits())
+        spec = SequenceSpec(self._record_spec(), repeat_count=self.repeat.value(),
+                            interval_s=self.interval.value() * 60 or None, trigger=trigger)
         self._segments_logged = self._results_seen = 0
         before = round(self.before_s())
         try:
             self.ctx.sequencer.start(spec)
             self._was_active = True
-            self.win.log(f"Recording: {self.plan_text()}"
-                         + (f". The first {before} s come from the buffer, from before you pressed Record" if before else ""))
+            self._was_seeing = trigger.on
+            if trigger.on:
+                self.win.log(f"Waiting for good seeing ({self.good_text()}). The recording then {self.ends_text()}")
+            else:
+                self.win.log((f"{why}, so it does not wait. " if why else "") + f"Recording: {self.ends_text()}"
+                             + (f". The first {before} s come from the buffer, from before you pressed Record" if before
+                                else ""))
             room, tight = self.room_text()
             if tight:
                 self.win.log(f"⚠ The disk may get full: {room}")
@@ -403,8 +444,95 @@ class SequencePanel(Panel):
         if self.ctx.sequencer:
             threading.Thread(target=self.ctx.sequencer.stop, daemon=True).start()
 
+    def _record_spec(self):
+        rec = self.win.capture.record_spec(self.frames.value(), self.seconds.value())
+        rec.segment_s = self.segment_seconds()
+        return rec
+
+    # -- the seeing trigger ------------------------------------------------------
+    def no_seeing(self) -> str:
+        """Why there can be no seeing reading with this object and telescope, "" when there can."""
+        if self.win.capture.object_type() == "surface":
+            return "The Moon and the Sun (Surface) give no seeing reading"
+        if self.ctx.camera is not None and not self.ctx.image_scale():
+            return "Without the telescope's focal length (Setup tab) there is no seeing reading"
+        return ""
+
+    def waits(self) -> bool:
+        """A capture started now waits for good seeing."""
+        return self.trigger.isChecked() and not self.no_seeing()
+
+    def good_text(self) -> str:
+        return f"{self.limit.value():.1f}″ or better for {self.hold.value():.0f} s"
+
+    def _read_seeing(self) -> float | None:
+        """For the trigger, in the sequencer's thread."""
+        eng = self.ctx.engine
+        r = eng.seeing_now(self._scale, self.ctx.settings.aperture_mm) if eng is not None else None
+        return r.fwhm_arcsec if r is not None else None
+
+    def _follow_trigger(self, seq) -> None:
+        """What is changed while a capture waits for good seeing counts for it, and it is told when the waiting ends."""
+        self._scale = self.ctx.image_scale()
+        t = seq.spec.trigger if seq.spec is not None else None
+        waiting = seq.active and seq.state == "seeing"
+        if t is not None and seq.active:
+            t.limit, t.hold_s = self.limit.value(), self.hold.value()
+            # (picking the Moon while it waits must not start a recording: only turning the trigger off does)
+            t.on = self.trigger.isChecked() if waiting else self.waits()
+        if waiting:
+            seq.spec.record = self._record_spec()
+        elif self._was_seeing and t is not None:
+            if seq.told_to_stop:
+                self.win.log("No longer waiting for good seeing")
+            else:
+                self.win.log(f"Good seeing ({t.value:.1f}″): recording" if t.on and t.value is not None else "Recording")
+        self._was_seeing = waiting
+
+    def show_trigger(self) -> None:
+        """The note under the trigger, and its limit in the graph."""
+        on, need = self.trigger.isChecked(), self.hold.value() + WINDOW_S
+        notes = []
+        why = self.no_seeing() if on else ""
+        if why:
+            notes.append(f"<span style='color:{theme.ORANGE}'>{html.escape(why)}: ● Record starts at once.</span>")
+        else:
+            if on and self.lookback.value() < need:
+                notes.append(f"<span style='color:{theme.ORANGE}'>Set the look back to {need:.0f} s or more: then the start of "
+                             "the good moment is in the file too.</span>")
+            notes.append(self.share_text())
+        txt = "<br>".join(n for n in notes if n)
+        if self.trigger_note.text() != txt:
+            self.trigger_note.setText(txt)
+            self.trigger_note.setVisible(bool(txt))
+        for w in (self.limit, self.hold):
+            w.setEnabled(on)
+        self.limit_line.setVisible(on)
+        self.limit_line.setValue(self.limit.value())
+        key = self._key + (" &nbsp; ╌ the trigger's limit" if on else "")
+        if self.key.text() != key:
+            self.key.setText(key)
+
+    def share_text(self) -> str:
+        """How often the seeing was good enough lately: without it the limit is a guess."""
+        h = self._seeing_hist
+        if len(h) < 30:  # (a minute of readings)
+            return ""
+        minutes = max(1, round((time.time() - h[0][0]) / 60))
+        share = sum(round(v, 1) <= self.limit.value() + 1e-6 for _, v in h) / len(h)
+        if not share:
+            return f"In the last {minutes} min it was never this good: the best was {min(v for _, v in h):.1f}″."
+        return f"In the last {minutes} min it was this good {max(1, share * 100):.0f} % of the time."
+
     def plan_text(self) -> str:
-        """When a recording started now ends: "stops by itself after 3000 frames (about 30 s)"."""
+        """What Record does now: "waits for good seeing (1.5″ or better for 3 s), then stops by itself after 2 min"."""
+        if not self.waits():
+            return self.ends_text()
+        each = " before each capture" if self.repeat.value() != 1 else ""
+        return f"waits for good seeing ({self.good_text()}){each}, then {self.ends_text()}"
+
+    def ends_text(self) -> str:
+        """When a recording ends: "stops by itself after 3000 frames (about 30 s)"."""
         frames, seconds = int(self.frames.value()), self.seconds.value()
         eng = self.ctx.engine
         fps = eng.fps if eng is not None and eng.running else 0.0
@@ -465,6 +593,9 @@ class SequencePanel(Panel):
     def before_text(self) -> str:
         """For the plan: "The first 10 s are in the buffer already: it ends 1 min 50 s after you press it"."""
         before, whole = round(self.before_s()), self.capture_limit_s()
+        if self.waits():
+            before = round(min(self.lookback.value(), whole / 2) if whole else self.lookback.value())
+            return f" The file begins with the {before} s before that, from the buffer." if before >= 1 else ""
         if before < 1:
             return ""
         return (f" The first {before} s are in the buffer already"
@@ -495,22 +626,29 @@ class SequencePanel(Panel):
     def show_buffer(self) -> None:
         eng, st = self.ctx.engine, self.ctx.engine.record_status() if self.ctx.engine is not None else {}
         if st:
-            txt = (f"This recording began {st['before']:.1f} s before you pressed Record." if st["before"] >= 0.05 else
+            by = ("the seeing trigger started it" if "SeeingTrigger_s" in st["spec"].extra else "you pressed Record")
+            txt = (f"This recording began {st['before']:.1f} s before {by}." if st["before"] >= 0.05 else
                    "This recording began when it was started.") + " The buffer fills again after it."
         else:
-            s = buffer_state(eng, self.lookback.value())
+            seq = self.ctx.sequencer
+            waiting = seq is not None and seq.active and seq.state == "seeing"
+            s = buffer_state(eng, self.lookback.value(), "the seeing gets good") if waiting else \
+                buffer_state(eng, self.lookback.value())
             txt = s.text + (f" ({s.right})" if s.right else "") + "."
         if self.buffer.text() != txt:
             self.buffer.setText(txt)
 
     def on_tick(self) -> None:
+        if self.ctx.sequencer is not None:
+            self._follow_trigger(self.ctx.sequencer)
         self.show_buffer()
+        self.show_trigger()
         self.follow_limit()  # (it changes slowly with the distance, at once with the telescope and the image scale)
         self.show_plan()
         seq = self.ctx.sequencer
         if seq is None:
             return
-        txt = f"state: {seq.state}"
+        txt = f"state: {'waiting for good seeing' if seq.state == 'seeing' else seq.state}"
         if seq.active:
             txt += f", capture {seq.index}" + (f"/{self.repeat.value()}" if self.repeat.value() else "")
         if seq.state == "waiting" and seq.next_start:
@@ -542,7 +680,7 @@ class SequencePanel(Panel):
                     size = f", {fmt_bytes(r.path.stat().st_size)}"
                 except OSError:  # (moved away already)
                     size = ""
-                before = f", the first {r.before_s:.1f} s from before Record" if r.before_s >= 0.05 else ""
+                before = f", the first {r.before_s:.1f} s from the buffer" if r.before_s >= 0.05 else ""
                 self.win.log(f"Saved {r.path} ({r.frames} frames, {fmt_duration_s(r.duration_s)}{before}, "
                              f"{r.dropped} dropped{size})")
         if seq.results:
@@ -608,6 +746,8 @@ class SequencePanel(Panel):
             ys.append(v)
         self.seeing_curve.setData(xs, ys)
         oldest, highest = (now - pts[0][0]) / 60 if pts else 0.0, max((v for _, v in pts), default=0.0)
+        if self.trigger.isChecked():
+            highest = max(highest, self.limit.value())
         axes = (next((m for m in SEEING_SPANS if oldest <= m), SEEING_SPANS[-1]),
                 next((h for h in SEEING_TOPS if highest * 1.1 <= h), SEEING_TOPS[-1]))
         if axes != self._seeing_view:

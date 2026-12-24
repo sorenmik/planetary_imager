@@ -1,14 +1,48 @@
-"""Sequencer: N frames / T seconds per capture, repeated every X seconds (start-to-start)."""
+"""Sequencer: N frames / T seconds per capture, repeated every X seconds (start-to-start), each when the seeing is good if
+wanted."""
 from __future__ import annotations
 
 import logging
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 from .engine import CaptureEngine, RecordResult, RecordSpec
 
 log = logging.getLogger(__name__)
+
+LOOK_EVERY_S = 0.2  # how often the seeing is looked at while a capture waits for it
+
+
+class SeeingTrigger:
+    """Holds a capture back until the seeing has been good for a while. The window may change limit, hold_s and on
+    while a capture waits: they count at once."""
+
+    def __init__(self, read: Callable[[], float | None], limit: float, hold_s: float, on: bool = True) -> None:
+        self.read = read  # the seeing now (arcsec FWHM), None without a reading
+        self.limit = limit
+        self.hold_s = hold_s
+        self.on = on  # False: do not wait (any longer)
+        self.begin()
+
+    def begin(self) -> None:
+        """A capture starts to wait."""
+        self.value: float | None = None  # the last reading
+        self.good_since: float | None = None  # (monotonic) the seeing is good since then
+
+    def look(self, now: float) -> bool:
+        """Read the seeing; True: start. now: time.monotonic()."""
+        if not self.on:
+            return True
+        self.value = v = self.read()
+        # rounded as it is shown: "1.0″, needs 1.0″" must not go on waiting
+        if v is None or round(v, 1) > self.limit + 1e-6:
+            self.good_since = None
+            return False
+        if self.good_since is None:
+            self.good_since = now
+        return now - self.good_since >= self.hold_s
 
 
 @dataclass
@@ -16,6 +50,7 @@ class SequenceSpec:
     record: RecordSpec
     repeat_count: int = 1  # 0 = until stopped
     interval_s: float | None = None  # start-to-start; None = back-to-back
+    trigger: SeeingTrigger | None = None  # each capture waits for good seeing
 
 
 class Sequencer:
@@ -23,7 +58,7 @@ class Sequencer:
         self.engine = engine
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
-        self.state = "idle"  # idle | recording | waiting
+        self.state = "idle"  # idle | seeing (waits for good seeing) | recording | waiting (for the next one's time)
         self.index = 0
         self.next_start: float | None = None
         self.results: list[RecordResult] = []
@@ -56,15 +91,30 @@ class Sequencer:
             self._thread.join(timeout=10)
         self.state = "idle"
 
+    def _wait_for_seeing(self, trigger: SeeingTrigger) -> dict[str, str]:
+        """Until the seeing is good or it is stopped; what the capture's .txt says about it."""
+        trigger.begin()
+        while not trigger.look(time.monotonic()):
+            self.state = "seeing"
+            if self._stop.wait(LOOK_EVERY_S):
+                return {}
+        if not trigger.on or trigger.value is None:  # (turned off meanwhile: started by hand)
+            return {}
+        return {"SeeingTrigger_arcsec": f"{trigger.limit:g}", "SeeingTrigger_s": f"{trigger.hold_s:g}",
+                "SeeingAtStart_arcsec": f"{trigger.value:.2f}"}
+
     def _run(self, spec: SequenceSpec) -> None:
         try:
             while not self._stop.is_set():
-                t_start = time.monotonic()
                 self.index += 1
+                about = self._wait_for_seeing(spec.trigger) if spec.trigger is not None else {}
+                if self._stop.is_set():
+                    return
+                t_start = time.monotonic()
                 done = threading.Event()
                 total = spec.repeat_count or "∞"
                 tag = spec.record.tag
-                rs = replace(spec.record, extra={**spec.record.extra, "Sequence": f"{self.index}/{total}"}, tag=tag)
+                rs = replace(spec.record, extra={**spec.record.extra, "Sequence": f"{self.index}/{total}", **about}, tag=tag)
                 self.state = "recording"
                 self.engine.start_recording(rs, on_done=lambda r: (self.results.append(r), done.set()))
                 while not done.wait(0.1):

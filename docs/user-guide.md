@@ -75,7 +75,8 @@ mounts' WiFi, Alpaca and INDI, so it runs only when you press it). **⚙**, or t
   Decimals can be typed with a point or a comma.
 * **The bar under the live view**: before a recording, the [look-back buffer](#look-back) (blue): how many seconds are
   kept now. During a recording, how far it is (red): percent, the time so far and the time left, with the part from the
-  buffer in blue. It also counts down to the next capture of a timelapse and shows the tiles of a Moon mosaic.
+  buffer in blue. It also counts down to the next capture of a timelapse, shows the tiles of a Moon mosaic, and with the
+  [seeing trigger](#seeing-trigger) the seeing now and what it waits for.
 * **Messages** (below the bar): connections, where each recording was saved, warnings (⚠) with what to do
   about them. A recording that
   fails (no such folder, a full disk) also opens a small window.
@@ -376,8 +377,33 @@ not recording, at most 512 MB (with large frames at a high frame rate that is
 fewer seconds, and it says how many). If you changed the exposure, the gain or the image size meanwhile, the file starts at that
 change. Frames and Duration count these seconds too, so a capture still keeps within the rotation
 limit; at most half of a capture comes from before Record, so a short one goes on after it as well. The `.txt` file says how
-much it was (`LookBack_s`). Set it to *off* to keep nothing. The program does not start a recording by itself when the
-seeing is good: that is up to you.
+much it was (`LookBack_s`). Set it to *off* to keep nothing.
+
+### Seeing trigger
+
+With **● Record waits for good seeing** on (it is off by default), the program watches the seeing for you:
+
+1. Set **This good or better** (in arcseconds, lower is better) and **For at least** (3 s by default). The limit is the
+   dashed line in the graph below: set it a little above the dips of tonight. The line under the settings says how often
+   the seeing was that good lately, or what the best was if it never was. A limit from another night is often too strict
+   or too easy.
+2. Press **● Record**. Nothing is recorded yet. The bar under the live image says *Waiting for good seeing: 2.4″ now,
+   needs 1.5″*, the buffer goes on keeping the newest pictures, and the button is ■ Stop.
+3. When the seeing is good the bar turns green (*Good seeing: 1.3″ for 2 of 3 s*), and then the recording starts by
+   itself. It begins with the pictures in the buffer, so with the start of the good moment. For that the look back must be
+   at least 5 s longer than *For at least*; the tab says so when it is not.
+
+A capture that has started goes on to its end, also when the seeing gets worse again: set a shorter Duration if the good
+moments are short. With more than one capture (*Repeat*), each waits for good seeing. With *Captures* on *until stopped*
+the program records the good moments of the whole night.
+
+While it waits you can change every setting. A new limit counts at once, and turning the trigger off starts the recording
+at once. ■ Stop ends the waiting.
+
+It needs a [seeing](#seeing) reading, so a planet's disk and the image scale. The Moon and the Sun give none and are
+recorded at once; the tab and the messages say so. When clouds hide the planet there is no reading and it goes on
+waiting. The Moon mosaic does not wait. The `.txt` file has the limit and the seeing at the start
+(`SeeingTrigger_arcsec`, `SeeingTrigger_s`, `SeeingAtStart_arcsec`).
 
 ### Frame log
 
@@ -399,7 +425,8 @@ finds the planet's centre in every frame anyway.
 * The reading is the blur a long exposure would have at 500 nm, the number seeing forecasts and other
   observers use. With it: r0, and how fast the air changes (in milliseconds: keep the exposure well below
   it). The status bar shows the reading too.
-* The graph shows the last 2, 5 or 15 minutes, with now at the right. Record when it dips. A reading is the mean of 5
+* The graph shows the last 2, 5 or 15 minutes, with now at the right. Record when it dips, or let the
+  [trigger](#seeing-trigger) do it. A reading is the mean of 5
   seconds, so a dip shows a few seconds late: that is what [Look back](#look-back) is for. The blue band is what the
   buffer holds now, and red bands are what you have recorded.
 * It needs a planet's disk in the image and the image scale (Setup), and a few seconds of frames without

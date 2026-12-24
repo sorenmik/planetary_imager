@@ -1610,6 +1610,8 @@ class MainWindow(QMainWindow):
             return "The Moon mosaic is still running."
         if ctx.engine is not None and ctx.engine.recording:
             return "A recording is still running."
+        if ctx.sequencer is not None and ctx.sequencer.active and ctx.sequencer.state == "seeing":
+            return "A capture is waiting for good seeing: it has not started yet."
         if ctx.sequencer is not None and ctx.sequencer.active:
             return "The repeated captures have not ended: the next one is still to come."
         return ""
@@ -1881,6 +1883,9 @@ class MainWindow(QMainWindow):
             s.end_sound = self.sequence.sound.isChecked()
             s.stack_target = self.sequence.meter_aim.value()
             s.lookback_s = self.sequence.lookback.value()
+            s.seeing_trigger = self.sequence.trigger.isChecked()
+            s.seeing_limit = self.sequence.limit.value()
+            s.seeing_hold_s = self.sequence.hold.value()
             s.focus_metric = self.focus.metric_combo.currentText()
             s.moon_diam_arcmin = self.mosaic.diam.value()
             s.moon_diam_auto = self.mosaic.diam_auto.isChecked()

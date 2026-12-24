@@ -42,6 +42,7 @@ Version 0.1.0:
 * Mono cameras: tested on every driver, no white balance or debayering for them, the ADC tab says it needs colour, a Sensor choice on the Setup tab for drivers that report the sensor wrongly, and mono cameras and filters (L, R, G, B, IR, CH4) in the simulator
 * A seeing monitor (arcseconds from the planet's image motion, with a graph and a reading in the status bar)
 * A look-back buffer that starts a recording seconds before Record
+* A seeing trigger: Record waits until the seeing is good, for one capture or for each of a sequence
 * A clock check against internet time (a warning when the computer's clock is off, and an option to correct the recording times)
 * One recording cut into files at the rotation limit, each ready to stack and for WinJUPOS to derotate
 * Exposure advice from a one-second burst (the exposure that keeps the most detail in tonight's seeing, with a Use button)
@@ -84,7 +85,6 @@ against simulated SDKs and devices only, so trying them on real equipment comes 
 
 | Item | What | Why |
 |---|---|---|
-| **Recording triggered by seeing** | Optionally start a capture (or the next one in a sequence) only when the seeing is better than a threshold. | Uses the good moments of the night without someone watching the screen. |
 | **Quality gate** | Optionally leave out frames below a sharpness threshold while recording. Off by default. | Saves disk space at high frame rates. Stacking programs pick the best frames anyway, so this is about disk space, not quality. |
 | **Testing on real images** | Try the Moon plate solver and the mosaic tile placement on many real captures: different telescopes, seeing and phases. | Both are tested mostly with the simulator so far. |
 

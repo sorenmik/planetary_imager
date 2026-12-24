@@ -136,6 +136,10 @@ class Settings:
     max_seconds: float = 0.0
     seconds_auto: bool = True  # each capture is as long as the object's rotation allows (max_seconds follows it)
     lookback_s: float = 10.0  # start each recording this many seconds back (engine's buffer, at most 512 MB)
+    # Record waits until the seeing is this good (arcsec FWHM) for so many seconds, before each capture
+    seeing_trigger: bool = False
+    seeing_limit: float = 1.5
+    seeing_hold_s: float = 3.0
     repeat_count: int = 1
     interval_s: float = 0.0
     # cut each capture into files: "off", "rotation" (at the object's rotation limit) or "fixed" (split_seconds)

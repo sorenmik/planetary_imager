@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 import numpy as np
 
 from planetary_imager.capture.engine import CaptureEngine, RecordSpec
-from planetary_imager.capture.sequencer import SequenceSpec, Sequencer
+from planetary_imager.capture.sequencer import SeeingTrigger, SequenceSpec, Sequencer
 from planetary_imager.capture.stabilizer import Stabilizer, StabilizerSettings
 from planetary_imager.imaging.ser import SerReader
 
@@ -184,6 +184,73 @@ def test_capture_cut_into_segments_loses_no_frame(cam, tmp_path):
     assert (gaps > 0).all()  # in order, none twice
     assert gaps.max() < 5 * np.median(gaps)  # and none missing between two files
     assert 0.9 <= times[-1] - times[0] <= 1.2
+
+
+def _until(cond, s=10.0):
+    t = time.monotonic()
+    while not cond() and time.monotonic() - t < s:
+        time.sleep(0.01)
+    return cond()
+
+
+def test_each_capture_waits_for_good_seeing(cam, tmp_path):
+    """The file begins with the look-back seconds before the start, so with the good moment that set it off."""
+    from planetary_imager.imaging.ser import SerReader
+
+    eng = CaptureEngine(cam)
+    eng.lookback_s = 0.5
+    eng.start()
+    seq = Sequencer(eng)
+    now = [2.0]
+    trigger = SeeingTrigger(lambda: now[0], limit=1.5, hold_s=0.3)
+    rec = RecordSpec(out_dir=str(tmp_path), max_frames=None, max_seconds=1.2, lookback_s=0.5)
+    try:
+        assert _until(lambda: eng.lookback_status()[0] > 0.45)  # (the simulator's first picture takes most of a second)
+        seq.start(SequenceSpec(rec, repeat_count=2, trigger=trigger))
+        assert _until(lambda: seq.state == "seeing")
+        time.sleep(0.8)
+        assert seq.active and seq.state == "seeing" and not eng.recording and not list(tmp_path.rglob("*.ser*"))
+        good = time.time()
+        now[0] = 1.2
+        assert _until(lambda: eng.recording)
+        assert time.time() - good >= 0.3
+        now[0] = 2.0  # worse again: this capture goes on to its end, the next one waits
+        assert _until(lambda: len(seq.results) == 1 and seq.state == "seeing")
+        assert seq.index == 2 and seq.results[0].duration_s > 0.9
+        time.sleep(0.3)
+        assert not eng.recording
+        now[0] = 1.0
+        assert _until(lambda: not seq.active)
+    finally:
+        seq.stop()
+        eng.stop()
+    first, second = seq.results
+    with SerReader(first.path) as r:
+        assert r.timestamps[0] < good + 0.3 and first.before_s > 0.3
+    txt = first.path.with_suffix(".txt").read_text(encoding="utf-8")
+    assert "SeeingTrigger_arcsec=1.5\n" in txt and "SeeingTrigger_s=0.3" in txt and "SeeingAtStart_arcsec=1.20" in txt
+    assert "SeeingAtStart_arcsec=1.00" in second.path.with_suffix(".txt").read_text(encoding="utf-8")
+
+
+def test_stop_ends_the_waiting_and_turning_it_off_starts(cam, tmp_path):
+    eng = CaptureEngine(cam)
+    eng.start()
+    seq = Sequencer(eng)
+    trigger = SeeingTrigger(lambda: None, limit=1.5, hold_s=1)
+    spec = SequenceSpec(RecordSpec(out_dir=str(tmp_path), max_frames=5), trigger=trigger)
+    try:
+        seq.start(spec)
+        assert _until(lambda: seq.state == "seeing")
+        seq.stop()
+        assert not seq.active and seq.told_to_stop and seq.results == [] and not list(tmp_path.rglob("*.ser*"))
+        seq.start(spec)
+        assert _until(lambda: seq.state == "seeing")
+        trigger.on = False
+        assert _until(lambda: not seq.active) and seq.results[0].frames == 5
+    finally:
+        seq.stop()
+        eng.stop()
+    assert "SeeingTrigger" not in seq.results[0].path.with_suffix(".txt").read_text(encoding="utf-8")
 
 
 def test_cut_capture_runs_until_stopped(cam, tmp_path):
