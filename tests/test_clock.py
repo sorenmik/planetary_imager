@@ -125,7 +125,8 @@ def test_recording_times_are_corrected(cam, tmp_path):
     assert "TimeCorrection_s=-3600.000" in txt and "ClockError_s=+3600.000" in txt
     from planetary_imager.capture.naming import winjupos_stem
 
-    assert res.path.stem[:15] == winjupos_stem("x", t0 - 3600)[:15]  # the hour in the name is an hour back
+    # the hour in the name is an hour back (the minute may just have changed)
+    assert res.path.stem[:15] in {winjupos_stem("x", t0 - 3600 + s)[:15] for s in (0, 10)}
 
 
 def test_main_window_warns_and_corrects(tmp_path, monkeypatch, server):

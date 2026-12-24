@@ -347,6 +347,7 @@ def test_mouse_wheel_scrolls_the_tab_instead_of_changing_a_value(app, window):
         QTest.wheelEvent(window.windowHandle(), QPointF(box.mapTo(window, box.rect().center())), QPoint(0, step))
 
     cap = window.capture
+    assert pump(app, 15, lambda: not cap._ae_once)  # (auto exposure, once after connecting, changes the gain itself)
     window.resize(1700, 500)
     window.logbox.setFocus()
     pump(app, 0.2)
