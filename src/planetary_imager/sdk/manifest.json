@@ -71,6 +71,41 @@
         "sha256": "e8cb20e9e7997a84a6f863c6a916511b5c3dc3f452fbc72da3990bfd54011437"
       }
     },
+    "qhy": {
+      "version": "25.09.29",
+      "tag": "qhy-25.09.29",
+      "licence": "written permission from QHYCCD (2026-12-24)",
+      "licence_source": "written permission from QHYCCD, 2026-12-24 (kept privately by the maintainer)",
+      "source": "https://www.qhyccd.com/file/repository/publish/SDK/25.09.29/sdk_WinMix_25.09.29.zip",
+      "platforms": {
+        "windows-x64": {
+          "asset": "qhy-25.09.29-windows-x64.zip",
+          "sha256": "dc2328318f0b69c0fb35e1eed09cd68ba61c6fb81444fac90f1aba97c1f590e8",
+          "size": 2067904
+        },
+        "linux-x64": {
+          "asset": "qhy-25.09.29-linux-x64.zip",
+          "sha256": "098fd32d6a7f5e0150352a5ddc71d35322a8ecd8796a33ce1f81ce4597bfa1c3",
+          "size": 6016148
+        },
+        "linux-arm64": {
+          "asset": "qhy-25.09.29-linux-arm64.zip",
+          "sha256": "92933d9bcbc7d9a8db657e57e26ff8c9aeddbe5087b41af6cd117b135ac98500",
+          "size": 5719736
+        },
+        "linux-armv7": {
+          "asset": "qhy-25.09.29-linux-armv7.zip",
+          "sha256": "139c5d8daec83b5f71521cad12b5a7e29b8cef73620ef8f74a7787627eafff3c",
+          "size": 5759992
+        }
+      },
+      "permission": {
+        "maker": "QHYCCD",
+        "date": "2026-12-24",
+        "versions": "all",
+        "sha256": "6323fca7608e11b20a1e185d822baca973bacf2fcdab13cc36b1016549a0f09e"
+      }
+    },
     "svbony": {
       "version": "1.13.5",
       "tag": "svbony-1.13.5",

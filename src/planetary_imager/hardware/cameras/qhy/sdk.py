@@ -2,8 +2,9 @@
 
 The SDK has one set of global state: ``InitQHYCCDResource`` once per process (``QhySdk`` does it on first use),
 then ``ScanQHYCCD`` before the ids can be read. Its functions return QHYCCD_SUCCESS (0) or an error code.
-QHY's SDK comes without a licence that allows passing it on, so the app does not include it: the library is the
-one QHY's own driver package or capture software installed, or a file chosen in the settings.
+The app includes QHYCCD's library, with QHYCCD's written permission (December 2026); another copy can be chosen
+in the settings. On Linux a camera needs its firmware loaded at plug-in by QHYCCD's udev rules and fxload, which
+the Linux download's install-udev.sh installs.
 """
 from __future__ import annotations
 

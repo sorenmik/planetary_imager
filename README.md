@@ -206,7 +206,7 @@ More: [user guide](docs/user-guide.md#12-simulator) · [how it works](docs/desig
 
 | | Supported now | Planned |
 |---|---|---|
-| **Cameras** | ZWO ASI, Player One, SVBONY (also its ToupTek-made SC571CC / SC715C), ToupTek and MallinCam (their SDKs come with the app) · QHYCCD · the other ToupTek-made cameras (Altair, Omegon, RisingCam, OGMA, Bresser, Orion, TS, Meade …) with the maker's own software installed · any other camera through ASCOM (Windows), ASCOM Alpaca or INDI, at a few frames a second | |
+| **Cameras** | ZWO ASI, Player One, QHYCCD, SVBONY (also its ToupTek-made SC571CC / SC715C), ToupTek and MallinCam (their SDKs come with the app) · the other ToupTek-made cameras (Altair, Omegon, RisingCam, OGMA, Bresser, Orion, TS, Meade …) with the maker's own software installed · any other camera through ASCOM (Windows), ASCOM Alpaca or INDI, at a few frames a second | |
 | **Mounts** | Built in, nothing to install (USB or WiFi): OnStep / OnStepX · ZWO AM3 / AM5 / AM7 · Sky-Watcher equatorial mounts (EQ3 to EQ8, HEQ5, AZ-EQ5/6, Star Adventurer GTi) · Celestron (NexStar / StarSense hand controller) · iOptron (CEM26 to CEM120, GEM28/45) · Meade LX200 and compatibles. Any other mount: ASCOM (Windows), ASCOM Alpaca (network) or INDI (Linux, or an INDI server elsewhere). **Find my mount** looks for it | Celestron's WiFi (SkyPortal) without ASCOM · Sky-Watcher alt-az mounts without ASCOM / INDI |
 | **Focusers** | focus by hand, with the focus meter | motorised focusers |
 | **Computer** | Windows 10/11 (x64), Linux (x64, and ARM64 such as a Raspberry Pi 4 / 5) | |
@@ -231,15 +231,17 @@ Details: [CHANGELOG.md](CHANGELOG.md). To get it: [Download](#download).
 
 ## Connect your camera and mount
 
-**Cameras.** ZWO, Player One, SVBONY, ToupTek and MallinCam cameras work with the libraries that come with the
-program. QHY and the other ToupTek-made brands (Altair, Omegon …) use the library their own capture software or
+**Cameras.** ZWO, Player One, QHYCCD, SVBONY, ToupTek and MallinCam cameras work with the libraries that come
+with the program. The other ToupTek-made brands (Altair, Omegon …) use the library their own capture software or
 driver package installs; Camera setup (⚙ next to the camera list) shows what was found and lets you choose the
 file.
 
-* **Windows:** install the maker's camera driver (ZWO: zwoastro.com → Software → Camera Driver).
-* **Linux:** to use the camera without root, install the maker's udev rules once, then reconnect the
-  camera. For ZWO, in the program's folder: `sudo cp udev/*.rules /etc/udev/rules.d/` (other makers'
-  software installs its own).
+* **Windows:** install the maker's camera driver (ZWO: zwoastro.com → Software → Camera Driver; QHYCCD:
+  qhyccd.com → Download → the system driver).
+* **Linux:** to use the cameras without root, run `sudo ./install-udev.sh` once in the program's folder, then
+  reconnect the cameras. It installs the makers' udev rules, and for QHY cameras QHYCCD's firmware and its
+  firmware loader (`/sbin/fxload`), which a QHY camera needs before it shows up at all (the same as QHYCCD's
+  own installer does).
 
 **Mounts.** OnStep, ZWO AM, Sky-Watcher, Celestron, iOptron and Meade/LX200 mounts need nothing
 installed: plug in the USB cable (or join the mount's WiFi) and press ⟳ next to the mount list (Find my

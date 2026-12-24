@@ -217,3 +217,62 @@ def test_store_reads_a_platforms_own_version(monkeypatch):
     assert (w.version, lx.version) == ("62.2", "60.1")
     assert w.url.endswith("/cam-62.2/cam-62.2-windows-x64.zip") and lx.url.endswith("/cam-60.1/cam-60.1-linux-x64.zip")
     assert sdk_store.for_platform(m["sdks"]["cam"], "windows-x64")["source"] == "src-62.2"
+
+
+def _qhy_download(root: Path) -> Path:
+    """A stand-in for QHYCCD's four downloads, as unpacked: what the spec takes from each."""
+    win = root / "sdk_WinMix_25.09.29.zip.d" / "pkg_win" / "x64"
+    win.mkdir(parents=True)
+    for n in ("qhyccd.dll", "tbb.dll", "ftd2xx.dll", "winusb.dll"):
+        (win / n).write_bytes(b"MZ " + n.encode())
+    for d in ("sdk_linux64", "sdk_Arm64", "sdk_arm32"):
+        base = root / f"{d}_25.09.29.tgz.d" / f"{d}_25.09.29"
+        for rel, data in {"usr/local/lib/libqhyccd.so.25.9.29.10": b"ELF lib", "usr/local/lib/libqhyccd.a": b"ar",
+                          "etc/udev/rules.d/85-qhyccd.rules": b"rules", "sbin/fxload": b"ELF fxload",
+                          "lib/firmware/qhy/QHY5III462.img": b"fw1", "lib/firmware/qhy/QHY5II.HEX": b"fw2",
+                          "usr/local/fx3load/COPYING": b"GNU GENERAL PUBLIC LICENSE", "usr/local/fx3load/main.c": b"c",
+                          "usr/local/testapp/demo.cpp": b"demo"}.items():
+            (base / rel).parent.mkdir(parents=True, exist_ok=True)
+            (base / rel).write_bytes(data)
+    return root
+
+
+def test_qhy_takes_the_library_and_on_linux_its_firmware_and_fxload(tmp_path):
+    """QHY on Windows: qhyccd.dll alone (it needs only Windows). On Linux a QHY camera starts only once its
+    firmware is loaded by QHYCCD's udev rules and fxload, so those go in too, with fxload's GPL source and
+    licence; the demos and the static library do not."""
+    spec = upd.SPECS["qhy"]
+    perm = upd.read_permission(_write(tmp_path, GOOD.replace("acme, acmebrand", "qhy").replace("2.1, 2.2", "all")
+                                      .replace("Acme Optics", "QHYCCD")), "qhy")
+    version, out, entry = upd.pack(spec, _qhy_download(tmp_path / "dl"), perm)
+    assert version == "25.09.29" and list(entry["platforms"]) == ["windows-x64", "linux-x64", "linux-arm64",
+                                                                   "linux-armv7"]
+    with zipfile.ZipFile(out / "qhy-25.09.29-windows-x64.zip") as z:
+        assert sorted(z.namelist()) == ["LICENSE-QHY-PERMISSION.txt", "qhyccd.dll"]
+    with zipfile.ZipFile(out / "qhy-25.09.29-linux-arm64.zip") as z:
+        assert sorted(z.namelist()) == [
+            "85-qhyccd.rules", "LICENSE-QHY-PERMISSION.txt", "LICENSE-QHY-fxload-GPL.txt",
+            "firmware/qhy/QHY5II.HEX", "firmware/qhy/QHY5III462.img", "fxload/fxload", "fxload/src/COPYING",
+            "fxload/src/main.c", "libqhyccd.so"]
+        notice = z.read("LICENSE-QHY-PERMISSION.txt").decode()
+    assert "GNU General Public License" in notice and "fxload/src/" in notice and "@" not in notice
+
+
+def test_a_folder_in_a_spec_needs_files(tmp_path):
+    spec = _spec_acme(redistributable=True)
+    spec.extra = {"windows-x64": [("*/firmware/*", "firmware/")]}
+    with pytest.raises(SystemExit, match="no files"):
+        upd.pack(spec, _download(tmp_path, licence=True), None)
+
+
+def test_install_udev_script_parses():
+    """The Linux download's install-udev.sh (rules, and QHY's firmware and fxload) is valid shell."""
+    import shutil
+    import subprocess
+    script = Path(__file__).resolve().parent.parent / "scripts" / "install-udev.sh"
+    text = script.read_text(encoding="utf-8")
+    assert "/lib/firmware/qhy" in text and "/sbin/fxload" in text and "udev/qhy" in text
+    sh = shutil.which("sh")
+    if sh is None:
+        pytest.skip("no sh here")
+    subprocess.run([sh, "-n", str(script)], check=True)

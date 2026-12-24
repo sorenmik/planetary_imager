@@ -691,10 +691,10 @@ list's *Other camera…* / *Other mount…*) opens it.
 | The kind's page | the maker's library (found, included or chosen: **Choose…** / **Default**); the servers for INDI and Alpaca; the ASCOM camera drivers | the port or address; the simulator's protocol; the ASCOM, Alpaca or INDI settings |
 | **OK** | keeps it and looks for cameras again | keeps it and puts the mount in the list |
 
-* **Camera**: on Windows install the maker's camera driver; on Linux the maker's udev rules once (see
-  the [README](../README.md#connect-your-camera-and-mount)). ZWO, Player One, SVBONY, ToupTek and MallinCam cameras then work at once:
-  their libraries come with the app. For QHY and the other ToupTek-made brands (Altair, Omegon,
-  RisingCam …) install the maker's own capture software too: the app uses its library. **Camera setup** (⚙ next to the camera list) shows, per
+* **Camera**: on Windows install the maker's camera driver; on Linux run `sudo ./install-udev.sh` once (see
+  the [README](../README.md#connect-your-camera-and-mount)). ZWO, Player One, QHYCCD, SVBONY, ToupTek and
+  MallinCam cameras then work at once: their libraries come with the app. For the other ToupTek-made brands
+  (Altair, Omegon, RisingCam …) install the maker's own capture software too: the app uses its library. **Camera setup** (⚙ next to the camera list) shows, per
   maker, which library was found, and lets you choose the file yourself (for example from the folder of
   the maker's capture program). It also holds the INDI server's address and Alpaca servers the discovery
   does not reach. Choose the camera in the toolbar (⟳ looks again) or start with `--hardware`.
@@ -811,7 +811,7 @@ the complete log, `app.log`.
 | The Object view's Sun is a plain disk | Today's image needs the internet once; the messages say if the download failed. |
 | The Great Red Spot is in the wrong place | Setup tab: press **Update now**, or type a recent longitude from JUPOS, the BAA or ALPO. The online values are partly extrapolated, so they can be a few degrees off (each degree is about 1⅔ minutes of transit time). |
 | A colour camera's preview is grey with a fine grid; red and blue are swapped; a green or magenta tint | The driver reports the sensor wrongly: Setup → Camera → **Sensor** (mono, or the right Bayer pattern). |
-| Camera not in the list | Windows: the maker's camera driver. Linux: its udev rules, then reconnect. ⟳ rescans and the messages say which makers' libraries are missing; QHY and the ToupTek-made brands other than ToupTek and MallinCam need the maker's software installed, or the library chosen in Camera setup (⚙). `planetary-imager --camera-probe <kind>` lists the cameras an SDK sees. |
+| Camera not in the list | Windows: the maker's camera driver. Linux: `sudo ./install-udev.sh` in the program's folder (QHY cameras need it to show up at all), then reconnect. ⟳ rescans and the messages say which makers' libraries are missing; the ToupTek-made brands other than ToupTek and MallinCam need the maker's software installed, or the library chosen in Camera setup (⚙). `planetary-imager --camera-probe <kind>` lists the cameras an SDK sees. |
 | ⟳ / Find my mount finds no mount | The mount is on and its cable in (or this computer is on the mount's WiFi). Another program (the SynScan app, EQMOD, a planetarium) that holds the serial port keeps it from answering: close it. Linux: the `dialout` group. A Celestron must be past the hand controller's start screens. |
 | "Could not connect mount" | The message says why. A wrong port or address: ⟳ next to the mount list, or ⚙ → Find my mount. ASCOM "cannot load the driver": the driver is not installed, or it is 32-bit only (ask its maker, or use it through Alpaca with ASCOM Remote). INDI: the driver's messages are in the program's log (`-v`). |
 | The mount moves the wrong way with the N/S/E/W buttons | ASCOM drivers choose the direction themselves; the iOptron and Celestron directions follow their makers' documents. Lock-on is not affected. |

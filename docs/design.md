@@ -333,7 +333,7 @@ against simulated devices; what has been tried on real equipment is listed in
 |---|---|---|---|
 | **ZWO ASI** (USB 2 and USB 3 cameras) | ZWO's `ASICamera2` SDK; included (MIT) | ✅ untested on hardware | Video mode (`ASIStartVideoCapture` / `ASIGetVideoData`), ROI moves while streaming (`ASISetStartPos`), 8/16 bit, serial numbers. Gain in 0.1 dB. |
 | **Player One** | `PlayerOneCamera` SDK; **included** (Player One's written permission) | ✅ untested on hardware | Continuous exposure mode (`POAStartExposure(…, false)` / `POAGetImageData`). ROI width a multiple of 4. |
-| **QHYCCD** | `qhyccd` SDK, live mode; **not included** (no licence to pass it on): QHY's own driver package installs it | ✅ untested on hardware | `BeginQHYCCDLive` / `GetQHYCCDLiveFrame` (polled). The ROI moves with the stream stopped. Gain has no stated unit. |
+| **QHYCCD** | `qhyccd` SDK, live mode; **included** (QHYCCD's written permission); on Linux with QHYCCD's firmware and firmware loader (fxload, GPL), which `install-udev.sh` installs with the udev rules | ✅ untested on hardware | `BeginQHYCCDLive` / `GetQHYCCDLiveFrame` (polled). The ROI moves with the stream stopped. Gain has no stated unit. |
 | **ToupTek family**: ToupTek, Altair, Omegon, MallinCam, RisingCam, OGMA, Bresser, Orion, TS, Meade, SVBONY's ToupTek-made cameras (SC571CC, SC715C) | the brand's own copy of ToupTek's SDK (`altaircam`, `omegonprocam` …); ToupTek's `toupcam`, MallinCam's `mallincam` and SVBONY's `svbonycam` **included** (their written permission); the others **not included** (no licence): the brand's capture software installs it | ✅ untested on hardware | One binding for every brand (library name and function prefix per brand). Pull mode with the SDK's event callback, RAW mode, gain in percent, black level as offset, digital binning. |
 | **SVBONY** (SV105, SV205, SV305, SV405 …) | `SVBCameraSDK`; **included** (SVBONY's written answer; the Windows DLL needs Microsoft's `vcomp140.dll`: PySide6 brings it, and the build puts a copy next to the DLL, `scripts/check_windows_dlls.py`) | ✅ untested on hardware | ZWO-like video API; the ROI moves with the stream stopped. The camera keeps what another program set (gamma, sharpness, flip …: they change the raw data): its defaults are restored on connect, except the cooler's settings. |
 | **ASCOM** cameras (Windows), **ASCOM Alpaca** (network), **INDI** (any system) | COM, HTTP, INDI XML | ✅ | Fallbacks for any other camera: single exposures one after the other, so a few frames a second at best. Alpaca images as ImageBytes when offered; INDI images as FITS. |
@@ -362,8 +362,12 @@ SDKs that send them right-aligned (some ToupTek versions, SVBONY's RAW12).
 
 **Which libraries the app includes.** Only those whose licence clearly allows it, ZWO (MIT), and those
 whose maker has given written permission: Player One, SVBONY (`svbony`, and `svbonycam` for its ToupTek-made
-SC571CC / SC715C; the SV605 and SV705 use `svbony`), ToupTek (`toupcam`) and MallinCam (`mallincam`), all
-December 2026. SVBONY emails its SDK's download link, so its download is given to the script by hand
+SC571CC / SC715C; the SV605 and SV705 use `svbony`), ToupTek (`toupcam`), MallinCam (`mallincam`) and QHYCCD
+(`qhy`), all December 2026. A QHY camera on Linux shows up only after QHYCCD's udev rules have loaded its
+firmware into it, with QHYCCD's `fxload` (GPL); so the Linux QHY zips also hold the firmware (`firmware/qhy/`),
+`fxload` and its source (`fxload/`), unchanged. The build leaves such folders out of the program, which loads
+only the library, and puts them next to the udev rules in the Linux download (`udev/qhy/`), whose
+`install-udev.sh` installs rules, firmware and `/sbin/fxload` with one sudo, as QHYCCD's own installer does. SVBONY emails its SDK's download link, so its download is given to the script by hand
 (`VendorSpec.manual`). svbonycam has no SDK download at all: its Linux builds come from INDI at a pinned commit
 (`url#name` names each file), where SVBONY maintains them under CC BY 3.0, and its Windows library, another
 version, from SVBONY's ASCOM driver installer, unpacked without running it (`VendorSpec.by_hand`, packed with

@@ -47,19 +47,19 @@ A permission file (Markdown; the fields before the first heading, one per line):
 
     What was asked (optional).
 
-Makers in SPECS: ZWO (MIT, published), and with their written permission (December 2026, published) Player One
-(its licence does not name redistribution, Player One confirmed it), SVBONY (SVBCameraSDK; SVBONY emails its
-download link, so the files are given by hand: VendorSpec.manual), svbonycam (SVBONY's ToupTek-made library,
-for its ToupTek-made cameras such as the SC571CC and SC715C: no SDK download; its Linux builds come from INDI's
+Makers in SPECS: ZWO (MIT, published), and with their written permission (December 2026, published) Player One (its
+licence does not name redistribution, Player One confirmed it), SVBONY (SVBCameraSDK; SVBONY emails its download
+link, so the files are given by hand: VendorSpec.manual), svbonycam (SVBONY's ToupTek-made library, for its
+ToupTek-made cameras such as the SC571CC and SC715C: no SDK download; its Linux builds come from INDI's
 indi-3rdparty, where SVBONY maintains them under CC BY 3.0, at a pinned commit, and its Windows library, another
-version, from SVBONY's ASCOM driver installer, unpacked by hand), ToupTek (toupcam) and MallinCam (mallincam; ToupTek's permission does not cover the brands'
-copies of its SDK, so each brand gives its own). Not here: QHYCCD (the only licence in its SDK is fxload's GPL,
-not the SDK's), OGMA (agreed, but publishes no SDK download) and the other ToupTek-made brands; the state of
-each is kept privately (docs/SDK-redist-licences.md, ignored by git). Their cameras work with the library from
-the maker's own software (see the app's Camera setup). When a maker agrees, add its spec here
-(redistributable=False; a ToupTek-made brand: _touptek_spec) and pack it with --permission. Before marking a
-maker redistributable, read the licence in its own download: a licence file that merely exists is not enough,
-it has to allow redistribution.
+version, from SVBONY's ASCOM driver installer, unpacked by hand), ToupTek (toupcam), MallinCam (mallincam;
+ToupTek's permission does not cover the brands' copies of its SDK, so each brand gives its own) and QHYCCD
+(December 2026; on Linux with its firmware and fxload, see _qhy_spec). Not here: OGMA (agreed, but publishes no SDK
+download) and the other ToupTek-made brands; the state of each is kept privately (docs/SDK-redist-licences.md,
+ignored by git). Their cameras work with the library from the maker's own software (see the app's Camera setup).
+When a maker agrees, add its spec here (redistributable=False; a ToupTek-made brand: _touptek_spec) and pack it
+with --permission. Before marking a maker redistributable, read the licence in its own download: a licence file
+that merely exists is not enough, it has to allow redistribution.
 """
 from __future__ import annotations
 
@@ -95,7 +95,8 @@ class VendorSpec:
     urls: tuple[str, ...]
     #: regex on the unpacked files' paths; group 1 is the SDK version (see also version_in)
     version: str
-    #: platform -> [(glob of a file in the unpacked download, its name in the zip)]
+    #: platform -> [(glob of a file in the unpacked download, its name in the zip)]; a name ending in "/" takes
+    #: every file the glob matches into that folder of the zip (QHY's firmware)
     files: dict[str, list[tuple[str, str]]]
     #: globs of the maker's licence file(s) in the download; at least one must be found
     licence: list[str]
@@ -119,6 +120,8 @@ class VendorSpec:
     #: platform -> (what to give by hand, where it comes from): a platform the maker's download does not have,
     #: packed on its own with --platform, from the files given (svbonycam on Windows: SVBONY's driver installer)
     by_hand: dict[str, tuple[str, str]] = field(default_factory=dict)
+    #: more for the zips' notice, in our words (what a file the maker ships is, and under which licence)
+    notice: str = ""
 
 
 def _touptek_spec(key: str, name: str, url: str, homepage: str) -> VendorSpec:
@@ -139,6 +142,37 @@ LINUX = ("linux-x64", "linux-arm64", "linux-armv7")
 
 #: INDI's indi-3rdparty at the commit the svbonycam files are taken from (pinned: the same files every time)
 INDI_COMMIT = "1c51c3828a2a5a340a5efa01a7b8bd25e05ad150"
+
+
+QHY_SDK = "https://www.qhyccd.com/file/repository/publish/SDK/25.09.29"
+
+
+def _qhy_spec() -> VendorSpec:
+    """QHYCCD's SDK, from its four downloads (developer page: https://www.qhyccd.com/developer). Windows: only
+    qhyccd.dll (it needs nothing but Windows; the camera needs QHYCCD's Windows driver, as with every maker).
+    Linux: the library, and what a QHY camera needs before it shows up at all: the udev rules load its firmware
+    into it when it is plugged in, with QHYCCD's fxload (/sbin/fxload, firmware in /lib/firmware/qhy). So the
+    zips hold the firmware and fxload too, with fxload's source and licence (GPL), all unchanged; the Linux
+    download's install script (scripts/install-udev.sh) puts them where the rules look. The app itself loads only
+    the library (the build leaves the zips' folders out of the program and puts them next to the udev rules)."""
+    dirs = {"linux-x64": "sdk_linux64", "linux-arm64": "sdk_Arm64", "linux-armv7": "sdk_arm32"}
+    linux = {p: [(f"*{d}_*/usr/local/lib/libqhyccd.so.*.*.*", "libqhyccd.so")] for p, d in dirs.items()}
+    extra = {p: [(f"*{d}_*/etc/udev/rules.d/85-qhyccd.rules", "85-qhyccd.rules"),
+                 (f"*{d}_*/lib/firmware/qhy/*", "firmware/qhy/"),
+                 (f"*{d}_*/sbin/fxload", "fxload/fxload"),
+                 (f"*{d}_*/usr/local/fx3load/*", "fxload/src/"),
+                 (f"*{d}_*/usr/local/fx3load/COPYING", "LICENSE-QHY-fxload-GPL.txt")] for p, d in dirs.items()}
+    return VendorSpec(
+        "qhy", "QHYCCD",
+        (f"{QHY_SDK}/sdk_WinMix_25.09.29.zip", f"{QHY_SDK}/sdk_linux64_25.09.29.tgz",
+         f"{QHY_SDK}/sdk_Arm64_25.09.29.tgz", f"{QHY_SDK}/sdk_arm32_25.09.29.tgz"),
+        r"sdk_(?:WinMix|linux64|Arm64|arm32)_([\d.]+?)\.(?:zip|tgz)",
+        {"windows-x64": [("*sdk_WinMix_*/pkg_win/x64/qhyccd.dll", "qhyccd.dll")], **linux},
+        [], "written permission", extra, "https://www.qhyccd.com/developer",
+        notice="Linux: fxload/fxload is QHYCCD's build of fxload, the firmware loader that QHYCCD's udev rules\n"
+               "(85-qhyccd.rules) run to load the firmware in firmware/qhy/ into a camera when it is plugged in.\n"
+               "fxload is free software under the GNU General Public License, version 2 or later\n"
+               "(LICENSE-QHY-fxload-GPL.txt); its source, as QHYCCD publishes it, is in fxload/src/.")
 
 
 def _svbonycam_spec() -> VendorSpec:
@@ -214,6 +248,7 @@ SPECS: dict[str, VendorSpec] = {s.key: s for s in [
                "linux_SVBCameraSDK_v<version>.zip from https://www.svbony.com/downloads/software-driver and give "
                "both files"),
     _svbonycam_spec(),
+    _qhy_spec(),
     _touptek_spec("mallincam", "MallinCam",
                   "https://www.mallincam.net/uploads/2/6/9/1/26913006/mallincamsdk.20260627.zip",
                   "https://www.mallincam.net/"),
@@ -341,6 +376,8 @@ def permission_notice(spec: VendorSpec, permission: Permission) -> str:
             f"{f['Maker']}, given on {f['Date']} (SDK versions: {f['Versions']}).\n")
     if f.get("Notice") and f["Notice"].strip().lower() != "none":
         text += f"\nAsked by the maker: {f['Notice']}\n"
+    if spec.notice:
+        text += "\n" + spec.notice.strip() + "\n"
     return text
 
 
@@ -423,7 +460,15 @@ def pack(spec: VendorSpec, root: Path, permission: Permission | None,
         wanted = spec.files[plat]
         zname = f"{spec.key}-{version}-{plat}.zip"
         zpath = out / zname
-        members = [(one(root, pattern, f"{spec.key} {plat}"), arc) for pattern, arc in wanted + spec.extra.get(plat, [])]
+        members = []
+        for pattern, arc in wanted + spec.extra.get(plat, []):
+            if arc.endswith("/"):  # a folder: every file the glob matches
+                hits = find(root, pattern)
+                if not hits:
+                    raise SystemExit(f"{spec.key} {plat}: no files for {pattern!r}")
+                members += [(h, arc + h.name) for h in hits]
+            else:
+                members.append((one(root, pattern, f"{spec.key} {plat}"), arc))
         with zipfile.ZipFile(zpath, "w") as z:
             for p, arc in members + lic:  # fixed dates: the same download always gives the same zip (and hash)
                 info = zipfile.ZipInfo(arc, date_time=(2000, 1, 1, 0, 0, 0))

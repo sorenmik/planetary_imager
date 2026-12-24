@@ -37,8 +37,8 @@ def test_playerone_library():
 @pytest.mark.parametrize("brand", ["toupcam", "altaircam", "omegonprocam", "mallincam", "nncam", "ogmacam",
                                    "bressercam", "starshootg", "tscam", "meadecam", "svbonycam"])
 def test_touptek_library(brand):
-    """Not included with the app (no licence to pass them on): found only where the maker's software put it, or
-    through <BRAND>_LIB."""
+    """toupcam, mallincam and svbonycam come with the app; the other brands' libraries cannot (no permission to pass
+    them on): found only where the maker's software put it, or through <BRAND>_LIB."""
     from planetary_imager.hardware.cameras.touptek import sdk
 
     s = _load(lambda: sdk.ToupSdk(brand))

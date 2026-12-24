@@ -66,7 +66,12 @@ ARGS+=(--add-data "$SDK_SRC/manifest.json:planetary_imager/sdk")
 for vendor in $("$PY" -c 'import json, sys; print(" ".join(json.load(open(sys.argv[1]))["sdks"]))' \
                 "$SDK_SRC/manifest.json"); do
     d="$SDK_SRC/$vendor/$OS-$ARCH"
-    [ -d "$d" ] && ARGS+=(--add-data "$d:planetary_imager/sdk/$vendor/$OS-$ARCH")
+    [ -d "$d" ] || continue
+    # its files only: a folder in it (QHY's firmware and firmware loader) is installed with the udev rules, by
+    # install-udev.sh in the Linux download, and is never loaded by the program
+    for f in "$d"/* "$d"/.sha256; do
+        [ -f "$f" ] && ARGS+=(--add-data "$f:planetary_imager/sdk/$vendor/$OS-$ARCH")
+    done
 done
 if [ "$OS" = windows ]; then  # ASCOM mount drivers are reached through COM (pywin32)
     ARGS+=(--hidden-import win32com.client --hidden-import pythoncom --hidden-import pywintypes)
@@ -187,7 +192,7 @@ Start: $( [ "$OS" = windows ] && echo "$NAME.exe" || echo "./$NAME" )   (add --s
 
 The camera makers' SDK libraries are included, each under its maker's licence: see THIRD-PARTY-NOTICES.txt.
 $( [ "$OS" = windows ] && echo "Install your camera maker's driver (from the maker's website) before connecting the camera." \
-                        || echo "To open the camera without root: sudo cp udev/*.rules /etc/udev/rules.d/ and reconnect it." )
+                        || echo "To open the cameras without root: sudo ./install-udev.sh once, then reconnect them (QHY cameras need it to start at all)." )
 $( [ "$OS" = windows ] && echo "Recordings: Planetary Imager in your Videos folder. Settings and log: %LOCALAPPDATA%\\Planetary Imager\\config." \
                         || echo "Recordings: Planetary Imager in your Videos folder. Settings and log: ~/.local/share/planetary-imager/config." )
 This folder can be deleted when you have a newer version: nothing of yours is kept in it.
@@ -209,7 +214,10 @@ SDK_PLATFORM="$OS-$ARCH" "$PY" - "$PAYLOAD" "$ARCHIVE" "$STEM" "$README_TXT" "$N
 import os, sys, tarfile, zipfile
 import glob
 payload, archive, stem, readme, notices = sys.argv[1:]
-rules = sorted(glob.glob(os.path.join("src/planetary_imager/sdk", "*", os.environ["SDK_PLATFORM"], "*.rules")))
+plat = os.environ["SDK_PLATFORM"]
+rules = sorted(glob.glob(os.path.join("src/planetary_imager/sdk", "*", plat, "*.rules")))
+# folders in an SDK's platform folder: files to install with the rules (QHY: firmware/, fxload/), see install-udev.sh
+extras = sorted(d for d in glob.glob(os.path.join("src/planetary_imager/sdk", "*", plat, "*")) if os.path.isdir(d))
 def items():
     if os.path.isdir(payload):
         for root, _, files in os.walk(payload):
@@ -223,6 +231,14 @@ def items():
     yield notices, os.path.join(stem, "THIRD-PARTY-NOTICES.txt")
     for r in rules:  # Linux: the makers' udev rules, to open the cameras without root
         yield r, os.path.join(stem, "udev", os.path.basename(r))
+    for d in extras:  # udev/<vendor>/<folder>/...
+        vendor = os.path.basename(os.path.dirname(os.path.dirname(d)))
+        for root, _, files in os.walk(d):
+            for f in files:
+                p = os.path.join(root, f)
+                yield p, os.path.join(stem, "udev", vendor, os.path.relpath(p, os.path.dirname(d)))
+    if rules:
+        yield "scripts/install-udev.sh", os.path.join(stem, "install-udev.sh")
 if archive.endswith(".zip"):
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
         for src, arc in items():
