@@ -103,6 +103,14 @@ QTabWidget::pane {{ border: 1px solid {BORDER}; border-radius: 4px; top: -1px; b
 QTabBar::tab {{ background: transparent; color: {MUTED}; padding: 6px 11px; margin: 2px; }}
 QTabBar::tab:selected {{ color: {ORANGE}; border-bottom: 2px solid {ORANGE}; }}
 QTabBar::tab:hover:!selected {{ color: {TEXT}; }}
+/* the tabs beside the live view (tab_rows.TabRows) look like tabs, not like buttons */
+QPushButton#tab {{ background: transparent; color: {MUTED}; border: none; border-bottom: 2px solid transparent;
+                  border-radius: 0; padding: 5px 11px; margin: 1px 2px; font-weight: normal; }}
+QPushButton#tab:hover:!checked {{ color: {TEXT}; }}
+QPushButton#tab:checked, QPushButton#tab:checked:hover {{ background: transparent; color: {ORANGE};
+                                                         border-bottom: 2px solid {ORANGE}; }}
+QPushButton#tab:focus {{ border-bottom: 2px solid {ORANGE_HI}; }}
+QStackedWidget#tabPages {{ border: 1px solid {BORDER}; border-radius: 4px; background: {PANEL}; }}
 QTabBar QToolButton {{ background: {CARD}; border: 1px solid {BORDER}; border-radius: 4px; padding: 0; }}
 QTabBar QToolButton::left-arrow {{ image: url("{left}"); width: 10px; height: 10px; }}
 QTabBar QToolButton::right-arrow {{ image: url("{right}"); width: 10px; height: 10px; }}

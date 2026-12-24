@@ -46,7 +46,7 @@ class SetupPanel(Panel):
         self.optics_label.setWordWrap(True)
         _pair_grid(g, [[("Name", self.tel_name, 2)],
                        [("Aperture", self.aperture), ("Focal length", self.focal)],
-                       [("Barlow / reducer", self.barlow), (None, self.optics_label)]])
+                       [("Barlow", self.barlow), (None, self.optics_label)]])
         tip(self.tel_name, "Name of the telescope, written into the recordings (SER header and the log file).")
         tip(self.aperture, "Diameter of the telescope's main mirror or lens. Gives the focal ratio; the simulator "
                            "uses it for the size of the diffraction pattern.")

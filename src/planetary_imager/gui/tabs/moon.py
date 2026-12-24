@@ -22,10 +22,10 @@ MOON_GROUPS = {  # features.GROUPS key -> (check box text, label colour, tooltip
     "mountains": ("Mountains and capes", QColor(255, 170, 90), "Mons / Montes and Promontorium."),
     "valleys": ("Valleys, rilles, ridges, scarps", QColor(140, 230, 150),
                 "Vallis, Rima (rilles), Dorsum (wrinkle ridges), Rupes (scarps) and Catena (crater chains)."),
-    "landing sites": ("Landing sites (Apollo, Luna, Surveyor)", QColor(255, 100, 210),
-                      "Named landing sites, and the small craters named by the astronauts around them."),
-    "satellite craters": ("Lettered craters (Copernicus A, …: thousands)", QColor(205, 195, 160),
-                          "The ~7,000 lettered satellite craters. Only useful at high magnification and "
+    "landing sites": ("Landing sites", QColor(255, 100, 210),
+                      "Named landing sites (Apollo, Luna, Surveyor …), and the small craters named by the astronauts around them."),
+    "satellite craters": ("Lettered craters (thousands)", QColor(205, 195, 160),
+                          "The ~7,000 lettered satellite craters (Copernicus A …). Only useful at high magnification and "
                           "density; otherwise they crowd out the named features."),
 }
 # density 1..10 -> (most labels, smallest feature labelled in screen px)

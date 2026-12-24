@@ -65,19 +65,19 @@ class MountPanel(Panel):
         self.field_label.setWordWrap(True)
         grid.addWidget(tip(QLabel("Type"), "How the mount moves the telescope."), 0, 0)
         grid.addWidget(self.mount_type, 0, 1)
-        grid.addWidget(tip(QLabel("Latitude"), "Latitude of your site."), 0, 2)
-        grid.addWidget(self.latitude, 0, 3)
-        grid.addWidget(tip(QLabel("Longitude"), "Longitude of your site, east positive."), 0, 4)
-        grid.addWidget(self.longitude, 0, 5)
+        grid.addWidget(tip(QLabel("Latitude"), "Latitude of your site."), 1, 0)
+        grid.addWidget(self.latitude, 1, 1)
+        grid.addWidget(tip(QLabel("Longitude"), "Longitude of your site, east positive."), 1, 2)
+        grid.addWidget(self.longitude, 1, 3)
         from ...hardware.mount import SLEW_SPEEDS
 
         self.slew = QComboBox()
         for pct in SLEW_SPEEDS:
             self.slew.addItem(f"{pct} %" + (" (mount default)" if pct == 100 else ""), pct)
         self.slew.setCurrentIndex(max(0, self.slew.findData(s.slew_percent)))
-        grid.addWidget(tip(QLabel("GoTo speed"), "How fast GoTo moves (Moon mosaic tiles, centring)."), 1, 0)
-        grid.addWidget(self.slew, 1, 1)
-        grid.addWidget(self.field_label, 2, 0, 1, 6)
+        grid.addWidget(tip(QLabel("GoTo speed"), "How fast GoTo moves (Moon mosaic tiles, centring)."), 0, 2)
+        grid.addWidget(self.slew, 0, 3)
+        grid.addWidget(self.field_label, 2, 0, 1, 4)
         tip(self.slew, "GoTo speed as a share of the mount's own GoTo rate (OnStep's slew-rate presets). "
                        "Slower GoTos shake the telescope less, so the image settles sooner after a move "
                        "between Moon mosaic tiles; the simulated mount follows it too. Other mounts keep "
@@ -85,7 +85,6 @@ class MountPanel(Panel):
         self.slew.currentIndexChanged.connect(self._slew_changed)
         grid.setColumnStretch(1, 1)
         grid.setColumnStretch(3, 1)
-        grid.setColumnStretch(5, 1)
         tip(self.mount_type, "Equatorial: the camera turns with the RA axis, so the sky keeps its angle on the "
                              "sensor, except after a meridian flip (180°). The flip is read from the mount and "
                              "the calibration is turned with it (some mounts need a new one after the first flip).\n"

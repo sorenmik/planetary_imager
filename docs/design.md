@@ -287,6 +287,7 @@ src/planetary_imager/
   gui/                    PySide6: main window, live view, Object view, Moon map, collimation target, setup
                           windows, theme
     widgets.py            what the tabs and the other windows share: tooltips, number boxes, graphs, Panel
+    tab_rows.py           the tabs beside the live view, in two rows
     record_bar.py         the bar under the live view: the look-back buffer, and how far a recording is
     tabs/                 the tabs beside the live view, one file each: capture.py, mount.py, moon.py ...
 tools/
@@ -2235,6 +2236,12 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
 * **Object view** (`gui/object_view.py`, a child widget of the live view in its top right corner): the
   picked body as it looks now, turned like the image, with its axis, rotation arrow and facts; ⓘ all the
   facts, ⇋ mirror (orientation set by hand), – fold. It is drawn in a thread every 2 s.
+* **Two rows of tabs** (`tab_rows.TabRows`, the rows in `MainWindow.tab_rows`): on top what sets up and adjusts the
+  equipment, below what takes pictures. It is made of buttons over a `QStackedWidget`, with the methods of
+  `QTabWidget`, which has one row only: ten tabs in it made the side pane 753 px wide.
+* **The side pane's width** (`_fit_tabs_width`): what the rows of tabs and the widest tab need (about 480 px with Windows'
+  font), so that no tab scrolls sideways. It is set when the window opens, and grows if a camera's controls need more
+  when it is connected, unless the user has dragged the edge. A new row in a tab should fit in about 420 px.
 * **Detachable tabs**: double-click a tab, right-click → Detach, or ⇱: the panel moves into its own
   window and keeps receiving frames; closing the window puts it back in its place.
 * **The Sun** (`MainWindow.solar_filter_fitted`): with a real camera, the first time in a session that the Sun is
@@ -2342,6 +2349,7 @@ keeps them away from the real `config/settings.json`):
 | `test_credits.py` | the About window: every included SDK credited with its maker and version (the brands' copies also credit ToupTek), the licence and permission texts, the libraries' licences of a downloaded program, a library chosen in Camera setup, every maker the packing script knows has a credit, the toolbar's ⓘ |
 | `test_third_party_notices.py` | the download's licence notices, from PyInstaller's lists of a small build: each package once with its texts, Qt with the LGPL and its third-party notices, Microsoft's runtime; the build stops on a file from an unknown place, a package without a licence text and Qt's GPL-only parts |
 | `test_check_windows_dlls.py` | the Windows build runs without Microsoft's runtime installed: a camera library gets the runtime file it needs next to it; a file that is neither in the build nor part of Windows is found, even if this computer has it |
+| `test_tab_rows.py` | the two rows of tabs: mouse, keys, taking a tab out and putting it back; which tab is in which row; no tab scrolls sideways at 1366 px, also with a camera connected; the side pane grows for a camera, but not after a drag |
 | `test_gui_layout.py` | every form on the main window's tabs and on each page of the setup windows: the labelled fields start at one x and each label is level with its field |
 | `test_control.py`, `test_field.py` | calibration recovers the camera angle, the loop holds a drifting target; surface lock and click to centre; mosaic planning, night side, past the limb, brightest tile, the GoTo calibration (every move measured, a row of tiles does not spoil it), a full simulated run, tiles behind clouds found and taken again; field rotation and flips, and a mount that does not tell its pier side |
 | `test_lunar.py` | ephemeris against Meeus, places on the Moon against JPL Horizons, round trips, feature names and outlines, grid, names following a small noisy image; solver (known, turned, blind, refused, near), on simulated cameras, the tracker; the mosaic finding its start |

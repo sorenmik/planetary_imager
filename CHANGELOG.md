@@ -20,7 +20,8 @@ The first release. For Windows (x64), Linux (x64) and Linux on ARM64 (Raspberry 
   which library each maker's cameras use and lets you choose one. `--camera-probe` tests a real camera
   (frame rates, 16-bit data, where ROI moves land) and writes a report for an issue.
 - **A start screen**: *Try it with the simulator* or *Connect my camera*. The object is chosen at the left end
-  of the toolbar, the tabs follow the order of a night, and one Record / Stop button starts and ends everything.
+  of the toolbar, the tabs stand in two rows (adjusting above, taking pictures below), and one Record / Stop
+  button starts and ends everything.
 - **Report a problem** (status bar and Setup tab) opens a GitHub issue with the version, system and equipment
   filled in, or copies the text for those without an account; *Open log folder* is next to it.
 - **Messages say what failed and what to do**: a mount that no longer answers or refuses a move, settings or files

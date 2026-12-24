@@ -67,9 +67,15 @@ mounts' WiFi, Alpaca and INDI, so it runs only when you press it). **⚙**, or t
   tooltip says when the recording will stop by itself ([more](#5-sequence-recording)).
 * **Object view** (top right corner of the live view): the planet, the Moon or the Sun picked in the
   toolbar, as it looks now and turned like the image ([more](#the-object-view)).
-* **Tabs** (right), in the order of a night: Setup, Mount, Collimation, Focus and ADC, then Capture and Sequence for
-  the recording, Moon and Moon mosaic, and the Simulator. Any tab can be opened in its own window: double-click the tab, right-click → *Detach*, or
-  the ⇱ button at the end of the tab bar. That way you can keep the Focus graph or the Simulator in
+* **Tabs** (right), in two rows, each in the order of a night:
+
+  | Row | Tabs | For |
+  |---|---|---|
+  | Top | Setup, Mount, Collimation, Focus, ADC, Simulator | setting up and adjusting the equipment (or the simulated one) |
+  | Bottom | Capture, Sequence, Moon, Moon mosaic | taking pictures |
+
+  Any tab can be opened in its own window: double-click the tab, right-click → *Detach*, or
+  the ⇱ button at the right end of the tabs. That way you can keep the Focus graph or the Simulator in
   view while working in another tab. Close the window to put the tab back.
   The mouse wheel scrolls a tab; it changes a number, list or slider only after you click into it.
   Decimals can be typed with a point or a comma.
@@ -618,7 +624,7 @@ and the plan line says how many frames, files, gigabytes and minutes the mosaic 
   tile whose sunlit Moon the others already cover is dropped.
 * **Past the limb** (default 10 % of a tile) lets the outer tiles reach beyond the limb and the
   terminator, so GoTo and plate-solving errors do not cut them off.
-* **Frames per tile** or **Seconds per tile** set how much is recorded per tile.
+* **Frames per tile** *or seconds* set how much is recorded per tile.
 
 Point at any part of the Moon and press **Start mosaic**. The mosaic switches to the full sensor (your
 ROI comes back afterwards), calibrates the mount with a few small GoTo moves, plate solves the field to

@@ -10,7 +10,7 @@ from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QFrame, QHBoxLayout, QLabel, QMainWindow, QMenu, QMessageBox, QPlainTextEdit,
-    QPushButton, QScrollArea, QSizePolicy, QSplitter, QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget,
+    QPushButton, QScrollArea, QSizePolicy, QSplitter, QToolBar, QToolButton, QVBoxLayout, QWidget,
 )
 
 from ..capture.engine import CaptureEngine
@@ -24,6 +24,7 @@ from . import theme
 from .live_view import LiveView, Overlays
 from .object_view import ObjectView, manual_px_to_sky
 from .record_bar import RecordBar
+from .tab_rows import TabRows
 from .start_view import StartView
 from .tabs.adc import AdcPanel
 from .tabs.capture import CapturePanel
@@ -309,7 +310,6 @@ class MainWindow(QMainWindow):
         self.view.zoom_changed = lambda z: setattr(self.ctx.settings, "view_zoom", z)
         self.view.clicked.connect(self._clicked)
         self.view.right_clicked.connect(self._right_clicked)
-        self.tabs = QTabWidget()
         self.capture = CapturePanel(self)
         self.sequence = SequencePanel(self)
         self.focus = FocusPanel(self)
@@ -324,10 +324,21 @@ class MainWindow(QMainWindow):
         # The capture panel comes first: on connect it applies the ROI before the others see the camera.
         self.panels = [self.capture, self.sequence, self.mount_panel, self.moon, self.mosaic, self.focus, self.adc,
                        self.collimation, self.setup, self.simulator]
-        # the tabs, in the order of a night: the equipment, the mount, the optics, then recording, and what is
-        # only for the Moon. The simulator's own tab last
-        self.tab_order = [self.setup, self.mount_panel, self.collimation, self.focus, self.adc, self.capture,
-                          self.sequence, self.moon, self.mosaic, self.simulator]
+        # the tabs, each row in the order of a night. Top: set up and adjust the equipment (or the simulated one);
+        # bottom: take pictures, and what is only for the Moon
+        self.tab_rows = [[self.setup, self.mount_panel, self.collimation, self.focus, self.adc, self.simulator],
+                         [self.capture, self.sequence, self.moon, self.mosaic]]
+        self.tab_order = [p for row in self.tab_rows for p in row]
+        # detaching tabs: double-click a tab, right-click → Detach, or the ⇱ button at the end of the tabs
+        det = QToolButton()
+        det.setText("⇱")
+        det.setAccessibleName("Detach tab")
+        tip(det, "Open the current tab in its own window, so it stays visible while you use another tab.\n"
+                 "Close that window to put the tab back.")
+        det.clicked.connect(lambda: self.detach_panel(self._panel_at(self.tabs.currentIndex())))
+        self.tabs = TabRows(len(self.tab_rows), det)
+        self.tabs.double_clicked.connect(lambda i: self.detach_panel(self._panel_at(i)))
+        self.tabs.menu_wanted.connect(self._tab_menu)
         self._scroll: dict = {}  # panel -> its scroll area (the page in the tab widget / detached window)
         self._detached: dict = {}  # panel -> DetachedPanel window
         for p in self.tab_order:
@@ -335,8 +346,7 @@ class MainWindow(QMainWindow):
             sc.setWidgetResizable(True)
             sc.setWidget(p)
             self._scroll[p] = sc
-            i = self.tabs.addTab(sc, p.title)
-            self.tabs.setTabToolTip(i, p.tab_tip + "\nDouble-click or right-click to open it in its own window.")
+            self._insert_tab(p)
             copy_tips_to_labels(p)
             theme.caps_group_titles(p)
             wheel_scrolls_only(p)
@@ -346,18 +356,6 @@ class MainWindow(QMainWindow):
         tb.insertWidget(before, QLabel(" Object "))
         tb.insertWidget(before, self.capture.body)
         self.sequence.show_plan()  # (what Record will do, in its tooltip)
-        # detaching tabs: double-click a tab, right-click → Detach, or the ⇱ button at the end of the tab bar
-        bar = self.tabs.tabBar()
-        bar.tabBarDoubleClicked.connect(lambda i: self.detach_panel(self._panel_at(i)))
-        bar.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        bar.customContextMenuRequested.connect(self._tab_menu)
-        det = QToolButton()
-        det.setText("⇱")
-        det.setAccessibleName("Detach tab")
-        tip(det, "Open the current tab in its own window, so it stays visible while you use another tab.\n"
-                 "Close that window to put the tab back.")
-        det.clicked.connect(lambda: self.detach_panel(self._panel_at(self.tabs.currentIndex())))
-        self.tabs.setCornerWidget(det, Qt.Corner.TopRightCorner)
         self.object_view = ObjectView(self.view, self)  # the inset in the live view's top right corner
         self.object_view_changed()
         self.start_view = StartView(self.view, self.object_view, self.start_simulator, self.connect_my_camera,
@@ -396,6 +394,8 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
         self._split = split
         self._tabs_fitted = False
+        self._tabs_dragged = False  # the user has given the side pane a width: keep it
+        split.splitterMoved.connect(lambda *_: setattr(self, "_tabs_dragged", True))
 
         # status bar ----------------------------------------------------------------
         self.st_fps = QLabel("–")
@@ -924,6 +924,7 @@ class MainWindow(QMainWindow):
             self.capture.set_body(ctx.settings.sim_scene, announce=False, follow_sim=False)
         for p in self.panels:
             p.on_connected()
+        QTimer.singleShot(0, self._fit_tabs_width)
         self.capture.first_picture(connected=True)  # (the simulator only: a real camera keeps the values saved)
         self.preview_btn.setChecked(True)
 
@@ -1636,13 +1637,21 @@ class MainWindow(QMainWindow):
         w = self.tabs.widget(index) if index >= 0 else None
         return next((p for p, sc in self._scroll.items() if sc is w), None)
 
-    def _tab_menu(self, pos) -> None:
-        p = self._panel_at(self.tabs.tabBar().tabAt(pos))
+    def _insert_tab(self, p) -> int:
+        """Give a panel its tab, in its place among those that are not detached."""
+        before = self.tab_order[:self.tab_order.index(p)]
+        row = next(r for r, row in enumerate(self.tab_rows) if p in row)
+        i = self.tabs.insertTab(sum(q not in self._detached for q in before), self._scroll[p], p.title, row)
+        self.tabs.setTabToolTip(i, p.tab_tip + "\nDouble-click or right-click to open it in its own window.")
+        return i
+
+    def _tab_menu(self, index: int, where) -> None:
+        p = self._panel_at(index)
         if p is None:
             return
         menu = QMenu(self)
         menu.addAction(f"Detach “{p.title}” into its own window", lambda: self.detach_panel(p))
-        menu.exec(self.tabs.tabBar().mapToGlobal(pos))
+        menu.exec(where)
 
     def detach_panel(self, p) -> None:
         if p is None or p in self._detached:
@@ -1662,12 +1671,7 @@ class MainWindow(QMainWindow):
     def attach_panel(self, p) -> None:
         if self._detached.pop(p, None) is None:
             return
-        sc = self._scroll[p]
-        # put it back in its original position among the tabs that are still attached
-        idx = sum(1 for q in self.tab_order[:self.tab_order.index(p)] if q not in self._detached)
-        i = self.tabs.insertTab(idx, sc, p.title)
-        self.tabs.setTabToolTip(i, p.tab_tip + "\nDouble-click or right-click to open it in its own window.")
-        self.tabs.setCurrentIndex(i)
+        self.tabs.setCurrentIndex(self._insert_tab(p))
 
     def visible_panels(self) -> list:
         """The current tab, detached panels and panels set to always run (e.g. ADC "always show arrow"):
@@ -1831,19 +1835,19 @@ class MainWindow(QMainWindow):
         super().showEvent(e)
         if not self._tabs_fitted:  # once the window has its real (maximized) size
             self._tabs_fitted = True
-            QTimer.singleShot(0, self._fit_tabs_width)
+            QTimer.singleShot(0, lambda: self._fit_tabs_width(first=True))
 
-
-
-    def _fit_tabs_width(self) -> None:
-        """Make the side pane just wide enough to show every tab (no scroll arrows in the tab bar)."""
-        bar = self.tabs.tabBar()
-        need = sum(bar.tabRect(i).width() for i in range(bar.count()))
-        corner = self.tabs.cornerWidget(Qt.Corner.TopRightCorner)
-        need += (corner.sizeHint().width() if corner is not None else 0) + 16  # pane frame and a little air
+    def _fit_tabs_width(self, first: bool = False) -> None:
+        """Make the side pane just wide enough for the rows of tabs and for every page (no sideways scrolling). Again
+        when a camera is connected: its controls can need more room. It never gets narrower by itself."""
+        if self._tabs_dragged:
+            return
+        bar = self._scroll[self.setup].verticalScrollBar().sizeHint().width()
+        need = max(self.tabs.head_width(), max(p.minimumSizeHint().width() for p in self.panels) + bar + 4)  # (4: frames)
         total = sum(self._split.sizes())
         need = min(need, total - 400)  # always leave room for the live view
-        self._split.setSizes([total - need, need])
+        if first or need > self._split.sizes()[1]:
+            self._split.setSizes([total - need, need])
 
     def closeEvent(self, e) -> None:  # noqa: N802
         ctx = self.ctx

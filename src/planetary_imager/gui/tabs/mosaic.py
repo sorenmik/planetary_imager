@@ -46,7 +46,7 @@ class MosaicPanel(Panel):
         _pair_grid(g, [[("Moon diameter", self.diam), (None, self.diam_auto)],
                        [("Minimum overlap", self.overlap), (None, self.skip_night)],
                        [("Past the limb", self.limb_margin), (None, QLabel(""))],
-                       [("Frames per tile", self.frames), ("Seconds per tile", self.seconds)],
+                       [("Frames per tile", self.frames), ("or seconds", self.seconds)],
                        [(None, self.expose_brightest, 2)],
                        [(None, self.phase_label, 2)],
                        [(None, self.plan, 2)]])
@@ -249,7 +249,7 @@ class MosaicPanel(Panel):
                               "for earthshine.")
         else:
             lo, hi = (round(v * 100) for v in p.overlap_range)
-            ov = f" · overlap {lo} %" if lo == hi else f" · overlap {lo}–{hi} %"
+            ov = f" · overlap {lo}\u00a0%" if lo == hi else f" · overlap {lo}–{hi}\u00a0%"
             night = " (sunlit part)" if s.skip_night and s.phase is not None else ""
             br = self._brightest(p, scale, orient)
             if br is None:

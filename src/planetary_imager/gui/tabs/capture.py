@@ -73,12 +73,14 @@ class CapturePanel(Panel):
 
         g = QGroupBox("Camera")
         self.exp = _spin(0.032, 60000, 10, 0.5, 3, " ms")
+        self.exp.ensurePolished()
+        self.exp.setMinimumWidth(self.exp.minimumSizeHint().width())  # (not for a camera's longest, 2000 s: too wide)
         self.gain = _spin(0, 600, 250, 10)
         self.offset = _spin(0, 600, 10)
         self.wb_r = _spin(1, 99, 52)
         self.wb_b = _spin(1, 99, 95)
         self.bw = _spin(40, 100, 80, suffix=" %")
-        self.hs = QCheckBox("High speed mode")
+        self.hs = QCheckBox("High speed")
         self.bits = QComboBox()
         self.bits.addItems(["8 bit", "16 bit"])
         self.bits.setCurrentIndex(1 if s.bit_depth == 16 else 0)
@@ -131,12 +133,13 @@ class CapturePanel(Panel):
         self.margin = _spin(16, 512, s.crop_margin, 16, suffix=" px")
         self.keeper = QCheckBox("Move ROI to follow planet")
         self.keeper.setChecked(s.roi_keeper)
-        self.show_margin = QCheckBox("Show crop margin in preview")
+        self.show_margin = QCheckBox("Show it in the preview")
         self.show_margin.setChecked(s.show_margin)
         _pair_grid(g, [[("Size", self.roi_combo), ("Binning", self.bin)],
                        [(None, b1), (None, b2)],
-                       [(None, self.crop), ("Crop margin", self.margin)],
-                       [(None, self.show_margin), (None, self.keeper)]])
+                       [(None, self.crop, 2)],
+                       [("Crop margin", self.margin), (None, self.show_margin)],
+                       [(None, self.keeper, 2)]])
         # crop on/off and margin change what is read from the sensor -> re-apply the ROI (same position).
         # Margin clicks are collected for 300 ms so the camera is restarted once, not on every step.
         self._margin_timer = QTimer(self)
