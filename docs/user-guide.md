@@ -403,7 +403,7 @@ finds the planet's centre in every frame anyway.
   seconds, so a dip shows a few seconds late: that is what [Look back](#look-back) is for. The blue band is what the
   buffer holds now, and red bands are what you have recorded.
 * It needs a planet's disk in the image and the image scale (Setup), and a few seconds of frames without
-  the mount moving the image. The Moon and the Sun give no reading.
+  the mount moving the image. The Moon and the Sun give no reading, and neither does a planet behind clouds.
 * Wind shaking the telescope reads as poor seeing: a sharp image with a poor reading means shake. Very
   large telescopes read a little too good (the largest eddies move the image less than the theory
   says). With exposures long for tonight's air the reading would be too good: it is corrected from the

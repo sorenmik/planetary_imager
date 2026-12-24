@@ -114,6 +114,49 @@ def test_simulated_seeing_reads_back():
     assert r.tau_ms == pytest.approx(10, rel=0.4)
 
 
+def test_no_reading_from_before_the_planet_was_lost():
+    """Clouds hide the planet: no new centres come, and the last ones must not go on as the seeing of now."""
+    m = SeeingMonitor()
+    rng = np.random.default_rng(1)
+    for i in range(300):
+        m.add(1000 + i * 0.01, *rng.normal(300, 0.5, 2))
+    assert m.reading(0.2, 254, now=1003.1) is not None
+    assert m.reading(0.2, 254, now=1004.5) is None
+
+
+def test_clouds_and_a_silent_camera_end_the_reading(sky, monkeypatch):
+    import time
+
+    from planetary_imager.capture.engine import CaptureEngine
+    from planetary_imager.hardware.sim.camera import SimCamera
+
+    cam = SimCamera(sky, "ASI120MC", realtime=True)
+    cam.open()
+    cam.set_control("exposure", 3000)
+    eng = CaptureEngine(cam)
+    assert eng.seeing_now(0.3, 254) is None
+    eng.start()
+
+    def wait(cond, s=10.0):
+        t = time.monotonic()
+        while not cond() and time.monotonic() - t < s:
+            time.sleep(0.05)
+        return cond()
+
+    try:
+        assert wait(lambda: eng.seeing_now(0.3, 254) is not None)
+        sky.optics.clouds_pct = 100.0
+        assert wait(lambda: eng.seeing_now(0.3, 254) is None, 4)
+        sky.optics.clouds_pct = 0.0
+        assert wait(lambda: eng.seeing_now(0.3, 254) is not None)
+        monkeypatch.setattr(cam, "read_frame", lambda timeout_ms=0: time.sleep(0.05))  # unplugged
+        assert wait(lambda: eng.seeing_now(0.3, 254) is None, 4)
+    finally:
+        eng.stop()
+        cam.close()
+    assert eng.seeing_now(0.3, 254) is None
+
+
 def _record(eng, tmp_path, lookback_s):
     import time
 

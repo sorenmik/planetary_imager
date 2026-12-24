@@ -1096,7 +1096,9 @@ rule of thumb.
 frame's disk centre (binned sensor pixels, so ROI moves on the sensor do not show) to a `SeeingMonitor`
 (locked: the GUI reads it). Each reading takes the last 5 s (at least 40 centres over 2 s), removes a
 straight line per axis (the mount's drift and periodic error) and refuses a window with a jump (more than 8
-standard deviations plus 3 px: a ROI change, a slew, a lost disk). The variance per axis σ² gives, for
+standard deviations plus 3 px: a ROI change, a slew, a lost disk). `CaptureEngine.seeing_now` also gives none when the
+newest centre is more than 1 s older than the newest frame, or no frames come: behind clouds the last reading stayed on
+the screen for good. The variance per axis σ² gives, for
 Kolmogorov turbulence and the centroid (G-)tilt, r0 = D (σ² / (0.17 (λ/D)²))^(−3/5) and the seeing FWHM
 0.98 λ / r0 at λ = 500 nm (the motion itself does not depend on λ). The time scale is the lag at which the
 residuals' autocorrelation falls to 1/e (only with frames under 20 ms apart). An exposure T keeps the share

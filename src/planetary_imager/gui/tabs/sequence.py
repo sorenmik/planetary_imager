@@ -568,10 +568,8 @@ class SequencePanel(Panel):
         if eng is None or not eng.running:
             txt = "Start the preview."
         else:
-            f = eng.latest()
-            exp = f.exposure_us * 1e-6 if f is not None else 0.0
             scale = self.ctx.image_scale()
-            r = eng.seeing.reading(scale, self.ctx.settings.aperture_mm, exp)
+            r = eng.seeing_now(scale, self.ctx.settings.aperture_mm)
             if r is None:
                 txt = ("Set the telescope's focal length and the camera on the Setup tab." if not scale else
                        "Needs a planet's disk in the image (not the Moon or the Sun), held still for a few seconds.")

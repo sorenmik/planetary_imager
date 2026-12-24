@@ -40,6 +40,7 @@ LAMBDA_M = 0.5e-6  # the seeing is given at 500 nm
 WINDOW_S = 5.0  # each reading uses this many seconds of positions
 MIN_SAMPLES = 40
 MIN_SPAN_S = 2.0
+STALE_S = 1.0  # no centre for so long: the planet is gone (clouds, a slew), and the last centres say nothing about now
 MAX_DT_TAU_S = 0.02  # the time scale needs samples at least this close together
 ARCSEC = math.pi / 180 / 3600
 MIN_KEPT = 1 / 3  # the least share of the motion an exposure may keep for the reading to be corrected
@@ -117,11 +118,14 @@ class SeeingMonitor:
                 self._p.popleft()
 
     def reading(self, scale_arcsec_px: float | None, aperture_mm: float,
-                exposure_s: float = 0.0) -> SeeingReading | None:
+                exposure_s: float = 0.0, now: float | None = None) -> SeeingReading | None:
         """The seeing from the last window_s of centres; exposure_s: the frames' exposure (to correct the
-        motion it averages away)."""
+        motion it averages away); now: the time of the newest frame, to leave out centres from before the planet was
+        lost."""
         with self._lock:
             if not self._p or self._p[-1][0] - self._p[0][0] < MIN_SPAN_S or len(self._p) < MIN_SAMPLES:
+                return None
+            if now is not None and now - self._p[-1][0] > STALE_S:
                 return None
             a = np.array(self._p)
         if not scale_arcsec_px or aperture_mm <= 0:

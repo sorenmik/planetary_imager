@@ -16,7 +16,7 @@ from typing import Callable
 import numpy as np
 
 from ..hardware.camera import Camera, Frame, Roi
-from ..imaging.seeing import SeeingMonitor
+from ..imaging.seeing import STALE_S, SeeingMonitor, SeeingReading
 from .recording import Recording, RecordResult, RecordSpec
 from .stabilizer import Stabilizer
 
@@ -266,6 +266,14 @@ class CaptureEngine:
         """(seconds, bytes) the look-back buffer holds now (numbers kept by the acquisition thread). Since the last change
         of image size, exposure or gain, and since the last recording."""
         return self._lookback_span, self._lookback_bytes
+
+    def seeing_now(self, scale_arcsec_px: float | None, aperture_mm: float) -> SeeingReading | None:
+        """The seeing of the last seconds. None while the newest frames show no planet (clouds) or no frames come: the
+        centres kept are old then, and good seeing would stay on the screen for ever."""
+        f, t = self.latest(), self._last_frame_t
+        if f is None or t is None or not self.running or time.monotonic() - t > STALE_S:
+            return None
+        return self.seeing.reading(scale_arcsec_px, aperture_mm, f.exposure_us * 1e-6, now=f.timestamp)
 
     def stop_recording(self, wait: bool = True) -> RecordResult | None:
         rec = self._rec
