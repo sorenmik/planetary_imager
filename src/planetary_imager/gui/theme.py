@@ -22,6 +22,7 @@ ORANGE_DARK = "#3a2208"  # accent tint behind spin-box arrows on hover
 ORANGE_TINT = "#24170a"  # background of active (checked) buttons: outlined, not filled
 SELECTION = "#7a4510"  # selected text / list entries: white on deep orange (black on orange is hard to read)
 RECORDING = "#c62828"  # Record button while recording
+BUFFER = "#2f7396"  # the look-back buffer: pictures from before Record
 
 BG_QCOLOR = QColor(BG)
 

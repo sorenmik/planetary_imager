@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pyqtgraph as pg
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QVBoxLayout
 
 from ...capture.sequencer import SequenceSpec
@@ -24,6 +25,12 @@ from ..widgets import Panel, _spin, box_plot, style, tip
 # or more), and this for what has no limit (the Moon, a star, no object picked)
 LONGEST_AUTO_S = 300
 NO_LIMIT_S = 60
+
+# the seeing graph: a reading every so many seconds, kept for so long; the widths of its time axis (minutes) and heights (″)
+SEEING_EVERY_S = 2.0
+SEEING_KEPT_S = 900.0
+SEEING_SPANS = (2, 5, 15)
+SEEING_TOPS = (1, 2, 3, 5, 10, 20)
 
 
 def fmt_duration_s(s: float) -> str:
@@ -129,8 +136,21 @@ class SequencePanel(Panel):
         self.seeing_plot.setLabel("left", "seeing", "″")
         box_plot(self.seeing_plot)
         self.seeing_plot.invertX(True)
-        self.seeing_curve = self.seeing_plot.plot(pen=pg.mkPen(theme.ORANGE, width=2))
+        # behind the curve: what a recording started now would take from the buffer, and what was recorded
+        self._bands = {}
+        for what, colour in (("buffer", theme.BUFFER), ("recorded", theme.RECORDING)):
+            c = QColor(colour)
+            c.setAlpha(110)
+            self._bands[what] = pg.BarGraphItem(x0=[], x1=[], y0=[], y1=[], brush=c, pen=None)
+            self.seeing_plot.addItem(self._bands[what])
+        self.seeing_curve = self.seeing_plot.plot(pen=pg.mkPen(theme.ORANGE, width=2), connect="finite")
+        self._seeing_axes(SEEING_SPANS[0], SEEING_TOPS[0])
+        self._recorded: dict[float, float] = {}  # the recordings the graph shows: start -> end
         v.addWidget(self.seeing_plot)
+        key = QLabel(f"<span style='color:{theme.BUFFER}'>■</span> kept in the buffer now &nbsp; "
+                     f"<span style='color:{theme.RECORDING}'>■</span> recorded")
+        style(key, "seeingKey", f"color: {theme.MUTED};")
+        v.addWidget(key)
         lay.addWidget(g)
         tip(self.seeing, "Seeing from how the planet's image moves (the air tilts the light as a whole): the "
                          "same physics as a seeing monitor, here with your telescope. Given as the blur a long "
@@ -138,7 +158,11 @@ class SequencePanel(Panel):
                          "air) and how fast the motion changes (the exposure should be well below that). "
                          "Needs a planet's disk and the image scale (Setup). Wind shaking the telescope reads "
                          "as poor seeing; very large telescopes read a little too good.")
-        tip(self.seeing_plot, "The seeing over the last 15 minutes: lower is better. Record when it dips.")
+        tip(self.seeing_plot, "The seeing over the last 15 minutes, now at the right: lower is better. Record when it dips. "
+                              "A reading is the mean of 5 seconds, so a dip shows a few seconds late. The buffer "
+                              "(blue) has them: a recording started now begins there.")
+        tip(key, "Blue: the pictures in the look-back buffer. They become the start of a recording when you press "
+                 "Record. Red: the time that was recorded.")
         self._seeing_hist: list[tuple[float, float]] = []
         g = QGroupBox("Stack meter")
         v = QVBoxLayout(g)
@@ -501,17 +525,48 @@ class SequencePanel(Panel):
                 txt += "."
                 if r.averaged:
                     txt += " The exposure is long for this air: the reading is too good."
-                if not self._seeing_hist or now - self._seeing_hist[-1][0] >= 2.0:
+                if not self._seeing_hist or now - self._seeing_hist[-1][0] >= SEEING_EVERY_S:
                     self._seeing_hist.append((now, r.fwhm_arcsec))
-        self._seeing_hist = [p for p in self._seeing_hist if p[0] > now - 900]
+        self._seeing_hist = [p for p in self._seeing_hist if p[0] > now - SEEING_KEPT_S]
         if self.seeing.text() != txt:
             self.seeing.setText(txt)
         bar = f"  seeing {r.fwhm_arcsec:.1f}″" if r is not None else ""
         if self.win.st_seeing.text() != bar:
             self.win.st_seeing.setText(bar)
-        if self._seeing_hist:
-            self.seeing_curve.setData([(now - t) / 60 for t, _ in self._seeing_hist],
-                                      [v for _, v in self._seeing_hist])
+        self._draw_seeing(now, r.fwhm_arcsec if r is not None else None)
+
+    def _seeing_axes(self, minutes: float, top: float) -> None:
+        self._seeing_view = minutes, top
+        self.seeing_plot.setXRange(-0.01 * minutes, minutes, padding=0)
+        self.seeing_plot.setYRange(0, top, padding=0)
+
+    def _draw_seeing(self, now: float, latest: float | None) -> None:
+        """The axis stands still and the curve moves along it, steadily. (An axis that fits itself to the curve does the
+        opposite: its numbers moved while the curve stood still, and both jumped at each new reading.)"""
+        pts = self._seeing_hist + ([(now, latest)] if latest is not None else [])  # (the curve reaches until now)
+        xs, ys = [], []
+        for i, (t, v) in enumerate(pts):
+            if i and t - pts[i - 1][0] > 3 * SEEING_EVERY_S:  # no reading for a while: a gap
+                xs.append(math.nan)
+                ys.append(math.nan)
+            xs.append((now - t) / 60)
+            ys.append(v)
+        self.seeing_curve.setData(xs, ys)
+        oldest, highest = (now - pts[0][0]) / 60 if pts else 0.0, max((v for _, v in pts), default=0.0)
+        axes = (next((m for m in SEEING_SPANS if oldest <= m), SEEING_SPANS[-1]),
+                next((h for h in SEEING_TOPS if highest * 1.1 <= h), SEEING_TOPS[-1]))
+        if axes != self._seeing_view:
+            self._seeing_axes(*axes)
+        eng = self.ctx.engine
+        st = eng.record_status() if eng is not None else {}
+        if st.get("start"):
+            self._recorded[st["start"]] = now
+        self._recorded = {a: b for a, b in self._recorded.items() if b > now - SEEING_KEPT_S}
+        kept = eng.lookback_status()[0] if eng is not None and eng.running else 0.0
+        for what, bands in (("recorded", list(self._recorded.items())), ("buffer", [(now - kept, now)] if kept else [])):
+            self._bands[what].setOpts(x0=[(now - b) / 60 for _, b in bands], x1=[(now - a) / 60 for a, _ in bands],
+                                      y0=[0.0] * len(bands), y1=[SEEING_TOPS[-1]] * len(bands))
+
     def _show_meter(self, st: dict, saved: list) -> None:
         from ...imaging.stack_meter import meter_text
 

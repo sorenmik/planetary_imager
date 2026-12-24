@@ -486,6 +486,56 @@ def test_the_picture_is_not_mirrored_when_north_pulses_go_south(app, window, wit
     assert np.allclose(orient.north, north / np.hypot(*north), atol=0.01)
 
 
+def test_the_seeing_graph_keeps_its_axis_still(app, window):
+    """The numbers on the axis slid along while the curve stood still, and both jumped back at each new reading."""
+    seq = window.sequence
+    window.slow.stop()  # (the graph is drawn by the test)
+    box = seq.seeing_plot.getPlotItem().getViewBox()
+    seq._seeing_hist = [(1000.0 + 2 * i, 0.5 + 0.01 * i) for i in range(40)]  # 80 s
+    axes, ends = [], []
+    for k in range(8):  # every half second; a new reading in the middle
+        now = 1079.0 + 0.5 * k
+        if k == 4:
+            seq._seeing_hist.append((now, 0.9))
+        seq._draw_seeing(now, 0.9)
+        axes.append(box.viewRange())
+        xs, ys = seq.seeing_curve.getData()
+        ends.append((xs[0] * 60, xs[-1]))
+        assert ys[0] == 0.5
+    assert all(np.allclose(a, axes[0]) for a in axes) and axes[0][0][1] == pytest.approx(2.0)
+    assert np.allclose(np.diff([a for a, _ in ends]), 0.5) and all(b == 0 for _, b in ends)  # steadily, and up to now
+    # poor seeing, a longer history and a stretch without readings
+    seq._seeing_hist = [(1000.0, 2.5), (1002.0, 2.6), (1200.0, 1.0)]
+    seq._draw_seeing(1202.0, None)
+    xs, ys = seq.seeing_curve.getData()
+    assert np.isnan(ys).tolist() == [False, False, True, False]
+    (_, right), (low, high) = box.viewRange()
+    assert (right, low, high) == (pytest.approx(5.0), pytest.approx(0.0), pytest.approx(3.0))
+
+
+def test_the_seeing_graph_shows_the_buffer_and_the_recordings(app, window):
+    seq, eng = window.sequence, window.ctx.engine
+    seq.lookback.setValue(3)
+    assert pump(app, 10, lambda: eng.lookback_status()[0] > 2.8)
+    seq.on_tick()
+
+    def band(what):
+        o = seq._bands[what].opts
+        return [(a * 60, b * 60) for a, b in zip(o["x0"], o["x1"])]
+
+    assert band("recorded") == [] and len(band("buffer")) == 1
+    assert band("buffer")[0] == (0.0, pytest.approx(3.0, abs=0.3))
+    seq.frames.setValue(0)
+    seq.seconds.setValue(5)
+    window.rec_btn.click()
+    assert pump(app, 10, lambda: eng.record_status().get("elapsed", 0) > 3.5)
+    seq.on_tick()
+    a, b = band("recorded")[0]
+    assert a == 0 and b > 3.4 and band("buffer") == []  # from before Record; the buffer has gone into the file
+    assert pump(app, 20, lambda: not window.ctx.sequencer.active)
+    assert pump(app, 10, lambda: len(band("buffer")) == 1 and band("recorded")[0][0] > 0.4)
+
+
 def _stop_button(window):
     from PySide6.QtWidgets import QPushButton
 
