@@ -189,7 +189,7 @@ class MoonPanel(Panel):
             return None
         sa = self.ctx.sky_angle
         cal = cal.at(sa.read()) if sa is not None else cal
-        o = SkyOrientation.from_object_motion(cal.J[:, 0], cal.J[:, 1])
+        o = SkyOrientation.from_object_motion(*cal.on_sky().T)
         p = np.column_stack([o.east, o.north]) / cam.pixel_scale(self.ctx.settings.effective_focal_mm)
         return np.linalg.inv(p)
 
@@ -507,7 +507,7 @@ class MoonPanel(Panel):
 
     def goto_target(self) -> None:
         """Move the mount so the searched feature comes to the field centre (open loop: which way from the mount
-        calibration, how far from the plate solve); the labels solve again once the field is still."""
+        calibration, how far and which way north is from the plate solve); the labels solve again once the field is still."""
         typed = self.find.text().strip()
         if typed and (self.target is None or self.target.name != typed):
             self._find(typed)  # (typed without pressing Enter)
@@ -539,7 +539,7 @@ class MoonPanel(Panel):
         sa = self.ctx.sky_angle
         cal = self.ctx.calibration
         cal = cal.at(sa.read()) if sa is not None else cal
-        cmd = np.linalg.solve(cal.px_per_arcsec(fr.px_to_sky, self.win.mount_panel.declination()), d)
+        cmd = np.linalg.solve(cal.px_per_arcsec(fr.px_to_sky, self.win.mount_panel.declination(), solved=True), d)
         if (not self.win.may_move_near_sun("Go to", float(cmd[0]), float(cmd[1]))
                 or not self.win.may_move_at_meridian("Go to", "A click on the Moon in the live view does not do this: "
                                                               "there it moves with small corrections.")):

@@ -1,5 +1,6 @@
 import math
 import time
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -164,6 +165,67 @@ def test_lock_on_after_a_flip_with_a_mount_not_known(kind, follows):
         lock.stop()
     finally:
         eng.stop()
+
+
+@pytest.mark.parametrize("side", ["E", "W"])
+def test_gotos_go_north_when_the_pulses_do_not(side):
+    """A GoTo up in Dec goes north on both sides of the pier; the north pulses of this mount go south on one of them. The
+    mount's own Dec tells it during the calibration, and so does a plate solve."""
+    sky, _, cam, eng = _rig()
+    mount = RawDecMount(sky, guide_rate=0.5, goto_error_arcsec=0.0)
+    mount.connect()
+    tap = eng.add_tap(32)
+    try:
+        if side == "W":
+            sky.flip()
+        sa = SkyAngle(mount, "eq", max_age_s=0.0)
+        said = []
+        cal = calibrate(mount, tap, DiskSource(), step_ms=1000, sky=sa, log_cb=said.append)
+        assert cal.north is (side == "E")
+        assert any("north pulses go south" in s for s in said) is (side == "W")
+        _, dec = mount.get_radec()
+        scale = np.eye(2) * sky.pixel_scale(cam.info)
+        want = np.array([90.0, -70.0])  # px
+
+        def goes(ways: np.ndarray) -> np.ndarray:
+            p0 = np.array(sky.object_sensor_pos(cam.info))
+            cmd = np.linalg.solve(ways, want)
+            mount.goto_offset(*cmd)
+            mount.wait_idle(timeout=20)
+            went = np.array(sky.object_sensor_pos(cam.info)) - p0
+            mount.goto_offset(*-cmd)
+            mount.wait_idle(timeout=20)
+            return went
+
+        for flip in (False, True):  # also with the calibration from the other side
+            if flip:
+                sky.flip()
+            now, solved = cal.at(sa.read()), sky.sensor_to_sky_matrix(cam.info)
+            for ways in (now.px_per_arcsec(scale, dec), now.px_per_arcsec(solved, dec, solved=True),
+                         replace(now, north=None).px_per_arcsec(solved, dec, solved=True),
+                         replace(now, north=not now.north).px_per_arcsec(solved, dec, solved=True)):
+                assert math.dist(goes(ways), want) < 0.15 * np.hypot(*want), (flip, goes(ways))
+        # a plate solve from before the flip says nothing: then the calibration's own answer counts
+        assert now.north_is_up(-solved) is cal.north and replace(now, north=None).north_is_up(-solved) is None
+    finally:
+        eng.stop()
+
+
+def test_the_calibration_in_sky_directions():
+    """As the Moon labels, the mosaic and the Object view need it: else they would look for a mirrored Moon."""
+    j = np.array([[0.03, 0.002], [0.001, -0.03]])
+    assert np.allclose(Calibration(j, north=False).on_sky(), j * [1, -1])
+    assert np.allclose(Calibration(j, north=True).on_sky(), j) and np.allclose(Calibration(j).on_sky(), j)
+    assert Calibration(j, 0.0, north=False).at(180.0).north is False
+
+
+@pytest.mark.parametrize("decs, north", [((10.0, 10.01, 10.0), True), ((10.0, 9.99, 10.0), False), ((10.0, 10.0, 10.0), None),
+                                         ((10.0, 10.01, 10.02), None), ((10.0, None, 10.0), None),
+                                         ((10.0, 10.0002, 10.0), None)])
+def test_what_the_mounts_own_dec_tells(decs, north):
+    from planetary_imager.control.guiding import _went_north
+
+    assert _went_north(list(decs)) is north
 
 
 def test_what_two_calibrations_tell_about_the_mount():

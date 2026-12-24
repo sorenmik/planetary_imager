@@ -5,7 +5,7 @@ import logging
 import math
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable
 
 import numpy as np
@@ -159,12 +159,13 @@ class Calibration:
     J: np.ndarray  # 2x2, columns: object px per ms of +E pulse, per ms of +N pulse
     sky_angle: float | None = None  # the sky's angle against the camera when measured (see field.SkyAngle)
     meridian: str | None = None  # where the object was then, if the mount does not tell its pier side (SkyAngle)
+    north: bool | None = None  # did the mount's own Dec go up with the +N pulses? None: it did not tell
 
     def at(self, sky_angle: float | None) -> "Calibration":
         """This calibration for a sky now at sky_angle (field rotation on alt-az, meridian flip)."""
         if sky_angle is None or self.sky_angle is None:
             return self
-        return Calibration(rotate_sky(self.J, sky_angle - self.sky_angle), sky_angle, self.meridian)
+        return replace(self, J=rotate_sky(self.J, sky_angle - self.sky_angle), sky_angle=sky_angle)
 
     def flipped(self, sky: SkyAngle | None) -> bool:
         """The mount says that the telescope is on the other side of the pier now."""
@@ -201,6 +202,22 @@ class Calibration:
             return None
         return bool(dec < 0)
 
+    def north_is_up(self, solved: np.ndarray | None = None) -> bool | None:
+        """Did the +N pulses go north, as a GoTo up in Dec does? On some mounts they go south on one side of the pier. A
+        plate solve tells it (solved: its image px -> sky arcsec), else the mount's own Dec did. None: not known. A solve
+        in which RA does not lie as in the calibration (from before a flip, or the camera was turned) tells nothing."""
+        if solved is not None:
+            goto = -np.linalg.inv(np.asarray(solved, float))  # (the object goes the other way than the telescope)
+            ra, dec = np.sum(self.J / np.hypot(*self.J) * goto / np.hypot(*goto), axis=0)  # cosines
+            if ra > TURNED_ROUND and abs(dec) > TURNED_ROUND:
+                return bool(dec > 0)
+        return self.north
+
+    def on_sky(self, solved: np.ndarray | None = None) -> np.ndarray:
+        """J in the directions of the sky, which are those of GoTos: the second column is north, whatever this mount's
+        north pulses do."""
+        return self.J * (1, -1) if self.north_is_up(solved) is False else self.J
+
     def turned_by(self, sky_angle: float | None) -> float:
         """How far the sky has turned since the calibration, degrees (0 when unknown)."""
         if sky_angle is None or self.sky_angle is None:
@@ -222,11 +239,13 @@ class Calibration:
     def px_per_s(self) -> tuple[float, float]:
         return float(np.hypot(*self.J[:, 0]) * 1000), float(np.hypot(*self.J[:, 1]) * 1000)
 
-    def px_per_arcsec(self, px_to_sky: np.ndarray, dec_deg: float) -> np.ndarray:
+    def px_per_arcsec(self, px_to_sky: np.ndarray, dec_deg: float, solved: bool = False) -> np.ndarray:
         """2x2, columns: how far the object moves (px) for a GoTo of one arcsec in RA and in Dec. The calibration gives
-        only the directions. The distances come from the image scale (px_to_sky: image px -> sky arcsec, from a plate
-        solve): how fast a pulse moves a mount is the mount's own setting, and OnStep and Meade do not tell it."""
-        u = self.J / np.hypot(*self.J)
+        only the directions. The distances come from the image scale (px_to_sky: image px -> sky arcsec): how fast a pulse
+        moves a mount is the mount's own setting, and OnStep and Meade do not tell it. solved: px_to_sky is from a plate
+        solve, so it also tells which way north is."""
+        u = self.on_sky(px_to_sky if solved else None)
+        u = u / np.hypot(*u)
         per_sky_arcsec = u / np.hypot(*(np.asarray(px_to_sky, float) @ u))
         return per_sky_arcsec * (math.cos(math.radians(dec_deg)), 1.0)  # (away from the equator RA is less sky)
 
@@ -243,6 +262,7 @@ MAX_DRIFT = 0.5  # of the speed of the pulses: more than this is no drift, the m
 TELL_DRIFT = 0.15
 MAX_NOT_SQUARE_DEG = 25.0  # RA and Dec are at right angles on the sky
 TELL_BACKLASH_MS = 700
+MIN_DEC_CHANGE = 2.0  # arcsec: less in the mount's own Dec tells nothing (some give it in whole arcminutes)
 
 
 @dataclass
@@ -259,6 +279,16 @@ def _steady(progress: list[float]) -> int:
     best."""
     best = max(progress, default=0.0)
     return next((i + 1 for i, p in enumerate(progress) if p >= best / 2), len(progress))
+
+
+def _went_north(decs: list[float | None]) -> bool | None:
+    """The mount's own Dec (degrees) before the N pulses, after them, and after the S pulses back: did N go up?"""
+    if None in decs:
+        return None
+    out, back = (decs[1] - decs[0]) * 3600, (decs[2] - decs[1]) * 3600
+    if min(abs(out), abs(back)) < MIN_DEC_CHANGE or out * back > 0:
+        return None
+    return out > 0
 
 
 def calibrate(mount: Mount, tap: FrameTap, src: PositionSource, step_ms: int = 1000, min_px: float = 40.0,
@@ -286,6 +316,13 @@ def calibrate(mount: Mount, tap: FrameTap, src: PositionSource, step_ms: int = 1
         if p is None:
             raise CalibrationError("stopped" if stop.is_set() else missing)
         return np.array(p), float(np.median(times))
+
+    def own_dec() -> float | None:
+        try:
+            return mount.get_radec()[1]
+        except Exception as e:  # noqa: BLE001  (not needed for lock-on)
+            log.info("calibration: the mount did not tell its Dec: %s", e)
+            return None
 
     def go(direction: str, progress: Callable[[_Step], float], enough: Callable[[list[_Step], int], bool]
            ) -> tuple[list[_Step], int]:
@@ -316,6 +353,7 @@ def calibrate(mount: Mount, tap: FrameTap, src: PositionSource, step_ms: int = 1
         def by_pulses(steps: list[_Step]) -> np.ndarray:
             return sum((x.d - rough * x.s for x in steps), np.zeros(2))
 
+        decs = [own_dec()] if plus == "N" else []
         out, i = go(plus, lambda x: float(np.hypot(*by_pulses([x]))),
                     lambda s, n: (np.hypot(*by_pulses(s)) >= min_px and np.hypot(*by_pulses(s[n:])) >= min_px * 0.4))
         gone = by_pulses(out)
@@ -323,6 +361,8 @@ def calibrate(mount: Mount, tap: FrameTap, src: PositionSource, step_ms: int = 1
         if far < min_px * 0.5 or i == len(out):
             raise CalibrationError(f"{plus} pulses moved the object only {far:.1f}px")
         u = gone / far
+        if plus == "N":
+            decs.append(own_dec())
         need = far - far / (len(out) - i + 1) / 4  # (back to within a quarter of a step or so)
         back, j = go(minus, lambda x: float(-u @ by_pulses([x])),
                      lambda s, n: -u @ by_pulses(s) >= need and -u @ by_pulses(s[n:]) >= min_px * 0.4)
@@ -345,11 +385,14 @@ def calibrate(mount: Mount, tap: FrameTap, src: PositionSource, step_ms: int = 1
             + (f". Turning round from {plus} to {minus} takes {lost / 1000:.1f}s of pulses (backlash, allowed for): lock-on "
                "is slower there" if lost > TELL_BACKLASH_MS else ""))
         cols.append(v)
-    cal = Calibration(np.column_stack(cols), angle, meridian)
+    decs.append(own_dec())
+    cal = Calibration(np.column_stack(cols), angle, meridian, _went_north(decs))
     if cal.orthogonality_error_deg > MAX_NOT_SQUARE_DEG:
         raise CalibrationError(f"RA and Dec should be at right angles, but these are {cal.orthogonality_error_deg:.0f}° off. "
                                "Wind, clouds or a cable that pulls? Try again")
-    say(f"camera angle {cal.angle_deg:.1f}°, orthogonality error {cal.orthogonality_error_deg:.1f}°")
+    say(f"camera angle {cal.angle_deg:.1f}°, orthogonality error {cal.orthogonality_error_deg:.1f}°"
+        + ("" if cal.north is not False else ". This mount's north pulses go south"
+           + (" on this side of the pier" if sky is None or sky.mount_type == "eq" else "") + " (allowed for)"))
     return cal
 
 

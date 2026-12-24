@@ -1303,6 +1303,22 @@ for this ("Reverse Dec output after meridian flip"); here it is learned:
   calibration. A wrong answer corrects itself: lock-on lets go, and the next calibration is compared again.
 * The orientation of the picture (Moon labels, mosaic, Object view) turns by 180° in any case (`Calibration.at`).
 
+**GoTos go north when the pulses do not.** A GoTo is always in sky directions, so on the side of the pier where such a
+mount's north pulses go south, a GoTo worked out from the pulse calibration went the wrong way in Dec (a click, and the
+Moon tab's Go to), and the first guess of the picture's orientation was mirrored. `Calibration.north_is_up` tells which it
+is, from the first of these that knows:
+
+1. The plate solve: which way north is in the picture. It counts only when RA lies as in the calibration (within 30°),
+   so one from before a flip, or before the camera was turned, does not.
+2. The mount itself: `calibrate` reads its Dec before the N pulses, after them and after the S pulses back
+   (`Calibration.north`, saved with the calibration). Less than 2″ either way, or no turning back, tells nothing. This
+   also works on the Sun, which has no plate solve, and it is what a GoTo goes by.
+
+When neither knows, and the mount is not one that is known to follow the sky, a click uses pulses only: they always go
+the right way. `Calibration.on_sky` gives the calibration with its Dec turned to north, for GoTos
+(`px_per_arcsec`) and for the orientation; lock-on goes on using the pulses as they were measured. The mosaic measures its
+own GoTos, and only its first guess came from here.
+
 **A mount that does not tell its pier side** (Sky-Watcher, Meade, some ASCOM and INDI drivers): the calibration
 cannot be turned, and one from the other side would push the wrong way. So it also stores on which side of the
 **meridian** the object was (`SkyAngle.meridian`, from the mount's sidereal time and RA), as a German mount normally
@@ -1456,7 +1472,8 @@ sequenceDiagram
   again". In a simulated 26-tile mosaic at 2700 mm (labels on, sampled 5× a second): no wrong labels in
   3 runs, worst 7 px; hidden only during the moves and until the new field was solved.
 * **Go to** (Moon tab): the feature's position in the solved frame gives a GoTo offset
-  (`Calibration.px_per_arcsec`). Which way comes from the mount calibration, how far from the solve's image scale
+  (`Calibration.px_per_arcsec`). Which way comes from the mount calibration (and from the solve, whether its
+  [north pulses go north](#mount-type-field-rotation-and-meridian-flips)), how far from the solve's image scale
   and the declination the mount reports (the Moon's own if that cannot be the Moon's), not from the mount's guide rate: OnStep and Meade do not tell theirs, and with a
   wrong one the GoTo went half or twice as far as it should. After the GoTo, once the new field is solved, the click-to-centre loop puts the feature
   exactly in the centre.

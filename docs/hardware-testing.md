@@ -158,6 +158,7 @@ planetary-imager --camera-probe <kind> --probe-report probe-<model>.txt
 | Tracking rate | Pick the Sun (with the filter on), the Moon and a planet in turn: the messages say solar, lunar and sidereal, the mount's own display or driver shows the same, and tracking goes on. |
 | Close to the meridian | From 6 minutes before the Moon is highest: **Go to** on the Moon tab and **Start mosaic** (half an hour before) ask first. Does your mount turn the telescope over at such a GoTo? |
 | Meridian flip | After a flip (the mount's own, or by GoTo across the meridian), lock-on and the Moon labels keep working without a new calibration (OnStep, and Celestron's hand controller). Other mounts: at the first flip a running lock lets go and asks for a calibration, and the messages then say whether north and south change places on this mount: note it. The next flip needs none. |
+| GoTo after a flip | Calibrate, then click a crater far north or south of the middle, and use **Go to** on the Moon tab: both go straight there. Do it on both sides of the pier. On one of them the calibration's messages may say "north pulses go south" (many Celestron, iOptron and Sky-Watcher mounts through ASCOM or INDI): note on which. |
 | Alt-az | The Mount tab's type set to *Alt-az*: lock-on keeps working for an hour while the field turns. |
 | Reconnect and unplug | Disconnect and connect again. Pull the cable while connected: the app reports it and keeps running. |
 

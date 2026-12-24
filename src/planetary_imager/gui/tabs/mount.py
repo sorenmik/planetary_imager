@@ -628,10 +628,12 @@ class MountPanel(Panel):
     def _px_to_sky(self) -> np.ndarray | None:
         """2x2, px -> arcsec on the sky: the Moon tab's plate solve, or else the scale by the telescope on the Setup
         tab (then only lengths count, not directions)."""
-        tr, scale = self.win.moon.tracker, self.ctx.image_scale()
-        if tr is not None and tr.frame is not None:
-            return tr.frame.px_to_sky
-        return np.eye(2) * scale if scale else None
+        solved, scale = self._solved(), self.ctx.image_scale()
+        return solved if solved is not None else np.eye(2) * scale if scale else None
+
+    def _solved(self) -> np.ndarray | None:
+        tr = self.win.moon.tracker
+        return tr.frame.px_to_sky if tr is not None and tr.frame is not None else None
 
     def _way_to(self, d_px: np.ndarray) -> tuple[np.ndarray | None, str]:
         """How a GoTo moves the object (Calibration.px_per_arcsec), or None when pulses must do for the way d_px; and
@@ -646,7 +648,11 @@ class MountPanel(Panel):
         if self.goto_may_flip():
             return None, (". Slowly, with small corrections: a GoTo this close to the meridian could turn the telescope "
                           "over to the other side of the pier")
-        return cal.px_per_arcsec(sky, self.declination()), ""
+        solved = self._solved()
+        if cal.north_is_up(solved) is None and sa is not None and sa.dec_follows is not True:
+            return None, (". Slowly, with small corrections: with this mount it is not known which way a GoTo would go in "
+                          "north–south. Calibrate again (Mount tab); on the Moon, the labels (Moon tab) tell it too")
+        return cal.px_per_arcsec(sky, self.declination(), solved is not None), ""
 
     def declination(self) -> float:
         """The mount's, for how much sky a move in RA is; the object's own when the mount's cannot be right (it is not
@@ -789,7 +795,7 @@ class MountPanel(Panel):
         s.guide_cal_camera, s.guide_cal_mount = s.camera_choice, s.mount_choice
         s.guide_cal_time = time.strftime("%Y-%m-%d %H:%M")
         s.guide_cal_sky_angle, s.guide_cal_mount_type = cal.sky_angle, s.mount_type
-        s.guide_cal_meridian = cal.meridian or ""
+        s.guide_cal_meridian, s.guide_cal_north = cal.meridian or "", cal.north
         self.win.save_settings()
 
     def restore_calibration(self) -> None:
@@ -802,7 +808,8 @@ class MountPanel(Panel):
             self.cal_info.setText("not calibrated")
             return
         angle = s.guide_cal_sky_angle if s.guide_cal_mount_type else None  # (older saves: no angle)
-        cal = Calibration(np.array(s.guide_cal_j, dtype=float) / self._bin(), angle, s.guide_cal_meridian or None)
+        cal = Calibration(np.array(s.guide_cal_j, dtype=float) / self._bin(), angle, s.guide_cal_meridian or None,
+                          s.guide_cal_north)
         self.ctx.calibration, self._cal_restored = cal, True
         self._show_cal(cal, f"Saved {s.guide_cal_time}. Calibrate again if the camera was turned in the "
                             "focuser" + (", or if the telescope is on the other side of the pier now."

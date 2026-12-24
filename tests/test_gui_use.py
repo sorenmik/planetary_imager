@@ -396,10 +396,12 @@ def with_mount(app, window):
     return window.ctx.mount
 
 
-@pytest.mark.parametrize("rate, name, aligned", [(0.25, "Plato", True), (0.5, "Tycho", True), (1.0, "Grimaldi", True),
-                                                 (1.0, "Grimaldi", False)])
-def test_go_to_does_not_depend_on_the_guide_rate(app, window, with_mount, monkeypatch, rate, name, aligned):
-    """OnStep and Meade do not tell theirs. At 1x sidereal Go to went half as far as it should, at 0.25x twice."""
+@pytest.mark.parametrize("rate, name, aligned, north", [
+    (0.25, "Plato", True, True), (0.5, "Tycho", True, True), (1.0, "Grimaldi", True, True), (1.0, "Grimaldi", False, True),
+    (0.5, "Tycho", True, False), (0.5, "Plato", True, False)])
+def test_go_to_does_not_depend_on_the_pulses(app, window, with_mount, monkeypatch, rate, name, aligned, north):
+    """OnStep and Meade do not tell their guide rate. At 1x sidereal Go to went half as far as it should, at 0.25x twice.
+    And on a mount whose north pulses go south on this side of the pier, it went the wrong way (north False)."""
     from datetime import datetime, timezone
     from types import SimpleNamespace
 
@@ -427,6 +429,8 @@ def test_go_to_does_not_depend_on_the_guide_rate(app, window, with_mount, monkey
     east_north = np.diag([np.cos(np.radians(dec)), 1.0]) * rate * SIDEREAL_ARCSEC_PER_S / 1000  # sky arcsec per ms
     window.ctx.calibration = Calibration(-np.linalg.inv(sky.sensor_to_sky_matrix(cam.info)) @ east_north)
     assert m.guide_rate == 0.5  # what the program believes
+    if not north:
+        _north_pulses_go_south(window, m)
     monkeypatch.setattr(moon, "tracker", SimpleNamespace(frame=frame(), t_solved=1.0))
     moon.find.setText(name)
 
@@ -445,6 +449,41 @@ def test_go_to_does_not_depend_on_the_guide_rate(app, window, with_mount, monkey
     after = off_centre()
     monkeypatch.undo()  # (the real tracker again, before the window goes on)
     assert before > 400 and after < (0.01 if aligned else 0.06) * before
+
+
+def _north_pulses_go_south(window, m):
+    """What some ASCOM and INDI mounts do on one side of the pier. The calibration shows it as it is."""
+    from dataclasses import replace
+
+    pulse, turned = m.pulse_guide, {"N": "S", "S": "N"}
+    m.pulse_guide = lambda d, ms: pulse(turned.get(d, d), ms)
+    m.dec_follows_sky = window.ctx.sky_angle.dec_follows = None
+    cal = window.ctx.calibration
+    if cal is not None:
+        window.ctx.calibration = replace(cal, J=cal.J * (1, -1))
+
+
+@pytest.mark.parametrize("restored", [False, True])
+def test_the_picture_is_not_mirrored_when_north_pulses_go_south(app, window, with_mount, restored):
+    """The Moon labels, the mosaic and the Object view take their first guess from the calibration."""
+    from dataclasses import replace
+
+    from planetary_imager.control.guiding import Calibration
+
+    cam, sky = window.ctx.camera, window.ctx.sky
+    true = sky.sensor_to_sky_matrix(cam.info)
+    window.ctx.calibration = Calibration(-np.linalg.inv(true) * 0.007)
+    _north_pulses_go_south(window, with_mount)
+    window.ctx.calibration = replace(window.ctx.calibration, north=False)
+    window.mount_panel._store_cal(window.ctx.calibration)
+    window.save_settings()
+    if restored:  # (the same from the settings, the next time the mount is connected)
+        window.mount_panel.restore_calibration()
+    got = window.moon._orientation()
+    assert np.allclose(got / np.hypot(*got), true / np.hypot(*true), atol=0.01)
+    orient, _ = window.mosaic._orientation_guess()
+    north = np.linalg.inv(true)[:, 1]
+    assert np.allclose(orient.north, north / np.hypot(*north), atol=0.01)
 
 
 def _stop_button(window):
@@ -946,6 +985,33 @@ def test_a_click_far_from_the_middle_uses_a_goto(app, window, moon, way, gotos):
     assert time.time() - t < 25  # (about 5 s when the computer is not busy)
     pump(app, 0.7)
     assert not moon.panel._reaiming
+
+
+@pytest.mark.parametrize("told_by", ["the mount", "a plate solve", "nobody"])
+def test_a_click_goes_the_right_way_when_north_pulses_go_south(app, window, moon, with_mount, monkeypatch, told_by):
+    """The GoTo went as far to the north as it should have gone to the south. When nothing tells which way it would go,
+    small corrections do it, which the calibration is for."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from planetary_imager.lunar.frame import MoonFrame
+
+    ctx, sky, cam = window.ctx, window.ctx.sky, window.ctx.camera
+    _north_pulses_go_south(window, with_mount)
+    if told_by == "the mount":
+        ctx.calibration = replace(ctx.calibration, north=False)
+    spot = moon.at(-60, 80)
+    r, sky_px, dec = cam.roi, sky.sensor_to_sky_matrix(cam.info), with_mount.get_radec()[1]
+    way = sky_px @ (np.array(spot) - (r.x + r.w / 2, r.y + r.h / 2)) / (np.cos(np.radians(dec)), 1.0)  # RA, Dec arcsec
+    with monkeypatch.context() as mp:
+        if told_by == "a plate solve":
+            fr = MoonFrame(sky.moon_view(), sky.sensor_to_sky_matrix(cam.info), tuple(sky.object_sensor_pos(cam.info)))
+            mp.setattr(window.moon, "tracker", SimpleNamespace(frame=fr, frame_for=lambda f, fallback: fr))
+        moon.panel.picked(*spot)
+    assert pump(app, 60, lambda: "Clicked spot centred" in moon.log()), moon.log()[-300:]
+    assert moon.off(*spot) < 3 and len(moon.gotos) == (0 if told_by == "nobody" else 1)
+    assert all(np.allclose(g, way, atol=8) for g in moon.gotos), (moon.gotos, way)
+    assert ("not known which way a GoTo would go" in moon.log()) is (told_by == "nobody")
 
 
 def test_a_click_while_locked_uses_a_goto_and_holds_the_new_spot(app, window, moon):

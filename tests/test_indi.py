@@ -73,6 +73,30 @@ def test_a_position_report_on_its_way_does_not_end_a_goto(ind):
     assert abs(sim.true_radec()[1] - (dec + 0.3)) * 3600 < 2
 
 
+def test_a_calibration_tells_which_way_north_pulses_go(ind):
+    """From the Dec the driver reports, which comes a little late."""
+    from planetary_imager.capture.engine import CaptureEngine
+    from planetary_imager.control.guiding import DiskSource, calibrate
+    from planetary_imager.hardware.sim.camera import SimCamera
+
+    m, sim, srv = ind
+    sky = sim.sky
+    sky.optics.drift_ra = sky.optics.drift_dec = 0.0
+    cam = SimCamera(sky, realtime=False)
+    cam.open()
+    eng = CaptureEngine(cam)
+    eng.stabilizer.s.roi_keeper = False
+    eng.start()
+    pulse = sim.pulse_guide
+    try:
+        for turned in ({}, {"N": "S", "S": "N"}):  # as INDI's Celestron driver, on the other side of the pier
+            sim.pulse_guide = lambda d, ms: pulse(turned.get(d, d), ms)
+            cal = calibrate(m, eng.add_tap(32), DiskSource())
+            assert cal.north is (not turned)
+    finally:
+        eng.stop()
+
+
 @pytest.mark.parametrize("refuse", ["once", "stays"])
 def test_a_refused_goto_says_why(ind, refuse, monkeypatch):
     m, sim, srv = ind

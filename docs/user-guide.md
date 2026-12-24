@@ -492,7 +492,9 @@ On an alt-az mount the sky slowly turns on the sensor (field rotation); on an eq
 180° at a meridian flip. Both are read from the mount (if it tells them) and compensated, so lock-on and the Moon mosaic
 keep working without a new calibration. With some mounts north and south also change places after a flip (many Celestron,
 iOptron and Sky-Watcher mounts through ASCOM or INDI). The program cannot ask for that, so at the first flip lock-on lets
-go and asks you to calibrate again. The two calibrations tell which kind your mount is, and it is remembered.
+go and asks you to calibrate again. The two calibrations tell which kind your mount is, and it is remembered. GoTos (a
+click, and **Go to** on the Moon tab) are not affected by this: the calibration also notes which way the mount's own Dec
+went. If the mount does not tell, a click makes the whole way with small corrections, and the message says so.
 
 **GoTo speed** (50–200 % of the mount's own GoTo rate) slows the moves between Moon mosaic tiles;
 slower moves shake the telescope less. Only OnStep and the simulated mount take it from here; other mounts

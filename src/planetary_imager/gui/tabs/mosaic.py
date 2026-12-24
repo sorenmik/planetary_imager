@@ -152,7 +152,7 @@ class MosaicPanel(Panel):
         if cal is not None:
             sky = self.ctx.sky_angle
             cal = cal.at(sky.read()) if sky is not None else cal  # turned with the sky since (alt-az, flip)
-            return SkyOrientation.from_object_motion(cal.J[:, 0], cal.J[:, 1]), "from the Mount tab calibration"
+            return SkyOrientation.from_object_motion(*cal.on_sky().T), "from the Mount tab calibration"
         return SkyOrientation(), "assumed north up (calibrate on the Mount tab, or the mosaic measures it)"
 
     def _full_roi(self):
