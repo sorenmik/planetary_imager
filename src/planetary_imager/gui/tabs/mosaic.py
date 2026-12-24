@@ -183,7 +183,8 @@ class MosaicPanel(Panel):
                               out_dir=str(resolve_out_dir(cp.out_dir.text())), debayer=cp.debayer_on(),
                               phase=phase, skip_night=self.skip_night.isChecked(), orientation=orient,
                               expose_on_brightest=self.expose_brightest.isChecked(),
-                              auto_exposure=cp._ae_settings(), record_template=replace(cp.record_spec(None, None), lookback_s=0.0))
+                              auto_exposure=cp._ae_settings(), record_template=replace(
+                                  cp.record_spec(None, None), lookback_s=0.0, measured=None))
 
     def _render_moon(self):
         """The Moon's predicted brightness now (lunar.render.render), or None without the Moon maps."""

@@ -1,4 +1,5 @@
 """Small things that go wrong while using the window: they must be told, and nothing may change by accident."""
+import json
 import os
 import time
 
@@ -1677,6 +1678,10 @@ def test_the_missing_tiles_of_a_mosaic(app, window, goto, with_mount, tmp_path, 
     assert tab.retake_b.text() == "Take the 2 missing tiles" and n > 4
     assert f"done: {n}/{n} tiles · 2 missing (clouds?)" in tab.plan.text()
     assert "mosaic finished, but 2 tiles are missing (clouds?): 2, 4" in goto.log() and beeps == [1]
+    [listed] = tmp_path.rglob("mosaic-*-tiles.json")  # (with the Capture tab's own recording settings in it)
+    saved = json.loads(listed.read_text())
+    assert [t["status"] for t in saved["tiles"]].count("missing") == 2 and len(saved["tiles"]) == n
+    assert saved["settings"]["record_template"]["target"]
     assert (ctx.camera.roi.w, ctx.camera.roi.h) == (before.w, before.h)
 
     # another image scale: no
