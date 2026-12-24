@@ -287,6 +287,7 @@ src/planetary_imager/
   gui/                    PySide6: main window, live view, Object view, Moon map, collimation target, setup
                           windows, theme
     widgets.py            what the tabs and the other windows share: tooltips, number boxes, graphs, Panel
+    record_bar.py         the bar under the live view: the look-back buffer, and how far a recording is
     tabs/                 the tabs beside the live view, one file each: capture.py, mount.py, moon.py ...
 tools/
   perf/                   result + speed check for optimisation work (section 17)
@@ -1101,7 +1102,9 @@ Kolmogorov turbulence and the centroid (G-)tilt, r0 = D (σ² / (0.17 (λ/D)²))
 residuals' autocorrelation falls to 1/e (only with frames under 20 ms apart). An exposure T keeps the share
 2/x (1 − (1 − e^(−x)) / x), x = T / time scale, of the variance (exponentially forgetting motion); the
 variance is divided by it, at most by 3, beyond which the reading is flagged as too good. The Sequence tab
-reads it every half second and keeps a point every 2 s for a 15-minute graph. Not corrected: the outer
+reads it every half second and keeps a point every 2 s for a 15-minute graph. The graph's time axis has fixed widths (2, 5,
+15 minutes) and the curve moves along it: with pyqtgraph's own range, which follows the curve, its numbers moved while the
+curve stood still, and both jumped at each new point. Not corrected: the outer
 scale (a large aperture reads a little too good), wind shake (reads as seeing), the disk finder's own
 noise (small next to the motion). On the simulator the reading comes back within about 10 % of the seeing
 set.
@@ -1701,6 +1704,13 @@ in mm) or one pixel when a pixel is coarser (`info.blur_allowed`). Venus uses it
 rotation (what is imaged, in UV), not the hidden surface's 243 days. Jupiter at 45″ with 254 mm: about
 2 minutes. The Sequence tab and the Object view warn, quietly, when the planned capture is longer
 (`info.capture_warning`); nothing is blocked, since derotation in WinJUPOS allows several times longer.
+
+**The bar under the live view** (`gui/record_bar.py`, `RecordBar`) is seen from every tab, and asks five times a second what
+to show; it is drawn again only when that has changed. `recording_state` makes it from the engine's `record_status`: the
+limits are those of the running `RecordSpec`, not of the Sequence tab, which can be changed meanwhile; of two limits the one that
+comes first counts; without one there is no percentage, except of the current file when the capture is cut. Look-back
+seconds count in the time so far, as they do in the limits (`Recording.before_s`, the blue part). Between recordings
+`buffer_state` tells what `lookback_status` holds.
 
 The line below the settings also gives the size (`SequencePanel.room_text`: the bytes of the newest frame, times three when
 debayered, times the frame rate) and the free space (`FreeSpace`: asked in a thread every 10 s, since a network drive that

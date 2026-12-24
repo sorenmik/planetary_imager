@@ -27,6 +27,7 @@ class Sequencer:
         self.index = 0
         self.next_start: float | None = None
         self.results: list[RecordResult] = []
+        self.spec: SequenceSpec | None = None  # of the running (or last) sequence
 
     @property
     def active(self) -> bool:
@@ -44,6 +45,7 @@ class Sequencer:
         self._stop.clear()
         self.results = []
         self.index = 0
+        self.spec = spec
         self._thread = threading.Thread(target=self._run, args=(spec,), name="sequencer", daemon=True)
         self._thread.start()
 

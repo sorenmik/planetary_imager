@@ -257,6 +257,11 @@ class CaptureEngine:
             self._lookback_bytes -= self._frame_bytes(lb.popleft())
         self._lookback_span = lb[-1].timestamp - lb[0].timestamp if lb else 0.0
 
+    @property
+    def frame_interval_s(self) -> float:
+        """The time between the last two frames."""
+        return self._interval_s
+
     def lookback_status(self) -> tuple[float, int]:
         """(seconds, bytes) the look-back buffer holds now (numbers kept by the acquisition thread). Since the last change
         of image size, exposure or gain, and since the last recording."""

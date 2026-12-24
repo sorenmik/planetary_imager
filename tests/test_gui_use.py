@@ -486,6 +486,109 @@ def test_the_picture_is_not_mirrored_when_north_pulses_go_south(app, window, wit
     assert np.allclose(orient.north, north / np.hypot(*north), atol=0.01)
 
 
+def _status(**kw):
+    from planetary_imager.capture.recording import RecordSpec
+
+    spec = RecordSpec(**{"max_frames": None, "max_seconds": None, **kw.pop("spec", {})})
+    return {"frames": 0, "elapsed": 0.0, "before": 0.0, "bytes": 0, "segments": [], "in_file": 0.0, "ending": False,
+            "spec": spec, **kw}
+
+
+def test_what_the_bar_says_of_a_recording():
+    from planetary_imager.gui.record_bar import clock, recording_state
+
+    assert [clock(s) for s in (0, 7.4, 110, 3723)] == ["0:00", "0:07", "1:50", "1:02:03"]
+    b = recording_state(_status(frames=4400, elapsed=44.0, before=10.0, bytes=250e6, spec={"max_seconds": 120}), 100.0)
+    assert b.text == "● Recording  37 %   0:44 of 2:00   1:16 left" and b.done == pytest.approx(44 / 120)
+    assert b.before == pytest.approx(10 / 120) and b.right == "the first 10 s from the buffer · 4400 frames · 250.0 MB"
+    # a limit in frames, and the one that comes first of two
+    b = recording_state(_status(frames=500, elapsed=5.0, spec={"max_frames": 2000}), 100.0, "capture 2 of 10")
+    assert b.text == "● Recording capture 2 of 10  25 %   0:05 of 0:20   0:15 left" and b.before == 0
+    b = recording_state(_status(frames=500, elapsed=5.0, spec={"max_frames": 2000, "max_seconds": 10}), 100.0)
+    assert b.done == 0.5 and "0:05 left" in b.text
+    # no end: no percent, except of the file when the capture is cut
+    b = recording_state(_status(frames=500, elapsed=65.0), 100.0)
+    assert b.done is None and b.text == "● Recording  1:05   until you press ■ Stop"
+    b = recording_state(_status(elapsed=150.0, in_file=30.0, segments=[1], spec={"segment_s": 120.0}), 100.0)
+    assert b.done == 0.25 and "file 2: 25 %, 1:30 left" in b.text
+    assert "writing the last frames" in recording_state(_status(elapsed=9.0, ending=True), 100.0).text
+
+
+def test_what_the_bar_says_of_the_buffer(monkeypatch):
+    from types import SimpleNamespace
+
+    from planetary_imager.capture import engine
+    from planetary_imager.gui.record_bar import buffer_state
+
+    monkeypatch.setattr(engine, "LOOKBACK_MAX_BYTES", 500)
+
+    def state(have, size=100, want=10.0, running=True):
+        return buffer_state(SimpleNamespace(running=running, frame_interval_s=0.01, lookback_status=lambda: (have, size)), want)
+
+    assert "Buffer off" in state(0.0, want=0.0).text and "preview" in state(0.0, running=False).text
+    s = state(4.2)
+    assert s.text == "Buffer filling: 4.2 of 10 s" and s.done == pytest.approx(0.42)
+    s = state(9.99)
+    assert s.text.startswith("Buffer ready: the last 10 s are kept, and saved") and s.done == 1.0
+    s = state(6.3, size=490)
+    assert "the last 6.3 s are kept (of 10 s: its memory is full)" in s.text and s.done == pytest.approx(0.63)
+
+
+def test_the_bar_under_the_image_from_buffer_to_saved(app, window):
+    seq, eng, bar = window.sequence, window.ctx.engine, window.record_bar
+    assert pump(app, 5, lambda: bar.isVisible()) and "Buffer off" in bar.state.text
+    seq.lookback.setValue(2)
+    assert pump(app, 10, lambda: bar.state.kind == "buffer" and bar.state.done == 1.0)
+    seq.frames.setValue(0)
+    seq.seconds.setValue(6)
+    seq.on_tick()
+    assert "Buffer ready" in seq.buffer.text()
+    assert "The first 2 s are in the buffer already: it ends 4 s after you press it." in seq.plan.text()
+    window.rec_btn.click()
+    assert "The first 2 s come from the buffer" in window.logbox.toPlainText()
+    assert pump(app, 10, lambda: bar.state.kind == "recording" and 0.5 < bar.state.done < 0.95)
+    assert bar.state.before == pytest.approx(2 / 6, abs=0.06) and " left" in bar.state.text
+    bar.grab()  # (it is drawn without an error)
+    seq.on_tick()
+    assert "began 2.0 s before you pressed Record" in seq.buffer.text() or "began 1.9 s" in seq.buffer.text()
+    assert pump(app, 20, lambda: bar.state.kind == "saved")
+    assert "✓ Saved  0:06" in bar.state.text and bar.state.right.endswith(".ser")
+    assert pump(app, 5, lambda: "s from before Record" in window.logbox.toPlainText())
+    bar._saved = None
+    assert pump(app, 10, lambda: "Buffer ready" in bar.state.text)
+    window.cam_btn.setChecked(False)
+    assert pump(app, 5, lambda: not bar.isVisible())
+
+
+def test_the_bar_counts_down_to_the_next_capture(app, window):
+    seq, bar = window.sequence, window.record_bar
+    seq.frames.setValue(5)
+    seq.seconds.setValue(0)
+    seq.repeat.setValue(3)
+    seq.interval.setValue(0.1)  # 6 s
+    window.rec_btn.click()
+    assert pump(app, 10, lambda: bar.state is not None and bar.state.kind == "waiting")
+    assert "The next capture starts in 0:0" in bar.state.text and bar.state.right == "1 of 3 done" and bar.state.done < 0.9
+    assert not window.ctx.sequencer.told_to_stop
+    window.rec_btn.click()
+    assert pump(app, 10, lambda: bar.state.kind != "waiting")
+
+
+def test_the_bar_shows_the_tiles_of_a_mosaic(app, window):
+    from types import SimpleNamespace
+
+    window.mosaic._t_start = time.monotonic() - 60
+    run = SimpleNamespace(active=True, n_done=5, todo=[None] * 20)
+    window.ctx.mosaic = run
+    try:
+        s = window.record_bar.now()
+        assert s.text == "● Moon mosaic  25 %   5 of 20 tiles done" and s.done == 0.25 and s.right == "≈ 3 min left"
+        run.todo = []
+        assert "getting ready" in window.record_bar.now().text
+    finally:
+        window.ctx.mosaic = None
+
+
 def test_the_seeing_graph_keeps_its_axis_still(app, window):
     """The numbers on the axis slid along while the curve stood still, and both jumped back at each new reading."""
     seq = window.sequence

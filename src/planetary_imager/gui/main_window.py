@@ -23,6 +23,7 @@ from .. import clock, config, notices, report, update
 from . import theme
 from .live_view import LiveView, Overlays
 from .object_view import ObjectView, manual_px_to_sky
+from .record_bar import RecordBar
 from .start_view import StartView
 from .tabs.adc import AdcPanel
 from .tabs.capture import CapturePanel
@@ -369,7 +370,14 @@ class MainWindow(QMainWindow):
                        "The legend in the corner explains the markers (turn it off on the Capture tab).")
         tip(self.logbox, "Messages: connections, saved files, warnings and errors.")
         left = QSplitter(Qt.Orientation.Vertical)
-        left.addWidget(self.view)
+        self.record_bar = RecordBar(self)
+        picture = QWidget()
+        pl = QVBoxLayout(picture)
+        pl.setContentsMargins(0, 0, 0, 0)
+        pl.setSpacing(0)
+        pl.addWidget(self.view, 1)
+        pl.addWidget(self.record_bar)
+        left.addWidget(picture)
         left.addWidget(self.logbox)
         left.setSizes([800, 120])
         split = QSplitter()

@@ -73,7 +73,10 @@ mounts' WiFi, Alpaca and INDI, so it runs only when you press it). **⚙**, or t
   view while working in another tab. Close the window to put the tab back.
   The mouse wheel scrolls a tab; it changes a number, list or slider only after you click into it.
   Decimals can be typed with a point or a comma.
-* **Messages** (below the live view): connections, where each recording was saved, warnings (⚠) with what to do
+* **The bar under the live view**: before a recording, the [look-back buffer](#look-back) (blue): how many seconds are
+  kept now. During a recording, how far it is (red): percent, the time so far and the time left, with the part from the
+  buffer in blue. It also counts down to the next capture of a timelapse and shows the tiles of a Moon mosaic.
+* **Messages** (below the bar): connections, where each recording was saved, warnings (⚠) with what to do
   about them. A recording that
   fails (no such folder, a full disk) also opens a small window.
 * **Status bar**: frame rate, image size, frames received and dropped; while recording, the frames,
@@ -355,13 +358,28 @@ and adds a short orange warning when the frames or seconds set here take longer.
 Frames and Duration then count the whole capture. With both *off* (as set when the duration follows the rotation) it
 runs until you press ■ Stop, so you never have to restart the recording between files.
 
-**Look back** (10 s by default) starts each recording that many seconds *before* you press Record: when
-the air steadies and you reach for the button, the steady moment is already in the file. The frames are
-kept in memory while you are not recording, at most 512 MB (with large frames at a high frame rate that is
-fewer seconds). If you changed the exposure, the gain or the image size meanwhile, the file starts at that
+### Look back
+
+**Look back** (10 s by default) starts each recording that many seconds *before* you press Record. The program always
+keeps the newest pictures in memory (the buffer). When the seeing gets good and you press **● Record**, the file
+begins with the pictures in the buffer and goes on with the new ones: the steady moment that made you press it is saved
+too. The first pictures in the file are therefore older than your click, and none is missing in between.
+
+1. *Buffer filling: 4.2 of 10 s*: just after the preview starts, after a recording, and after a change of the
+   exposure, the gain or the image size.
+2. *Buffer ready: the last 10 s are kept*: the oldest picture goes out as a new one comes in.
+3. You press **● Record**: the bar starts with a blue part, which came from the buffer. A capture of 2 minutes then
+   ends 1 min 50 s after you pressed it.
+
+The bar under the live image and the Sequence tab both say which it is. The frames are kept in memory while you are
+not recording, at most 512 MB (with large frames at a high frame rate that is
+fewer seconds, and it says how many). If you changed the exposure, the gain or the image size meanwhile, the file starts at that
 change. Frames and Duration count these seconds too, so a capture still keeps within the rotation
 limit; at most half of a capture comes from before Record, so a short one goes on after it as well. The `.txt` file says how
-much it was (`LookBack_s`). Set it to *off* to keep nothing.
+much it was (`LookBack_s`). Set it to *off* to keep nothing. The program does not start a recording by itself when the
+seeing is good: that is up to you.
+
+### Frame log
 
 **Frame log (.csv) beside each file** (on by default): one row per frame, in the order of the SER file,
 with its time (`utc`, and `t_s` from the first frame), its `sharpness` (high when the seeing was steady;
@@ -381,8 +399,9 @@ finds the planet's centre in every frame anyway.
 * The reading is the blur a long exposure would have at 500 nm, the number seeing forecasts and other
   observers use. With it: r0, and how fast the air changes (in milliseconds: keep the exposure well below
   it). The status bar shows the reading too.
-* The graph shows the last 15 minutes. Record when it dips; with *Look back* on, a dip you notice a
-  moment late is still in the file.
+* The graph shows the last 2, 5 or 15 minutes, with now at the right. Record when it dips. A reading is the mean of 5
+  seconds, so a dip shows a few seconds late: that is what [Look back](#look-back) is for. The blue band is what the
+  buffer holds now, and red bands are what you have recorded.
 * It needs a planet's disk in the image and the image scale (Setup), and a few seconds of frames without
   the mount moving the image. The Moon and the Sun give no reading.
 * Wind shaking the telescope reads as poor seeing: a sharp image with a poor reading means shake. Very

@@ -62,6 +62,8 @@ The first release. For Windows (x64), Linux (x64) and Linux on ARM64 (Raspberry 
   planet's image moves, with a 15-minute graph on the Sequence tab and the reading in the status bar.
 - **Look back**: each recording starts 10 s (you choose) before you press Record, so the moment of
   steady air that made you press it is in the file.
+- **A bar under the live view** shows what the look-back buffer holds, and during a recording the percent done, the time
+  so far and the time left.
 - **Stack meter and frame log**: the Sequence tab says how many frames a stack needs for its fine
   detail to stand above the noise, and while recording how far this capture has got (also in the status
   bar); it warns when that is longer than the rotation limit. Each SER file gets a `.csv` frame log with

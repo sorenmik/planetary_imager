@@ -18,6 +18,7 @@ from ...capture.sequencer import SequenceSpec
 from ...config import resolve_out_dir
 from .. import theme
 from ..moon_map import fmt_bytes
+from ..record_bar import buffer_state, clock
 from ..widgets import Panel, _spin, box_plot, style, tip
 
 
@@ -92,7 +93,6 @@ class SequencePanel(Panel):
         f.addRow("Frames", self.frames)
         f.addRow("Duration", self.seconds)
         f.addRow("", self.seconds_auto)
-        f.addRow("Look back", self.lookback)
         self.sound = QCheckBox("Sound at the end")
         self.sound.setChecked(s.end_sound)
         f.addRow("", self.sound)
@@ -100,13 +100,28 @@ class SequencePanel(Panel):
         self._was_active = False
         self._plan_shown = ""  # in the Record button's tooltip
         lay.addWidget(g)
+        g = QGroupBox("Look back (buffer)")
+        f = QFormLayout(g)
+        f.addRow("Start before Record", self.lookback)
+        self.buffer = QLabel("")
+        self.buffer.setWordWrap(True)
+        f.addRow(self.buffer)
+        why = QLabel("The newest pictures are always kept in memory. When you see good seeing and press ● Record, the file "
+                     "begins with them, so that moment is saved too.")
+        why.setWordWrap(True)
+        style(why, "lookbackWhy", f"color: {theme.MUTED};")
+        f.addRow(why)
+        lay.addWidget(g)
+        tip(self.buffer, "What is in the look-back buffer now. The bar under the live image shows it too. It starts again after "
+                         "a recording, and when the exposure, gain or image size changes.")
         self.lookback.valueChanged.connect(self._lookback_changed)
         tip(self.sound, "The computer's warning sound when a recording has ended by itself: the last capture of a sequence, "
                         "one that failed, or the Moon mosaic. Not when you press Stop.")
         tip(self.lookback, "Start each recording this many seconds before you press Record: the moment of steady "
                            "air that made you press it is in the file. The frames are kept in memory while "
                            "not recording (at most 512 MB: fewer seconds with large frames at a high frame "
-                           "rate). Frames and Duration count these seconds too. 'off' keeps nothing.")
+                           "rate). Frames and Duration count these seconds too, and at most half of a capture is "
+                           "from before Record. 'off' keeps nothing.")
         g = QGroupBox("Files")
         f = QFormLayout(g)
         self.split = QComboBox()
@@ -371,10 +386,12 @@ class SequencePanel(Panel):
         rec.segment_s = seg
         spec = SequenceSpec(rec, repeat_count=self.repeat.value(), interval_s=self.interval.value() * 60 or None)
         self._segments_logged = self._results_seen = 0
+        before = round(self.before_s())
         try:
             self.ctx.sequencer.start(spec)
             self._was_active = True
-            self.win.log(f"Recording: {self.plan_text()}")
+            self.win.log(f"Recording: {self.plan_text()}"
+                         + (f". The first {before} s come from the buffer, from before you pressed Record" if before else ""))
             room, tight = self.room_text()
             if tight:
                 self.win.log(f"⚠ The disk may get full: {room}")
@@ -428,10 +445,35 @@ class SequencePanel(Panel):
         tight = free is not None and (free < need if need is not None else free < rate * 60)
         return ", ".join(t for t in (txt, room) if t), tight
 
+    def before_s(self) -> float:
+        """How much of a capture started now would come from the look-back buffer (s)."""
+        eng, whole = self.ctx.engine, self.capture_limit_s()
+        if eng is None or not eng.running or self.lookback.value() <= 0:
+            return 0.0
+        have = min(eng.lookback_status()[0], self.lookback.value())
+        return min(have, whole / 2) if whole else have
+
+    def capture_limit_s(self) -> float | None:
+        """When a capture ends (s), as far as that is known; None: when it is stopped."""
+        eng = self.ctx.engine
+        fps = eng.fps if eng is not None and eng.running else 0.0
+        ends = [self.seconds.value()] if self.seconds.value() else []
+        if self.frames.value() and fps > 0.5:
+            ends.append(self.frames.value() / fps)
+        return min(ends) if ends else None
+
+    def before_text(self) -> str:
+        """For the plan: "The first 10 s are in the buffer already: it ends 1 min 50 s after you press it"."""
+        before, whole = round(self.before_s()), self.capture_limit_s()
+        if before < 1:
+            return ""
+        return (f" The first {before} s are in the buffer already"
+                + (f": it ends {fmt_duration_s(whole - before)} after you press it." if whole else "."))
+
     def show_plan(self) -> None:
         room, tight = self.room_text()
         plan = self.plan_text()
-        txt = f"● Record {plan}."
+        txt = f"● Record {plan}." + self.before_text()
         if room:
             shown = html.escape(room[0].upper() + room[1:] + (": too little." if tight else "."))
             txt += "<br>" + (f"<span style='color:{theme.ORANGE}'>⚠ {shown}</span>" if tight else shown)
@@ -450,7 +492,19 @@ class SequencePanel(Panel):
         return (f"  ● REC {rs['frames']}" + (f" of {frames}" if frames else "") + f" f / {rs['elapsed']:.1f}"
                 + (f" of {seconds:g}" if seconds else "") + f" s, {fmt_bytes(rs['bytes'])}")
 
+    def show_buffer(self) -> None:
+        eng, st = self.ctx.engine, self.ctx.engine.record_status() if self.ctx.engine is not None else {}
+        if st:
+            txt = (f"This recording began {st['before']:.1f} s before you pressed Record." if st["before"] >= 0.05 else
+                   "This recording began when it was started.") + " The buffer fills again after it."
+        else:
+            s = buffer_state(eng, self.lookback.value())
+            txt = s.text + (f" ({s.right})" if s.right else "") + "."
+        if self.buffer.text() != txt:
+            self.buffer.setText(txt)
+
     def on_tick(self) -> None:
+        self.show_buffer()
         self.follow_limit()  # (it changes slowly with the distance, at once with the telescope and the image scale)
         self.show_plan()
         seq = self.ctx.sequencer
@@ -476,6 +530,8 @@ class SequencePanel(Panel):
         new = seq.results[self._results_seen:]
         self._results_seen += len(new)
         for r in new:
+            if not r.error and r.path is not None:
+                self.win.record_bar.saved(f"✓ Saved  {clock(r.duration_s)}, {r.frames} frames", r.path.name)
             if r.error:
                 self.win.log(f"⚠ The recording failed after {r.frames} frames: {r.error}")
                 self.win.recording_failed(r.error, r.frames)
@@ -486,7 +542,8 @@ class SequencePanel(Panel):
                     size = f", {fmt_bytes(r.path.stat().st_size)}"
                 except OSError:  # (moved away already)
                     size = ""
-                self.win.log(f"Saved {r.path} ({r.frames} frames, {fmt_duration_s(r.duration_s)}, "
+                before = f", the first {r.before_s:.1f} s from before Record" if r.before_s >= 0.05 else ""
+                self.win.log(f"Saved {r.path} ({r.frames} frames, {fmt_duration_s(r.duration_s)}{before}, "
                              f"{r.dropped} dropped{size})")
         if seq.results:
             r = seq.results[-1]

@@ -426,6 +426,18 @@ class MosaicPanel(Panel):
         except Exception as e:  # noqa: BLE001
             self.win.log(f"Could not restore the ROI: {e}")
 
+    def bar_state(self):
+        """For the bar under the live view: how far the running mosaic is."""
+        from ..moon_map import fmt_duration
+        from ..record_bar import BarState
+
+        run = self.ctx.mosaic
+        done, n = run.n_done, len(run.todo)
+        if not n:
+            return BarState("recording", "● Moon mosaic: getting ready", "", 0.0)
+        left = (f"≈ {fmt_duration((time.monotonic() - self._t_start) / done * (n - done))} left" if done else "")
+        return BarState("recording", f"● Moon mosaic  {done / n * 100:.0f} %   {done} of {n} tiles done", left, done / n)
+
     def on_tick(self) -> None:
         from ..moon_map import fmt_duration, mosaic_rect
 
