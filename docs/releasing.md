@@ -59,4 +59,5 @@ pySerial) are in `packaging/licences/`: when the build warns that they are for a
 `python scripts/update_licences.py` and commit the result.
 
 The README's screenshots and animations are made by the program itself, with the simulator:
-`python tools/docs/make_media.py` ([tools/docs](../tools/docs/make_media.py)).
+`python tools/docs/make_media.py` ([tools/docs](../tools/docs/make_media.py)). Take them again when the window's layout
+has changed (`make_media.py focus adc` makes only these two), and look at each one before you commit it.

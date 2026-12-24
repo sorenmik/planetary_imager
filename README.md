@@ -68,7 +68,7 @@ Then [connect your camera and mount](#connect-your-camera-and-mount). The
 ### Focus
 
 Turn the focuser and watch the sharpness curve rise, peak and fall, then come back until the reading
-is close to 100 % of the best. The seeing makes single frames jump, so the green line shows the 90th
+is green (about 85 % of the best or more). The seeing makes single frames jump, so the green line shows the 90th
 percentile over 1.5 s.
 
 ![Turning the focuser through focus: the sharpness curve rises, peaks and falls](docs/media/focus.webp)
@@ -85,7 +85,7 @@ and how much it gains over the exposure set now. **Fix** keeps that exposure: fr
 exposure changes only the gain, so the brightness follows haze and the planet's height while the
 exposure stays where tonight's air wants it.
 
-![Auto exposure and advice on Jupiter under a fast jet stream: 30 ms is set, the burst advises about 7 ms for about 30 % more signal-to-noise in the fine detail, with a button to fix it](docs/media/exposure_advice.png)
+![Auto exposure and advice on Jupiter under a fast jet stream: 30 ms is set, the burst advises about 5 ms for about 35 % more signal-to-noise in the fine detail, with a button to fix it](docs/media/exposure_advice.png)
 
 More: [user guide](docs/user-guide.md#exposure-advice) · how it works: [auto exposure](docs/design.md#8-auto-exposure-planetary-style), [the advice](docs/design.md#exposure-advice-imagingdetailpy-imagingexposure_advicepy)
 

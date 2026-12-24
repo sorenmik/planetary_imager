@@ -47,7 +47,7 @@ mounts' WiFi, Alpaca and INDI, so it runs only when you press it). **⚙**, or t
 
 ## 2. The window
 
-![The main window: live view on the left, tabs on the right](media/hero.png)
+![The main window: live view on the left, with the buffer's bar and the messages below it; the tabs on the right, in two rows](media/hero.png)
 
 * **Live view** (left). A legend in the corner explains the markers (turn it off on the Capture tab).
   On the Moon, a left click centres that spot (with a calibrated mount) and a right click tells you what

@@ -47,8 +47,8 @@ HERO_FEATURE = "Copernicus"
 MOON_WHEN = datetime(2026, 12, 18, 21, 0)  # local time: a waxing gibbous Moon, terminator near Copernicus
 ORANGE = QColor(255, 150, 30)
 WEBP_QUALITY = 85  # animations are lossy WebP: a tenth of a GIF's size (the simulator's noise defeats GIF)
-SIZE = (1280, 720)  # window size for the animations; they are saved at SCALE
-SCALE = 0.7
+SIZE = (1320, 800)  # window size for the animations: the whole toolbar and the graphs fit; they are saved at SCALE
+SCALE = 0.68
 
 QLocale.setDefault(QLocale(QLocale.Language.English, QLocale.Country.UnitedStates))  # "30.000 ms", not "30,000"
 app = QApplication.instance() or QApplication([])
@@ -185,7 +185,7 @@ class App:
         w.resize(*size)
         w.show()
         pump(0.3)
-        w.view.parentWidget().setSizes([size[1], 60])  # a short message log: more room for the live view
+        w.logbox.parentWidget().setSizes([size[1], 60])  # a short message log: more room for the live view
         w.cam_combo.setCurrentText(settings.get("camera_choice", "Simulator ASI178MC"))
         w.cam_btn.setChecked(True)
         pump_until(lambda: w.ctx.engine is not None and w.ctx.engine.frames > 3, what="camera")
@@ -333,7 +333,7 @@ def focus() -> None:
 
         gif = Gif(scale=SCALE)
         record(gif, a.grab, 14, 6, step,
-               lambda img, t: caption(img, "Turning the focuser" if t < 0.97 else "In focus: ~100 % of best"))
+               lambda img, t: caption(img, "Turning the focuser" if t < 0.97 else "In focus: the reading is green"))
         gif.hold(2500)
         gif.save("focus.webp")
     finally:
@@ -373,6 +373,7 @@ def collimation() -> None:
         o = a.sky.optics
         o.focus_pos, o.seeing_fwhm = o.best_focus + 500, 1.5
         o.collimation_error, o.collimation_angle_deg = 0.10, 200.0
+        a.w.capture.set_body("", announce=False, follow_sim=False)  # (Generic: a star)
         a.roi("320x240")  # the donut fills the view
         a.roi("320x240", centre_on_object=True)
         pump(1.0)
@@ -608,7 +609,7 @@ def object_view() -> None:
     from planetary_imager.bodies.ephemeris import view as body_view
     from planetary_imager.bodies.info import GRS_DEFAULT, grs_longitude, grs_transits
 
-    a = App(size=(1600, 900), sim_scene="jupiter", object_view=True)
+    a = App(size=(1600, 900), sim_scene="jupiter", object_view=True, seconds_auto=False)
     try:
         sim, w = a.w.simulator, a.w
         # an evening when the Great Red Spot crosses the middle: start an hour and a half before
