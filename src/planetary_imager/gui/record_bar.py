@@ -76,13 +76,15 @@ def seeing_state(trigger, eng, want_s: float, capture: str = "") -> BarState:
     return BarState("seeing", text, right, have / want_s if want_s else 0.0)
 
 
-def recording_state(st: dict, fps: float, capture: str = "") -> BarState:
-    """How far a recording is. st: the engine's record_status; capture: "capture 2 of 10"."""
+def recording_state(st: dict, fps: float, capture: str = "", snr: float | None = None) -> BarState:
+    """How far a recording is. st: the engine's record_status; capture: "capture 2 of 10"; snr: of the stack so far."""
     spec, el, n = st["spec"], st["elapsed"], st["frames"]
     head = "● Recording" + (f" {capture}" if capture else "")
     right = [f"{n} frames", fmt_bytes(st["bytes"])]
     if st["before"] >= 0.05:
         right.insert(0, f"the first {secs(st['before'])} from the buffer")
+    if snr is not None:  # (first: it is the last to go in a narrow window)
+        right.insert(0, f"stack S/N {snr:.0f}" if snr >= 9.95 or snr < 0.05 else f"stack S/N {snr:.1f}")
     limits = []  # (how much is done, seconds left)
     if spec.max_seconds:
         limits.append((el / spec.max_seconds, spec.max_seconds - el))
@@ -128,7 +130,10 @@ class RecordBar(QWidget):
                   "With the seeing trigger (Sequence tab) ● Record waits: the bar shows the seeing now and what it waits "
                   "for, turns green when the seeing is good, and then the recording starts by itself.\n"
                   "During a recording (red): how much is done, the time so far and the time left. The blue part at the "
-                  "beginning came from the buffer.")
+                  "beginning came from the buffer.\n"
+                  "Stack S/N: how far the fine detail stands above the noise in a stack of this file so far (of its best "
+                  "quarter). Higher is cleaner, and four times the frames double it. There is no number to reach: compare "
+                  "captures of the same object with it. 0: no fine detail in the picture (out of focus, bad seeing).")
         self._timer = QTimer(self)
         self._timer.timeout.connect(self.refresh)
         self._timer.start(200)
@@ -151,7 +156,9 @@ class RecordBar(QWidget):
         which = f"{seq.index} of {n}" if n else f"{seq.index}"
         if st.get("spec") is not None:
             self._saved = None
-            return recording_state(st, eng.fps, f"capture {which}" if n != 1 else "")
+            est = self.win.stack_meter.estimate()
+            frames = st["frames"] - sum(r.frames for r in st["segments"])  # (this file's, when the capture is cut)
+            return recording_state(st, eng.fps, f"capture {which}" if n != 1 else "", est.snr(frames) if est else None)
         if seq is not None and seq.active and seq.state == "seeing":
             return seeing_state(seq.spec.trigger, eng, eng.lookback_s, f"capture {which}" if n != 1 else "")
         if seq is not None and seq.active and seq.state == "waiting" and seq.next_start:

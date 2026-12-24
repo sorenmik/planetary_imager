@@ -1,4 +1,4 @@
-"""The per-frame log next to each SER file, and the stack meter."""
+"""The per-frame log next to each SER file, and the stack's S/N."""
 import csv
 import math
 import time
@@ -9,7 +9,7 @@ import numpy as np
 from planetary_imager.capture.frame_log import HEADER, FrameLog, frame_values
 from planetary_imager.hardware.camera import Roi
 from planetary_imager.imaging import detail
-from planetary_imager.imaging.stack_meter import KEEP, TARGET, StackMeter
+from planetary_imager.imaging.stack_meter import KEEP, StackMeter
 
 
 def test_frame_values_follow_sharpness_and_position():
@@ -64,35 +64,24 @@ def test_recording_writes_the_frame_log(cam, tmp_path):
     assert "FrameLog=" in txt
 
 
-def test_stack_meter():
+def test_the_stacks_snr():
     m = StackMeter()
     assert m.estimate() is None
     rng = np.random.default_rng(1)
     for i in range(100):
-        m.add(i * 0.1, detail.Detail(signal=2.0 + rng.normal(0, 0.1), noise=100.0, rank=float(i), level=50))
+        m.add(detail.Detail(signal=2.0 + rng.normal(0, 0.1), noise=100.0, rank=float(i), level=50))
     e = m.estimate()
     assert abs(e.per_frame - 0.02) < 0.002 and e.samples == 100
     assert abs(e.snr(4000) - math.sqrt(4000 * KEEP * 0.02)) < 1.0
-    assert abs(e.frames_for(TARGET) - TARGET ** 2 / (KEEP * 0.02)) / (TARGET ** 2 / (KEEP * 0.02)) < 0.15
-    # the preview keeps only the last 20 s; a recording keeps everything since its start
-    assert len(m._d) <= 201 and m._d[0][0] >= 9.9 - 20
-    m.add(100.0, detail.Detail(1.0, 100.0, 0.0, 50))
-    assert len(m._d) == 1
-    m.reset(recording=True)
-    for i in range(300):
-        m.add(i * 0.1, detail.Detail(1.0, 100.0, 0.0, 50))
-    assert len(m._d) == 300
-
-
-def test_meter_text():
-    from planetary_imager.imaging.stack_meter import StackEstimate, meter_text
-
-    assert meter_text(None, 100)[1] == "none"
-    assert meter_text(StackEstimate(0.0, 50), 100)[1] == "nodetail"
-    e = StackEstimate(0.01, 50)  # 10² / (0.25 × 0.01) = 40 000 frames for S/N 10
-    txt, state = meter_text(e, 100, limit_s=120)
-    assert state == "short" and "40000 frames" in txt and "rotation limit" in txt  # 400 s > 120 s
-    assert "rotation limit" not in meter_text(e, 100, limit_s=600)[0]
-    txt, state = meter_text(e, 100, recorded=10000)
-    assert state == "short" and "S/N 5.0" in txt and "30000 frames more" in txt
-    assert meter_text(e, 100, recorded=50000)[1] == "enough"
+    assert abs(e.snr(16000) - 2 * e.snr(4000)) < 1e-6  # four times the frames: twice as clean
+    # every sample since the start counts, but it is worked out anew only every few
+    m.add(detail.Detail(1.0, 100.0, 200.0, 50))
+    assert m.estimate() is e
+    for _ in range(4):
+        m.add(detail.Detail(1.0, 100.0, 200.0, 50))
+    assert m.estimate().samples == 105 and m.estimate().per_frame < e.per_frame
+    m.reset()
+    assert m.estimate() is None
+    for _ in range(20):
+        m.add(detail.Detail(-0.5, 100.0, 0.0, 50))  # nothing but noise
+    assert m.estimate().snr(5000) == 0

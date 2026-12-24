@@ -247,7 +247,7 @@ src/planetary_imager/
     autoexpose.py         planetary auto exposure
     detail.py             fine detail and noise of a raw frame, free of noise bias (the 2 × 2 cell's pixel pairs)
     exposure_advice.py    the burst, its blur curve and the best exposure
-    stack_meter.py        the stack's S/N in fine detail, from the preview: frames needed, reached so far
+    stack_meter.py        the S/N of the fine detail in a stack of the running recording
     seeing.py             seeing in arcsec from the planet's image motion (G-tilt), its time scale
     adc.py                dispersion vector, AdcAssistant
     collimation.py        donut, in-focus star, planet limb, screw model
@@ -1107,15 +1107,15 @@ of the planet's box, or of the whole frame without a disk), the disk's centre an
 the write queue is more than half full the row keeps its time and leaves the measurements empty, so the log
 never slows the recording. The `.txt` names it (`FrameLog`).
 
-**Stack meter** (`imaging/stack_meter.py`). The main window measures the preview frame (at most 10 a
+**Stack S/N** (`imaging/stack_meter.py`). While recording, the main window measures the preview frame (at most 10 a
 second, raw Bayer or mono) with `detail.measure` on `detail.disk_box`, a square inside the disk (0.68 r
 half side) so the limb's edge, which has a great deal of fine-scale power that is not surface detail,
 stays out; the Moon and the Sun use the middle of the frame. A box with more than 0.1 % of its pixels
-clipped is not measured and the meter says so. The best quarter of the samples (by `rank`) give the detail
+clipped is not measured. The best quarter of the samples since the start (by `rank`) give the detail
 power s and noise power n per frame; a stack of N recorded frames has S/N = √(N / 4 × s / n) in the fine
-detail. Before recording the last 20 s of samples are used, while recording every sample since the start;
-a new exposure, gain, image size or recording starts afresh. The aim (Settings `stack_target`, 10) is a
-rule of thumb.
+detail. `RecordBar` shows it for the current file. It has no aim: there was a box on the Sequence tab that said how many
+frames S/N 10 takes, but nobody knows what to aim for, the 10 was never checked on real stacks, and it was reached after 30
+frames of a bright planet or asked for 20 000 in bad seeing, where more frames do not help.
 
 **Seeing monitor** (`imaging/seeing.py`, `CaptureEngine.seeing`). The acquisition thread passes every
 frame's disk centre (binned sensor pixels, so ROI moves on the sensor do not show) to a `SeeingMonitor`
@@ -2341,7 +2341,7 @@ keeps them away from the real `config/settings.json`):
 | `test_control.py`, `test_field.py` | calibration recovers the camera angle, the loop holds a drifting target; surface lock and click to centre; mosaic planning, night side, past the limb, brightest tile, the GoTo calibration (every move measured, a row of tiles does not spoil it), a full simulated run, tiles behind clouds found and taken again; field rotation and flips, and a mount that does not tell its pier side |
 | `test_lunar.py` | ephemeris against Meeus, places on the Moon against JPL Horizons, round trips, feature names and outlines, grid, names following a small noisy image; solver (known, turned, blind, refused, near), on simulated cameras, the tracker; the mosaic finding its start |
 | `test_exposure_advice.py` | the detail measure free of noise bias (mono and Bayer), the pixel pairs and band, the planet's box; blur curves of synthetic bursts in slow and fast seeing; shorter advice for a bright target, longer for a faint one; the exposures named as equally good; a camera too slow, no detail; the noise model |
-| `test_stack_meter.py` | the frame log's values (sharpness, position) and rows, a recording writing it; the meter's estimate, its window before recording and all samples while recording; its text (frames needed, the rotation limit, reached, no detail) |
+| `test_stack_meter.py` | the frame log's values (sharpness, position) and rows, a recording writing it; the stack's S/N from all samples of a recording, 0 from noise alone |
 | `test_seeing.py` | motion and seeing as inverses (r0 for 1.5″ on 254 mm), a reading through mount drift with its time scale, none without data, scale or after a jump; long exposures corrected or flagged; the simulator's seeing read back through the engine; no reading behind clouds or without pictures; the trigger's count of good seconds; the look-back buffer starting a file before Record without a gap or a repeated frame, or after the last change of exposure or gain, and its memory cap |
 | `test_weather.py` | Open-Meteo's answer (the fastest level, missing values, refused answers), the hour now and the calmest, the rule of thumb, the position rounded in the request, the Object view's row; the main window asking only when turned on, once, and dropping the forecast when turned off |
 | `test_clock.py` | SNTP against a local fake server: a clock slow, fast and right; refused answers (not synchronised, wrong mode, another request's reply, short); the corrected times in a recording; the main window's warning and correction |

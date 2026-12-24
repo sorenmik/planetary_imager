@@ -413,27 +413,23 @@ class MainWindow(QMainWindow):
         tip(self.st_lock, "Lock-on state.")
         self.st_seeing = QLabel("")
         tip(self.st_seeing, "Seeing (at 500 nm) from how the planet's image moves: Sequence tab.")
-        self.st_stack = QLabel("")
-        tip(self.st_stack, "Stack meter: the signal-to-noise of the finest detail in a stack of this capture so "
-                           "far, against the aim (Sequence tab).")
         self.report_b = QPushButton("Report a problem")
         self.report_b.setFlat(True)
         tip(self.report_b, "Something wrong, missing or confusing? Opens a text with what the program knows (version, "
                            "camera, the last messages), for GitHub or the forum. You can change it, and nothing is "
                            "sent by itself.")
         self.report_b.clicked.connect(self.report_problem)
-        for w in (self.st_clock, self.st_fps, self.st_rec, self.st_seeing, self.st_stack, self.st_lock, self.report_b):
+        for w in (self.st_clock, self.st_fps, self.st_rec, self.st_seeing, self.st_lock, self.report_b):
             self.statusBar().addPermanentWidget(w)
 
         self._last_seq = -1
         self._applied_scale: float | None = None  # image scale of the last apply_optics (bin 1)
         self._last_analysis = 0.0
         self._last_preview = 0.0
-        # stack meter (imaging.stack_meter): fed from the preview, reset for each recording and setting change
+        # the stack's S/N (imaging.stack_meter), for the bar under the live view: fed from the preview of a recording
         self.stack_meter = StackMeter()
-        self._meter_key: tuple | None = None
+        self._meter_key: float | None = None  # the recording it measures (its start)
         self._meter_t = 0.0
-        self.meter_clipped = False  # the last measured box is over-exposed: the meter says so
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._frame_tick)
         self.timer.start(30)
@@ -1694,9 +1690,9 @@ class MainWindow(QMainWindow):
         self._last_seq = f.seq
         self._last_preview = now
         try:
-            self._feed_stack_meter(f, recording, now)
+            self._feed_stack_meter(f, now)
         except Exception:  # noqa: BLE001
-            log.exception("stack meter")
+            log.exception("stack S/N")
         self.capture.run_auto_exposure(f)
         if self.isMinimized():
             return  # (nobody sees the rest)
@@ -1734,15 +1730,16 @@ class MainWindow(QMainWindow):
         self.view.overlays = ov
         self.view.set_frame(shown)
 
-    def _feed_stack_meter(self, f, recording: bool, now: float) -> None:
-        """Measure the fine detail of a preview frame for the stack meter (about 10 a second). A new
-        recording, or a new exposure, gain or image size, starts the meter afresh."""
+    def _feed_stack_meter(self, f, now: float) -> None:
+        """While recording: measure the fine detail of a preview frame (about 10 a second), for the stack's S/N."""
         from ..imaging import detail
 
-        key = (recording, f.exposure_us, f.gain, f.roi.w, f.roi.h, f.roi.bin, f.bayer)
-        if key != self._meter_key:
+        key = self.ctx.engine.record_status().get("start")
+        if key != self._meter_key:  # (a new recording, or none any more)
             self._meter_key = key
-            self.stack_meter.reset(recording)
+            self.stack_meter.reset()
+        if key is None or (self.ctx.mosaic is not None and self.ctx.mosaic.active):
+            return
         if now - self._meter_t < 0.1 or f.data.ndim != 2:
             return
         self._meter_t = now
@@ -1759,11 +1756,9 @@ class MainWindow(QMainWindow):
 
         x, y, bw, bh = box = detail.disk_box(f.data, centre, radius)
         part = f.data[y:y + bh, x:x + bw]
-        self.meter_clipped = part.size > 0 and count_clipped(part, cam.bit_depth) / part.size > MAX_CLIPPED
-        if self.meter_clipped:
-            self.stack_meter.reset(recording)  # (flat white has no detail: no sample)
-            return
-        self.stack_meter.add(now, detail.measure(f.data, f.bayer, band, box))
+        if part.size > 0 and count_clipped(part, cam.bit_depth) / part.size > MAX_CLIPPED:
+            return  # (flat white has no detail)
+        self.stack_meter.add(detail.measure(f.data, f.bayer, band, box))
 
     @staticmethod
     def _surface_legend(ov, r: float) -> None:
@@ -1881,7 +1876,6 @@ class MainWindow(QMainWindow):
             s.split_seconds = self.sequence.split_s.value()
             s.frame_log = self.sequence.frame_log.isChecked()
             s.end_sound = self.sequence.sound.isChecked()
-            s.stack_target = self.sequence.meter_aim.value()
             s.lookback_s = self.sequence.lookback.value()
             s.seeing_trigger = self.sequence.trigger.isChecked()
             s.seeing_limit = self.sequence.limit.value()

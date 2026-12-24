@@ -75,7 +75,7 @@ mounts' WiFi, Alpaca and INDI, so it runs only when you press it). **⚙**, or t
   Decimals can be typed with a point or a comma.
 * **The bar under the live view**: before a recording, the [look-back buffer](#look-back) (blue): how many seconds are
   kept now. During a recording, how far it is (red): percent, the time so far and the time left, with the part from the
-  buffer in blue. It also counts down to the next capture of a timelapse, shows the tiles of a Moon mosaic, and with the
+  buffer in blue, and the [stack S/N](#stack-sn). It also counts down to the next capture of a timelapse, shows the tiles of a Moon mosaic, and with the
   [seeing trigger](#seeing-trigger) the seeing now and what it waits for.
 * **Messages** (below the bar): connections, where each recording was saved, warnings (⚠) with what to do
   about them. A recording that
@@ -442,24 +442,17 @@ finds the planet's centre in every frame anyway.
   says). With exposures long for tonight's air the reading would be too good: it is corrected from the
   measured time scale, and says so when the exposure is too long to correct.
 
-### Stack meter
+### Stack S/N
 
-The **Stack meter** says how much of the fine detail a stack will show above its noise, as a
-signal-to-noise ratio (S/N). It measures the preview frames about ten times a second the same way the
-[exposure advice](#exposure-advice) does, without counting noise as detail, and assumes the stacking
-program keeps the best quarter of the frames.
+While recording, the bar under the live view shows for example **stack S/N 146**: how far the finest detail stands above the
+noise (the signal-to-noise ratio) in a stack of this file so far, if the stacking program keeps the best quarter of the
+frames. It is measured on the preview the same way the [exposure advice](#exposure-advice) does, without counting noise
+as detail.
 
-* **Before recording** it says how many frames, and how long at the camera's frame rate, a stack needs to
-  reach the **Aim**. If that is longer than the rotation limit, it suggests cutting the capture into files
-  (above) so WinJUPOS can derotate and add up their stacks.
-* **While recording** it shows the S/N this capture (this file, when cut) has reached so far and how much
-  longer it needs; the status bar shows the same number. Green: enough.
-* **Over-exposed** or **no fine detail** (out of focus, very poor seeing, too faint) is said instead.
-
-The Aim of 10 is a rule of thumb: raise it if your stacks still look noisy after sharpening, lower it if
-they are smooth with fewer frames. The number is most useful for comparing: two exposures, two nights, a
-capture against the last one. It measures detail at the scale the pixel pairs can see, which with a
-colour camera at the usual focal ratios is a little coarser than the very finest detail.
+Higher is cleaner, and it grows slowly: four times the frames double it. There is no number to reach. Use it to compare
+captures of the same object: another exposure or gain, another filter, another night. Bad seeing or a poor focus lowers it
+too, as the detail is gone then, and more frames do not bring that back: *0* means there is no fine
+detail in the picture. It is not shown when the object is over-exposed.
 
 ## 6. Focus
 

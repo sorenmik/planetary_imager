@@ -512,6 +512,9 @@ def test_what_the_bar_says_of_a_recording():
     b = recording_state(_status(elapsed=150.0, in_file=30.0, segments=[1], spec={"segment_s": 120.0}), 100.0)
     assert b.done == 0.25 and "file 2: 25 %, 1:30 left" in b.text
     assert "writing the last frames" in recording_state(_status(elapsed=9.0, ending=True), 100.0).text
+    assert recording_state(_status(frames=500, elapsed=5.0), 100.0, snr=145.8).right.startswith("stack S/N 146 · 500 frames")
+    assert recording_state(_status(frames=500, elapsed=5.0), 100.0, snr=4.26).right.startswith("stack S/N 4.3 · ")
+    assert recording_state(_status(frames=500, elapsed=5.0), 100.0, snr=0.0).right.startswith("stack S/N 0 · ")
 
 
 def test_what_the_bar_says_of_the_buffer(monkeypatch):

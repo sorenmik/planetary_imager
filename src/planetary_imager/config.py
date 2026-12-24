@@ -145,7 +145,6 @@ class Settings:
     # cut each capture into files: "off", "rotation" (at the object's rotation limit) or "fixed" (split_seconds)
     split_mode: str = "off"
     split_seconds: float = 120.0
-    stack_target: float = 10.0  # the stack meter's aim: S/N of the fine detail (imaging.stack_meter)
     end_sound: bool = True  # a sound when a recording (or the Moon mosaic) has ended by itself
     frame_log: bool = True  # a .csv beside each SER file: every frame's time, sharpness, position, brightness
     ae_max_exposure_ms: float = 10.0

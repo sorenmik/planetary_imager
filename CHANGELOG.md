@@ -66,10 +66,9 @@ The first release. For Windows (x64), Linux (x64) and Linux on ARM64 (Raspberry 
   starts by itself, with the seconds from the buffer since the seeing got good; in a sequence each capture waits.
 - **A bar under the live view** shows what the look-back buffer holds, and during a recording the percent done, the time
   so far and the time left.
-- **Stack meter and frame log**: the Sequence tab says how many frames a stack needs for its fine
-  detail to stand above the noise, and while recording how far this capture has got (also in the status
-  bar); it warns when that is longer than the rotation limit. Each SER file gets a `.csv` frame log with
-  every frame's time, sharpness, position and brightness.
+- **Stack S/N and frame log**: while recording, the bar shows how far the fine detail stands above the noise in a
+  stack so far, to compare captures with. Each SER file gets a `.csv` frame log with every frame's time, sharpness,
+  position and brightness.
 - **Keeping the object centred**: software crop, moving the region of interest on the sensor, and mount
   lock-on (planet disk or the Moon's surface), with field rotation and meridian flips handled.
   Lock-on lets go when its corrections only make things worse, and the program warns when a real mount points

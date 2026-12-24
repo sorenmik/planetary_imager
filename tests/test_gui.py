@@ -912,9 +912,9 @@ def test_the_record_button_stops_a_mosaic(tmp_path, monkeypatch):
         w.close()
 
 
-def test_stack_meter_and_frame_log(tmp_path):
-    """The Sequence tab's stack meter: from the preview, how many frames S/N 10 takes; while recording, the
-    S/N so far (also in the status bar). Each SER file gets its frame log, unless it is turned off."""
+def test_stack_snr_and_frame_log(tmp_path):
+    """The bar under the live view shows the stack's S/N while recording, growing with the frames, and not for an
+    over-exposed planet. Each SER file gets its frame log, unless it is turned off."""
     import csv
 
     from PySide6.QtWidgets import QApplication
@@ -940,20 +940,25 @@ def test_stack_meter_and_frame_log(tmp_path):
         w.capture.set_body("jupiter")
         w.ctx.sky.optics.focus_pos = w.ctx.sky.optics.best_focus
         seq = w.sequence
-        w.capture.gain.setValue(450)
-        w.capture.exp.setValue(20.0)
-        pump(5, until=lambda: "Over-exposed" in seq.meter.text())
-        assert "Over-exposed" in seq.meter.text(), seq.meter.text()
+        bar = w.record_bar
+
+        def snr():
+            part = bar.state.right.split(" · ")[0]
+            return float(part.split()[-1]) if part.startswith("stack S/N ") else None
+
         w.capture.gain.setValue(0)
         w.capture.exp.setValue(5.0)
-        pump(15, until=lambda: "frames" in seq.meter.text())
-        assert "For S/N 10" in seq.meter.text(), seq.meter.text()
-        assert w.st_stack.text() == ""  # (only while recording)
+        w.ctx.sky.optics.seeing_fwhm = 1.0
+        pump(2)
+        assert "S/N" not in bar.state.right and w.stack_meter.estimate() is None  # (only while recording)
         seq.frames.setValue(0)
-        seq.seconds.setValue(4)
+        seq.seconds.setValue(6)
         seq.start()
-        pump(4, until=lambda: "so far" in seq.meter.text())
-        assert "so far" in seq.meter.text() and "stack S/N" in w.st_stack.text(), seq.meter.text()
+        pump(5, until=snr)
+        first = snr()
+        assert first and bar.state.kind == "recording", bar.state
+        pump(5, until=lambda: (snr() or 0) > 1.2 * first)
+        assert (snr() or 0) > 1.2 * first, (first, bar.state)
         pump(15, until=lambda: not w.ctx.engine.recording and w.ctx.sequencer.state == "idle")
         ser = sorted(tmp_path.rglob("*.ser"))
         assert len(ser) == 1
@@ -964,6 +969,16 @@ def test_stack_meter_and_frame_log(tmp_path):
         seq.start()
         pump(10, until=lambda: len(list(tmp_path.rglob("*.ser"))) == 2 and not w.ctx.engine.recording)
         assert len(list(tmp_path.rglob("*.csv"))) == 1
+        w.capture.gain.setValue(450)
+        w.capture.exp.setValue(20.0)
+        seq.seconds.setValue(4)
+        pump(1)
+        seq.start()
+        pump(3, until=snr)
+        assert bar.state.kind == "recording" and snr() is None, bar.state
+        pump(10, until=lambda: not w.ctx.sequencer.active)
+        pump(1)
+        assert w.stack_meter.estimate() is None
     finally:
         w.close()
 

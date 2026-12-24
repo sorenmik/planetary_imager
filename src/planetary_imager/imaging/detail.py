@@ -15,7 +15,7 @@ detail:
   in red and dark in blue), which makes the cross-spectrum negative and smaller the sharper the frame. The
   noise in the own power is about the same in every frame, so it does not change the order.
 
-Used by the exposure advice (a fast burst: how fast the seeing blurs the detail) and the stack meter (how
+Used by the exposure advice (a fast burst: how fast the seeing blurs the detail) and the stack's S/N (how
 much detail and noise each frame brings). The planet's box is cut out first, so its size is the planet's,
 not the frame's.
 """

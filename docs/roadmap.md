@@ -46,7 +46,7 @@ Version 0.1.0:
 * A clock check against internet time (a warning when the computer's clock is off, and an option to correct the recording times)
 * One recording cut into files at the rotation limit, each ready to stack and for WinJUPOS to derotate
 * Exposure advice from a one-second burst (the exposure that keeps the most detail in tonight's seeing, with a Use button)
-* A stack meter (how many seconds to record for a clean stack) and a frame log (`.csv`) beside each SER file
+* The stack's S/N while recording and a frame log (`.csv`) beside each SER file
 * A jet-stream forecast in the Object view (off by default; data from Open-Meteo)
 
 ## 2. Next: more equipment
