@@ -92,6 +92,7 @@ def test_the_whole_window_but_the_live_picture(app, make):
     pump(app, 0.5)
     w.preview_btn.setChecked(False)  # (the same picture from here on)
     pump(app, 0.2)
+    w.view.overlays.marker = None  # (the + follows the planet, which moves about: it may be in the part compared below)
     day = pixels(w)
     assert not is_red(day) and not layers()
     w.activateWindow()
