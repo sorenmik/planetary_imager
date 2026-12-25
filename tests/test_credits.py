@@ -163,6 +163,7 @@ def test_toolbar_opens_about(app, tmp_path):
         assert w.help_btn.text() == "Help"
         w.help_btn.click()
         assert w._help.isVisible() and w._help.windowTitle() == "Help"
-        assert [w._help.tabs.tabText(i) for i in range(3)] == ["Shortcuts", "About", "Licences"]
+        assert [w._help.tabs.tabText(i) for i in range(w._help.tabs.count())] == [
+            "User guide", "Shortcuts", "How it works", "About", "Licences"]
     finally:
         w.close()

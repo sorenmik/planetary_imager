@@ -1,7 +1,8 @@
 # Planetary Imager – User guide
 
 How to use the program, tab by tab. Everything here also works with the simulator, so you can try it
-at your desk before a night out. For how the program works inside, see [design.md](design.md).
+at your desk before a night out. The guide is also in the program, without internet: **Help**, at the right end of the
+toolbar. For how the program works inside, see [design.md](design.md) (in *Help*: *How it works*).
 
 ## Contents
 
@@ -44,6 +45,26 @@ found. **⟳** looks for devices (cameras: plug one in and press it; mounts: it 
 mounts' WiFi, Alpaca and INDI, so it runs only when you press it). **⚙**, or the list's last entry
 *Other camera…* / *Other mount…*, opens the setup window for a device that is not in the list
 ([more](#13-connecting-your-own-equipment)).
+
+### A night with a planet, step by step
+
+Practise it once with the simulator: the steps are the same.
+
+1. **Setup** tab: enter the telescope's aperture, its focal length and the Barlow. Once is enough, until you change the
+   Barlow.
+2. Pick the planet as the **Object** (top left), then **Connect camera**. If the program can steer your mount,
+   **Connect mount** too.
+3. Bring the planet into the picture with the finder. Far out of focus it is a large, faint disk: press **E** (longer
+   exposure) and **G** (more gain) until you see it.
+4. **Focus** tab: focus until the reading is green ([more](#6-focus)). With an ADC, set it on the **ADC** tab and focus
+   again.
+5. **Capture** tab: choose a small region of interest, which gives more frames a second, and press **Auto once** (**A**).
+   No red stripes should show on the planet: they mark over-exposed areas.
+6. **Mount** tab, if you like: **Calibrate**, then **Lock** keeps the planet in the middle.
+7. Press **● Record** (**R**). The recording ends by itself, before the planet's rotation smears the detail. The messages
+   say where the file is: open it in your stacking program.
+
+For the Moon, see [Moon](#10-moon-feature-names) and [Moon mosaic](#11-moon-mosaic).
 
 ## 2. The window
 
@@ -88,11 +109,15 @@ mounts' WiFi, Alpaca and INDI, so it runs only when you press it). **⚙**, or t
   fails (no such folder, a full disk) also opens a small window.
 * **Status bar**: frame rate, image size, frames received and dropped; while recording, the frames,
   seconds and how full the write buffer is; the lock-on state.
-* **Help** (right end of the toolbar, or **F1**) opens on the [keyboard shortcuts](#keyboard-shortcuts), with a
-  link to this guide. It can stay open while you work, above the main window; **F1** closes it again. Its *About* tab holds the version, the licence, the author, and the credits: the
-  camera makers whose libraries come with the app (with each library's version), the data the app
-  downloads and the software it is built with. Its *Licences* tab holds the licence texts, also of the
-  libraries inside the download (Qt, Python, OpenCV and others).
+* **Help** (right end of the toolbar) can stay open while you work, above the main window: the keys go on working. Press it
+  again to close it. Its tabs:
+  * *User guide*: this guide. **Contents** goes to the list of chapters, **◀ Back** to where you were before you followed a
+    link, and *Find* to the next place with a word.
+  * *Shortcuts*: the [keyboard shortcuts](#keyboard-shortcuts). **F1** opens and closes it.
+  * *How it works*: the technical description, [design.md](design.md).
+  * *About*: the version, the licence, the author, and the credits: the camera makers whose libraries come with the app
+    (with each library's version), the data the app downloads and the software it is built with.
+  * *Licences*: the licence texts, also of the libraries inside the download (Qt, Python, OpenCV and others).
 
 Hover over any control for an explanation.
 
@@ -110,7 +135,7 @@ window.
 | **A** | *Auto once* |
 | **+** / **−** | Zoom in / out, around the middle of the view |
 | **Z** | Zoom: Fit ↔ 100 % |
-| **F1** | Open or close *Help*, with the list of the keys |
+| **F1** | Show this list (*Help*, *Shortcuts*), or close it |
 
 The picture shows the new value for a moment, or why nothing changed: exposure and gain stay as they are while
 recording. Exposure, gain and zoom go on while the key is held down.
@@ -120,7 +145,7 @@ In a text field (*Target*, *Folder*) the letters are text. **Enter**, or a click
 ## 3. Setup: your telescope and camera
 
 Enter the telescope's **aperture**, its own **focal length** and the **Barlow or reducer** in use
-(1 = none). The tab shows the effective focal length and focal ratio, and with a camera connected the
+(1 = none). Its **name** is written into the recordings. The tab shows the effective focal length and focal ratio, and with a camera connected the
 **image scale** (arcseconds per pixel), the field of view of the sensor and of the region of interest,
 and whether the sampling suits planetary work (a focal ratio of about 3.5–5 × the pixel size in µm).
 
@@ -153,7 +178,7 @@ INDI drivers); a picture with red and blue swapped, or a green or magenta tint, 
 'Custom'* lets you simulate your own sensor, colour or **mono**: choose *Simulator Custom* as the camera.
 
 **Camera orientation (Object view)**: where north is on the camera's image (degrees clockwise from the
-top) and whether the image is **mirrored**. A star diagonal or a flip mirror in front of the camera
+top) and whether it is a **mirrored image**. A star diagonal or a flip mirror in front of the camera
 mirrors it; a camera straight behind a refractor, SCT or Newtonian does not. This is only used until
 lock-on is calibrated on the Mount tab: the calibration measures both, and follows the sky as it turns
 (alt-az mounts, meridian flips). The line below says where the orientation comes from now.
@@ -187,7 +212,7 @@ the image boil, and on many nights it decides the seeing. With *Get the forecast
 Open-Meteo (open-meteo.com, free) every 3 hours for the wind at those heights above your site; the Object
 view then shows it now and its calmest hour in the next 12 (*Jet stream: 38 m/s now (strong: the seeing
 is usually poor); 14 m/s at 23:00*). Under about 20 m/s it rarely spoils the seeing, over about 35 m/s it
-usually does: a rule of thumb, not a seeing forecast (low wind, the ground and the telescope's own heat
+usually does (**Get now** asks at once): a rule of thumb, not a seeing forecast (low wind, the ground and the telescope's own heat
 count too). The request carries your site's latitude and longitude, **rounded to 0.1° (about 10 km)**,
 and nothing else; that is why it is off until you turn it on. Weather data by Open-Meteo.com, CC BY 4.0.
 The program does not look up where you are: the position is the mount's own site when the connected
@@ -204,13 +229,26 @@ of its own and start it: it finds your settings by itself. The old folder can th
 
 ## 4. Capture: exposure, region of interest, stabilising
 
-* **Camera**: exposure, gain, offset, white balance, USB bandwidth, bit depth (8 or 16), high-speed mode.
-  A mono camera has no white balance, so that row is hidden. These settings and the region of interest are
-  greyed out while recording, so every frame of a file is taken with the same ones.
-* **Region of interest (ROI)**: the size and binning you pick are used at once, around the planet when the picture shows
+* **Camera**: these settings and the region of interest are greyed out while recording, so every frame of a file is taken
+  with the same ones.
+  * **Exposure** and **gain**: **Auto once** (below) finds them.
+  * **Offset**: added to every pixel, so that the darkest parts are not cut off at zero. Leave it, unless the histogram is
+    squashed against its left edge.
+  * **USB bandwidth**: how much of the USB connection the camera may use. Raise it for the highest frame rate; lower it if
+    frames are dropped or the camera stops on a slow port or hub.
+  * **WB red**, **WB blue** (white balance): only the colours, which can also be set later, when stacking. A mono camera has
+    no white balance, so that row is hidden.
+  * **Bit depth**: *8 bit* gives the highest frame rate and the smallest files, normally best for planets. *16 bit* keeps
+    the sensor's full range, at about half the frame rate and twice the file size.
+  * **High speed**: a faster read-out with a little more noise, usually worth it for planets (only some cameras have it).
+* **Region of interest (ROI)**: the part of the sensor that is read. The size and binning you pick are used at once, around the planet when the picture shows
   it (on the Moon and the Sun the middle of the picture stays). **Centre on object** and **Centre on sensor** move the
-  region later on. Smaller regions give higher frame rates.
+  region later on. Smaller regions give higher frame rates. **Binning** joins 2 × 2 or more pixels into one: brighter and
+  faster, but with less detail. Normally 1 for planets.
 * **Auto exposure and advice** (one group):
+  * **Target level**: how bright the brightest part of the object should be. 70–80 % of full scale leaves room, so that
+    nothing is clipped. **Max exposure**: the longest exposure Auto may choose; beyond it, it raises the gain. Keep it
+    short for planets.
   * **Exposure: Auto** — **Auto once** sets the shortest exposure that reaches the target level and adds
     gain only when needed. *Continuous* keeps adjusting during the preview (never while recording).
   * **Exposure: Fixed** — the exposure stays as set; **Auto gain once** and *Continuous* change only the
@@ -223,11 +261,12 @@ of its own and start it: it finds your settings by itself. The old folder can th
 * **Software stabilise** reads a slightly larger area and saves a window centred on the planet: small
   drift and most of the image motion disappear from the recording. **Move ROI to follow planet** moves
   the read-out area on the sensor when the planet wanders further. The saved size is always the ROI
-  size you chose.
+  size you chose. **Crop margin** is how much more is read on each side: the planet can drift that far, but a larger margin
+  means fewer frames a second. **Show it in the preview** shows the margin around the saved area (the white box).
 * **Follow**: **Planet** follows the planet's disk. **Surface** (Moon,
   Sun) locks on to the surface features instead, so stabilising and following also work when the frame
   is full of craters. Picking the Moon or the Sun as the object selects Surface; you can override it.
-* **Output**: target name, output folder (with a button to open it), and raw or debayered recording.
+* **Output**: target name, output folder (with a button to open it), and **Save debayered RGB**.
   Typing a body's name as the target (*Jupiter*, *jup IR*, *Moon*) also picks it as the object.
   Raw Bayer (the default) is the best input for stacking programs. A mono camera's frames are always saved
   as they are (there is nothing to debayer), so the choice is greyed out.
@@ -266,16 +305,10 @@ fast the air moves (the wind high above) and on how bright the object is: in sim
 exposure moved from 1–2 ms (Jupiter under a fast jet stream) to 8–16 ms (a faint methane-band target),
 and a wrong choice cost 14–30 % of the detail.
 
-Set the exposure and gain so that nothing is clipped, then press **Measure** (a few seconds, not while
-recording):
-
-1. The camera records a second at the set exposure, then a burst of about two seconds at a short one (a
-   quarter of the set one, at most 2 ms). If the object is too faint for that, it tries half the set
-   exposure, then the set one.
-2. Neighbouring burst frames are added together, 2, 4, 8 … at a time. Each sum is what one longer exposure
-   would have caught, smear by the moving air included. The fine detail in the best quarter of the sums
-   shows how much detail each exposure keeps.
-3. The noise is measured at both exposures and split into read noise and the light's own noise.
+Set the exposure and gain so that nothing is clipped, then press **Measure best exposure** (not while recording). It takes
+a few seconds: one at the set exposure, then a burst of very short ones. Neighbouring pictures of the burst, added together,
+show what each longer exposure would have caught, moving air included
+([how it works](design.md#exposure-advice-imagingdetailpy-imagingexposure_advicepy)).
 
 The result says the best exposure and how much more signal-to-noise the stack's fine detail gets with it
 than with the exposure set now, for the same recording time. The graph shows it for every exposure the
@@ -297,10 +330,6 @@ telescope:
 4. When the air changes (the wind high up, the seeing in the status bar), measure again. With the
    exposure fixed, **Fix at …** is offered only when the new advice differs by 15 % or more.
 5. Picking another object goes back to Auto; measure again for it.
-
-Fine detail and its noise are measured without one disturbing the other: the two green pixels of each
-2 × 2 cell of a colour sensor (two diagonal ones on a mono sensor) see the same detail with noise of their
-own, so what they have in common is detail, and the rest is noise.
 
 The advice can only cover exposures the burst can imitate: from the burst's exposure up to about 60
 burst frames. If the best is the burst's own exposure, shorter ones may be better still. The camera must
@@ -349,22 +378,17 @@ says so. Nothing is stopped: a longer capture is fine if you derotate it (WinJUP
 
 #### How the longest capture is worked out
 
-A planet turns, so a feature at the centre of its disk moves across the sky at
+A planet turns, so the features on it move across the picture. A capture is "too long" once a feature in the middle of the
+disk has moved by more than the finest detail your setup records: the telescope's resolution, or one pixel if a pixel is
+coarser. So a larger telescope, a larger planet and a faster rotation all make it shorter. Examples with a 254 mm telescope:
 
-  v = ω · R · cos B   (arcseconds per second)
+* Jupiter at 45″: about 2 minutes.
+* The Sun turns slowly but is large: about 3 minutes.
+* For Venus the clouds count, which go round in about 4 days.
+* The Moon keeps its face to us, so it has no limit.
 
-where ω is the rotation as seen from the Earth, R the equatorial radius in arcseconds and B the latitude
-of the disk's centre. A capture is "too long" once a feature has moved by more than the finest detail the
-setup records:
-
-  t = blur / v = blur · P / (π · D · cos B)
-
-with P the rotation period and D the diameter. This is the rule of thumb planetary imagers know from
-Paolo Tanga (t = 1150 · P[hours] · blur / D, the same formula in other units). For *blur* the program
-takes the telescope's resolution by Dawes' limit, 116″ ÷ aperture in mm, or one pixel if a pixel is
-coarser. Example: Jupiter at 45″ with a 254 mm telescope (blur 0.46″): about 2 minutes. The Sun turns
-slowly but is large: about 3 minutes with the same telescope. For Venus the clouds count (they go round
-in about 4 days, while the planet below takes 243). The Moon keeps its face to us, so it has no limit. With derotation (WinJUPOS) captures can be several times longer.
+It is the rule of thumb planetary imagers know from Paolo Tanga; the formula is in
+[design.md](design.md#the-rotation-limit). With derotation (WinJUPOS) captures can be several times longer.
 
 ## 5. Sequence: recording
 
@@ -372,9 +396,11 @@ A capture is **as long as the rotation allows**: with a planet or the Sun picked
 the longest capture before the rotation smears detail (5 minutes at most), and to 1 minute for the Moon, a star
 or no object. Type another duration to choose it yourself, tick the box to go back.
 
-You can also set a number of frames (whichever comes first ends the capture), and
-repeat every N minutes for a timelapse (measured start to start). With both set to *off*, a capture runs until
-you stop it. The line below the settings says what **● Record** in the toolbar will do with them: *stops by itself
+You can also set a number of **Frames** (whichever comes first ends the capture). With both set to *off*, a capture runs until
+you stop it. For a timelapse, **Captures** says how many (*until stopped*: until you press ■ Stop), and **Every** the time from
+the start of one to the start of the next (*back to back*: straight away).
+
+The line below the settings says what **● Record** in the toolbar will do with them: *stops by itself
 after 1 min 55 s*, how big the recording gets, and how much room is left on the disk (orange when that is too little).
 While recording the button is **■ Stop**; what is recorded so far is kept.
 
@@ -409,7 +435,7 @@ runs until you press ■ Stop, so you never have to restart the recording betwee
 
 ### Look back
 
-**Look back** (10 s by default) starts each recording that many seconds *before* you press Record. The program always
+**Look back** (*Start before Record*, 10 s by default) starts each recording that many seconds *before* you press Record. The program always
 keeps the newest pictures in memory (the buffer). When the seeing gets good and you press **● Record**, the file
 begins with the pictures in the buffer and goes on with the new ones: the steady moment that made you press it is saved
 too. The first pictures in the file are therefore older than your click, and none is missing in between.
@@ -470,14 +496,11 @@ leaves the measurements empty rather than slow the recording down.
 
 ### Seeing
 
-The **Seeing** group gives the seeing in arcseconds, from how the planet's image moves. The air tilts the
-light reaching the telescope as a whole, a little this way and that; how far depends on the size of the
-steady cells of air (Fried's r0) and the telescope's aperture, so the motion gives the seeing. It is the
-same physics as a seeing monitor (a DIMM), with your own telescope, and needs nothing extra: the program
-finds the planet's centre in every frame anyway.
+The **Seeing** group gives the seeing in arcseconds, from how much the moving air makes the planet's image jump about, as a
+seeing monitor does. It needs nothing extra ([how it works](design.md#9-sequencer)).
 
 * The reading is the blur a long exposure would have at 500 nm, the number seeing forecasts and other
-  observers use. With it: r0, and how fast the air changes (in milliseconds: keep the exposure well below
+  observers use. With it: r0 (the size of the steady cells of air: larger is better), and how fast the air changes (in milliseconds: keep the exposure well below
   it). The status bar shows the reading too.
 * The graph shows the last 2, 5 or 15 minutes, with now at the right. Record when it dips, or let the
   [trigger](#seeing-trigger) do it. A reading is the mean of 5
@@ -512,7 +535,7 @@ the green curve rise, peak and fall. Then come back until the reading is **green
 *brenner*). In steady focus the seeing alone moves it between about 80 and 100 %, so do not hunt for the 100 %.
 Until the curve has gone up and down once, the reading says **Move through focus first**: the best so far is
 not the focus yet. The blue dots are single frames, which jump with the seeing; trust the green curve (the 90th
-percentile over 1.5 s). **Reset best** starts a new pass, e.g. after the seeing changed.
+percentile over 1.5 s). **Reset best** starts a new pass, e.g. after the seeing changed; **Clear** empties the graph too.
 
 Keep the exposure, the gain and the ROI fixed while you focus. A shorter exposure alone makes the picture sharper,
 so the best value starts again when one of them changes.
@@ -527,7 +550,7 @@ from red.
 1. With the prisms at zero, turn the whole ADC until the arrow is parallel to the horizon's vertical
    (the lever horizontal).
 2. Spread the prisms until the arrow is as short as possible. The graph (the last 30 seconds) and *best* help
-   you find the minimum.
+   you find the minimum. **Reset** clears both.
 
 *Always show arrow in preview* keeps measuring while other tabs are open.
 
@@ -553,10 +576,12 @@ The **target** (oriented like the live image) shows the error now as a big dot a
 of the last 10 seconds as small dots; a wide scatter means the seeing is too poor to trust the reading.
 The **graph** shows the error over time, with the same green / yellow / red zones.
 
-**Learn screws…** (donut mode) asks you to turn each collimation screw clockwise by 1/8 turn and
-measures what each one does. After that the tab says which screws to turn, which way and how much
+**Reset** clears the measurements and the graph, for example after a large correction.
+
+**Learn screws…** (donut mode) asks you to turn each collimation screw clockwise by the **Learning turn** (1/8 turn; press
+**Next ▶** after each one) and measures what it does. After that the tab says which screws to turn, which way and how much
 (⟳ clockwise, ⟲ counter-clockwise, seen from the front of the telescope). Large corrections are split:
-do half, then measure again. Learn again after rotating the camera.
+do half, then measure again. After rotating the camera, learn again; **Forget** drops what was learned.
 
 Keep the exposure fixed while collimating: use the tab's own **Auto exposure** button after refocusing
 rather than continuous Auto.
@@ -597,7 +622,8 @@ went. If the mount does not tell, a click makes the whole way with small correct
 slower moves shake the telescope less. Only OnStep and the simulated mount take it from here; other mounts
 keep the speed set on the mount.
 
-**Manual**: the N/S/E/W buttons move the mount while held down, at the chosen rate. **■** stops everything:
+**Manual**: the N/S/E/W buttons move the mount while held down, at the chosen rate: from *guide*
+(the slowest, to centre finely) over *center* and *find* to *slew* (the fastest). **■** stops everything:
 a GoTo, button moves, lock-on, a calibration and a mosaic. The mount stays where it is and goes on tracking
 (*Disconnect mount* and closing the program stop it in the same way). **Tracking** is the
 tracking rate (sidereal, lunar, solar). It follows the object you pick at the top left: solar for the Sun, lunar for
@@ -635,13 +661,14 @@ the solve finds the real scale and uses it, and the Moon tab says how far off it
 Setup tab (Image scale → Measure) so that everything else uses it too. Much further off (more than about
 5 %), most solves fail: measure the scale first.
 
-* Choose **what to label** (maria, craters, mountains, valleys and rilles, landing sites, the thousands of
-  lettered craters), how many (**Density**), **crater outlines**, **Lit side only**, and a
-  **latitude / longitude grid** (automatic spacing or 1–30°).
+* Choose **what to label** (*Maria, lakes, bays, marshes*; *Craters*; *Mountains and capes*; *Valleys, rilles, ridges,
+  scarps*; *Landing sites*; and the thousands of *Lettered craters*, only useful at high magnification), how many
+  (**Density**), **Crater outlines**, **Lit side only**, and **Latitude / longitude lines** (**Spacing**: automatic, or
+  1–30°).
 * **Right-click** the preview: the lunar latitude and longitude, the height of the Sun there and the
   named features at that spot (with the origin of the name).
 * **Find a feature**: type a name. If it is in view it is outlined in white; if not, an arrow points to
-  it with the distance. **Go to** moves the mount there (needs the Mount tab calibration) and then
+  it with the distance; **Clear** stops marking it. **Go to** moves the mount there (needs the Mount tab calibration) and then
   centres it precisely. Not while a Moon mosaic or a calibration moves the mount: only one of them can. Close to the
   meridian it asks first, as some mounts turn the telescope over to the other side of the pier there.
 
@@ -666,6 +693,8 @@ and the plan line says how many frames, files, gigabytes and minutes the mosaic 
   tile whose sunlit Moon the others already cover is dropped.
 * **Past the limb** (default 10 % of a tile) lets the outer tiles reach beyond the limb and the
   terminator, so GoTo and plate-solving errors do not cut them off.
+* **Moon diameter** is how large the Moon looks, which changes with its distance. With **From the Moon's distance** on, the
+  program works it out.
 * **Frames per tile** *or seconds* set how much is recorded per tile.
 
 Point at any part of the Moon and press **Start mosaic**. The mosaic switches to the full sensor (your
@@ -703,10 +732,10 @@ Active when a simulated camera is connected. **Scene**: Jupiter, Saturn, Mars, V
 Neptune, the Moon, the Sun or a star. It follows the object picked in the toolbar (and picks it), and the
 exposure and gain are set for it once, unless [its own settings](#each-objects-own-settings) come back (with a real
 camera, press **Auto once** when the object is in view).
-The planets and the Sun are drawn as they really look at the **date and time** set here: Jupiter turns
+The planets and the Sun are drawn as they really look at the **Date / time** set here: Jupiter turns
 (the Great Red Spot comes round) and its moons move, with their shadows; Saturn's rings are tilted as on
 that date; the Sun shows today's sunspots once its image has been downloaded. The Moon is the real Moon
-(NASA maps), seen from your site. The object is assumed to be up.
+(NASA maps), seen from your site. The object is assumed to be up. **Now** goes back to the real date and time.
 
 **Filter**: the filter in front of the simulated camera: none, L, R, G, B, IR or CH4 (methane). With a mono
 camera (*Simulator ASI462MM*, *ASI174MM*, or *Custom* with *Mono* on the Setup tab) this is how a planet is
@@ -714,15 +743,20 @@ imaged in colour: one recording each through R, G and B. Infrared and methane pa
 very little: raise the exposure and the gain), and the seeing is a little better at longer wavelengths. A
 filter also works on a colour camera: through R only its red pixels get light.
 
-Sliders: focus knob (replaces your hand on the focuser), clouds, seeing, **seeing time scale** (how fast the
-seeing changes: about 5 ms under a fast jet stream, 20–50 ms on a calm night; exposures longer than this
-smear the image, so try the exposure advice with it), dispersion and its angle,
-collimation error and angle, drift in RA and Dec (lock-on should cancel it), camera rotation, **real
-Barlow off by** (the simulated image's scale differs from the Setup tab's by this many percent: practise
-Image scale → Measure, and see the Moon solves measure it or fail; using the measured Barlow factor
-leaves the simulated telescope as it is, so this goes back to about 0), and the GoTo top speed and
-acceleration. **Meridian flip** moves the simulated telescope to the other side of
-the pier (equatorial). The **secondary screws** let you practise collimation and the screw learning.
+What you can change:
+
+| Setting | What it is for |
+|---|---|
+| **Focus knob** | your hand on the focuser |
+| **Clouds**, **Seeing FWHM** | the sky: haze and clouds, and how much the air blurs |
+| **Seeing time scale** | how fast the seeing changes: about 5 ms under a fast jet stream, 20–50 ms on a calm night. Longer exposures smear the image: try the [exposure advice](#exposure-advice) with it |
+| **Dispersion B−R**, **Dispersion angle** | the colour fringes an ADC takes away |
+| **Collimation error**, **Collimation angle**, the **secondary screws** (**⅛ turn**, **1/32 turn**) | practise collimation, and learning the screws |
+| **Drift RA**, **Drift Dec** | a mount that does not follow exactly: lock-on should cancel it |
+| **Camera rotation** | the camera turned in the focuser |
+| **Real Barlow off by** | the image's scale differs from the Setup tab's by this many percent: practise *Image scale → Measure*, and see the Moon solves measure it or fail. When you use the measured Barlow factor this goes back to about 0, as the simulated telescope stays as it is |
+| **GoTo top speed**, **GoTo acceleration** | how the simulated mount moves |
+| **Meridian flip** | moves the simulated telescope to the other side of the pier (equatorial) |
 
 The simulated mount can also be reached through any of the app's mount drivers: press ⚙ next to the mount
 list (Mount setup), choose the kind *Simulator* and a **Protocol** (OnStep, ZWO AM, Meade / LX200, Celestron, Sky-Watcher,

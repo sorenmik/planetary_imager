@@ -1,17 +1,21 @@
-"""The Help window (at the right end of the toolbar, or F1). It opens on the keyboard shortcuts (from ``shortcuts``).
-The About tab has the version, the licence, and the credits: every camera maker whose SDK is included (with the SDK's
-version), the other makers whose cameras are supported with their own software's library, the data the app downloads and
-the libraries it is built with. The last tab holds the licence texts. Both come from ``planetary_imager.credits``."""
+"""The Help window (at the right end of the toolbar): the user guide, the keyboard shortcuts (F1; from ``shortcuts``) and
+how the program works inside (design.md), both documents drawn by ``doc_view``. The About tab has the version, the licence
+and the credits: every camera maker whose SDK is included (with the SDK's version), the other makers whose cameras are
+supported with their own software's library, the data the app downloads and the libraries it is built with. The last tab
+holds the licence texts. Both come from ``planetary_imager.credits``."""
 from __future__ import annotations
 
 import html
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QFontDatabase
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QFontDatabase
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QPlainTextEdit, QTabWidget, QTextBrowser, QVBoxLayout
 
 from .. import credits, update
 from . import shortcuts
+from .doc_view import DESIGN, DOCS_URL, GUIDE, DocView
+
+KEYS = "shortcuts"  # the page with the keyboard shortcuts, for open()
 
 
 #: a note under an entry: dimmed, not italic (the theme's font has no italic, so Qt would use another font)
@@ -80,19 +84,46 @@ class AboutDialog(QDialog):
         self.tabs = QTabWidget()
         self.about = QTextBrowser()
         self.about.setOpenExternalLinks(True)
-        self.about.setHtml(about_html(settings))
+        self.guide, self.design = DocView(GUIDE), DocView(DESIGN)
         self.keys = QTextBrowser()
-        self.keys.setOpenExternalLinks(True)
+        self.keys.setOpenLinks(False)
         self.keys.setHtml(shortcuts.list_html())
+        self._pages = {GUIDE: self.guide, DESIGN: self.design, KEYS: self.keys}
         self.licences = QPlainTextEdit()
         self.licences.setReadOnly(True)
         self.licences.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
-        self.licences.setPlainText(licences_text(settings))
+        self.fill(settings)
+        self.tabs.addTab(self.guide, "User guide")
         self.tabs.addTab(self.keys, "Shortcuts")
+        self.tabs.addTab(self.design, "How it works")
         self.tabs.addTab(self.about, "About")
         self.tabs.addTab(self.licences, "Licences")
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(self.reject)
+        buttons.button(QDialogButtonBox.StandardButton.Close).setAutoDefault(False)  # (Enter in the search is the next one)
+        self.guide.other.connect(self.open)
+        self.design.other.connect(self.open)
+        self.keys.anchorClicked.connect(lambda url: self.open(url.toString()))
         lay = QVBoxLayout(self)
         lay.addWidget(self.tabs)
         lay.addWidget(buttons)
+
+    def fill(self, settings) -> None:
+        """The About and Licences tabs, which follow the libraries chosen in Camera setup."""
+        self.about.setHtml(about_html(settings))
+        self.licences.setPlainText(licences_text(settings))
+
+    def shows(self, page: str) -> bool:
+        return self.isVisible() and self.tabs.currentWidget() is self._pages[page]
+
+    def open(self, link: str) -> None:
+        """Show a page: GUIDE, DESIGN (with "#heading", as in the documents' own links) or KEYS. Any other document of the
+        project opens on GitHub."""
+        name, _, heading = link.partition("#")
+        page = self._pages.get(name)
+        if page is None:
+            QDesktopServices.openUrl(QUrl(DOCS_URL).resolved(QUrl(link)))
+            return
+        self.tabs.setCurrentWidget(page)
+        if heading:
+            page.go(heading)

@@ -16,7 +16,6 @@ from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QComboBox, QLineEdit
 
 from ..hardware.camera import ControlRange
-from .start_view import GUIDE_URL
 
 if TYPE_CHECKING:
     from .main_window import MainWindow
@@ -56,13 +55,13 @@ LETTERS = {Qt.Key(ord(k.keys[0][-1])) for k in KEYS if k.keys[0][-1].isalpha()}
 
 
 def list_html() -> str:
-    """The first tab of the Help window."""
+    """The Shortcuts tab of the Help window."""
     rows = "".join(f'<tr><td style="padding: 4px 24px 4px 0;"><b>{html.escape(k.shown)}</b></td>'
                    f'<td style="padding: 4px 0;">{html.escape(k.text)}</td></tr>' for k in KEYS)
     return (f"<h2>Keyboard shortcuts</h2><table>{rows}</table>"
             "<p>The exposure and the gain cannot change while recording: every frame of a file has the same settings.</p>"
             "<p>In a text field the letters are text. Press Enter or click the picture to leave the field.</p>"
-            f'<p>Everything else is in the <a href="{GUIDE_URL}">user guide</a>.</p>')
+            '<p>Everything else is in the <a href="user-guide.md">user guide</a>.</p>')
 
 
 def next_exposure(ms: float, up: bool, lo: float, hi: float) -> float:
@@ -230,4 +229,4 @@ class Shortcuts(QObject):
         self.win.view.toggle_fit()
 
     def show_list(self) -> None:
-        self.win.toggle_help()
+        self.win.toggle_help("shortcuts")

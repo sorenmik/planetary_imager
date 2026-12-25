@@ -269,22 +269,32 @@ def test_help_stays_open_beside_the_work(app, window):
     # after a click into it the keys work there too, on every tab of it
     helping.activateWindow()
     assert QTest.qWaitForWindowActive(helping)
-    for i, page in enumerate((helping.keys, helping.about, helping.licences)):
-        helping.tabs.setCurrentIndex(i)
-        page.setFocus()
+    for page, inside in ((helping.keys, helping.keys), (helping.guide, helping.guide.view),
+                         (helping.design, helping.design.view), (helping.about, helping.about),
+                         (helping.licences, helping.licences)):
+        helping.tabs.setCurrentWidget(page)
+        inside.setFocus()
         window.capture.exp.setValue(5.0)
-        press(page, "E")
-        assert window.capture.exp.value() == 6.4, helping.tabs.tabText(i)
-    # F1 closes it, and it comes back where it was
+        press(inside, "E")
+        assert window.capture.exp.value() == 6.4, helping.tabs.tabText(helping.tabs.currentIndex())
+    # but what is typed in Find is text
+    helping.open("user-guide.md")
+    helping.guide.find.setFocus()
+    press(helping.guide.find, "E")
+    press(helping.guide.find, "Plus")
+    assert helping.guide.find.text() == "e+" and window.capture.exp.value() == 6.4
+    # F1 brings its list to the front, then closes the window, which comes back where it was
     helping.move(QPoint(40, 50))
-    press(helping.licences, "F1")
+    press(helping.guide.view, "F1")
+    assert helping.isVisible() and helping.shows("shortcuts")
+    press(helping.keys, "F1")
     assert not helping.isVisible()
     window.activateWindow()
     assert QTest.qWaitForWindowActive(window)
     press(window.view, "F1")
-    assert window._help is not helping and window._help.isVisible() and window._help.pos() == QPoint(40, 50)
+    assert window._help is helping and helping.isVisible() and helping.pos() == QPoint(40, 50)
     window.help_btn.click()
-    assert not window._help.isVisible()
+    assert not helping.isVisible()
     window.help_btn.click()
     window.close()
-    assert not window._help.isVisible()
+    assert not helping.isVisible()

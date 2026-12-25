@@ -291,6 +291,7 @@ src/planetary_imager/
     tab_rows.py           the tabs beside the live view, in two rows
     record_bar.py         the bar under the live view: the look-back buffer, and how far a recording is
     shortcuts.py          the keyboard shortcuts: the keys, what they do, and when they do not
+    doc_view.py           a document of docs/ in the Help window: the user guide, and this one
     tabs/                 the tabs beside the live view, one file each: capture.py, mount.py, moon.py ...
 tools/
   perf/                   result + speed check for optimisation work (section 17)
@@ -2194,7 +2195,8 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
   1300 px wide.
 * **Start screen** (`gui/start_view.py`): over the live view while no camera is connected, left of the Object view:
   *Try it with the simulator* (`MainWindow.start_simulator`, what `--sim` does too) and *Connect my camera* (a scan,
-  then the only camera, the one used the last time, or the list; none: Camera setup).
+  then the only camera, the one used the last time, or the list; none: Camera setup). *User guide* opens it in the Help
+  window.
 * **One button records and stops** (`MainWindow.toggle_record`): ● Record starts what the Sequence tab says, and is
   ■ Stop while anything records, a Moon mosaic included. Its tooltip and the Sequence tab say when a recording ends
   by itself; without a limit it runs until Stop.
@@ -2217,9 +2219,15 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
   Choose…, Driver settings…, Install ASCOM Platform…, the maker's driver page; Alpaca: address, port,
   device; INDI: host, port, driver, start the server here, install help with Copy / Install INDI; Use
   fills the page in. Each kind keeps its own settings.
-* **Help** (`gui/about_dialog.py`, `MainWindow.toggle_help`; F1 opens and closes it) opens on *Shortcuts*, with a link to
-  the user guide. It is a `Tool` window like a detached tab and does not take the keyboard, so that the keys can be tried
-  with the list open.
+* **Help** (`gui/about_dialog.py`, `MainWindow.toggle_help`) opens on *User guide*, and later as it was left; F1 opens and
+  closes its *Shortcuts*. It is a `Tool` window like a detached tab and does not take the keyboard, so that the keys can be
+  tried with the list open.
+  *User guide* and *How it works* (`gui/doc_view.py`, `DocView`) are `docs/user-guide.md` and this document, drawn by Qt's
+  own Markdown when the tab is first seen. Added to it: the names GitHub gives the headings, so that links work, also
+  from one document to the other; Back, Contents and Find; pictures scaled to the window as they are loaded (2.3 s → 0.2 s
+  to open); and a link to GitHub in place of each Mermaid diagram, which Qt cannot draw. All of it is one edit block: with many
+  separate changes Qt left paragraphs without a height, so they were missing until the next resize. The build packs both
+  documents, with their pictures, into `planetary_imager/docs`; from source they are read from `docs/`.
   *About*: the version, the MIT licence, the author, the camera SDKs included (each
   maker, the SDK and its version, its licence or permission; a library chosen instead in Camera setup is
   noted), the data sources and the libraries the app is built with; a *Licences* tab with the app's licence,
@@ -2378,7 +2386,7 @@ keeps them away from the real `config/settings.json`):
 | `test_probe.py`, `test_update_sdks.py` | `--camera-probe` passes a good driver and finds an ROI start in unbinned pixels and right-aligned 16-bit data on a still fake scene; the report file. The SDK packing script: permission files (fields, quote, vendors, versions), packing refused without a licence that allows redistribution or a permission, a notice in every zip, never the maker's email (zips, release notes, manifest) |
 | `test_alpaca_ascom.py`, `test_indi.py` | Alpaca ↔ fake Alpaca server (discovery, devices, GoTo, pulses, moves); the COM thread with a stand-in driver; the ASCOM Platform download (picked, checked, cleaned up); INDI ↔ fake INDI server (connect, GoTo, pulses, tracking, failures), install hints, driver names |
 | `test_detect.py`, `test_gui_mount.py`, `test_gui_devices.py` | Find my mount on fake serial ports and addresses; every simulator protocol; settings migration and per-kind settings; Mount setup (tooltips, Find, Use), background connect, failures, Tracking on; the camera and mount chosen the same way (one setup layout with Simulator in both, *Other …* entries, Camera setup's libraries, servers and Find, the mount ⟳ finding and connecting a mount, mount labels) |
-| `test_credits.py` | the About window: every included SDK credited with its maker and version (the brands' copies also credit ToupTek), the licence and permission texts, the libraries' licences of a downloaded program, a library chosen in Camera setup, every maker the packing script knows has a credit, the toolbar's ⓘ |
+| `test_credits.py` | the About window: every included SDK credited with its maker and version (the brands' copies also credit ToupTek), the licence and permission texts, the libraries' licences of a downloaded program, a library chosen in Camera setup, every maker the packing script knows has a credit, the toolbar's Help |
 | `test_third_party_notices.py` | the download's licence notices, from PyInstaller's lists of a small build: each package once with its texts, Qt with the LGPL and its third-party notices, Microsoft's runtime; the build stops on a file from an unknown place, a package without a licence text and Qt's GPL-only parts |
 | `test_check_windows_dlls.py` | the Windows build runs without Microsoft's runtime installed: a camera library gets the runtime file it needs next to it; a file that is neither in the build nor part of Windows is found, even if this computer has it |
 | `test_tab_rows.py` | the two rows of tabs: mouse, keys, taking a tab out and putting it back; which tab is in which row; no tab scrolls sideways at 1366 px, also with a camera connected; the side pane grows for a camera, but not after a drag |
@@ -2402,6 +2410,7 @@ keeps them away from the real `config/settings.json`):
 | `test_moon_maps.py` | the Moon maps that come with the program (no download, exact enough, damaged), those of an older version; the download broken off, damaged or offline: nothing half is kept, the next try works; damaged maps downloaded again; not for the Sun |
 | `test_stop.py` | stopping: `halt`, the limit on a relative GoTo, lock-on letting go with a wrong calibration but not in poor seeing, long guide pulses, Sky-Watcher tracking on after a disconnect; a calibration and a mosaic stopped (and the tracking rate put back), a slipping clutch; a camera that goes silent during a recording; the dropped-frame count |
 | `test_shortcuts.py` | the exposure and gain steps; each key; a second R at once, a key held down; nothing changes while recording; letters typed in a text field, a number box, the Moon search and an open list; a detached tab; the list behind F1 |
+| `test_doc_view.py` | the documents in the Help window: every link between the documents leads to a heading or a file, no paragraph is missing, pictures fit, diagrams are links, Back and Find, letters typed in Find, a missing file; the start screen's guide; the guide has every tab, button and setting by its name on the screen; what the build packs |
 | `test_live_view.py` | the zoom steps with Fit in its place; zooming out through 100 % to 12.5 %, the label and the sky per screen pixel; the point under the pointer kept; drag to pan (clamped at the edges) without a click; a click sent after the double-click wait; double-click Fit ↔ 100 % without a click |
 | `test_gui.py` | the whole window: connect, preview, tabs, recording; tooltips everywhere; crop margin; detaching tabs; ADC arrow; Setup tab scale; mosaic map; Moon labels only on a followed Moon; the object picker, Object view and rotation warning; one button to record and stop, with and without a limit, also for a mosaic; measuring the image scale and using it |
 

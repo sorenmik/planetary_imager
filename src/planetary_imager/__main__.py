@@ -95,6 +95,12 @@ def _smoke_test(app, window_class) -> int:
         except ImportError as e:
             print(f"smoke test: the {b.key} camera driver is missing: {e}", flush=True)
             return 1
+    from .gui.doc_view import DESIGN, GUIDE, docs_folder
+
+    for name in (GUIDE, DESIGN):  # what the Help window shows
+        if not (docs_folder() / name).is_file():
+            print(f"smoke test: the document {name} is missing", flush=True)
+            return 1
     w = window_class(Settings(), mode="sim")
     w.ctx.settings.save = lambda *a, **k: None  # never touch the real settings
     w.show()

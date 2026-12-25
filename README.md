@@ -37,7 +37,8 @@ Something wrong, missing or confusing? **Report a problem**, at the bottom right
 [issue](https://github.com/sorenmik/planetary_imager/issues).
 
 Then [connect your camera and mount](#connect-your-camera-and-mount). The
-**[user guide](docs/user-guide.md)** walks through every tab, starting with the simulator.
+**[user guide](docs/user-guide.md)** walks through every tab, starting with the simulator. It is also in the program,
+without internet: press **Help**, at the right end of the toolbar.
 
 ---
 

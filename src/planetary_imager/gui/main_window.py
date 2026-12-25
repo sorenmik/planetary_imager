@@ -21,6 +21,7 @@ from ..hardware.mount import Mount
 from ..imaging.stack_meter import StackMeter
 from .. import clock, config, notices, report, update
 from . import theme
+from .doc_view import GUIDE
 from .live_view import LiveView, Overlays
 from .object_view import ObjectView, manual_px_to_sky
 from .record_bar import RecordBar
@@ -276,10 +277,11 @@ class MainWindow(QMainWindow):
         tip(self.preview_btn, "Start or stop the live image from the camera.\nKey: P")
 
         self.help_btn = QPushButton("Help")
-        self.help_btn.clicked.connect(self.toggle_help)
-        self._help = None  # its window: the open one, or the last one (for its place)
-        tip(self.help_btn, "The keyboard shortcuts and the user guide; the version, the licence, and the credits (the "
-                           "camera makers' SDKs included, the data and the libraries it uses).\nKey: F1")
+        self.help_btn.clicked.connect(lambda: self.toggle_help())
+        self._help = None  # its window, once it has been opened
+        tip(self.help_btn, "The user guide, the keyboard shortcuts (F1) and how the program works inside; the version, the "
+                           "licence, and the credits (the camera makers' SDKs included, the data and the libraries it "
+                           "uses).")
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         for w in (QLabel(" Camera "), self.cam_combo, refresh, self.cam_setup_btn, self.cam_btn, QLabel("   Mount "),
@@ -360,7 +362,7 @@ class MainWindow(QMainWindow):
         self.object_view = ObjectView(self.view, self)  # the inset in the live view's top right corner
         self.object_view_changed()
         self.start_view = StartView(self.view, self.object_view, self.start_simulator, self.connect_my_camera,
-                                    self.camera_setup)
+                                    self.camera_setup, lambda: self.show_help(GUIDE))
         tip(self.view, "Live image from the camera.\nClick: pick a lunar feature for lock-on.\n"
                        "Mouse wheel: zoom around the pointer, in steps from 12.5 % to 1600 % and Fit (100 % = "
                        "one camera pixel per screen pixel). Drag: move the image when it is larger than the "
@@ -818,22 +820,27 @@ class MainWindow(QMainWindow):
         self.log(f"⚠ Something went wrong inside the program ({what}). Please report it: \"Report a problem\", at the "
                  "bottom right.")
 
-    def toggle_help(self) -> None:
-        """Open the Help window (the keyboard shortcuts, the version, the licence and the credits), or close it. It stays
-        open beside the work, like a detached tab: the keyboard stays where it is, and the shortcuts go on working."""
+    def show_help(self, page: str = "") -> None:
+        """Open the Help window: the user guide, the keyboard shortcuts, design.md, and about the program. It stays open
+        beside the work, like a detached tab: the keyboard stays where it is, and the shortcuts go on working. page: see
+        AboutDialog.open; "": as it was left, at first the user guide."""
         from .about_dialog import AboutDialog
 
-        last = self._help
-        if last is not None and last.isVisible():
-            last.close()
-            return
-        self._help = win = AboutDialog(self, self.ctx.settings)
-        if last is not None:
-            win.setGeometry(last.geometry())  # (where the user had put it)
-            last.deleteLater()
+        if self._help is None:
+            self._help = AboutDialog(self, self.ctx.settings)
+            self._put_beside(self._help)
+        elif not self._help.isVisible():
+            self._help.fill(self.ctx.settings)
+        if page:
+            self._help.open(page)
+        self._help.show()
+
+    def toggle_help(self, page: str = "") -> None:
+        """Open the Help window (at a page), or close it: with a page only when it shows that one."""
+        if self._help is not None and (self._help.shows(page) if page else self._help.isVisible()):
+            self._help.close()
         else:
-            self._put_beside(win)
-        win.show()
+            self.show_help(page)
 
     def _put_beside(self, win: QWidget) -> None:
         """Next to the main window's right edge (on screen), not on top of the live view."""

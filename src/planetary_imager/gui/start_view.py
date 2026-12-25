@@ -1,20 +1,17 @@
 """The start screen: over the live view while no camera is connected, the two ways to begin."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QVBoxLayout, QWidget
 
-from ..credits import HOMEPAGE
 from . import theme
 from .widgets import style, tip
 
-GUIDE_URL = f"{HOMEPAGE}/blob/main/docs/user-guide.md"
 WIDTH = 400
 
 
 class StartView(QFrame):
-    def __init__(self, view: QWidget, beside: QWidget, simulator, camera, setup) -> None:
+    def __init__(self, view: QWidget, beside: QWidget, simulator, camera, setup, guide) -> None:
         """view: the live view it lies on; beside: the Object view in its corner, not to be covered. The rest are
         called by the buttons."""
         super().__init__(view)
@@ -55,11 +52,11 @@ class StartView(QFrame):
         tip(self.camera_b, "Look for cameras and connect the one found. With several, choose yours in the list at the "
                            "top.")
         tip(self.setup_b, "What each kind of camera needs, and 'Find my camera'.")
-        tip(self.guide_b, "Open the user guide in the browser.")
+        tip(self.guide_b, "Open the user guide (later: Help, at the top right).")
         self.sim_b.clicked.connect(simulator)
         self.camera_b.clicked.connect(camera)
         self.setup_b.clicked.connect(setup)
-        self.guide_b.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(GUIDE_URL)))
+        self.guide_b.clicked.connect(guide)
         self.say("")
         view.installEventFilter(self)
         beside.installEventFilter(self)

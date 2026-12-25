@@ -53,6 +53,12 @@ ARGS=(
     --exclude-module setuptools --exclude-module pygments
     --collect-submodules planetary_imager.hardware.cameras  # the camera drivers are imported by name
 )
+# the user guide and design.md, for the Help window, with their pictures
+for f in user-guide.md design.md $(grep -ohE 'media/[A-Za-z0-9_-]+\.(png|webp)' docs/user-guide.md docs/design.md | sort -u); do
+    [ -f "docs/$f" ] || die "a document names a picture that is not there: docs/$f"
+    d="planetary_imager/docs/$(dirname "$f")"
+    ARGS+=(--add-data "docs/$f:${d%/.}")
+done
 # the Moon maps (from NASA, public domain): into lunar/data, which goes into the build as it is
 "$PY" scripts/make_moon_maps.py || die "could not make the Moon maps"
 # the camera makers' SDK libraries for this platform, each with its maker's licence (fetched from the SDK
@@ -189,6 +195,8 @@ cat > "$README_TXT" <<EOF
 Planetary Imager $VERSION ($OS/$ARCH)
 
 Start: $( [ "$OS" = windows ] && echo "$NAME.exe" || echo "./$NAME" )   (add --sim for simulation mode, --hardware for the first camera found)
+
+User guide: Help, at the right end of the program's toolbar.
 
 The camera makers' SDK libraries are included, each under its maker's licence: see THIRD-PARTY-NOTICES.txt.
 $( [ "$OS" = windows ] && echo "Install your camera maker's driver (from the maker's website) before connecting the camera." \
