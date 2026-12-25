@@ -102,6 +102,30 @@ def test_size_and_free_space_before_recording(app, window, monkeypatch, tmp_path
     assert seq.free.look(str(tmp_path)) is None and "free" not in seq.room_text()[0]
 
 
+def test_the_size_is_worked_out_from_one_frame_rate(app, window, monkeypatch):
+    """The camera's thread changes the frame rate at any time, to 0 when the camera falls silent."""
+    import threading
+
+    seq = window.sequence
+    seq.frames.setValue(100)
+    seq.seconds.setValue(0)
+    eng = window.ctx.engine
+    assert pump(app, 10, lambda: eng.fps > 1)
+    frame = eng.latest().data.nbytes
+    rates = []
+
+    def fps(self):  # another one each time the window reads it, and then none
+        if threading.current_thread() is not threading.main_thread():
+            return 30.0
+        rates.append(None)
+        return (30.0, 20.0, 0.0)[min(len(rates), 3) - 1]
+
+    monkeypatch.setattr(type(eng), "fps", property(fps, lambda self, v: None), raising=False)
+    monkeypatch.setattr(seq.free, "look", lambda folder: None)
+    rates.clear()
+    assert seq.room_text() == (f"about {100 * frame / 1e6:.1f} MB", False)
+
+
 def test_a_sound_when_a_recording_ends_by_itself(app, window, monkeypatch):
     from planetary_imager.gui import main_window
 

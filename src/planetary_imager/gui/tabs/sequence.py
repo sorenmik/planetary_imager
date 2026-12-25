@@ -576,11 +576,12 @@ class SequencePanel(Panel):
         f = eng.latest() if eng is not None and eng.running else None
         free = self.free.look(str(resolve_out_dir(self.win.capture.out_dir.text())))
         room = f"{fmt_bytes(free)} free on the disk" if free is not None else ""
-        if f is None or eng.fps < 0.5:
+        fps = eng.fps if f is not None else 0.0  # (once: the camera's thread changes it)
+        if f is None or fps < 0.5:
             return room, False
         rgb = self.win.capture.debayer_on() and self.ctx.camera.info.bayer is not None
-        rate = f.data.nbytes * (3 if rgb else 1) * eng.fps
-        lengths = [x for x in (self.frames.value() / eng.fps, self.seconds.value()) if x]
+        rate = f.data.nbytes * (3 if rgb else 1) * fps
+        lengths = [x for x in (self.frames.value() / fps, self.seconds.value()) if x]
         n = int(self.repeat.value())
         if not lengths:
             need, txt = None, f"{fmt_bytes(rate * 60)} a minute"
