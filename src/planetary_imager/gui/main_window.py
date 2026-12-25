@@ -24,6 +24,7 @@ from . import theme
 from .live_view import LiveView, Overlays
 from .object_view import ObjectView, manual_px_to_sky
 from .record_bar import RecordBar
+from .shortcuts import Shortcuts
 from .tab_rows import TabRows
 from .start_view import StartView
 from .tabs.adc import AdcPanel
@@ -272,18 +273,18 @@ class MainWindow(QMainWindow):
         tip(self.mount_setup_btn, "Mount setup: the kind of mount and its port, address or driver, and 'Find my "
                                   "mount'.")
         tip(self.mount_btn, "Connect or disconnect the selected mount.")
-        tip(self.preview_btn, "Start or stop the live image from the camera.")
+        tip(self.preview_btn, "Start or stop the live image from the camera.\nKey: P")
 
-        self.about_btn = QPushButton("ⓘ")
-        self.about_btn.setAccessibleName("About Planetary Imager")
-        self.about_btn.clicked.connect(self.show_about)
-        tip(self.about_btn, "About Planetary Imager: the version, the licence, and the credits (the camera makers' "
-                            "SDKs included, the data and the libraries it uses).")
+        self.help_btn = QPushButton("Help")
+        self.help_btn.clicked.connect(self.toggle_help)
+        self._help = None  # its window: the open one, or the last one (for its place)
+        tip(self.help_btn, "The keyboard shortcuts and the user guide; the version, the licence, and the credits (the "
+                           "camera makers' SDKs included, the data and the libraries it uses).\nKey: F1")
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         for w in (QLabel(" Camera "), self.cam_combo, refresh, self.cam_setup_btn, self.cam_btn, QLabel("   Mount "),
                   self.mount_combo, self.mount_find_btn, self.mount_setup_btn, self.mount_btn, QLabel("   "),
-                  self.preview_btn, self.rec_btn, spacer, self.about_btn):
+                  self.preview_btn, self.rec_btn, spacer, self.help_btn):
             tb.addWidget(w)
         ext = tb.findChild(QToolButton, "qt_toolbar_ext_button")
         if ext is not None:  # "»" shown when the window is too narrow for the toolbar
@@ -363,7 +364,7 @@ class MainWindow(QMainWindow):
         tip(self.view, "Live image from the camera.\nClick: pick a lunar feature for lock-on.\n"
                        "Mouse wheel: zoom around the pointer, in steps from 12.5 % to 1600 % and Fit (100 % = "
                        "one camera pixel per screen pixel). Drag: move the image when it is larger than the "
-                       "view. Double-click: Fit ↔ 100 %.\n"
+                       "view. Double-click: Fit ↔ 100 %. Keys: + and − zoom, Z is Fit ↔ 100 %.\n"
                        "Bottom right: the zoom and how much sky one screen pixel shows.\n"
                        "The legend in the corner explains the markers (turn it off on the Capture tab).")
         tip(self.logbox, "Messages: connections, saved files, warnings and errors.")
@@ -422,6 +423,7 @@ class MainWindow(QMainWindow):
         for w in (self.st_clock, self.st_fps, self.st_rec, self.st_seeing, self.st_lock, self.report_b):
             self.statusBar().addPermanentWidget(w)
 
+        self.shortcuts = Shortcuts(self)
         self._last_seq = -1
         self._applied_scale: float | None = None  # image scale of the last apply_optics (bin 1)
         self._last_analysis = 0.0
@@ -816,11 +818,27 @@ class MainWindow(QMainWindow):
         self.log(f"⚠ Something went wrong inside the program ({what}). Please report it: \"Report a problem\", at the "
                  "bottom right.")
 
-    def show_about(self) -> None:
-        """The About window: the version, the licence and the credits (every included camera SDK's maker)."""
+    def toggle_help(self) -> None:
+        """Open the Help window (the keyboard shortcuts, the version, the licence and the credits), or close it. It stays
+        open beside the work, like a detached tab: the keyboard stays where it is, and the shortcuts go on working."""
         from .about_dialog import AboutDialog
 
-        AboutDialog(self, self.ctx.settings).exec()
+        last = self._help
+        if last is not None and last.isVisible():
+            last.close()
+            return
+        self._help = win = AboutDialog(self, self.ctx.settings)
+        if last is not None:
+            win.setGeometry(last.geometry())  # (where the user had put it)
+            last.deleteLater()
+        else:
+            self._put_beside(win)
+        win.show()
+
+    def _put_beside(self, win: QWidget) -> None:
+        """Next to the main window's right edge (on screen), not on top of the live view."""
+        g = self.frameGeometry()
+        win.move(max(0, g.right() - win.width() - 20), g.top() + 80)
 
     def camera_setup(self) -> None:
         """Camera setup (⚙, or 'Other camera…'): the same layout as Mount setup."""
@@ -1584,13 +1602,17 @@ class MainWindow(QMainWindow):
             self.sequence.start()
         self.show_recording()
 
+    def busy(self) -> bool:
+        """Something records, or is about to: a recording, repeated captures (also between two), a Moon mosaic."""
+        ctx = self.ctx
+        return bool((ctx.engine is not None and ctx.engine.recording)
+                    or (ctx.sequencer is not None and ctx.sequencer.active)
+                    or (ctx.mosaic is not None and ctx.mosaic.active))
+
     def show_recording(self) -> None:
         """The Record button: "■ Stop" while something records, greyed out while the best exposure is measured (the
         exposure jumps about then)."""
-        ctx = self.ctx
-        busy = ((ctx.engine is not None and ctx.engine.recording)
-                or (ctx.sequencer is not None and ctx.sequencer.active)
-                or (ctx.mosaic is not None and ctx.mosaic.active))
+        busy = self.busy()
         self.rec_btn.setChecked(busy)
         self.rec_btn.setText("■ Stop" if busy else "● Record")
         self.rec_btn.setEnabled(busy or not self.capture.measuring())
@@ -1661,9 +1683,7 @@ class MainWindow(QMainWindow):
         self.tabs.removeTab(self.tabs.indexOf(sc))
         win = DetachedPanel(self, p.title, sc, on_close=lambda: self.attach_panel(p))
         win.resize(max(380, size.width()), max(420, min(size.height(), 700)))
-        # open next to the main window's right edge (on screen), not on top of the live view
-        g = self.frameGeometry()
-        win.move(max(0, g.right() - win.width() - 20), g.top() + 80)
+        self._put_beside(win)
         self._detached[p] = win
         win.show()
         self.log(f"“{p.title}” opened in its own window; close it to put the tab back")
@@ -1857,6 +1877,8 @@ class MainWindow(QMainWindow):
             return
         report.on_error = None
         notices.show_with(None)
+        if self._help is not None:
+            self._help.close()
         self.timer.stop()
         self.slow.stop()
         self._mount_connecting = None  # a connect still running lets go of the mount when it finishes

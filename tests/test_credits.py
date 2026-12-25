@@ -154,17 +154,15 @@ def test_about_window_credits_and_licences(app, sdk_dir, monkeypatch):
     assert "ToupTek ToupTek camera SDK (toupcam) 60.32549.20260908: written permission" in lic
 
 
-def test_toolbar_opens_about(app, tmp_path, monkeypatch):
+def test_toolbar_opens_about(app, tmp_path):
     from planetary_imager.config import Settings
-    from planetary_imager.gui import about_dialog
     from planetary_imager.gui.main_window import MainWindow
 
-    shown = []
-    monkeypatch.setattr(about_dialog.AboutDialog, "exec", lambda self: shown.append(self) or 0)
     w = MainWindow(Settings(out_dir=str(tmp_path)))
     try:
-        assert w.about_btn.accessibleName() == "About Planetary Imager"
-        w.about_btn.click()
-        assert len(shown) == 1 and shown[0].windowTitle() == "About Planetary Imager"
+        assert w.help_btn.text() == "Help"
+        w.help_btn.click()
+        assert w._help.isVisible() and w._help.windowTitle() == "Help"
+        assert [w._help.tabs.tabText(i) for i in range(3)] == ["Shortcuts", "About", "Licences"]
     finally:
         w.close()

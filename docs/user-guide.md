@@ -88,12 +88,34 @@ mounts' WiFi, Alpaca and INDI, so it runs only when you press it). **⚙**, or t
   fails (no such folder, a full disk) also opens a small window.
 * **Status bar**: frame rate, image size, frames received and dropped; while recording, the frames,
   seconds and how full the write buffer is; the lock-on state.
-* **ⓘ** (right end of the toolbar): the About window: the version, the licence, the author, and the credits: the
+* **Help** (right end of the toolbar, or **F1**) opens on the [keyboard shortcuts](#keyboard-shortcuts), with a
+  link to this guide. It can stay open while you work, above the main window; **F1** closes it again. Its *About* tab holds the version, the licence, the author, and the credits: the
   camera makers whose libraries come with the app (with each library's version), the data the app
   downloads and the software it is built with. Its *Licences* tab holds the licence texts, also of the
   libraries inside the download (Qt, Python, OpenCV and others).
 
 Hover over any control for an explanation.
+
+### Keyboard shortcuts
+
+One rule for the letters: **the letter is more, Shift + the letter is less.** They work on every tab, also in a tab's own
+window.
+
+| Key | Does |
+|---|---|
+| **R** | Record, and stop. A second press within a second does nothing, so a bumped key does not end the recording just begun |
+| **P** | Preview on or off (not while recording) |
+| **E** / **Shift + E** | Longer / shorter exposure. Three presses: twice as long, or half |
+| **G** / **Shift + G** | More / less gain, one decibel a press |
+| **A** | *Auto once* |
+| **+** / **−** | Zoom in / out, around the middle of the view |
+| **Z** | Zoom: Fit ↔ 100 % |
+| **F1** | Open or close *Help*, with the list of the keys |
+
+The picture shows the new value for a moment, or why nothing changed: exposure and gain stay as they are while
+recording. Exposure, gain and zoom go on while the key is held down.
+
+In a text field (*Target*, *Folder*) the letters are text. **Enter**, or a click on the picture, leaves the field.
 
 ## 3. Setup: your telescope and camera
 

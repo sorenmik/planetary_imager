@@ -313,9 +313,11 @@ class CapturePanel(Panel):
 
     def _tips(self) -> None:
         tip(self.exp, "Exposure time of each frame.\nPlanets: short (about 2–15 ms) to freeze the seeing. "
-                      "Moon: about 1–5 ms.\nLonger = brighter, but blurrier and a lower frame rate.")
+                      "Moon: about 1–5 ms.\nLonger = brighter, but blurrier and a lower frame rate.\n"
+                      "Keys: E longer, Shift + E shorter")
         tip(self.gain, "Sensor amplification. Higher gain = brighter image at the same exposure, but more noise.\n"
-                       "For planets prefer a short exposure with high gain: stacking removes the noise.")
+                       "For planets prefer a short exposure with high gain: stacking removes the noise.\n"
+                       "Keys: G more, Shift + G less")
         tip(self.offset, "Black level added to every pixel so the darkest parts are not cut off at zero.\n"
                          "Leave at the default unless the histogram is squashed against the left edge.")
         tip(self.wb_r, "White balance: gain of the red channel in the camera. Only changes the colour balance; "
@@ -362,7 +364,7 @@ class CapturePanel(Panel):
                             "scale. 70–80 % leaves room so bright areas are not clipped.")
         tip(self.ae_once, "Adjust exposure and gain (only the gain while the exposure is fixed) until the target "
                           "level is reached, then stop.\n"
-                          "Waits while recording, so all frames in a SER file have the same settings.")
+                          "Waits while recording, so all frames in a SER file have the same settings.\nKey: A")
         tip(self.ae_cont, "Keep adjusting while previewing (for example through thin cloud, or as the planet "
                           "sinks): exposure and gain, or only the gain while the exposure is fixed.\n"
                           "Paused while recording, so all frames in a SER file have the same settings.")

@@ -22,15 +22,17 @@ The first release. For Windows (x64), Linux (x64) and Linux on ARM64 (Raspberry 
 - **A start screen**: *Try it with the simulator* or *Connect my camera*. The object is chosen at the left end
   of the toolbar, the tabs stand in two rows (adjusting above, taking pictures below), and one Record / Stop
   button starts and ends everything.
+- **Keyboard shortcuts** for record, preview, exposure, gain, auto exposure and zoom, from every tab. One rule: the
+  letter is more, Shift + the letter is less. F1 lists them.
 - **Report a problem** (status bar and Setup tab) opens a GitHub issue with the version, system and equipment
   filled in, or copies the text for those without an account; *Open log folder* is next to it.
 - **Messages say what failed and what to do**: a mount that no longer answers or refuses a move, settings or files
   that cannot be saved, a full disk in the middle of a mosaic.
 - **Nothing of yours is in the program's folder**: recordings go to *Planetary Imager* in your Videos folder,
   settings and the log to your user folder, so a new version can simply replace the old one.
-- **About window** (ⓘ at the right end of the toolbar): the version, licence and author, and credits for the
-  camera makers whose libraries come with the app (with each library's version), the data sources and the
-  software it is built with; the licence texts, also of every library in the download, on its second tab.
+- **Help** (at the right end of the toolbar): the keyboard shortcuts; the version, licence and author, and credits
+  for the camera makers whose libraries come with the app (with each library's version), the data sources and the
+  software it is built with; the licence texts, also of every library in the download.
 - **Capture**: SER recording (raw Bayer or debayered), WinJUPOS file names, region of
   interest and binning, sequences (N frames or T seconds, repeated every X minutes).
 - **Captures as long as the planet allows**: the length is set from the planet's rotation limit, unless you

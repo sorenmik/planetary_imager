@@ -169,6 +169,7 @@ class Overlays:
 # mouse wheel steps through these and "Fit" (the whole image in the view), in order of size.
 ZOOM_STEPS = (12.5, 25.0, 100 / 3, 50.0, 200 / 3, 100.0, 150.0, 200.0, 300.0, 400.0, 600.0, 800.0, 1200.0, 1600.0)
 DRAG_PX = 4  # a press that moves further than this is a drag (pan), not a click
+SAY_MS = 1500  # how long say() stays on the picture
 
 
 def zoom_steps(fit_pct: float) -> list[float | str]:
@@ -200,6 +201,7 @@ class LiveView(QWidget):
         super().__init__(parent)
         self.setMinimumSize(480, 360)
         self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)  # (a click on the picture leaves the box typed in)
         self._qimg: QImage | None = None
         self._buf: np.ndarray | None = None
         self._frame: Frame | None = None
@@ -225,6 +227,10 @@ class LiveView(QWidget):
         self.mark_clipped = True  # stripes over over-exposed areas
         self.has_clipped = False  # the shown frame has some
         self.empty_text = ""  # shown while there is no image
+        self.said = ""  # see say()
+        self._say_timer = QTimer(self)
+        self._say_timer.setSingleShot(True)
+        self._say_timer.timeout.connect(lambda: self.say(""))
 
     def clear(self) -> None:
         """No camera any more: no image."""
@@ -329,7 +335,19 @@ class LiveView(QWidget):
         if announce and self.zoom_changed is not None:
             self.zoom_changed(self.zoom)
 
-    def _step_zoom(self, steps: int, at: QPointF) -> None:
+    def say(self, text: str) -> None:
+        """A short line on the picture for a moment: what a key has done, seen from every tab."""
+        self.said = text
+        if text:
+            self._say_timer.start(SAY_MS)
+        self.update()
+
+    def toggle_fit(self, at: QPointF | None = None) -> None:
+        """Fit <-> 100 %, around `at` (default the middle of the view)."""
+        self.set_zoom(100.0 if self.zoom == "fit" else "fit", at, announce=True)
+
+    def step_zoom(self, steps: int, at: QPointF | None = None) -> None:
+        """So many of the zoom's steps in (or out), around `at` (default the middle of the view)."""
         pct = self.zoom_percent()
         if pct is None or steps == 0:
             return
@@ -367,7 +385,7 @@ class LiveView(QWidget):
         steps = int(self._wheel / 120)
         if steps:
             self._wheel -= steps * 120
-            self._step_zoom(steps, e.position())
+            self.step_zoom(steps, e.position())
         e.accept()
 
     def mouseDoubleClickEvent(self, e) -> None:  # noqa: N802
@@ -377,7 +395,7 @@ class LiveView(QWidget):
         self._click_timer.stop()
         self._click_at = None
         self._no_click = True
-        self.set_zoom(100.0 if self.zoom == "fit" else "fit", e.position(), announce=True)
+        self.toggle_fit(e.position())
 
     def _sensor_at(self, pos: QPointF) -> tuple[float, float] | None:
         """Sensor (binned) px under a widget point, None outside the image."""
@@ -447,6 +465,7 @@ class LiveView(QWidget):
         if self._qimg is None or self._frame is None:
             p.setPen(QColor(150, 150, 150))
             p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.empty_text)
+            self._draw_said(p)
             return
         s, ox, oy = self._geometry()
         fw, fh = self._frame.data.shape[1], self._frame.data.shape[0]
@@ -521,6 +540,7 @@ class LiveView(QWidget):
         if self.show_legend and legend:
             self._draw_legend(p, legend)
         self._draw_zoom(p)
+        self._draw_said(p)
 
     def _draw_zoom(self, p: QPainter) -> None:
         """The zoom in the bottom right corner: "Fit · 37 %" or "100 %", and the sky per screen pixel."""
@@ -536,6 +556,22 @@ class LiveView(QWidget):
         p.drawRoundedRect(r, 4, 4)
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.setPen(QColor(225, 225, 225))
+        p.drawText(r, Qt.AlignmentFlag.AlignCenter, txt)
+
+    def _draw_said(self, p: QPainter) -> None:
+        """What say() was given, at the top in the middle: the corners have the legend, the zoom and the Object view."""
+        if not self.said:
+            return
+        p.setFont(QFont(self.font().family(), 13))
+        fm = p.fontMetrics()
+        txt = fm.elidedText(self.said, Qt.TextElideMode.ElideRight, self.width() - 40)
+        w, h = fm.horizontalAdvance(txt) + 24, fm.height() + 12
+        r = QRectF((self.width() - w) / 2, 12, w, h)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(0, 0, 0, 190))
+        p.drawRoundedRect(r, 6, 6)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QColor(theme.TEXT))
         p.drawText(r, Qt.AlignmentFlag.AlignCenter, txt)
 
     def _draw_features(self, p: QPainter, o: Overlays) -> None:

@@ -1,15 +1,17 @@
-"""The About window (ⓘ at the right end of the toolbar): the version, the licence, and the credits: every camera
-maker whose SDK is included (with the SDK's version), the other makers whose cameras are supported with their own
-software's library, the data the app downloads and the libraries it is built with. Its second tab holds the
-licence texts. The content comes from ``planetary_imager.credits``."""
+"""The Help window (at the right end of the toolbar, or F1). It opens on the keyboard shortcuts (from ``shortcuts``).
+The About tab has the version, the licence, and the credits: every camera maker whose SDK is included (with the SDK's
+version), the other makers whose cameras are supported with their own software's library, the data the app downloads and
+the libraries it is built with. The last tab holds the licence texts. Both come from ``planetary_imager.credits``."""
 from __future__ import annotations
 
 import html
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QPlainTextEdit, QTabWidget, QTextBrowser, QVBoxLayout
 
 from .. import credits, update
+from . import shortcuts
 
 
 #: a note under an entry: dimmed, not italic (the theme's font has no italic, so Qt would use another font)
@@ -70,17 +72,23 @@ def licences_text(settings=None) -> str:
 
 class AboutDialog(QDialog):
     def __init__(self, parent=None, settings=None) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("About Planetary Imager")
-        self.resize(640, 600)
+        # Tool: above the main window, which can be used meanwhile, as a detached tab is. It leaves the keyboard there
+        super().__init__(parent, Qt.WindowType.Tool)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setWindowTitle("Help")
+        self.resize(600, 520)
         self.tabs = QTabWidget()
         self.about = QTextBrowser()
         self.about.setOpenExternalLinks(True)
         self.about.setHtml(about_html(settings))
+        self.keys = QTextBrowser()
+        self.keys.setOpenExternalLinks(True)
+        self.keys.setHtml(shortcuts.list_html())
         self.licences = QPlainTextEdit()
         self.licences.setReadOnly(True)
         self.licences.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
         self.licences.setPlainText(licences_text(settings))
+        self.tabs.addTab(self.keys, "Shortcuts")
         self.tabs.addTab(self.about, "About")
         self.tabs.addTab(self.licences, "Licences")
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)

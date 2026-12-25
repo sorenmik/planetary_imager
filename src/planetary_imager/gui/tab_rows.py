@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from PySide6.QtCore import QPoint, Qt, Signal
 from PySide6.QtGui import QKeyEvent, QMouseEvent
-from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QPushButton, QStackedWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QButtonGroup, QHBoxLayout, QLineEdit, QPushButton, QStackedWidget, QVBoxLayout, QWidget,
+)
 
 from .widgets import tip
 
@@ -104,7 +106,14 @@ class TabRows(QWidget):
         if 0 <= index < len(self._tabs):
             b, page, _ = self._tabs[index]
             b.setChecked(True)
+            if self._stack.currentWidget() is page:
+                return
             self._stack.setCurrentWidget(page)
+            # Qt gives the keyboard back to the field that had it when the page was last shown. Not to a text field: a
+            # shortcut (R) would be typed into it
+            field = page.focusWidget()
+            if isinstance(field, QLineEdit):
+                field.clearFocus()
 
     def setCurrentWidget(self, page: QWidget) -> None:  # noqa: N802
         self.setCurrentIndex(self.indexOf(page))

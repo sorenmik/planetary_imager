@@ -634,7 +634,7 @@ class SequencePanel(Panel):
             self._plan_shown = plan
             tip(self.win.rec_btn, f"Record a SER file with the settings on the Sequence tab. Now set: it "
                                   f"{plan}.\nWhile recording this button is ■ Stop: it ends the capture and "
-                                  "any repeats, or the Moon mosaic. What is recorded so far is kept.")
+                                  "any repeats, or the Moon mosaic. What is recorded so far is kept.\nKey: R")
 
     def progress_text(self, rs: dict) -> str:
         """For the status bar: "● REC 512 of 3000 f / 5.1 s" (rs: the engine's record_status)."""

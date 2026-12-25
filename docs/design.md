@@ -290,6 +290,7 @@ src/planetary_imager/
     widgets.py            what the tabs and the other windows share: tooltips, number boxes, graphs, Panel
     tab_rows.py           the tabs beside the live view, in two rows
     record_bar.py         the bar under the live view: the look-back buffer, and how far a recording is
+    shortcuts.py          the keyboard shortcuts: the keys, what they do, and when they do not
     tabs/                 the tabs beside the live view, one file each: capture.py, mount.py, moon.py ...
 tools/
   perf/                   result + speed check for optimisation work (section 17)
@@ -389,7 +390,7 @@ the date, and the manifest records the maker, date, versions and the file's hash
 A ToupTek-made brand's spec is one line (`_touptek_spec`: the same layout as ToupTek's download,
 the version read from the brand's header with `VendorSpec.version_in`, since the file names carry only a
 date).
-The About window (ⓘ, `credits.py`) credits every maker whose SDK is included, with the SDK's version from the
+The About tab (*Help*, `credits.py`) credits every maker whose SDK is included, with the SDK's version from the
 manifest: ToupTek asks for that, and every included maker is credited the same way (`credits.MAKERS`: the
 brand, its SDK, the company, and ToupTek as the maker of the brands' copies; a test checks that every maker
 the packing script knows has an entry).
@@ -2189,7 +2190,7 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
 
 * **Toolbar**: the object first (`CapturePanel.body`: the first choice of the night, much follows from it). The
   camera and the mount are chosen the same way: `Camera [list] ⟳ ⚙ [Connect camera]
-  Mount [list] ⟳ ⚙ [Connect mount]`, then ▶ Preview, ● Record, and ⓘ (About) at the right end. It fits a window
+  Mount [list] ⟳ ⚙ [Connect mount]`, then ▶ Preview, ● Record, and Help at the right end. It fits a window
   1300 px wide.
 * **Start screen** (`gui/start_view.py`): over the live view while no camera is connected, left of the Object view:
   *Try it with the simulator* (`MainWindow.start_simulator`, what `--sim` does too) and *Connect my camera* (a scan,
@@ -2216,7 +2217,10 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
   Choose…, Driver settings…, Install ASCOM Platform…, the maker's driver page; Alpaca: address, port,
   device; INDI: host, port, driver, start the server here, install help with Copy / Install INDI; Use
   fills the page in. Each kind keeps its own settings.
-* **About window** (ⓘ, `gui/about_dialog.py`): the version, the MIT licence, the author, the camera SDKs included (each
+* **Help** (`gui/about_dialog.py`, `MainWindow.toggle_help`; F1 opens and closes it) opens on *Shortcuts*, with a link to
+  the user guide. It is a `Tool` window like a detached tab and does not take the keyboard, so that the keys can be tried
+  with the list open.
+  *About*: the version, the MIT licence, the author, the camera SDKs included (each
   maker, the SDK and its version, its licence or permission; a library chosen instead in Camera setup is
   noted), the data sources and the libraries the app is built with; a *Licences* tab with the app's licence,
   every included SDK's licence and permission files and, in a downloaded program, the licence texts of the
@@ -2231,6 +2235,15 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
   interval so a double-click is not also a click; right click: what is here (Moon labels). The preview
   is made at the drawn size (physical pixels, never above the frame's), and the zoom is saved
   (`Settings.view_zoom`).
+* **Keyboard shortcuts** (`gui/shortcuts.py`, the table `KEYS`: the bindings and the list behind F1 come from it). Plain
+  letters, for one hand in the dark. No `[` or `]`, which need AltGr on a Danish or German keyboard; not Space, which
+  presses the button clicked last; no key moves the mount, because a bumped one could turn the telescope to the Sun. A text
+  field keeps its letters; number boxes let them through (`_NumberBox`); while a list is open there are no shortcuts
+  (`_OpenList`), because Qt offers a key to the main window's field before the list. They are `QShortcut`s of the window
+  and not of the whole program: Qt lets them work in a detached tab (a `Tool` window), and not under a dialog. An exposure
+  step is a third of a stop on a series of round numbers, a gain step 1 dB on the camera's own scale
+  (`ControlRange.to_db`). A key that is held down steps about 6 times a second, not Windows' 30. `LiveView.say` shows the
+  result on the picture, since the Capture tab may not be the one in view.
 * **Messages** below the live view; **status bar**: frame rate, size, frames, dropped; recording
   progress and write-queue fill; lock-on state.
 * **Tabs** (right), each a `Panel` in its own file in `gui/tabs/`. What they share with each other and with the other windows
@@ -2388,6 +2401,7 @@ keeps them away from the real `config/settings.json`):
 | `test_gui_use.py` | the window in use: the seeing trigger from the simulated air to the file, what is changed while it waits, no waiting on the Moon; a well exposed first picture of every simulated object, in the middle of the sensor; where a recording was saved, a recording that fails reported and not repeated for ever, the mouse wheel scrolling a tab without changing a value, *Go to* with a name as typed; the ■ button during a GoTo and a calibration, the mount stopped on disconnect and on closing, an unplugged camera; Jupiter's moon events following a changed time; a slow mount never holds up the window; the Moon tab's Go to with mounts of different guide rates; one thing at a time moving the mount; ■ during and after a Go to; a click on the Moon: a GoTo for a long way, pulses for a short one, when the mount refuses and near the meridian; stopped, locked, not found again |
 | `test_moon_maps.py` | the Moon maps that come with the program (no download, exact enough, damaged), those of an older version; the download broken off, damaged or offline: nothing half is kept, the next try works; damaged maps downloaded again; not for the Sun |
 | `test_stop.py` | stopping: `halt`, the limit on a relative GoTo, lock-on letting go with a wrong calibration but not in poor seeing, long guide pulses, Sky-Watcher tracking on after a disconnect; a calibration and a mosaic stopped (and the tracking rate put back), a slipping clutch; a camera that goes silent during a recording; the dropped-frame count |
+| `test_shortcuts.py` | the exposure and gain steps; each key; a second R at once, a key held down; nothing changes while recording; letters typed in a text field, a number box, the Moon search and an open list; a detached tab; the list behind F1 |
 | `test_live_view.py` | the zoom steps with Fit in its place; zooming out through 100 % to 12.5 %, the label and the sky per screen pixel; the point under the pointer kept; drag to pan (clamped at the edges) without a click; a click sent after the double-click wait; double-click Fit ↔ 100 % without a click |
 | `test_gui.py` | the whole window: connect, preview, tabs, recording; tooltips everywhere; crop margin; detaching tabs; ADC arrow; Setup tab scale; mosaic map; Moon labels only on a followed Moon; the object picker, Object view and rotation warning; one button to record and stop, with and without a limit, also for a mosaic; measuring the image scale and using it |
 
