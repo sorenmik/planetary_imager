@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 
 from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
@@ -15,6 +16,7 @@ from PySide6.QtWidgets import (
 
 from ..capture.engine import CaptureEngine
 from ..capture.sequencer import Sequencer
+from ..capture.snapshot import save_snapshot
 from ..config import Settings
 from ..hardware.camera import Camera, CameraError, sensor_text
 from ..hardware.mount import Mount
@@ -373,12 +375,24 @@ class MainWindow(QMainWindow):
         tip(self.logbox, "Messages: connections, saved files, warnings and errors.")
         left = QSplitter(Qt.Orientation.Vertical)
         self.record_bar = RecordBar(self)
+        self.snapshot_b = QPushButton("Snapshot")
+        self.snapshot_b.setFixedHeight(self.record_bar.height())
+        self.snapshot_b.clicked.connect(self.snapshot)
+        self.snapshot_b.hide()  # (it comes and goes with the bar)
+        tip(self.snapshot_b, "Save the picture as a PNG file in the output folder, also while recording. It has the camera's own "
+                             "data, 8 or 16 bits, in colour from a colour camera: stretch, gamma and night mode are not in "
+                             "it.\nKey: S")
+        self._snapshots = ThreadPoolExecutor(1, "snapshot")  # (one after the other: each finds a name of its own)
         picture = QWidget()
         pl = QVBoxLayout(picture)
         pl.setContentsMargins(0, 0, 0, 0)
         pl.setSpacing(0)
         pl.addWidget(self.view, 1)
-        pl.addWidget(self.record_bar)
+        under = QHBoxLayout()
+        under.setSpacing(0)
+        under.addWidget(self.record_bar, 1)
+        under.addWidget(self.snapshot_b)
+        pl.addLayout(under)
         left.addWidget(picture)
         left.addWidget(self.logbox)
         left.setSizes([800, 120])
@@ -1631,6 +1645,26 @@ class MainWindow(QMainWindow):
             self.sequence.start()
         self.show_recording()
 
+    def snapshot(self) -> None:
+        """Save the newest picture as a PNG file, in the background."""
+        eng = self.ctx.engine
+        f = eng.latest() if eng is not None else None
+        if f is None:
+            self.view.say("Snapshot: no picture from a camera yet")
+            return
+        spec = self.capture.record_spec(None, None, "snapshot")
+
+        def work() -> None:
+            try:
+                told, shown = f"Snapshot saved: {save_snapshot(f, spec)}", "Snapshot saved"
+            except Exception as e:  # noqa: BLE001
+                log.exception("snapshot")
+                told = f"⚠ The snapshot could not be saved: {e}. Check the output folder (Capture tab) and the free disk space."
+                shown = "The snapshot could not be saved: see the messages"
+            self.bridge.post(lambda: (self.log(told), self.view.say(shown)))
+
+        self._snapshots.submit(work)
+
     def busy(self) -> bool:
         """Something records, or is about to: a recording, repeated captures (also between two), a Moon mosaic."""
         ctx = self.ctx
@@ -1912,7 +1946,7 @@ class MainWindow(QMainWindow):
         self.slow.stop()
         self._mount_connecting = None  # a connect still running lets go of the mount when it finishes
         # the mount first, and each step on its own: one that fails must not leave the mount moving or a file open
-        steps = [lambda: self.mount_panel.stop_everything(wait=True), self.moon._stop_tracker]
+        steps = [lambda: self.mount_panel.stop_everything(wait=True), self.moon._stop_tracker, self._snapshots.shutdown]
         if ctx.sequencer and ctx.sequencer.active:
             steps.append(ctx.sequencer.stop)
         steps += [x.stop for x in (ctx.engine,) if x]

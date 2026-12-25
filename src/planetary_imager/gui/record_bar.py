@@ -174,6 +174,7 @@ class RecordBar(QWidget):
             return
         self.state = s
         self.setVisible(s is not None)
+        self.win.snapshot_b.setVisible(s is not None)  # (at its right end)
         self.update()
 
     def paintEvent(self, _e) -> None:  # noqa: N802

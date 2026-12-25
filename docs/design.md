@@ -255,6 +255,7 @@ src/planetary_imager/
   capture/
     engine.py             CaptureEngine: acquisition, taps, stabiliser hook, look-back, start and stop of a recording
     recording.py          Recording: its queue, limits and writer thread; RecordingFile: one SER file with .csv and .txt
+    snapshot.py           one frame as a PNG file
     stabilizer.py         software crop + hardware ROI recentring (planet / surface)
     sequencer.py          N frames / T seconds, repeats
     object_memory.py      what each object was last recorded with, per camera and telescope
@@ -2193,7 +2194,13 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
 * **Toolbar**: the object first (`CapturePanel.body`: the first choice of the night, much follows from it). The
   camera and the mount are chosen the same way: `Camera [list] ⟳ ⚙ [Connect camera]
   Mount [list] ⟳ ⚙ [Connect mount]`, then ▶ Preview, ● Record, and Help at the right end. It fits a window
-  1300 px wide.
+  1340 px wide; in a narrower one Help goes into the » menu first.
+* **Snapshot** (`MainWindow.snapshot`, S; `capture/snapshot.py`): the engine's newest frame, cropped as a recording would
+  save it, as a PNG file in the recordings' folder. PNG alone: it holds 8 and 16 bits and loses nothing, so TIFF would add
+  nothing. A Bayer frame is debayered, or the picture would be a grey mosaic. Uncompressed: 3096×2080 in 16-bit colour
+  takes 0.3 s and 39 MB, against 0.8 s and 25 MB with the fastest compression, and a recording may be running. One
+  background thread writes them one after the other, so each finds a name of its own, and closing the program waits for it.
+  The button is at the end of the bar under the live view, as the toolbar is full in a window of 1366 px.
 * **Start screen** (`gui/start_view.py`): over the live view while no camera is connected, left of the Object view:
   *Try it with the simulator* (`MainWindow.start_simulator`, what `--sim` does too) and *Connect my camera* (a scan,
   then the only camera, the one used the last time, or the list; none: Camera setup). *User guide* opens it in the Help
@@ -2398,6 +2405,7 @@ keeps them away from the real `config/settings.json`):
 | `test_ser.py`, `test_bayer.py` | SER round trip and header layout, a file read while it is written, a full disk; Bayer pattern for odd ROI positions, debayer channel order, preview conversion against a plain NumPy version |
 | `test_analysis.py`, `test_tracking.py`, `test_moon.py` | focus metric peaks at best focus, auto exposure converges (also on a star on the whole sensor, among hot pixels), ADC vector matches the injected dispersion; disk finding, small copies and their exact scales, every blurred frame of a surface followed, a reference from another exposure dropped; Moon phase |
 | `test_collimation.py` | donut offset, brightness cross-check, limb hint; learning the screws through the GUI and following the advice |
+| `test_snapshot.py` | a snapshot's pixels are the camera's (8 and 16 bits, mono, Bayer, colour), whatever the screen shows; name and folder; a full disk; while recording; closing waits for it |
 | `test_recording.py` | the pieces of a recording without a camera or an engine: limits, cuts and a full queue; one file's name, contents and clean-up; an error at any step |
 | `test_recording_ends.py` | a recording ends with a readable file and a reason: a full disk, a file held by another program, a refused ROI move; what waiting frames keep in memory |
 | `test_engine.py`, `test_settings_persist.py` | capture engine, recording, sequencer, a capture cut into files (none lost between them, until stopped); each capture of a sequence waiting for good seeing, stopped or let go while it waits; settings saved and restored, and taken over from an older version; the downloaded program keeps nothing in its own folder |

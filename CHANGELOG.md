@@ -22,7 +22,9 @@ The first release. For Windows (x64), Linux (x64) and Linux on ARM64 (Raspberry 
 - **A start screen**: *Try it with the simulator* or *Connect my camera*. The object is chosen at the left end
   of the toolbar, the tabs stand in two rows (adjusting above, taking pictures below), and one Record / Stop
   button starts and ends everything.
-- **Keyboard shortcuts** for record, preview, exposure, gain, auto exposure and zoom, from every tab. One rule: the
+- **Snapshot** (under the live view, or S): saves the picture as a PNG file, with the camera's own 8 or 16 bits, also while
+  recording.
+- **Keyboard shortcuts** for record, snapshot, preview, exposure, gain, auto exposure and zoom, from every tab. One rule: the
   letter is more, Shift + the letter is less. F1 lists them.
 - **Night mode** (bottom right, or N): every window in red, so that your eyes stay used to the dark. The live picture keeps
   its colours and is dimmed; a slider on it sets how much, and **Red** makes it red too. The saved data is not changed.

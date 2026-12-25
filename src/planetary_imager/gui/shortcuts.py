@@ -40,6 +40,7 @@ class Key:
 
 KEYS = (
     Key(("R",), "R", "record", "Record, and stop"),
+    Key(("S",), "S", "snapshot", "Snapshot: save the picture as a PNG file, also while recording"),
     Key(("P",), "P", "preview", "Preview on or off (not while recording)"),
     Key(("E",), "E", "longer", "Longer exposure (three presses: twice as long)", hold=True),
     Key(("Shift+E",), "Shift + E", "shorter", "Shorter exposure", hold=True),
@@ -166,6 +167,9 @@ class Shortcuts(QObject):
             return
         self._recorded = now
         self.win.rec_btn.click()
+
+    def snapshot(self) -> None:
+        self.win.snapshot()
 
     def preview(self) -> None:
         if self.win.busy():

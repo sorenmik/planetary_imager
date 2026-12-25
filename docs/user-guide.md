@@ -86,6 +86,12 @@ For the Moon, see [Moon](#10-moon-feature-names) and [Moon mosaic](#11-moon-mosa
   (a star, a comet): no Object view.
 * **● Record** (toolbar) starts a recording and becomes **■ Stop** while anything records, a Moon mosaic too. Its
   tooltip says when the recording will stop by itself ([more](#5-sequence-recording)).
+* **Snapshot** (under the live view, on the right, or **S**) saves the picture as a PNG file, also while a recording runs.
+  It goes to the folder of the recordings, with the time in UTC in its name: `2026-12-25-2134_5-Jupiter-snapshot.png`.
+  * It has the camera's own data: 8 or 16 bits, and in colour from a colour camera. Stretch, gamma, night mode and the
+    marks are only on the screen, so a faint picture that you see stretched is faint in the file.
+  * With *Software stabilise* on, it is the area that a recording would save. With the preview stopped, it is the last
+    picture.
 * **Object view** (top right corner of the live view): the planet, the Moon or the Sun picked in the
   toolbar, as it looks now and turned like the image ([more](#the-object-view)).
 * **Tabs** (right), in two rows, each in the order of a night:
@@ -138,6 +144,7 @@ window.
 | Key | Does |
 |---|---|
 | **R** | Record, and stop. A second press within a second does nothing, so a bumped key does not end the recording just begun |
+| **S** | [Snapshot](#2-the-window): saves the picture as a PNG file, also while recording |
 | **P** | Preview on or off (not while recording) |
 | **E** / **Shift + E** | Longer / shorter exposure. Three presses: twice as long, or half |
 | **G** / **Shift + G** | More / less gain, one decibel a press |
