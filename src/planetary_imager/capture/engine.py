@@ -81,6 +81,7 @@ class CaptureEngine:
         self._new_object = False  # see new_object()
         self._rec: Recording | None = None
         self._rec_lock = threading.Lock()
+        self.recordings = 0  # started so far (the window remembers what each was taken with)
         self.fps = 0.0
         self.frames = 0
         self._last_frame_t: float | None = None
@@ -214,6 +215,7 @@ class CaptureEngine:
         except Exception:
             rec.end()
             raise
+        self.recordings += 1
 
     def _begin(self, rec: Recording) -> None:
         lb = self._lookback

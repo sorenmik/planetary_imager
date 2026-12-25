@@ -46,6 +46,9 @@ The first release. For Windows (x64), Linux (x64) and Linux on ARM64 (Raspberry 
   them, and a **Sensor** choice on the Setup tab for drivers that report mono or the Bayer pattern
   wrongly. The simulator has mono cameras and a filter in front of the camera (L, R, G, B, IR, CH4).
 - **Auto exposure** made for planets: short exposures, then just enough gain.
+- **Every object remembers its settings**: pick Jupiter and the exposure, gain, image size, binning and bit depth of
+  its last recording come back, for this camera and this telescope or Barlow. There are no profiles to manage.
+  Each camera keeps its own gain, offset, white balance and USB settings.
 - **Live view zoom** in percent of the camera's pixels (100 % = one camera pixel per screen pixel) from
   12.5 % to 1600 % and Fit, around the mouse pointer, with drag to pan; the zoom and the sky per screen
   pixel shown in the corner. Double-click: Fit ↔ 100 %.

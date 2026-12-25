@@ -113,7 +113,7 @@ def test_window_settings_round_trip(qapp_or_skip):
     w.close()
 
     s = Settings.load()
-    assert s.gain == 321 and s.exposure_ms == pytest.approx(7.5)
+    assert s.camera_settings[s.camera_choice]["gain"] == 321 and s.exposure_ms == pytest.approx(7.5)
     assert s.roi_size == "320x240" and s.stretch and s.target == "Saturn"
     assert s.lock_kp == pytest.approx(0.4) and s.focus_metric == "fft"
 

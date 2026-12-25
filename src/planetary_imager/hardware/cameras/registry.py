@@ -10,8 +10,9 @@ Modules are imported only when used, so a missing SDK or a driver error affects 
 
 Settings: ``camera_choice`` is the chosen camera's key (``CameraRef.key``: backend and serial number, or the
 model when the camera has no serial) and ``camera_model`` its model (some makers tell the serial number only
-once the camera is open: ``remembered``), ``sdk_paths[vendor]`` another copy of a maker's library to use,
-``camera_params[backend]`` a backend's own settings (the INDI server's address ...).
+once the camera is open: ``remembered``), ``camera_settings[key]`` a camera's own gain, offset ...,
+``sdk_paths[vendor]`` another copy of a maker's library to use, ``camera_params[backend]`` a backend's own
+settings (the INDI server's address ...).
 """
 from __future__ import annotations
 
@@ -212,11 +213,21 @@ def legacy_key(choice: str) -> str:
     return choice
 
 
+CONTROLS = ("gain", "offset", "wb_r", "wb_b", "bandwidth", "high_speed")  # kept per camera (settings.camera_settings)
+
+
 def migrate(settings) -> None:
     """Bring older settings to the keys and the per-maker library paths."""
     settings.camera_choice = legacy_key(settings.camera_choice or "") or "sim:ASI178MC"
     if settings.camera_choice.startswith("sim:") and getattr(settings, "controls_backend", "") == "zwo":
         settings.controls_backend = "sim"  # (saved as ZWO's until 0.1.0: tried on the simulator, not for a camera)
+    if getattr(settings, "controls_backend", ""):  # one set of controls for all cameras: it is the last one's
+        old = {k: getattr(settings, k) for k in CONTROLS if getattr(settings, k) is not None}
+        if old and settings.controls_backend == settings.camera_choice.partition(":")[0]:
+            settings.camera_settings.setdefault(settings.camera_choice, old)
+        settings.controls_backend = ""
+        for k in CONTROLS:
+            setattr(settings, k, None)
     if getattr(settings, "guide_cal_camera", ""):
         settings.guide_cal_camera = legacy_key(settings.guide_cal_camera)
     paths = dict(getattr(settings, "sdk_paths", None) or {})

@@ -578,6 +578,7 @@ class SetupPanel(Panel):
         # real Barlow is set as an error against the Setup tab's: that error now shrinks to what is left)
         real = sky.optics.focal_mm * (1 + sky.optics.barlow_error_pct / 100) if sky is not None else None
         self.barlow.setValue(barlow)  # (sets it, and everything that uses the scale starts afresh)
+        self.win.capture.same_telescope()  # (only its number is better known: the picture is the same)
         if sky is not None:
             sky.optics.barlow_error_pct = round((real / self.ctx.settings.effective_focal_mm - 1) * 100, 2)
             self.win.simulator.show_optics()
@@ -592,6 +593,7 @@ class SetupPanel(Panel):
         s = self.ctx.settings
         s.aperture_mm, s.focal_mm, s.barlow = self.aperture.value(), self.focal.value(), self.barlow.value()
         self.win.apply_optics()
+        self.win.capture.optics_changed()
         self._show()
         self._show_measured()
 

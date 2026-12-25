@@ -2,6 +2,7 @@
 being imaged and where the recordings go."""
 from __future__ import annotations
 
+import datetime as dt
 import logging
 import math
 import threading
@@ -15,6 +16,7 @@ from PySide6.QtWidgets import (
     QPushButton, QSlider, QStyle, QVBoxLayout, QWidget,
 )
 
+from ...capture import object_memory
 from ...capture.engine import RecordSpec
 from ...bodies.catalog import BODIES, ORDER, by_name
 from ...config import resolve_out_dir
@@ -47,18 +49,6 @@ def telescope_text(s) -> str:
     if abs((s.barlow or 1.0) - 1.0) > 1e-6:
         txt += f" ({s.focal_mm:.0f}mm x{s.barlow:g})"
     return txt
-
-
-def controls_family(camera_key: str) -> str:
-    """Cameras whose gain, offset, white balance and bandwidth mean the same: the ToupTek-made brands share one
-    SDK. (The simulator's scales are ZWO's, but values tried on it are not for a real camera.)"""
-    backend = camera_key.split(":", 1)[0]
-    if backend == "":
-        return "zwo"
-    from ...hardware.cameras.registry import BACKENDS
-
-    b = BACKENDS.get(backend)
-    return "touptek" if b is not None and b.module == ".touptek" else backend
 
 
 class CapturePanel(Panel):
@@ -146,6 +136,11 @@ class CapturePanel(Panel):
         self._margin_timer.setSingleShot(True)
         self._margin_timer.setInterval(300)
         self._margin_timer.timeout.connect(lambda: self._stab(reapply=self.crop.isChecked()))
+        # another telescope or Barlow: the object's settings for it, once the number typed or clicked is final
+        self._optics_timer = QTimer(self)
+        self._optics_timer.setSingleShot(True)
+        self._optics_timer.setInterval(1000)
+        self._optics_timer.timeout.connect(self._optics_settled)
         self.crop.toggled.connect(lambda _: self._stab(reapply=True))
         self.margin.valueChanged.connect(lambda _: self._margin_timer.start())
         self.keeper.toggled.connect(lambda _: self._stab(reapply=False))
@@ -395,7 +390,8 @@ class CapturePanel(Panel):
                        "of the preview: a simulation of it as it looks now (phase, axis, moons, the Great Red "
                        "Spot, today's sunspots), turned and mirrored like your camera shows it, with facts such "
                        "as its size, altitude and how long you can capture before its rotation blurs the "
-                       "detail.\nPicking one also fills in the target name and Planet or Surface.\n"
+                       "detail.\nPicking one also fills in the target name and Planet or Surface, and sets the "
+                       "exposure, gain and image size it was last recorded with (with this camera and telescope).\n"
                        "Generic: any other object (no Object view).")
         tip(self.object_view, "Show the Object view in the top right corner of the preview (when a planet, the "
                               "Moon or the Sun is picked as the object, at the top left).")
@@ -489,49 +485,40 @@ class CapturePanel(Panel):
             self.win.log(f"{name}: {e}")
 
     _loading = False
-    _camera_values = False  # the camera widgets hold a camera's values (connected this session)
+    _camera_key = ""  # the connected camera (CameraRef.key): the camera widgets hold its values
 
     def on_connected(self) -> None:
         cam = self.ctx.camera
         self.show_sensor()
         if cam is None:
+            self._keep_camera_values(self.ctx.settings)
+            self._camera_key = ""
             return
         s = self.ctx.settings
+        self._recordings = self.ctx.engine.recordings
         self._loading = True
         try:
             ctr = cam.controls()
             self._missing = tuple(w for name, w in (
                 ("exposure", self.exp), ("gain", self.gain), ("offset", self.offset), ("wb_r", self.wb_r),
                 ("wb_b", self.wb_b), ("bandwidth", self.bw), ("high_speed", self.hs)) if name not in ctr)
-            # the values saved last session are pushed to the camera; without one, show the camera's own.
-            # Gain, offset, white balance and bandwidth only to a camera of the same kind (each maker has its
-            # own scale); the exposure is the same everywhere
-            same = controls_family(s.controls_backend or "zwo") == controls_family(s.camera_choice)
-            saved = {"exposure": None if s.exposure_ms is None else s.exposure_ms * 1000,
-                     "gain": s.gain if same else None, "offset": s.offset if same else None,
-                     "wb_r": s.wb_r if same else None, "wb_b": s.wb_b if same else None,
-                     "bandwidth": s.bandwidth if same else None}
+            # the values this camera had last are pushed to it; without one, show the camera's own. Gain, offset,
+            # white balance and bandwidth are its own (even one maker's cameras have other ranges, and good
+            # values); the exposure is the same everywhere
+            own = (s.camera_settings.get(s.camera_choice)  # (by its model: saved before its serial number was known)
+                   or s.camera_settings.get(f"{s.camera_choice.partition(':')[0]}:{s.camera_model}") or {})
+            saved = {**own, "exposure": None if s.exposure_ms is None else s.exposure_ms * 1000}
             for name, w, scale in (("exposure", self.exp, 1000), ("gain", self.gain, 1), ("offset", self.offset, 1),
                                    ("wb_r", self.wb_r, 1), ("wb_b", self.wb_b, 1), ("bandwidth", self.bw, 1)):
                 c = ctr.get(name)
                 if c is None:
                     continue
                 w.setRange(c.min / scale, c.max / scale)
-                v = saved[name]
-                if v is not None and c.writable:
-                    v = int(min(max(v, c.min), c.max))
-                    try:
-                        cam.set_control(name, v)
-                    except Exception as e:  # noqa: BLE001
-                        self.win.log(f"{name}: {e}")
+                self._push(name, saved.get(name))
                 w.setValue(cam.get_control(name) / scale)
             self.bw.setSuffix(" %" if ctr.get("bandwidth") and ctr["bandwidth"].unit == "%" else "")
             if "high_speed" in ctr:
-                if s.high_speed is not None and same:
-                    try:
-                        cam.set_control("high_speed", int(s.high_speed))
-                    except Exception as e:  # noqa: BLE001
-                        self.win.log(f"high_speed: {e}")
+                self._push("high_speed", saved.get("high_speed"))
                 self.hs.setChecked(bool(cam.get_control("high_speed")))
             self.bin.clear()
             self.bin.addItems([str(b) for b in cam.info.bins])
@@ -545,12 +532,130 @@ class CapturePanel(Panel):
         finally:
             self._loading = False
         self.show_locked()
-        self._camera_values = True
+        self._camera_key = s.camera_choice
         if s.roi_size is not None:
             self.apply_roi(keep_position=False)  # last session's ROI size, binning and bit depth, centred
+        self._recall()
+
+    def _push(self, name: str, v: float | None) -> None:
+        """Send a value kept in the settings to the camera, within the range it has now."""
+        cam = self.ctx.camera
+        c = cam.controls().get(name)
+        if v is None or c is None or not c.writable:
+            return
+        try:
+            cam.set_control(name, c.clamp(v))
+        except Exception as e:  # noqa: BLE001
+            self.win.log(f"{name}: {e}")
+
+    def _keep_camera_values(self, s) -> None:
+        """The connected camera's values into the settings: for this camera, and the exposure for every one."""
+        if not self._camera_key:  # (only values that came from, or went to, a camera)
+            return
+        s.exposure_ms = self.exp.value()
+        s.camera_settings[self._camera_key] = {
+            **{name: int(w.value()) for name, w in (("gain", self.gain), ("offset", self.offset), ("wb_r", self.wb_r),
+                                                    ("wb_b", self.wb_b), ("bandwidth", self.bw))
+               if w not in self._missing},
+            **({} if self.hs in self._missing else {"high_speed": int(self.hs.isChecked())})}
+
+    # ------------------------------------------------------------------ each object's own settings
+    _recordings = 0  # the engine's recordings seen by _note_recording()
+    _recall_due = False  # an object was picked while recording: its settings wait for the end
+    _as_recorded = False  # exposure and gain are the picked object's, from its last recording with this telescope
+    _optics = (0.0, 0.0)  # the telescope that _recall() was last asked for
+
+    def _optics_now(self) -> tuple[float, float]:
+        s = self.ctx.settings
+        return s.effective_focal_mm, s.aperture_mm
+
+    def _note_recording(self) -> None:
+        """A recording has started: remember for its object what it is taken with (locked until it ends)."""
+        ctx, s = self.ctx, self.ctx.settings
+        eng, cam = ctx.engine, ctx.camera
+        if eng is None or cam is None or eng.recordings == self._recordings:
+            return
+        self._recordings = eng.recordings
+        body = "moon" if ctx.mosaic is not None and ctx.mosaic.active else s.target_body
+        if not body or not self._camera_key:  # (Generic: any object, each with its own brightness)
+            return
+        size, binning = self.applied_roi or (f"{cam.roi.w}x{cam.roi.h}", cam.roi.bin)
+        new = object_memory.ObjectMemory(
+            self._camera_key, body, *self._optics_now(), exposure_ms=self.exp.value(),
+            gain=None if self.gain in self._missing else int(self.gain.value()), roi_size=size, binning=binning,
+            bit_depth=16 if self.bits.currentIndex() == 1 else 8, date=dt.date.today().isoformat())
+        if object_memory.remember(s.object_settings, new):
+            s.save()  # (at once: the night's work is not lost with the program)
+
+    def _busy(self) -> bool:
+        """The settings may not change by themselves: also between the captures of a running sequence, which stay
+        those of its object. (While it waits for good seeing it follows the object picked.)"""
+        seq = self.ctx.sequencer
+        return bool(self.locked()) or (seq is not None and seq.active and seq.state != "seeing")
+
+    def _recall(self, other_telescope: bool = False) -> None:
+        """The object, the camera or the telescope changed: set what this object was last recorded with. Never recorded
+        with this camera: nothing changes. Only with another telescope: a start for the new one, except when the
+        telescope is what changed (other_telescope): then what is set now is the better start."""
+        self._as_recorded = self._recall_due = False
+        s, optics = self.ctx.settings, self._optics_now()
+        self._optics = optics
+        if not self._camera_key or not s.target_body:
+            return
+        if self._busy():
+            self._recall_due = True
+            return
+        m = object_memory.recall(s.object_settings, self._camera_key, s.target_body, optics)
+        if m is None:
+            return
+        name, now = BODIES[s.target_body].name, object_memory.optics_text(optics)
+        same = object_memory.same_optics(m.optics, optics)
+        if other_telescope and not same:
+            self.win.log(f"{name}: not recorded at {now} yet. Press Auto once and check the image size")
+            return
+        if self.exposure_fixed() and abs(m.exposure_ms - self.exp.value()) > 0.001:
+            self.set_exposure_fixed(False)
+        self._use_size(m.roi_size, m.binning, m.bit_depth)
+        self._ae_once, self._ae = False, None  # (an Auto once still running was for the settings before)
+        self._push("exposure", m.exposure_ms * 1000)
+        self._push("gain", m.gain)
+        self._show_camera_values()
+        self._as_recorded = same
+        self.win.log(f"{name}: {m.text()}, as recorded{m.when()}" + ("" if same else (
+            f" at {object_memory.optics_text(m.optics)} (now {now}). Press Auto once and check the image size")))
+
+    def _use_size(self, size: str, binning: int, bit_depth: int) -> None:
+        """The image size, binning and bit depth, as if picked from the lists; nothing when they are set already."""
+        bits = 1 if bit_depth == 16 else 0
+        if ((size, binning) == self.applied_roi and bits == self.bits.currentIndex()
+                or self.roi_combo.findText(size) < 0 or self.bin.findText(str(binning)) < 0):
+            return
+        self._show_size(size, binning)
+        self.bits.blockSignals(True)  # (one change of the camera, not two)
+        self.bits.setCurrentIndex(bits)
+        self.bits.blockSignals(False)
+        self._size_picked()
+
+    def optics_changed(self) -> None:
+        """The telescope or the Barlow on the Setup tab was changed (perhaps not for the last time)."""
+        self._optics_timer.start()
+
+    def _optics_settled(self) -> None:
+        if self.ctx.camera is None or object_memory.same_optics(self._optics, self._optics_now()):
+            return
+        if self._busy():
+            self._optics_timer.start()
+            return
+        self._recall(other_telescope=True)
+
+    def same_telescope(self) -> None:
+        """The Setup tab's numbers were corrected; nothing changed on the telescope."""
+        self._optics_timer.stop()
+        self._optics = self._optics_now()
 
     def store_settings(self, s) -> None:
         """Copy this tab's values into the settings (saved by the main window)."""
+        self._note_recording()  # (one started just before the window closes)
         s.target = self.target.text()
         s.object_type = self.object_type()
         s.target_body = self.body_key()
@@ -559,13 +664,7 @@ class CapturePanel(Panel):
         s.debayer_on_save = self.debayer.isChecked()
         s.ae_max_exposure_ms = self.ae_max.value()
         s.ae_target = self.ae_target.value() / 100
-        if self._camera_values:  # only values that came from (or went to) a camera
-            s.controls_backend = controls_family(s.camera_choice)
-            s.exposure_ms = self.exp.value()
-            s.gain, s.offset = int(self.gain.value()), int(self.offset.value())
-            s.wb_r, s.wb_b, s.bandwidth = int(self.wb_r.value()), int(self.wb_b.value()), int(self.bw.value())
-            if self.hs not in self._missing:
-                s.high_speed = self.hs.isChecked()
+        self._keep_camera_values(s)
         s.bit_depth = 16 if self.bits.currentIndex() == 1 else 8
         if self.applied_roi is not None:
             s.roi_size, s.binning = self.applied_roi
@@ -650,7 +749,9 @@ class CapturePanel(Panel):
 
     def set_body(self, key: str, announce: bool = True, fill_name: bool = True, follow_sim: bool = True) -> None:
         """Pick the object: the target name, Planet or Surface, the simulator's sky (when simulating) and the
-        Object view follow."""
+        Object view follow, and the camera gets what the object was last recorded with."""
+        self._note_recording()  # (still the previous object's)
+        was_body = self.ctx.settings.target_body
         i = self.body.findData(key or "")
         self.body.setCurrentIndex(max(i, 0))
         key = self.body_key()
@@ -676,6 +777,8 @@ class CapturePanel(Panel):
                 self.win.log("⚠ The Sun: only with a certified solar filter over the front of the telescope "
                              "(and the finder covered). Never look through the eyepiece without one.")
         self.win.body_changed(key, sync_sim=follow_sim)
+        if key != was_body:
+            self._recall()
         self.first_picture()
         if self.ctx.engine is not None and not self.ctx.engine.recording:
             self.ctx.engine.new_object()
@@ -853,7 +956,7 @@ class CapturePanel(Panel):
         self.win.show_recording()
         self.adv_b.setText("Measure best exposure")
         cam = self.ctx.camera
-        if cam is not None and self._camera_values:
+        if cam is not None and self._camera_key:
             self._loading = True  # (the burst set the exposure back on the camera: show it)
             self.exp.setValue(cam.get_control("exposure") / 1000)
             self._loading = False
@@ -916,8 +1019,9 @@ class CapturePanel(Panel):
     def first_picture(self, connected: bool = False) -> None:
         """The simulator shows another object (or is just connected): take the area in the middle of the sensor,
         where the object is, and press Auto once for the user, so that the first picture is neither burnt out nor
-        black (Venus and Uranus differ by a factor of thousands). Not with a real camera: the telescope may not
-        point at the object yet, and on empty sky Auto ends at the highest gain."""
+        black (Venus and Uranus differ by a factor of thousands). Not when the object has just got the settings of its
+        last recording. Not with a real camera: the telescope may not point at the object yet, and on empty sky Auto
+        ends at the highest gain."""
         eng, cam, scene = self.ctx.engine, self.ctx.camera, self.ctx.settings.sim_scene
         if self.ctx.sky is None or eng is None or self.locked() or (scene == self._picture_of and not connected):
             return
@@ -925,7 +1029,7 @@ class CapturePanel(Panel):
         middle = cam.centered_roi(cam.roi.w, cam.roi.h, None, None, cam.roi.bin)
         if (middle.x, middle.y) != (cam.roi.x, cam.roi.y):  # (it follows a drifting object)
             eng.set_roi(middle)
-        if not self.exposure_fixed():
+        if not self.exposure_fixed() and not self._as_recorded:
             self._ae_start_once()
             self._ae_skip = 8  # (the next previews may still show the previous object)
 
@@ -1012,6 +1116,10 @@ class CapturePanel(Panel):
     def on_tick(self) -> None:
         eng = self.ctx.engine
         self._advice_tick()
+        self._note_recording()
+        if self._recall_due and not self._busy():
+            self._recall()
+            self.first_picture()
         self.show_locked()
         recording = eng is not None and eng.recording
         self.adv_b.setEnabled(not recording or self._advising is not None)

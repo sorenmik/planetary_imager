@@ -159,16 +159,22 @@ class Settings:
     mosaic_expose_brightest: bool = True  # set the (fixed) exposure on the brightest tile first
     adc_always_arrow: bool = False  # draw the ADC dispersion arrow on the preview whatever tab is open
 
-    # camera controls, pushed to the camera on connect (None = keep the camera's own value). Only exposure is
-    # pushed to a camera of another kind than controls_backend's: gain, offset ... use each maker's own scale
-    controls_backend: str = ""
+    # camera controls, pushed to the camera on connect (without one: the camera keeps its own value). The exposure
+    # means the same on every camera; the others are kept per camera (CameraRef.key): gain, offset, wb_r, wb_b,
+    # bandwidth, high_speed
     exposure_ms: float | None = None
+    camera_settings: dict = field(default_factory=dict)
+    # what each object was last recorded with, per camera and telescope (capture.object_memory), the newest last
+    object_settings: list = field(default_factory=list)
+    # older settings: one set of controls for all cameras (read once into camera_settings)
+    controls_backend: str = ""
     gain: int | None = None
     offset: int | None = None
     wb_r: int | None = None
     wb_b: int | None = None
     bandwidth: int | None = None
     high_speed: bool | None = None
+
     bit_depth: int = 8
     # region of interest last applied (None = camera default) and stabilising
     roi_size: str | None = None

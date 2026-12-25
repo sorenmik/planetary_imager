@@ -413,18 +413,20 @@ def test_legacy_settings_are_migrated():
     assert s.camera_choice == "sim:ASI178MC"
 
 
-def test_values_tried_on_the_simulator_are_not_for_a_real_camera():
-    from planetary_imager.gui.tabs.capture import controls_family
-
-    assert controls_family("sim:ASI178MC") != controls_family("zwo:ASI120MM") == controls_family("")
-    assert controls_family("altaircam:X") == controls_family("toupcam:Y")
-    s = Settings()
-    s.camera_choice, s.controls_backend = "sim:ASI178MC", "zwo"  # as saved before
+def test_older_camera_values_go_to_the_camera_they_are_from():
+    """There was one set of gain, offset ... for all cameras: it belongs to the one used last."""
+    s = Settings(camera_choice="zwo:ASI120MM", controls_backend="zwo", gain=80, offset=5, high_speed=True)
     registry.migrate(s)
-    assert s.controls_backend == "sim"
-    s.camera_choice, s.controls_backend = "zwo:ASI120MM", "zwo"
+    assert s.camera_settings == {"zwo:ASI120MM": {"gain": 80, "offset": 5, "high_speed": True}}
+    assert (s.controls_backend, s.gain, s.high_speed) == ("", None, None)
+    registry.migrate(s)  # (at every start)
+    assert s.camera_settings["zwo:ASI120MM"]["gain"] == 80
+    s = Settings(camera_choice="sim:ASI178MC", controls_backend="zwo", gain=300)  # tried on the simulator
     registry.migrate(s)
-    assert s.controls_backend == "zwo"
+    assert s.camera_settings == {"sim:ASI178MC": {"gain": 300}}
+    s = Settings(camera_choice="qhy:QHY5III462C", controls_backend="zwo", gain=300)  # chosen, not yet connected
+    registry.migrate(s)
+    assert s.camera_settings == {}
 
 
 def test_settings_file_migrates(tmp_path):

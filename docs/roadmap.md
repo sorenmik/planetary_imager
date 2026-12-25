@@ -11,7 +11,7 @@ is [not planned](#not-planned).
 
 1. [Done](#1-done)
 2. [Next: more equipment](#2-next-more-equipment)
-3. [Filters and settings per target](#3-filters-and-settings-per-target)
+3. [Filters](#3-filters)
 4. [The Sun](#4-the-sun)
 5. [Capture quality](#5-capture-quality)
 6. [Smaller items](#6-smaller-items)
@@ -48,6 +48,7 @@ Version 0.1.0:
 * Exposure advice from a one-second burst (the exposure that keeps the most detail in tonight's seeing, with a Use button)
 * The stack's S/N while recording and a frame log (`.csv`) beside each SER file
 * A jet-stream forecast in the Object view (off by default; data from Open-Meteo)
+* Each object's own settings: exposure, gain, ROI, binning and bit depth of its last recording, per camera and telescope
 
 ## 2. Next: more equipment
 
@@ -63,14 +64,13 @@ against simulated SDKs and devices only, so trying them on real equipment comes 
 | **Testing with real mounts** | Try the built-in mount drivers on real Sky-Watcher, Celestron, iOptron, ZWO and Meade mounts, and ASCOM with real drivers ([details](design.md#mounts)). | They are written from the makers' documents and tested against simulated controllers so far. |
 | **Motorised focusers** | ASCOM, INDI and OnStep's focuser commands. Then an automatic focus run driven by the [focus meter](design.md#10-focus-helper), and buttons to step in and out from the Focus tab. | Focusing by hand shakes the telescope. The focus meter is ready to drive a focuser. |
 
-## 3. Filters and settings per target
+## 3. Filters
 
 | Item | What | Why |
 |---|---|---|
 | **Filter wheels** | ZWO EFW natively; other wheels through ASCOM and INDI. A filter list with names. The filter goes into the file name and the `.txt` file (`2026-12-20-2112_4-Jupiter-R.ser`). | Needed for mono imaging, and to keep track of which capture is which when WinJUPOS combines R, G and B. |
-| **Settings per filter** | Exposure, gain and a focus offset for each filter, applied when the filter changes. | Each filter passes a different amount of light and may focus at a different position. |
+| **Settings per filter** | Exposure, gain and a focus offset for each filter, applied when the filter changes. Each object's own settings (already remembered per camera and telescope) then count per filter too. | Each filter passes a different amount of light and may focus at a different position. |
 | **Filter sequences** | Record through a list of filters in turn (R, G, B · IR, R, G, B · CH4 …) and repeat it every X minutes, on the Sequence tab. | The usual way to capture a planet in colour with a mono camera, and the input WinJUPOS derotation expects. |
-| **Settings per target** | Profiles: camera, ROI, exposure, gain, display and filter settings saved for each target (Jupiter, Mars, the Moon, the Sun in H-alpha …). Picking the object loads its profile. | Today the settings are shared by all targets, so they have to be set again when switching from Jupiter to Saturn. |
 
 ## 4. The Sun
 

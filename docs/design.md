@@ -257,6 +257,7 @@ src/planetary_imager/
     recording.py          Recording: its queue, limits and writer thread; RecordingFile: one SER file with .csv and .txt
     stabilizer.py         software crop + hardware ROI recentring (planet / surface)
     sequencer.py          N frames / T seconds, repeats
+    object_memory.py      what each object was last recorded with, per camera and telescope
     naming.py             WinJUPOS-style file names + sidecar text file
   control/
     guiding.py            calibration, position sources, LockOn closed loop
@@ -948,8 +949,22 @@ burst changes the exposure. Between the captures of a timelapse they are free ag
 
 **The simulator's first picture** (`CapturePanel.first_picture`): when it is connected or shows another
 object, the area read goes back to the middle of the sensor and *Once* runs by itself, as the objects differ
-by a factor of thousands. A real camera keeps its settings: the telescope may not point at the object yet,
-and on empty sky auto exposure ends at the highest gain.
+by a factor of thousands. Not when the object has just got the settings of its last recording (below). A real
+camera keeps its settings: the telescope may not point at the object yet, and on empty sky auto exposure ends at
+the highest gain.
+
+**Each object's own settings** (`capture/object_memory.py`, Qt-free; `Settings.object_settings`): exposure, gain,
+ROI size, binning and bit depth of its last recording, one memory per object, camera (`CameraRef.key`) and
+telescope (effective focal length and aperture, the same up to a ratio of 1.10).
+* *Written* by `CapturePanel._note_recording` when `CaptureEngine.recordings` has gone up (the slow tick, and before
+  the object changes). The values are locked during the recording, so they are the file's. A recording is the sign
+  that they were good; values used for finding or focusing never get in. A Moon mosaic's tiles count for the Moon.
+* *Read* by `CapturePanel._recall` when the object changes, a camera connects, or the Setup tab's telescope has
+  been left alone for a second and is another one. While something records or a sequence runs it waits for the end
+  (`_busy`); while a capture waits for good seeing it does not, because that capture follows the object picked.
+* Without a memory for this telescope, the newest one with this camera is the start when an object is picked. When
+  only the telescope changed, the values set now stay. Both messages ask for *Auto once*.
+* Using a measured Barlow factor loads nothing (`same_telescope`): the picture has not changed.
 
 **Fixed exposure** (`AutoExposureSettings.fixed_exposure`; the Capture tab's *Exposure: Fixed*, set by
 the exposure advice's **Fix**): the exposure is left as it is, also beyond the maximum, and the whole
@@ -2288,8 +2303,10 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
   recordings to `recordings_dir()`: the user's Videos folder, unless OneDrive synchronises it. Running from
   source, both are the repository. `PLANETARY_IMAGER_DIR` replaces `user_dir()` (the build's smoke test uses it).
 * **Settings** are saved to `config/settings.json` in `user_dir()`:
-  on close, and at once after a lock-on calibration or screw learning. Camera controls and
-  the last applied ROI are pushed to the camera on connect; the lock-on calibration is restored when the
+  on close, and at once after a lock-on calibration, screw learning or a new memory of an object's settings
+  (section 8). On connect the camera gets its own gain, offset, white balance, bandwidth and high speed
+  (`camera_settings`, by `CameraRef.key`), the last exposure and the last applied ROI, and then the
+  object's own settings; the lock-on calibration is restored when the
   same camera and the same kind of mount connect. Mount settings are kept per kind
   (`mount_params`); older settings files are migrated on load.
 
@@ -2337,6 +2354,7 @@ keeps them away from the real `config/settings.json`):
 | `test_recording.py` | the pieces of a recording without a camera or an engine: limits, cuts and a full queue; one file's name, contents and clean-up; an error at any step |
 | `test_recording_ends.py` | a recording ends with a readable file and a reason: a full disk, a file held by another program, a refused ROI move; what waiting frames keep in memory |
 | `test_engine.py`, `test_settings_persist.py` | capture engine, recording, sequencer, a capture cut into files (none lost between them, until stopped); each capture of a sequence waiting for good seeing, stopped or let go while it waits; settings saved and restored, and taken over from an older version; the downloaded program keeps nothing in its own folder |
+| `test_object_memory.py` | each object's own settings: per camera and telescope, kept only from recordings, back after picking the object, connecting, restarting or changing the Barlow, not during a recording; each camera's own gain and offset |
 | `test_onstep.py`, `test_lx200.py` | OnStep, ZWO AM and Meade drivers ↔ the fake LX200 server in each dialect (parsing, low precision, GoTo, pulses in pieces or as timed moves, tracking, site, pier side, errors) |
 | `test_nexstar.py`, `test_ioptron.py`, `test_synscan.py` | Celestron, iOptron, Sky-Watcher ↔ their fake devices: identify, coordinates, GoTo, pulses in each sky direction (and the fallbacks for old firmware), tracking, moves; Sky-Watcher's model (round trip, home, south), a fresh controller, alt-az refused |
 | `test_cameras.py`, `camera_contract.py` | the same contract on every camera driver (simulator; ZWO, Player One, QHY, SVBONY and ToupTek against fake SDKs; ASCOM, Alpaca and INDI against fake devices): controls, gain in dB, ROI rules, 8/16 bit, Bayer phase after moves; 16-bit alignment, disconnects, the registry and scan, settings migration, the library search order, the SDK store (hash check, unsafe paths), FITS and ImageBytes |

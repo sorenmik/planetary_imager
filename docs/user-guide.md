@@ -209,12 +209,32 @@ of its own and start it: it finds your settings by itself. The old folder can th
   Typing a body's name as the target (*Jupiter*, *jup IR*, *Moon*) also picks it as the object.
   Raw Bayer (the default) is the best input for stacking programs. A mono camera's frames are always saved
   as they are (there is nothing to debayer), so the choice is greyed out.
+* **Every object remembers its settings**, by itself (see [below](#each-objects-own-settings)).
 * **Display**: stretch, gamma, the legend, **Object view** on or off, and **Clipping**: clipped
   (over-exposed) areas get moving red stripes in the live view, so you see at once where detail is lost.
   They are found on the camera's own values, before the stretch and gamma, so only real over-exposure is
   marked, and a single clipped pixel still shows when the image is shown smaller. Below the histogram:
   the peak level and how many pixels are clipped (orange when any are), with their share of the object.
   A pixel counts as clipped at 98.5 % of full scale or more.
+
+### Each object's own settings
+
+Pick Jupiter and it comes back **the way you last recorded it** with this camera and telescope: exposure, gain,
+size of the region of interest, binning and bit depth. The messages say what was set: *Jupiter: 5 ms, gain 300,
+640x480, as recorded on 12 December*. It is a start: the air and the planet's height change, so press **Auto once**
+when the picture is too dark or too bright.
+
+* They are remembered **when a recording starts**. What you set only to find the planet or to focus is not
+  remembered, and neither is a change you did not record with.
+* They are set when you pick the object, connect the camera, or change the telescope or the Barlow on the Setup tab.
+  Never during a recording or a running sequence: then they wait for its end.
+* **Another telescope or Barlow** has its own memory, so tell the Setup tab when you put a Barlow in. Focal lengths
+  within 10 % count as the same. The first time, the message asks you to press *Auto once* and to check the image
+  size.
+* An object you never recorded with this camera changes nothing. *Generic* remembers nothing, as it can be any object.
+* The filter is not part of it: after a change of filter, press *Auto once*.
+
+Offset, white balance, USB bandwidth and high speed belong to the camera: each camera keeps its own, and its last gain.
 
 ### Exposure advice
 
@@ -659,7 +679,8 @@ the solved path) are saved next to the SER files, to help with stitching (Micros
 
 Active when a simulated camera is connected. **Scene**: Jupiter, Saturn, Mars, Venus, Mercury, Uranus,
 Neptune, the Moon, the Sun or a star. It follows the object picked in the toolbar (and picks it), and the
-exposure and gain are set for it once (with a real camera, press **Auto once** when the object is in view).
+exposure and gain are set for it once, unless [its own settings](#each-objects-own-settings) come back (with a real
+camera, press **Auto once** when the object is in view).
 The planets and the Sun are drawn as they really look at the **date and time** set here: Jupiter turns
 (the Great Red Spot comes round) and its moons move, with their shadows; Saturn's rings are tilted as on
 that date; the Sun shows today's sunspots once its image has been downloaded. The Moon is the real Moon
@@ -776,9 +797,9 @@ Running from source, all of it is in the repository folder instead: `images/`, `
 the settings somewhere else, on a USB stick for example, set the environment variable `PLANETARY_IMAGER_DIR` to
 that folder.
 
-* **Settings**: camera controls, ROI, display, the tabs' options, the lock-on calibration and
-  the learned collimation screws. They are saved when the program closes, and at once after a
-  calibration. Settings that an older version kept next to the program are taken over on first start.
+* **Settings**: camera controls, ROI, [each object's own settings](#each-objects-own-settings), display, the
+  tabs' options, the lock-on calibration and the learned collimation screws. They are saved when the program
+  closes, and at once after a calibration or when an object's settings are remembered. Settings that an older version kept next to the program are taken over on first start.
   Each kind of mount keeps its own connection (port, address, driver) in `mount_params`, so switching
   between, say, a Sky-Watcher at home and a ZWO AM in the field needs no typing.
 * **Recordings** go to `<target>/<date>/` in the output folder.
