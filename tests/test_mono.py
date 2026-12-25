@@ -350,6 +350,7 @@ def test_moon_solver_on_mono_through_ir():
         pytest.skip("the Moon maps are not downloaded")
     sky = SimSky("moon", seed=4)
     sky.set_time(datetime(2026, 12, 21, 20, tzinfo=timezone.utc))
+    sky.MOON_RATE = 0.0  # it stands still while it is solved
     sky.optics.focal_mm = 1200.0
     sky.optics.drift_ra = sky.optics.drift_dec = 0.0
     sky.optics.focus_pos = sky.optics.best_focus

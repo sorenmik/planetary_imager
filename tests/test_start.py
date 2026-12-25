@@ -21,7 +21,11 @@ def app():
     return QApplication.instance() or QApplication([])
 
 
-def pump(app, seconds, until=lambda: False):
+def pump(app, seconds, until=None):
+    if until is None:
+        until = lambda: False  # noqa: E731
+    else:
+        seconds = max(seconds, 40)  # (as long as a busy computer may need)
     t = time.time()
     while time.time() - t < seconds and not until():
         app.processEvents()

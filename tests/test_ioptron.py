@@ -3,6 +3,7 @@ import time
 
 import pytest
 
+from conftest import check_pulse
 from planetary_imager.hardware.ioptron import IoptronMount
 from planetary_imager.hardware.mount import MountError
 from planetary_imager.hardware.sim.ioptron_server import FakeIoptronServer
@@ -55,13 +56,7 @@ def test_goto(iop):
 @pytest.mark.parametrize("direction", ["N", "S", "E", "W"])
 def test_pulses(iop, direction):
     m, sim, srv = iop
-    r0, d0 = sim.true_radec()
-    m.pulse_guide(direction, 400)
-    assert m.is_pulse_guiding()
-    time.sleep(0.5)
-    r1, d1 = sim.true_radec()
-    moved = {"N": (d1 - d0) * 3600, "S": (d0 - d1) * 3600, "E": (r1 - r0) * 54000, "W": (r0 - r1) * 54000}
-    assert moved[direction] == pytest.approx(0.5 * 15.041 * 0.4, rel=0.15)
+    check_pulse(m, sim, direction, 400)
     assert {"N": "ZE00400", "S": "ZC00400", "E": "ZS00400", "W": "ZQ00400"}[direction] in srv.log
 
 

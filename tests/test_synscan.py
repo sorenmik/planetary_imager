@@ -3,6 +3,7 @@ import random
 import time
 from datetime import timedelta
 
+import numpy as np
 import pytest
 
 from planetary_imager.hardware.mount import MountError
@@ -46,6 +47,20 @@ def _make(latitude=56.0, pier="E", **kw):
     m = SkyWatcherMount.udp(srv.host, srv.port, latitude=sky.latitude, longitude=sky.longitude,
                             lst=sky.sidereal_time)
     m.connect()
+    of_sim = sim.true_radec
+
+    def true_radec(t=None):
+        """Where the axes are now, and not at the server's last tick: on a busy computer that is a while ago, and the sky
+        went on by 15" a second."""
+        for _ in range(50):
+            srv.advance()
+            t0 = srv._t
+            at = of_sim(t)
+            if sky.clock() - t0 < 0.005:  # (not interrupted in between)
+                break
+        return at
+
+    sim.true_radec = true_radec
     return m, sim, srv
 
 
@@ -200,19 +215,22 @@ def test_north_is_the_same_all_around_the_pole(latitude):
 @pytest.mark.parametrize("direction", ["N", "S", "E", "W"])
 def test_how_long_a_pulse_is(sw, direction):
     m, sim, srv = sw  # (on the east side of the pier: north counts down)
-    s0 = (srv.axes[1].pos, srv.axes[2].pos)
+
+    def now():
+        with srv._lock:
+            srv.advance()
+            return np.array([srv._t, srv.axes[1].pos, srv.axes[2].pos])
+
+    start = now()
     m.pulse_guide(direction, 400)
-    assert m.is_pulse_guiding()
-    time.sleep(0.6)
-    assert not m.is_pulse_guiding()
+    assert m.is_pulse_guiding() or now()[0] - start[0] > 0.4
+    while m.is_pulse_guiding() and now()[0] - start[0] < 5:
+        time.sleep(0.002)
+    s, d_ra, d_dec = now() - start
+    assert s < 1.5  # (0.4 s, and what a busy computer takes to send the commands)
     rate = srv.cpr / 86164.1  # steps per second at 1x sidereal
-    d_ra = srv.axes[1].pos - s0[0] - rate * 0.6  # minus the tracking
-    d_dec = srv.axes[2].pos - s0[1]
-    want = 0.5 * rate * 0.4
-    if direction in "NS":
-        assert d_dec == pytest.approx(-want if direction == "N" else want, rel=0.25)
-    else:
-        assert d_ra == pytest.approx(want if direction == "W" else -want, rel=0.25)
+    d = {"N": -d_dec, "S": d_dec, "W": d_ra - rate * s, "E": rate * s - d_ra}[direction]  # (in RA minus the tracking)
+    assert 0.5 * rate * 0.4 * 0.97 < d < 0.5 * rate * s * 1.03
     assert srv.axes[1].running and srv.axes[1].tracking_mode and not srv.axes[2].running
 
 

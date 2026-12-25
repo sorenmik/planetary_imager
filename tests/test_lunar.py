@@ -260,6 +260,7 @@ def test_names_follow_a_small_noisy_image():
 
     sky = SimSky("moon", seed=1)
     sky.set_time(datetime(2026, 12, 21, 20, tzinfo=timezone.utc))
+    sky.MOON_RATE = 0.0  # it stands still while it is solved (3 px a second, a lot on a busy computer)
     sky.optics.drift_ra = sky.optics.drift_dec = 0.0
     sky.optics.focus_pos, sky.optics.seeing_fwhm = sky.optics.best_focus, 3.0
     sky.manual_offset = np.array([350.0, 200.0])
@@ -578,6 +579,7 @@ def test_tracker_on_a_small_field():
 
     sky = SimSky("moon", seed=4)
     sky.set_time(datetime(2026, 12, 21, 20, tzinfo=timezone.utc))
+    sky.MOON_RATE = 0.0  # it stands still while it is solved (3 px a second, a lot on a busy computer)
     sky.optics.drift_ra = sky.optics.drift_dec = sky.optics.pe_amplitude = 0.0
     sky.optics.focus_pos = sky.optics.best_focus
     sky.manual_offset = np.array([350.0, -250.0])
@@ -635,6 +637,7 @@ def test_tracker_after_big_moves():
 
     sky = SimSky("moon", seed=1)
     sky.set_time(datetime(2026, 12, 21, 20, tzinfo=timezone.utc))
+    sky.MOON_RATE = 0.0  # it stands still while it is solved (3 px a second, a lot on a busy computer)
     sky.optics.focal_mm = 2742.5
     sky.optics.drift_ra = sky.optics.drift_dec = sky.optics.pe_amplitude = 0.0
     sky.optics.focus_pos = sky.optics.best_focus

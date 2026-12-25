@@ -54,7 +54,7 @@ def _full_after(monkeypatch, frames):
     monkeypatch.setattr(SerWriter, "__init__", on_small_disk)
 
 
-def _wait(eng, seconds=15):
+def _wait(eng, seconds=60):
     t0 = time.time()
     while eng.recording and time.time() - t0 < seconds:
         time.sleep(0.02)

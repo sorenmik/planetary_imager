@@ -137,6 +137,9 @@ def _rig(scene, roi):
     eng = CaptureEngine(cam)
     eng.stabilizer.s.roi_keeper = False
     eng.start()
+    tap = eng.add_tap()
+    assert len(tap.frames(3, timeout=90)) == 3  # (the first picture takes a while: it draws the planet or the Moon)
+    eng.remove_tap(tap)
     return sky, m, cam, eng
 
 
@@ -211,7 +214,7 @@ def test_lock_on_lets_go_before_the_object_is_gone():
         lock = LockOn(eng, m, Calibration(-right), DiskSource(), (cam.info.max_width / 2 + 15, cam.info.max_height / 2),
                       LockSettings(interval_s=0.1))
         lock.start()
-        lock._thread.join(40)
+        lock._thread.join(120)
         assert not lock.active and lock.state == "let go" and "Calibrate again" in lock.why
         assert len(lock.history) <= 12 and np.hypot(*lock.error_px) < 400
         n = len(pulses)

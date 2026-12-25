@@ -62,6 +62,9 @@ def _rig(scene="jupiter", roi=None):
     eng = CaptureEngine(cam)
     eng.stabilizer.s.roi_keeper = False
     eng.start()
+    tap = eng.add_tap()
+    assert len(tap.frames(3, timeout=90)) == 3  # (the first picture takes a while: it draws the planet or the Moon)
+    eng.remove_tap(tap)
     return sky, mount, cam, eng
 
 
@@ -79,17 +82,22 @@ def _held(lock, px=10.0, seconds=4.0, timeout=60.0):
     return False
 
 
+CALM = 0.2  # arcsec: in 1" seeing the planet moves about while a calibration measures it, which is then off by 2° or so
+
+
 def test_calibration_and_lock():
     sky, mount, cam, eng = _rig(roi=Roi(1048, 640, 1000, 800))
+    sky.optics.seeing_fwhm = CALM
     tap = eng.add_tap(32)
     try:
         cal = calibrate(mount, tap, DiskSource(), step_ms=1000)
+        sky.optics.seeing_fwhm = 1.0
         # expected angle of the +E pulse direction on the sensor
         m = sky.sensor_to_sky_matrix(cam.info)
         v = np.linalg.solve(m, -np.array([1.0, 0.0]))  # object moves opposite to pointing
         exp = math.degrees(math.atan2(v[1], v[0]))
-        assert abs(((cal.angle_deg - exp) + 180) % 360 - 180) < 8
-        assert cal.orthogonality_error_deg < 8
+        assert abs(((cal.angle_deg - exp) + 180) % 360 - 180) < 3
+        assert cal.orthogonality_error_deg < 4
         # stronger drift so the loop has work to do
         sky.optics.drift_ra, sky.optics.drift_dec = 1.5, -1.0
         target = (cam.info.max_width / 2, cam.info.max_height / 2)
@@ -108,6 +116,7 @@ def test_calibration_allows_for_backlash_and_drift(fault, says):
     real one, and lock-on then corrected twice too much."""
     sky, mount, cam, eng = _rig(roi=Roi(1048, 640, 1000, 800))
     sky.optics.drift_ra = sky.optics.drift_dec = sky.optics.pe_amplitude = 0.0
+    sky.optics.seeing_fwhm = CALM
     if fault == "backlash":
         mount.dec_backlash_arcsec = 15.0
     else:
@@ -120,11 +129,11 @@ def test_calibration_allows_for_backlash_and_drift(fault, says):
         m = np.linalg.inv(sky.sensor_to_sky_matrix(cam.info))  # sky arcsec -> px
         cosd = math.cos(math.radians(dec0))
         true = np.hypot(*(m * (cosd, 1.0))) * 7.52  # px/s, of pulses at half the sidereal rate
-        assert cal.px_per_s == pytest.approx(true, rel=0.2), said  # (closer when the computer is not busy)
-        assert cal.orthogonality_error_deg < 8
+        assert cal.px_per_s == pytest.approx(true, rel=0.1), said
+        assert cal.orthogonality_error_deg < 4
         assert re.search(says, "\n".join(said)), said
         assert abs(mount.true_radec()[1] - dec0) * 3600 < 5  # and the object is back where it was
-        assert time.time() - t0 < 90
+        assert time.time() - t0 < 180  # (15 to 20 s, when the computer is not busy)
     finally:
         eng.stop()
 

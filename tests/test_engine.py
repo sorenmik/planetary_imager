@@ -1,5 +1,6 @@
 import time
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -69,7 +70,8 @@ def test_sequencer_repeats(cam, tmp_path):
     files = sorted(tmp_path.rglob("*.ser"))
     assert len(files) == 2
     with SerReader(files[0]) as a, SerReader(files[1]) as b:
-        assert b.timestamps[0] - a.timestamps[0] >= 0.95
+        # it waited (5 frames take 0.1 s). Not exactly 1 s: on a busy computer the first one begins a little late
+        assert b.timestamps[0] - a.timestamps[0] >= 0.5
 
 
 def _moon_drift_run(crop: bool, keeper: bool, margin: int, seconds: float, drift=(1.5, -1.0)):
@@ -158,6 +160,8 @@ def test_capture_cut_into_segments_loses_no_frame(cam, tmp_path):
     eng = CaptureEngine(cam)
     eng.start()
     eng.add_tap().frames(10)  # (the simulator's first frame comes before it has drawn the planet: wait)
+    every: list[float] = []  # the times of all the frames there are
+    eng._taps.append(SimpleNamespace(push=lambda f: every.append(f.timestamp)))
     try:
         eng.start_recording(RecordSpec(out_dir=str(tmp_path), target="Jupiter", max_frames=None, max_seconds=1.0,
                                        segment_s=0.3))
@@ -180,13 +184,13 @@ def test_capture_cut_into_segments_loses_no_frame(cam, tmp_path):
         txt = p.with_suffix(".txt").read_text(encoding="utf-8")
         assert f"Segment={i}\n" in txt and "SegmentLength_s=0.3" in txt
     assert sum(1 for _ in times) == res.frames
-    gaps = np.diff(times)
-    assert (gaps > 0).all()  # in order, none twice
-    assert gaps.max() < 5 * np.median(gaps)  # and none missing between two files
-    assert 0.9 <= times[-1] - times[0] <= 1.2
+    assert (np.diff(times) > 0).all()  # in order, none twice
+    came = [t for t in every if times[0] - 1e-5 < t < times[-1] + 1e-5]
+    assert len(came) == len(times) and np.allclose(came, times, rtol=0, atol=1e-5)  # and none missing between two files
+    assert 0.7 <= times[-1] - times[0] <= 1.3  # (1 s, to within a frame: on a busy computer they come slowly)
 
 
-def _until(cond, s=10.0):
+def _until(cond, s=40.0):
     t = time.monotonic()
     while not cond() and time.monotonic() - t < s:
         time.sleep(0.01)

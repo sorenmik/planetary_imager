@@ -3,6 +3,7 @@ import time
 
 import pytest
 
+from conftest import check_pulse
 from planetary_imager.hardware.mount import MountError
 from planetary_imager.hardware.nexstar import CelestronMount
 from planetary_imager.hardware.sim.mount import SimMount
@@ -54,25 +55,14 @@ def test_goto(cel):
 @pytest.mark.parametrize("direction", ["N", "S", "E", "W"])
 def test_aux_pulse_in_sky_directions(cel, direction):
     m, sim, _ = cel
-    r0, d0 = sim.true_radec()
-    m.pulse_guide(direction, 400)
-    time.sleep(0.5)
-    r1, d1 = sim.true_radec()
-    moved = {"N": (d1 - d0) * 3600, "S": (d0 - d1) * 3600, "E": (r1 - r0) * 54000, "W": (r0 - r1) * 54000}
-    assert moved[direction] == pytest.approx(0.5 * 15.041 * 0.4, rel=0.2)
+    check_pulse(m, sim, direction, 400)
 
 
 def test_pulse_on_old_motor_firmware_is_a_timed_move():
     m, sim, srv = _make(motor_version=(5, 7))
     try:
         assert not m.aux_guide
-        _, d0 = sim.true_radec()
-        m.pulse_guide("N", 300)
-        assert m.is_pulse_guiding()
-        time.sleep(0.45)
-        assert not m.is_pulse_guiding()
-        _, d1 = sim.true_radec()
-        assert (d1 - d0) * 3600 == pytest.approx(2 * 15.041 * 0.3, rel=0.25)
+        check_pulse(m, sim, "N", 300, 2 * 15.041, timed_by_us=True)
         assert srv.log[-1][3] == 36 and srv.log[-1][4] == 0  # the stop
     finally:
         m.disconnect()

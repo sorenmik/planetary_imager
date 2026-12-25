@@ -3,6 +3,7 @@ import time
 
 import pytest
 
+from conftest import check_pulse
 from planetary_imager.hardware.lx200 import MeadeMount, ZwoAmMount, format_dec_low, format_ra_low, parse_dec, parse_ra
 from planetary_imager.hardware.mount import MountError
 from planetary_imager.hardware.sim.mount import SimMount
@@ -57,12 +58,7 @@ def test_zwo_tracking_and_pulse(zwo):
     m.set_tracking(False)
     assert m.get_tracking() is False and sim.tracking is False
     m.set_tracking(True)
-    _, d0 = sim.true_radec()
-    m.pulse_guide("S", 400)
-    assert m.is_pulse_guiding()
-    time.sleep(0.5)
-    _, d1 = sim.true_radec()
-    assert (d0 - d1) * 3600 == pytest.approx(0.5 * 15.041 * 0.4, rel=0.15)
+    check_pulse(m, sim, "S", 400)
     assert "Mgs0400" in srv.log
 
 
@@ -70,7 +66,9 @@ def test_zwo_long_pulse_in_pieces(zwo):
     m, _, srv = zwo
     m.max_pulse_ms = 300  # pretend the mount takes short pulses only
     m.pulse_guide("E", 700)
-    time.sleep(0.9)
+    t0 = time.monotonic()
+    while m.is_pulse_guiding() and time.monotonic() - t0 < 10:
+        time.sleep(0.01)
     assert [c for c in srv.log if c.startswith("Mge")] == ["Mge0300", "Mge0300", "Mge0100"]
     assert not m.is_pulse_guiding()
 
@@ -122,13 +120,7 @@ def test_the_ways_a_dec_is_written(text, deg):
 
 def test_meade_pulse_is_a_timed_move(meade):
     m, sim, srv = meade
-    r0, _ = sim.true_radec()
-    m.pulse_guide("W", 400)
-    assert m.is_pulse_guiding()
-    time.sleep(0.6)
-    assert not m.is_pulse_guiding()
-    r1, _ = sim.true_radec()
-    assert (r0 - r1) * 54000 == pytest.approx(0.5 * 15.041 * 0.4, rel=0.25)
+    check_pulse(m, sim, "W", 400, timed_by_us=True)
     i = srv.log.index("Mw")
     assert srv.log[i - 1] == "RG" and "Qw" in srv.log[i:]
 

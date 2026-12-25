@@ -14,7 +14,7 @@ def told():
     return lines
 
 
-def _wait(until, seconds=5.0):
+def _wait(until, seconds=40.0):
     end = time.monotonic() + seconds
     while not until() and time.monotonic() < end:
         time.sleep(0.01)

@@ -3,6 +3,7 @@ import time
 
 import pytest
 
+from conftest import check_pulse
 from planetary_imager.hardware import indi
 from planetary_imager.hardware.indi import IndiMount, install_hint, parse_number
 from planetary_imager.hardware.mount import MountError
@@ -82,11 +83,13 @@ def test_a_calibration_tells_which_way_north_pulses_go(ind):
     m, sim, srv = ind
     sky = sim.sky
     sky.optics.drift_ra = sky.optics.drift_dec = 0.0
+    sky.optics.seeing_fwhm = 0.2  # (calm air: what counts is which way it goes)
     cam = SimCamera(sky, realtime=False)
     cam.open()
     eng = CaptureEngine(cam)
     eng.stabilizer.s.roi_keeper = False
     eng.start()
+    assert len(eng.add_tap().frames(3, timeout=90)) == 3  # (the first picture takes a while: it draws the planet)
     pulse = sim.pulse_guide
     try:
         for turned in ({}, {"N": "S", "S": "N"}):  # as INDI's Celestron driver, on the other side of the pier
@@ -116,19 +119,12 @@ def test_a_goto_ends_with_a_driver_that_never_says_busy(ind, monkeypatch):
     ra, dec = m.get_radec()
     m.goto(ra, dec + 0.01)
     assert m.is_slewing()
-    time.sleep(0.7)
-    assert not m.is_slewing()
+    assert indi_wait(lambda: not m.is_slewing())
 
 
 def test_pulse_tracking_moves(ind):
     m, sim, srv = ind
-    _, d0 = sim.true_radec()
-    m.pulse_guide("S", 300)
-    assert m.is_pulse_guiding()
-    time.sleep(0.5)
-    assert not m.is_pulse_guiding()
-    _, d1 = sim.true_radec()
-    assert (d0 - d1) * 3600 == pytest.approx(0.5 * 15.041 * 0.3, rel=0.25)
+    check_pulse(m, sim, "S", 300)
     m.set_tracking(False)
     assert indi_wait(lambda: m.get_tracking() is False)
     m.set_tracking(True)
@@ -141,7 +137,7 @@ def test_pulse_tracking_moves(ind):
     assert "<oneSwitch name=\"MAX\">On" in log  # the fastest rate, whatever the driver calls it
 
 
-def indi_wait(pred, timeout=2.0):
+def indi_wait(pred, timeout=30.0):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         if pred():

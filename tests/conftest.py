@@ -1,3 +1,4 @@
+import time
 from datetime import datetime, timezone
 
 import pytest
@@ -158,3 +159,23 @@ def _scan_only_simulators(request, monkeypatch):
 
     only = [registry.BACKENDS["sim"]]
     monkeypatch.setattr(registry, "backends", lambda: list(only))
+
+
+def check_pulse(m, sim, direction: str, ms: int, speed: float = 0.5 * 15.041, timed_by_us: bool = False) -> None:
+    """A guide pulse moves the simulated telescope that way, for that long, at `speed` (arcsec/s). timed_by_us: the program
+    ends the pulse itself, and a busy computer does that late: then it may have gone on for as long as that took."""
+    def moved() -> float:
+        ra, dec = sim.true_radec()
+        return {"N": (dec - dec0) * 3600, "S": (dec0 - dec) * 3600, "E": (ra - ra0) * 54000, "W": (ra0 - ra) * 54000}[direction]
+
+    want, t0 = speed * ms / 1000, time.monotonic()
+    ra0, dec0 = sim.true_radec()
+    m.pulse_guide(direction, ms)
+    assert m.is_pulse_guiding() or time.monotonic() - t0 > ms / 1000
+    while (m.is_pulse_guiding() or sim.is_pulse_guiding() or moved() < 0.95 * want) and time.monotonic() - t0 < 10:
+        time.sleep(0.002)
+    took, far = time.monotonic() - t0, moved()
+    assert took < ms / 1000 + 5
+    assert 0.95 * want < far < 1.05 * (speed * took if timed_by_us else want), (far, want, took)
+    time.sleep(0.1)
+    assert abs(moved() - far) < 0.05  # it has ended

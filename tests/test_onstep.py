@@ -2,6 +2,7 @@ import time
 
 import pytest
 
+from conftest import check_pulse
 from planetary_imager.hardware.onstep import OnStepMount, format_dec, format_ra, parse_dec, parse_ra
 from planetary_imager.hardware.sim.mount import SimMount
 from planetary_imager.hardware.sim.onstep_server import FakeOnStepServer
@@ -51,12 +52,7 @@ def test_goto_and_slewing(onstep):
 
 def test_pulse(onstep):
     m, sim, srv = onstep
-    _, d0 = sim.true_radec()
-    m.pulse_guide("N", 400)
-    assert m.is_pulse_guiding()
-    time.sleep(0.5)
-    _, d1 = sim.true_radec()
-    assert (d1 - d0) * 3600 == pytest.approx(0.5 * 15.041 * 0.4, rel=0.15)
+    check_pulse(m, sim, "N", 400)
     assert "Mgn0400" in srv.log
 
 

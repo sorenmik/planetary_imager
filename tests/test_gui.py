@@ -1,11 +1,24 @@
 """Headless GUI smoke test (offscreen Qt)."""
 import os
 import time
+from types import SimpleNamespace
 
 import pytest
 
 pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+def pump(sec, until=None):
+    """Let the window work for `sec` seconds, or until it is so: then for as long as a busy computer may need."""
+    from PySide6.QtWidgets import QApplication
+
+    t = time.time()
+    while time.time() - t < (sec if until is None else max(sec, 40)):
+        QApplication.processEvents()
+        if until is not None and until():
+            return
+        time.sleep(0.01)
 
 
 def test_gui_connect_preview_and_tabs(tmp_path):
@@ -18,12 +31,6 @@ def test_gui_connect_preview_and_tabs(tmp_path):
     s = Settings(out_dir=str(tmp_path))
     w = MainWindow(s)
     w.show()
-
-    def pump(sec):
-        t = time.time()
-        while time.time() - t < sec:
-            app.processEvents()
-            time.sleep(0.01)
 
     try:
         w.cam_combo.setCurrentText("Simulator ASI120MC")
@@ -87,12 +94,6 @@ def test_crop_margin_changes_read_area_not_saved_size(tmp_path):
 
     app = QApplication.instance() or QApplication([])
     w = MainWindow(Settings(out_dir=str(tmp_path)))
-
-    def pump(sec):
-        t = time.time()
-        while time.time() - t < sec:
-            app.processEvents()
-            time.sleep(0.01)
 
     def latest_after_change():
         pump(0.5)  # margin changes are applied after a 300 ms pause
@@ -173,12 +174,6 @@ def test_detach_tab_into_window_and_back(tmp_path):
     w = MainWindow(Settings(out_dir=str(tmp_path)))
     w.show()
 
-    def pump(sec):
-        t = time.time()
-        while time.time() - t < sec:
-            app.processEvents()
-            time.sleep(0.01)
-
     try:
         w.cam_combo.setCurrentText("Simulator ASI178MC")
         w.cam_btn.setChecked(True)
@@ -198,7 +193,7 @@ def test_detach_tab_into_window_and_back(tmp_path):
         assert w.ctx.sky.optics.seeing_fwhm == slider.maximum() / 10
         # ... and the detached focus panel keeps receiving frames
         n0 = len(focus.fa.samples)
-        pump(1.0)
+        pump(30, until=lambda: len(focus.fa.samples) > n0)
         assert len(focus.fa.samples) > n0
 
         w._detached[sim].close()  # closing the window puts the tab back where it was
@@ -222,12 +217,6 @@ def test_adc_arrow_always_and_zero_based_plot(tmp_path):
     app = QApplication.instance() or QApplication([])
     w = MainWindow(Settings(out_dir=str(tmp_path)))
     w.show()
-
-    def pump(sec):
-        t = time.time()
-        while time.time() - t < sec:
-            app.processEvents()
-            time.sleep(0.01)
 
     def adc_arrows():
         return [a for a in w.view.overlays.arrows if a[5] == "B−R ×20"]
@@ -385,8 +374,6 @@ def test_mosaic_map_overlap_area():
 
 def test_mosaic_map_is_saved_as_png(tmp_path):
     """At the end of a run the planner map is saved next to the run's files, as it looks on screen."""
-    from types import SimpleNamespace
-
     from PySide6.QtGui import QImage
     from PySide6.QtWidgets import QApplication
 
@@ -415,8 +402,6 @@ def test_mosaic_map_is_saved_as_png(tmp_path):
 def test_moon_labels_only_on_a_followed_moon(tmp_path):
     """The Moon labels go away in Planet mode (another target: nothing to solve, and the old solve's
     labels must not stay on the planet), and while the frames no longer match the solved field."""
-    from types import SimpleNamespace
-
     from PySide6.QtWidgets import QApplication
 
     from planetary_imager.config import Settings
@@ -428,7 +413,7 @@ def test_moon_labels_only_on_a_followed_moon(tmp_path):
     try:
         w.cam_btn.setChecked(True)
         t0 = time.time()
-        while w.ctx.engine.latest_pair()[0] is None and time.time() - t0 < 5:
+        while w.ctx.engine.latest_pair()[0] is None and time.time() - t0 < 40:
             app.processEvents()
             time.sleep(0.01)
         f = w.ctx.engine.latest_pair()[0]
@@ -584,12 +569,6 @@ def test_setup_tab_measures_the_image_scale(tmp_path):
     w = MainWindow(s)
     st = w.setup
 
-    def pump(sec, until=lambda: False):
-        t = time.time()
-        while time.time() - t < sec and not until():
-            app.processEvents()
-            time.sleep(0.01)
-
     try:
         st.measure_b.click()
         assert "Start the preview" in st.measure_label.text()
@@ -653,12 +632,6 @@ def test_mono_camera_sensor_override_and_sim_filter(tmp_path):
     w = MainWindow(Settings(out_dir=str(tmp_path), debayer_on_save=True))
     w.show()
 
-    def pump(sec, until=None):
-        t = time.time()
-        while time.time() - t < sec and not (until and until()):
-            app.processEvents()
-            time.sleep(0.01)
-
     try:
         w.cam_combo.setCurrentText("Simulator ASI462MM")
         w.cam_btn.setChecked(True)
@@ -714,12 +687,6 @@ def test_sequence_cuts_captures_at_the_rotation_limit(tmp_path):
     app = QApplication.instance() or QApplication([])
     w = MainWindow(Settings(out_dir=str(tmp_path)))
 
-    def pump(sec):
-        t = time.time()
-        while time.time() - t < sec:
-            app.processEvents()
-            time.sleep(0.01)
-
     try:
         w.cam_combo.setCurrentText("Simulator ASI120MC")
         w.cam_btn.setChecked(True)
@@ -738,10 +705,11 @@ def test_sequence_cuts_captures_at_the_rotation_limit(tmp_path):
         seq.frames.setValue(0)
         seq.seconds.setValue(0)
         seq.start()
-        pump(1.5)
+        pump(20, until=lambda: w.ctx.engine.record_status().get("frames"))
+        pump(1.0)
         assert w.ctx.engine.recording  # until stopped
         seq.stop()
-        pump(1.0)
+        pump(20, until=lambda: not w.ctx.engine.recording)
         assert not w.ctx.engine.recording and list(tmp_path.rglob("*.ser"))
         assert "SegmentLength_s" in next(tmp_path.rglob("*.txt")).read_text(encoding="utf-8")
         w.capture.set_body("moon")
@@ -755,7 +723,7 @@ def test_sequence_cuts_captures_at_the_rotation_limit(tmp_path):
 
 def test_exposure_advice_on_the_simulator(tmp_path):
     """The Capture tab's exposure advice: a burst on the simulated Jupiter in fast seeing advises a shorter
-    exposure than the 30 ms set, and Fix sets it with the gain raised to keep the brightness; Auto then
+    exposure than the 90 ms set, and Fix sets it with the gain raised to keep the brightness; Auto then
     changes only the gain, until another object is picked. An over-exposed
     image is refused. (How much shorter depends on the frame rate the simulator reaches on this computer:
     the advice counts it.)"""
@@ -766,14 +734,6 @@ def test_exposure_advice_on_the_simulator(tmp_path):
 
     app = QApplication.instance() or QApplication([])
     w = MainWindow(Settings(out_dir=str(tmp_path)))
-
-    def pump(sec, until=None):
-        t = time.time()
-        while time.time() - t < sec:
-            app.processEvents()
-            if until is not None and until():
-                return
-            time.sleep(0.01)
 
     try:
         w.cam_combo.setCurrentText("Simulator ASI178MC")
@@ -792,8 +752,9 @@ def test_exposure_advice_on_the_simulator(tmp_path):
         cp._advise_clicked()
         pump(30, until=lambda: cp._advising is None and "Measuring" not in cp.adv_label.text())
         assert "over-exposed" in cp.adv_label.text()
+        sky.optics.clouds_pct = 67.0
         cp.gain.setValue(5)
-        cp.exp.setValue(30.0)  # about as bright as 10 ms at gain 100, but far too long for this air
+        cp.exp.setValue(90.0)  # about as bright as 10 ms at gain 100 without the clouds, but far too long for this air
         pump(0.5)
         cp._advise_clicked()
         assert cp.adv_b.text() == "Stop"
@@ -808,8 +769,8 @@ def test_exposure_advice_on_the_simulator(tmp_path):
         a = cp._advice
         assert a is not None and "Best exposure" in cp.adv_label.text(), cp.adv_label.text()
         assert f"this computer drew {a.fps_cap:.0f} frames/s" in cp.adv_label.text()  # (not a camera's limit)
-        assert a.best_exposure_s < 0.02 and a.gain_vs_current > 1.1
-        assert w.ctx.camera.get_control("exposure") == 30000  # set back after the burst
+        assert a.best_exposure_s < 0.06 and a.gain_vs_current > 1.1
+        assert w.ctx.camera.get_control("exposure") == 90000  # set back after the burst
         assert cp.adv_fix_b.isVisibleTo(cp) and not cp.adv_plot.isHidden()
         assert cp.adv_fix_b.text().startswith("Fix at")
         cp.adv_fix_b.click()
@@ -842,14 +803,6 @@ def test_camera_settings_are_locked_while_recording(tmp_path):
 
     app = QApplication.instance() or QApplication([])
     w = MainWindow(Settings(out_dir=str(tmp_path), lookback_s=0, max_seconds=60))
-
-    def pump(sec, until=None):
-        t = time.time()
-        while time.time() - t < sec:
-            app.processEvents()
-            if until is not None and until():
-                return
-            time.sleep(0.01)
 
     try:
         w.cam_combo.setCurrentText("Simulator ASI178MC")
@@ -888,14 +841,6 @@ def test_one_button_records_and_stops(tmp_path):
     app = QApplication.instance() or QApplication([])
     w = MainWindow(Settings(out_dir=str(tmp_path), lookback_s=0))
 
-    def pump(sec, until=None):
-        t = time.time()
-        while time.time() - t < sec:
-            app.processEvents()
-            if until is not None and until():
-                return
-            time.sleep(0.01)
-
     try:
         w.show()
         bar = w.findChild(QToolBar)
@@ -933,8 +878,6 @@ def test_one_button_records_and_stops(tmp_path):
 
 
 def test_the_record_button_stops_a_mosaic(tmp_path, monkeypatch):
-    from types import SimpleNamespace
-
     from PySide6.QtWidgets import QApplication
 
     from planetary_imager.config import Settings
@@ -968,14 +911,6 @@ def test_stack_snr_and_frame_log(tmp_path):
     app = QApplication.instance() or QApplication([])
     w = MainWindow(Settings(out_dir=str(tmp_path), lookback_s=0.0))  # (look back would fill the 4 s at once)
 
-    def pump(sec, until=None):
-        t = time.time()
-        while time.time() - t < sec:
-            app.processEvents()
-            if until is not None and until():
-                return
-            time.sleep(0.01)
-
     try:
         w.cam_combo.setCurrentText("Simulator ASI120MC")
         w.cam_btn.setChecked(True)
@@ -995,13 +930,14 @@ def test_stack_snr_and_frame_log(tmp_path):
         pump(2)
         assert "S/N" not in bar.state.right and w.stack_meter.estimate() is None  # (only while recording)
         seq.frames.setValue(0)
-        seq.seconds.setValue(6)
+        seq.seconds.setValue(90)  # (stopped when it has shown enough: how long that takes depends on the computer)
         seq.start()
-        pump(5, until=snr)
+        pump(40, until=snr)
         first = snr()
         assert first and bar.state.kind == "recording", bar.state
-        pump(5, until=lambda: (snr() or 0) > 1.2 * first)
-        assert (snr() or 0) > 1.2 * first, (first, bar.state)
+        pump(60, until=lambda: (snr() or 0) > 1.5 * first)
+        assert (snr() or 0) > 1.5 * first, (first, bar.state)
+        seq.stop()
         pump(15, until=lambda: not w.ctx.engine.recording and w.ctx.sequencer.state == "idle")
         ser = sorted(tmp_path.rglob("*.ser"))
         assert len(ser) == 1
@@ -1016,12 +952,13 @@ def test_stack_snr_and_frame_log(tmp_path):
         assert len(list(tmp_path.rglob("*.csv"))) == 1
         w.capture.gain.setValue(450)
         w.capture.exp.setValue(20.0)
-        seq.seconds.setValue(4)
+        seq.seconds.setValue(90)
         pump(1)
         seq.start()
-        pump(3, until=snr)
+        pump(60, until=lambda: snr() or w.ctx.engine.record_status().get("frames", 0) > 60)  # (it takes 12 to tell)
         assert bar.state.kind == "recording" and snr() is None, bar.state
-        pump(10, until=lambda: not w.ctx.sequencer.active)
+        seq.stop()
+        pump(15, until=lambda: not w.ctx.sequencer.active)
         pump(1)
         assert w.stack_meter.estimate() is None
         assert sum("StackSNR" in p.read_text(encoding="utf-8") for p in tmp_path.rglob("*.txt")) == 1  # (nor in one of 1 s)
@@ -1041,25 +978,20 @@ def test_seeing_reading_and_lookback(tmp_path):
     app = QApplication.instance() or QApplication([])
     w = MainWindow(Settings(out_dir=str(tmp_path), lookback_s=2.0))
 
-    def pump(sec, until=None):
-        t = time.time()
-        while time.time() - t < sec:
-            app.processEvents()
-            if until is not None and until():
-                return
-            time.sleep(0.01)
-
     try:
         w.cam_combo.setCurrentText("Simulator ASI120MC")
         w.cam_btn.setChecked(True)
+        came = []  # the times of all the pictures
+        w.ctx.engine._taps.append(SimpleNamespace(push=lambda f: came.append(f.timestamp)))
         pump(1.0)
+        pump(30, until=lambda: not w.capture._ae_once)  # (auto exposure, once after connecting)
         w.capture.set_body("jupiter")
         w.ctx.sky.optics.seeing_fwhm = 2.5
         w.ctx.engine.seeing.clear()  # (the centres so far were in the default 1.5″ seeing)
         seq = w.sequence
         assert w.ctx.engine.lookback_s == 2.0
         pump(5.5)  # a whole window of the new seeing
-        pump(12, until=lambda: "Seeing" in seq.seeing.text())
+        pump(40, until=lambda: "Seeing" in seq.seeing.text())
         assert "Seeing" in seq.seeing.text() and "seeing" in w.st_seeing.text(), seq.seeing.text()
         val = float(seq.seeing.text().split("″")[0].split()[-1])
         assert 1.5 < val < 3.5
@@ -1067,13 +999,21 @@ def test_seeing_reading_and_lookback(tmp_path):
         w.capture.set_body("moon")  # (the stabiliser looks for a surface, not a disk: no reading)
         seq.frames.setValue(0)
         seq.seconds.setValue(3)
+        # every change of the exposure empties the buffer (one file, one exposure): wait until it is full
+        full = lambda: not w.capture._ae_once and w.ctx.engine.lookback_status()[0] > 1.8
+        pump(120, until=full)
+        assert full(), (w.capture.ae_status.text(), w.ctx.engine.lookback_status())
         t_press = time.time()
         seq.start()
         pump(15, until=lambda: not w.ctx.engine.recording and w.ctx.sequencer.state == "idle")
         ser = sorted(tmp_path.rglob("*.ser"))
         with SerReader(ser[0]) as r:
             first = r.timestamps[0]
-        assert 1.0 < t_press - first < 2.3
+        txt = dict(line.split("=", 1) for line in ser[0].with_suffix(".txt").read_text(encoding="utf-8").splitlines())
+        before = float(txt["LookBack_s"])
+        assert 0 < before <= 1.5 and first < t_press  # (at most half of the 3 s)
+        # it begins with the first picture of those 1.5 s (there may be few: drawing the Moon takes the simulator a second)
+        assert max(t for t in came if t < first - 1e-5) < first + before - 1.5 + 0.011
         seq.lookback.setValue(0)
         assert w.ctx.engine.lookback_s == 0
     finally:

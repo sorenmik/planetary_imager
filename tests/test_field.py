@@ -245,7 +245,8 @@ def test_what_two_calibrations_tell_about_the_mount():
 def _rig():
     sky = SimSky("jupiter", seed=5)
     sky.optics.focus_pos = sky.optics.best_focus
-    sky.optics.seeing_fwhm = 1.0
+    # calm air: in 1" seeing the planet moves about while a calibration measures it, which is then off by about 2° (at times 5°)
+    sky.optics.seeing_fwhm = 0.2
     sky.optics.drift_ra = sky.optics.drift_dec = 0.0
     mount = SimMount(sky, guide_rate=0.5)
     mount.connect()
@@ -257,6 +258,9 @@ def _rig():
     eng = CaptureEngine(cam)
     eng.stabilizer.s.roi_keeper = False
     eng.start()
+    tap = eng.add_tap()
+    assert len(tap.frames(3, timeout=90)) == 3  # (the first picture takes a while: it draws the planet or the Moon)
+    eng.remove_tap(tap)
     return sky, mount, cam, eng
 
 
@@ -278,12 +282,14 @@ def test_calibration_follows_the_sky(kind):
         assert abs(cal.turned_by(sa.read())) > 30
         fresh = calibrate(mount, tap, DiskSource(), step_ms=1000, sky=sa)
         turned = cal.at(sa.read())
-        assert abs(wrap180(turned.angle_deg - fresh.angle_deg)) < 6
+        assert abs(wrap180(turned.angle_deg - fresh.angle_deg)) < 3
         # the old calibration, turned, holds the planet 120 px off the centre
         target = (cam.info.max_width / 2 + 120, cam.info.max_height / 2 - 80)
         lock = LockOn(eng, mount, cal, DiskSource(), target, LockSettings(interval_s=0.5), sky=sa)
         lock.start()
-        time.sleep(10)
+        t0 = time.time()
+        while time.time() - t0 < 60 and math.dist(average_position(tap, DiskSource()), target) >= 10:
+            time.sleep(0.5)
         lock.stop()
         assert math.dist(average_position(tap, DiskSource()), target) < 10
     finally:
@@ -293,6 +299,7 @@ def test_calibration_follows_the_sky(kind):
 def test_mosaic_turns_tiles_back():
     """A tile taken after the field turned is turned back to the calibration's orientation."""
     sky = SimSky("moon", seed=2)
+    sky.MOON_RATE = 0.0  # it stands still between the pictures (3 px a second, a lot on a busy computer)
     sky.set_moon_lit(0.9, 90.0)
     sky.optics.seeing_fwhm = 0.5
     sky.optics.focus_pos = sky.optics.best_focus

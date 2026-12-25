@@ -17,7 +17,13 @@ def app():
     return QApplication.instance() or QApplication([])
 
 
-def pump(app, seconds, until=lambda: False):
+def pump(app, seconds, until=None, patience=40):
+    """Let the window work for `seconds`, or until it is so: then for as long as a busy computer may need. patience=0: it
+    must not become so within the seconds."""
+    if until is None:
+        until = lambda: False  # noqa: E731
+    else:
+        seconds = max(seconds, patience)
     t = time.time()
     while time.time() - t < seconds and not until():
         app.processEvents()
@@ -628,7 +634,7 @@ def test_record_waits_for_good_seeing(app, window, seeing, tmp_path):
     assert "Waiting for good seeing (1.5″ or better for 1 s). The recording then stops by itself" in box.toPlainText()
     seeing["seeing"] = None
     assert pump(app, 5, lambda: "needs 1.5″): no reading now" in bar.state.text)
-    assert not pump(app, 1, lambda: window.ctx.engine.recording)
+    assert not pump(app, 1, lambda: window.ctx.engine.recording, patience=0)
     assert "waiting for good seeing" in seq.status.text()
     assert pump(app, 8, lambda: "Buffer ready: the last 6 s are kept, and saved too when the seeing gets good" in seq.buffer.text())
     assert pump(app, 2, lambda: bar.state.right == "the last 6 s are in the buffer")
@@ -646,7 +652,7 @@ def test_what_is_changed_while_it_waits_counts(app, window, seeing, tmp_path):
     window.rec_btn.click()
     assert pump(app, 5, lambda: window.ctx.sequencer.state == "seeing")
     window.capture.set_body("moon")  # no reading there: it goes on waiting, and does not record the Moon by itself
-    assert not pump(app, 1.5, lambda: window.ctx.engine.recording)
+    assert not pump(app, 1.5, lambda: window.ctx.engine.recording, patience=0)
     window.capture.set_body("saturn")
     seq.seconds.setValue(1)
     seq.limit.setValue(2.1)  # the seeing of tonight is good enough after all
@@ -1301,6 +1307,8 @@ def moon(app, window, with_mount):
     sky.optics.drift_ra = sky.optics.drift_dec = sky.optics.pe_amplitude = 0.0
     m.reset_to(*sky.target_radec())
     sky.manual_offset = np.array([300.0, 200.0])
+    n = eng.frames
+    assert pump(app, 60, lambda: eng.frames > n + 2)  # (the simulator draws the Moon first: the ROI would wait for that)
     eng.set_roi(Roi(0, 0, cam.info.max_width, cam.info.max_height, 1))
     _settled(app, window)
     window.mount_panel.kp.setValue(0.7)

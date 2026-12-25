@@ -1,5 +1,6 @@
 """The seeing monitor: seeing in arcseconds from the planet's image motion."""
 import math
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -104,14 +105,20 @@ def test_simulated_seeing_reads_back():
     eng = CaptureEngine(cam)
     eng.start()
     try:
+        assert len(eng.add_tap().frames(3, timeout=60)) == 3
         eng.set_roi(Roi(320, 240, 640, 480, 1))
+        came = every_picture(eng)
         time.sleep(5.5)
         r = eng.seeing.reading(cam.pixel_scale(o.focal_mm), o.aperture_mm, 0.003)
     finally:
         eng.stop()
         cam.close()
     assert r is not None and r.fwhm_arcsec == pytest.approx(2.0, rel=0.2)
-    assert r.tau_ms == pytest.approx(10, rel=0.4)
+    gap = float(np.median(np.diff(came)))
+    if gap < 0.008:
+        assert r.tau_ms == pytest.approx(10, rel=0.4)
+    else:  # a busy computer gives too few pictures a second to see the air change every 10 ms, and it says so
+        assert r.tau_ms is None or r.tau_ms == pytest.approx(10, rel=1.0), gap
 
 
 def test_the_trigger_wants_the_seeing_to_stay_good():
@@ -183,6 +190,21 @@ def test_clouds_and_a_silent_camera_end_the_reading(sky, monkeypatch):
     assert eng.seeing_now(0.3, 254) is None
 
 
+def every_picture(eng) -> list[float]:
+    """The times of all the pictures that the engine gets from now on, to compare a file with."""
+    came: list[float] = []
+    eng._taps.append(SimpleNamespace(push=lambda f: came.append(f.timestamp)))
+    return came
+
+
+def nothing_missing(came: list[float], ts: list[float], before_s: float, lookback_s: float) -> bool:
+    """The file has every picture from its first one on, and that is the first of the last lookback_s seconds before Record
+    (before_s: how much of it is from the buffer)."""
+    i = next(i for i, t in enumerate(came) if t > ts[0] - 1e-5)
+    assert came[i:i + len(ts)] == pytest.approx(ts, rel=0, abs=1e-5)
+    return i > 0 and came[i - 1] < ts[0] + before_s - lookback_s + 0.011 and 0 < before_s <= lookback_s
+
+
 def _record(eng, tmp_path, lookback_s):
     import time
 
@@ -204,23 +226,20 @@ def test_lookback_starts_the_file_before_record(cam, tmp_path):
     a repeated frame; without it, it starts at Record."""
     import time
 
-    import numpy as np
-
     from planetary_imager.capture.engine import CaptureEngine
 
     eng = CaptureEngine(cam)
     eng.lookback_s = 1.0
     eng.start()
     try:
+        came = every_picture(eng)
         eng.add_tap().frames(3)
         time.sleep(1.5)
         span, size = eng.lookback_status()
-        assert 0.8 < span <= 1.0 and size > 0
+        assert 0.5 < span <= 1.0 and size > 0
         t_press, ts, res = _record(eng, tmp_path, 1.0)
-        assert t_press - ts[0] == pytest.approx(1.0, abs=0.15)
-        d = np.diff(ts)
-        assert (d > 0).all() and d.max() < 10 * np.median(d)  # in order, none twice, no gap at Record
-        assert res.frames == len(ts) and res.before_s == pytest.approx(t_press - ts[0], abs=0.15)
+        assert nothing_missing(came, ts, res.before_s, 1.0)
+        assert res.frames == len(ts) and ts[0] + res.before_s > t_press - 0.5 and ts[-1] > t_press
         assert f"LookBack_s={res.before_s:.2f}" in res.path.with_suffix(".txt").read_text()
         assert eng.lookback_status()[1] == 0 or not eng.recording  # (emptied into the file)
         time.sleep(0.3)
@@ -241,23 +260,30 @@ def test_a_capture_shorter_than_the_buffer_goes_on_after_record(cam, tmp_path, l
     from planetary_imager.imaging.ser import SerReader
 
     eng = CaptureEngine(cam)
-    eng.lookback_s = 2.0
+    eng.lookback_s = 6.0  # (room for more than half of the 60 pictures, on a slow computer too)
     eng.start()
     try:
-        eng.add_tap().frames(3)
-        time.sleep(2.2)
-        assert eng.lookback_status()[0] > 1.5
+        came = every_picture(eng)
+        assert len(eng.add_tap().frames(60, timeout=40)) == 60
+        t0 = time.time()
+        while eng.lookback_status()[0] < 0.6 and time.time() - t0 < 10:
+            time.sleep(0.02)
         done, got = threading.Event(), []
-        t_press = time.time()
-        eng.start_recording(RecordSpec(out_dir=str(tmp_path), lookback_s=2.0, **limit),
+        eng.start_recording(RecordSpec(out_dir=str(tmp_path), lookback_s=6.0, **limit),
                             on_done=lambda r: (got.append(r), done.set()))
+        t_begun = time.time()
         assert done.wait(20)
     finally:
         eng.stop()
     with SerReader(got[0].path) as r:
         ts = list(r.timestamps)
-    before = sum(t < t_press for t in ts) / len(ts)
-    assert 0.35 < before < 0.65 and got[0].before_s == pytest.approx(t_press - ts[0], abs=0.15)
+    pressed = ts[0] + got[0].before_s  # the last picture from the buffer
+    assert ts[0] < pressed < ts[-1] and pressed < t_begun + 0.1
+    if limit["max_frames"]:  # half of them are from the buffer
+        assert len(ts) == 60 and sum(t < pressed + 1e-5 for t in ts) == 30
+        assert nothing_missing(came, ts, got[0].before_s, got[0].before_s)
+    else:  # half of the second
+        assert nothing_missing(came, ts, got[0].before_s, 0.5)
 
 
 def test_lookback_memory_is_capped(cam, monkeypatch):

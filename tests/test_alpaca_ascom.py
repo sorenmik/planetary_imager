@@ -5,6 +5,7 @@ import time
 
 import pytest
 
+from conftest import check_pulse
 from planetary_imager.hardware import alpaca
 from planetary_imager.hardware.alpaca import AlpacaMount
 from planetary_imager.hardware.ascom import AscomMount
@@ -57,12 +58,7 @@ def test_alpaca_goto_pulse_track(alp):
     m.goto(ra + 0.02, dec + 0.2)
     assert m.is_slewing()
     m.wait_idle(timeout=10)
-    _, d0 = sim.true_radec()
-    m.pulse_guide("N", 300)
-    assert m.is_pulse_guiding()
-    time.sleep(0.45)
-    _, d1 = sim.true_radec()
-    assert (d1 - d0) * 3600 == pytest.approx(0.5 * 15.041 * 0.3, rel=0.25)
+    check_pulse(m, sim, "N", 300)
     m.set_tracking(False)
     assert m.get_tracking() is False
     with pytest.raises(MountError, match="not tracking"):
@@ -202,13 +198,14 @@ def test_com_synchronous_pulse_does_not_block(com):
     m, sim, fake = com
     r0, _ = sim.true_radec()
     t = time.monotonic()
-    m.pulse_guide("E", 400)
-    assert time.monotonic() - t < 0.2  # the driver blocks for the pulse, the caller does not
+    m.pulse_guide("E", 1000)
+    assert time.monotonic() - t < 0.7  # the driver blocks for the pulse, the caller does not
     assert m.is_pulse_guiding()
-    time.sleep(0.6)
+    while m.is_pulse_guiding() and time.monotonic() - t < 20:
+        time.sleep(0.01)
     assert not m.is_pulse_guiding()
     r1, _ = sim.true_radec()
-    assert (r1 - r0) * 54000 == pytest.approx(0.5 * 15.041 * 0.4, rel=0.25)
+    assert (r1 - r0) * 54000 == pytest.approx(0.5 * 15.041, rel=0.15)
 
 
 def test_com_goto_and_axis_rates(com):
