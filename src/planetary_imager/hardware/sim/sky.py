@@ -263,12 +263,12 @@ class SimSky:
         key, inputs = self._body_inputs()
         if key == self._scene_key:
             return
-        name = self.scene_name
+        old = self._scene
 
         def build() -> None:
             sc = body_scene(*inputs)
             with self._lock:
-                if self.scene_name == name and self._scene is not None and self._scene.name == name:
+                if self._scene is old:  # (else another date or object was chosen meanwhile, and is drawn already)
                     self._scene, self._scene_key = sc, key
 
         self._body_build = threading.Thread(target=build, name="sim-scene", daemon=True)

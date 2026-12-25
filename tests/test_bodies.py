@@ -318,3 +318,39 @@ def test_grs_fetch_falls_back_to_sky_and_telescope(monkeypatch):
     monkeypatch.setattr(g, "_get", lambda url: (_ for _ in ()).throw(OSError("offline")))
     with pytest.raises(OSError, match="IMCCE.*Sky & Telescope"):
         g.fetch(date(2026, 12, 20))
+
+
+@pytest.mark.parametrize("change", ["the date", "the object and back"])
+def test_an_old_drawing_does_not_replace_the_new_one(monkeypatch, change):
+    """The simulator draws a planet that has turned in a thread. When the date was changed meanwhile, the old drawing came
+    last: Jupiter had the size of the old date for a while, and the measured image scale was 6 % wrong."""
+    import threading
+    from datetime import datetime, timedelta, timezone
+
+    from planetary_imager.hardware.sim import sky as sim_sky
+
+    draw, go_on, drawing = sim_sky.body_scene, threading.Event(), threading.Event()
+
+    def slow(*a):
+        if threading.current_thread().name == "sim-scene":
+            drawing.set()
+            assert go_on.wait(30)
+        return draw(*a)
+
+    sky = sim_sky.SimSky("jupiter")
+    sky.set_time(datetime(2026, 12, 25, 12, tzinfo=timezone.utc))
+    old = sky.scene
+    monkeypatch.setattr(sim_sky, "body_scene", slow)
+    sky.time_offset += timedelta(hours=1)  # it turns: drawn again in the thread
+    sky._body_check = -10.0
+    assert sky.scene is old and drawing.wait(30)
+    if change == "the date":
+        sky.set_time(datetime(2027, 2, 11, 12, tzinfo=timezone.utc))
+    else:
+        sky.set_scene("saturn")
+        assert sky.scene.name == "saturn"
+        sky.set_scene("jupiter")
+    new, sky._body_check = sky.scene, float("inf")  # (not again by itself)
+    go_on.set()
+    sky._body_build.join(30)
+    assert sky.scene is new is not old
