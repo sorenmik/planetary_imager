@@ -57,6 +57,7 @@ def test_recording_says_where_it_was_saved(app, window, tmp_path):
 
 def test_size_and_free_space_before_recording(app, window, monkeypatch, tmp_path):
     import shutil
+    import threading
     from types import SimpleNamespace
 
     seq = window.sequence
@@ -89,8 +90,10 @@ def test_size_and_free_space_before_recording(app, window, monkeypatch, tmp_path
     monkeypatch.undo()
 
     # the disk itself: asked in a thread, for the folder above when the folder is not there yet
-    monkeypatch.setattr(shutil, "disk_usage", lambda p: SimpleNamespace(free=len(str(p))))
+    answer = threading.Event()  # (a quick disk would answer before look() is back)
+    monkeypatch.setattr(shutil, "disk_usage", lambda p: answer.wait(30) and SimpleNamespace(free=len(str(p))))
     assert seq.free.look(str(tmp_path / "not" / "there")) is None
+    answer.set()
     assert pump(app, 5, lambda: seq.free.look(str(tmp_path / "not" / "there")) == len(str(tmp_path)))
 
     def gone(p):
