@@ -188,6 +188,9 @@ class Settings:
     gamma: float = 1.0
     show_legend: bool = True
     view_zoom: float | str = "fit"  # the live view's zoom: "fit" or percent of the camera's pixels
+    night_mode: bool = False  # all but the live view in red (gui/night.py)
+    night_preview: int = 50  # percent: how bright the live picture is shown in night mode
+    night_red: bool = False  # the live picture in red too
     mark_clipped: bool = True  # stripes over over-exposed areas in the live view
     # other tabs
     focus_metric: str = "laplacian"

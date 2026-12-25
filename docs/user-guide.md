@@ -109,6 +109,15 @@ For the Moon, see [Moon](#10-moon-feature-names) and [Moon mosaic](#11-moon-mosa
   fails (no such folder, a full disk) also opens a small window.
 * **Status bar**: frame rate, image size, frames received and dropped; while recording, the frames,
   seconds and how full the write buffer is; the lock-on state.
+* **Night mode** (bottom right, or **N**): everything in red, so that your eyes stay used to the dark. Only the live
+  picture and the marks on it keep their colours, so that you see what the camera takes.
+  * The picture is dimmed. Move the mouse over it, and at the bottom comes a slider, **Preview brightness** (10–100 %, at
+    first 50 %). Tick **Red** beside it to make the picture and the marks red too. Both go again after a few seconds.
+  * This is only on the screen: the saved data and the histogram are not changed. So judge the exposure by the
+    histogram, not by how bright the picture looks.
+  * In red, green looks like orange. Where a colour tells you something (the focus curve, the zones of the collimation),
+    read the number beside it, or press **N** for a moment.
+  * It is remembered for the next start. Other programs, the taskbar and the windows of ASCOM drivers stay as they are.
 * **Help** (right end of the toolbar) can stay open while you work, above the main window: the keys go on working. Press it
   again to close it. Its tabs:
   * *User guide*: this guide. **Contents** goes to the list of chapters, **◀ Back** to where you were before you followed a
@@ -135,6 +144,7 @@ window.
 | **A** | *Auto once* |
 | **+** / **−** | Zoom in / out, around the middle of the view |
 | **Z** | Zoom: Fit ↔ 100 % |
+| **N** | [Night mode](#2-the-window) on or off |
 | **F1** | Show this list (*Help*, *Shortcuts*), or close it |
 
 The picture shows the new value for a moment, or why nothing changed: exposure and gain stay as they are while

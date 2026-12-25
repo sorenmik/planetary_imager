@@ -24,6 +24,8 @@ The first release. For Windows (x64), Linux (x64) and Linux on ARM64 (Raspberry 
   button starts and ends everything.
 - **Keyboard shortcuts** for record, preview, exposure, gain, auto exposure and zoom, from every tab. One rule: the
   letter is more, Shift + the letter is less. F1 lists them.
+- **Night mode** (bottom right, or N): every window in red, so that your eyes stay used to the dark. The live picture keeps
+  its colours and is dimmed; a slider on it sets how much, and **Red** makes it red too. The saved data is not changed.
 - **Report a problem** (status bar and Setup tab) opens a GitHub issue with the version, system and equipment
   filled in, or copies the text for those without an account; *Open log folder* is next to it.
 - **Messages say what failed and what to do**: a mount that no longer answers or refuses a move, settings or files

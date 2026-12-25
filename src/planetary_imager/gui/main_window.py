@@ -23,6 +23,7 @@ from .. import clock, config, notices, report, update
 from . import theme
 from .doc_view import GUIDE
 from .live_view import LiveView, Overlays
+from .night import Dimmer, Night
 from .object_view import ObjectView, manual_px_to_sky
 from .record_bar import RecordBar
 from .shortcuts import Shortcuts
@@ -422,7 +423,14 @@ class MainWindow(QMainWindow):
                            "camera, the last messages), for GitHub or the forum. You can change it, and nothing is "
                            "sent by itself.")
         self.report_b.clicked.connect(self.report_problem)
-        for w in (self.st_clock, self.st_fps, self.st_rec, self.st_seeing, self.st_lock, self.report_b):
+        self.night = Night(self.view)
+        self.dimmer = Dimmer(self.view, settings)
+        self.night_b = QPushButton("Night mode")
+        self.night_b.setCheckable(True)
+        tip(self.night_b, "Everything but the live picture in red, so that your eyes stay used to the dark; the picture is "
+                          "dimmed.\nKey: N")
+        self.night_b.toggled.connect(self.set_night)
+        for w in (self.st_clock, self.st_fps, self.st_rec, self.st_seeing, self.st_lock, self.night_b, self.report_b):
             self.statusBar().addPermanentWidget(w)
 
         self.shortcuts = Shortcuts(self)
@@ -462,6 +470,7 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(5000, self.check_for_update)  # (after the start: the camera comes first)
         if mode is not None:
             QTimer.singleShot(0, lambda: self._autostart(mode))
+        self.night_b.setChecked(settings.night_mode)
 
     def _autostart(self, mode: str) -> None:
         if mode == "hardware":
@@ -819,6 +828,13 @@ class MainWindow(QMainWindow):
         """An error inside the program: say so once (the details are in the log file)."""
         self.log(f"⚠ Something went wrong inside the program ({what}). Please report it: \"Report a problem\", at the "
                  "bottom right.")
+
+    def set_night(self, on: bool) -> None:
+        self.ctx.settings.night_mode = on
+        self.view.night = on
+        self.view.update()
+        self.night.set(on)
+        self.dimmer.pop_up()
 
     def show_help(self, page: str = "") -> None:
         """Open the Help window: the user guide, the keyboard shortcuts, design.md, and about the program. It stays open
@@ -1909,6 +1925,7 @@ class MainWindow(QMainWindow):
             except Exception:  # noqa: BLE001
                 log.exception("closing")
         self.bridge.closed = True
+        self.night.set(False)  # (the setting is saved: it comes back at the next start)
         super().closeEvent(e)
 
     def save_settings(self) -> None:

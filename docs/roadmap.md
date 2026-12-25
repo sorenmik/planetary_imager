@@ -93,7 +93,6 @@ against simulated SDKs and devices only, so trying them on real equipment comes 
 | Item | What | Why |
 |---|---|---|
 | **Snapshots and other formats** | Save one frame as PNG, TIFF or FITS with one click. AVI and FITS as optional video formats. | Stills of the Moon and the Sun. Some processing programs prefer FITS. |
-| **Night mode** | A dark red colour scheme for the whole window. | Keeps dark adaptation at the telescope. |
 | **Session log** | A list of tonight's (and earlier) captures with their settings and seeing, that can be browsed and opened. | Shows what was captured and with what settings without opening each `.txt` file. |
 | **Object view** | Labels on the live preview; matching the orientation from the image itself (planets) when lock-on is not calibrated. | Fewer steps before the Object view is turned correctly. |
 | **macOS** | A packaged build for macOS. | Many astronomers use a Mac. |

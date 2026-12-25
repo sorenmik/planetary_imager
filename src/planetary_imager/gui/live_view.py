@@ -228,9 +228,15 @@ class LiveView(QWidget):
         self.has_clipped = False  # the shown frame has some
         self.empty_text = ""  # shown while there is no image
         self.said = ""  # see say()
+        self.night = False  # night mode: its texts in red and the picture dimmed; the colours stay as they are
+        self.night_light = 1.0  # how bright the picture is then, 0–1 (on the screen alone: the frames are not touched)
+        self.night_red = False  # the picture and the marks in red too (gui/night.py does it)
         self._say_timer = QTimer(self)
         self._say_timer.setSingleShot(True)
         self._say_timer.timeout.connect(lambda: self.say(""))
+
+    def has_picture(self) -> bool:
+        return self._qimg is not None
 
     def clear(self) -> None:
         """No camera any more: no image."""
@@ -459,11 +465,15 @@ class LiveView(QWidget):
         super().resizeEvent(e)
         self._update_cursor()
 
+    def _ink(self, col: QColor) -> QColor:
+        """The colour of a text."""
+        return QColor(col.red(), 0, 0) if self.night else col
+
     def paintEvent(self, e) -> None:  # noqa: N802
         p = QPainter(self)
-        p.fillRect(self.rect(), theme.BG_QCOLOR)
+        p.fillRect(self.rect(), self._ink(theme.BG_QCOLOR))
         if self._qimg is None or self._frame is None:
-            p.setPen(QColor(150, 150, 150))
+            p.setPen(self._ink(QColor(150, 150, 150)))
             p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.empty_text)
             self._draw_said(p)
             return
@@ -471,6 +481,8 @@ class LiveView(QWidget):
         fw, fh = self._frame.data.shape[1], self._frame.data.shape[0]
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, s < 2)
         p.drawImage(QRectF(ox, oy, fw * s, fh * s), self._qimg)
+        if self.night and self.night_light < 1:  # a shade over the picture, under the marks
+            p.fillRect(self.rect(), QColor(0, 0, 0, round(255 * (1 - self.night_light))))
         o = self.overlays
         legend = []  # (symbol, colour, text), in drawing order
         if o.crop_box:
@@ -534,7 +546,7 @@ class LiveView(QWidget):
             for t in o.texts:
                 p.setPen(QColor(0, 0, 0, 200))
                 p.drawText(QPointF(11, y + 1), t)
-                p.setPen(QColor(235, 235, 120))
+                p.setPen(self._ink(QColor(235, 235, 120)))
                 p.drawText(QPointF(10, y), t)
                 y += 16
         if self.show_legend and legend:
@@ -555,7 +567,7 @@ class LiveView(QWidget):
         p.setBrush(QColor(0, 0, 0, 160))
         p.drawRoundedRect(r, 4, 4)
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QColor(225, 225, 225))
+        p.setPen(self._ink(QColor(225, 225, 225)))
         p.drawText(r, Qt.AlignmentFlag.AlignCenter, txt)
 
     def _draw_said(self, p: QPainter) -> None:
@@ -571,7 +583,7 @@ class LiveView(QWidget):
         p.setBrush(QColor(0, 0, 0, 190))
         p.drawRoundedRect(r, 6, 6)
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QColor(theme.TEXT))
+        p.setPen(self._ink(QColor(theme.TEXT)))
         p.drawText(r, Qt.AlignmentFlag.AlignCenter, txt)
 
     def _draw_features(self, p: QPainter, o: Overlays) -> None:
@@ -631,7 +643,7 @@ class LiveView(QWidget):
             p.drawRoundedRect(QRectF(x, y, w, h), 4, 4)
             p.setBrush(Qt.BrushStyle.NoBrush)
             for i, t in enumerate(lines):
-                p.setPen(QColor(255, 255, 255) if i == 0 else QColor(215, 215, 215))
+                p.setPen(self._ink(QColor(255, 255, 255) if i == 0 else QColor(215, 215, 215)))
                 p.drawText(QPointF(x + 6, y + 4 + fm.ascent() + i * fm.height()), t)
 
     def _draw_legend(self, p: QPainter, items: list) -> None:
@@ -683,5 +695,5 @@ class LiveView(QWidget):
                 p.drawLine(c + QPointF(-8, 0), c + QPointF(8, 0))
                 p.drawLine(c + QPointF(8, 0), c + QPointF(4, -4))
                 p.drawLine(c + QPointF(8, 0), c + QPointF(4, 4))
-            p.setPen(QColor(225, 225, 225))
+            p.setPen(self._ink(QColor(225, 225, 225)))
             p.drawText(QPointF(x0 + pad + sym, c.y() + fm.ascent() / 2 - 1), text)

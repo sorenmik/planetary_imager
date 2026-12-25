@@ -49,6 +49,7 @@ KEYS = (
     Key(("+", "="), "+", "zoom_in", "Zoom in", hold=True),  # (=: the same key without Shift on an English keyboard)
     Key(("-",), "−", "zoom_out", "Zoom out", hold=True),
     Key(("Z",), "Z", "fit", "Zoom: the whole picture, or 100 %"),
+    Key(("N",), "N", "night", "Night mode: everything but the live picture in red, or back"),
     Key(("F1",), "F1", "show_list", "Open or close this list"),
 )
 LETTERS = {Qt.Key(ord(k.keys[0][-1])) for k in KEYS if k.keys[0][-1].isalpha()}
@@ -227,6 +228,9 @@ class Shortcuts(QObject):
 
     def fit(self) -> None:
         self.win.view.toggle_fit()
+
+    def night(self) -> None:
+        self.win.night_b.toggle()
 
     def show_list(self) -> None:
         self.win.toggle_help("shortcuts")

@@ -292,6 +292,7 @@ src/planetary_imager/
     record_bar.py         the bar under the live view: the look-back buffer, and how far a recording is
     shortcuts.py          the keyboard shortcuts: the keys, what they do, and when they do not
     doc_view.py           a document of docs/ in the Help window: the user guide, and this one
+    night.py              night mode: a layer on every window that makes it red, but for the live view
     tabs/                 the tabs beside the live view, one file each: capture.py, mount.py, moon.py ...
 tools/
   perf/                   result + speed check for optimisation work (section 17)
@@ -2234,6 +2235,30 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
   noted), the data sources and the libraries the app is built with; a *Licences* tab with the app's licence,
   every included SDK's licence and permission files and, in a downloaded program, the licence texts of the
   libraries inside it (from its `THIRD-PARTY-NOTICES.txt`).
+* **Night mode** (`gui/night.py`, `Night`; the button in the status bar, N; `Settings.night_mode`): a layer (`_Layer`) lies
+  on top of each window and lets the mouse through. Qt draws a window from the bottom up into one picture, so when it comes to
+  the layer, all that is below is in the picture already. The layer then turns the parts that are being redrawn into their
+  brightness, in the red channel alone. So the ninety or so places that draw in a colour of their own need not know, and what is
+  added later is red too. Lists, menus, tooltips and questions are windows as well: an event filter gives each its layer
+  when it is shown (only while night mode is on).
+  * **The live view is left out**, as the user has to see what the camera takes; it draws its texts in red itself
+    (`LiveView.night`), and the marks keep the colours the legend explains. What lies on it (the Object view, the start screen)
+    is red. With *Red* on (`Settings.night_red`) it is not left out.
+  * **Dimming** (`Settings.night_preview`, percent) is a black shade that `LiveView` draws over the picture and under the
+    marks, so frames, histogram and recording never see it (0.3 ms for 1920×1080).
+  * **`Dimmer`** is the bar with the slider and *Red*, on the live view at the bottom in the middle. It comes when night
+    mode goes on and when the mouse moves over the picture, and goes after 3 s unless the mouse is on it. A click beside the
+    slider stops at the bar: on the picture it could move the telescope. Its controls never take the keyboard, or Qt
+    would hand it to some other box when the bar goes.
+  * **A pixel that is red alone stays as it is**, so one that is done twice does not get darker. That is needed with a screen
+    scaling of 125 or 150 %, where the edge of a redrawn part falls between two pixels: the layer rounds outwards.
+  * Middle greys are lifted (`LIFT`): red looks darker than white, and the messages were hard to read.
+  * It works in strips that fit the processor's cache (1.3 instead of 3.8 ms a megapixel). A camera at 100 frames
+    a second keeps its speed; the program took 67 % of a processor core by day, 77 % in night mode, and 83 % with *Red*.
+  * The title bar is drawn by Windows, which is asked for a dark one with red text (the colours: Windows 11). Files are
+    chosen in Qt's window, as Windows' own is white.
+  * Not in the layer, but learnt with it: ask for a window's picture (`QBackingStore.paintDevice`) only while it is drawn. With a
+    scaled screen Qt 6.12 crashes when the window has not been drawn yet.
 * **Live view** (left) with overlays: read-out frame, frame centre, detected planet centre, crop box,
   lock-on target and held spot, ADC arrow, collimation circles, Moon labels, crater outlines, grid and
   the right-click callout, and a legend that explains whatever is drawn. Wheel: zoom around the pointer
@@ -2412,7 +2437,8 @@ keeps them away from the real `config/settings.json`):
 | `test_stop.py` | stopping: `halt`, the limit on a relative GoTo, lock-on letting go with a wrong calibration but not in poor seeing, long guide pulses, Sky-Watcher tracking on after a disconnect; a calibration and a mosaic stopped (and the tracking rate put back), a slipping clutch; a camera that goes silent during a recording; the dropped-frame count |
 | `test_shortcuts.py` | the exposure and gain steps; each key; a second R at once, a key held down; nothing changes while recording; letters typed in a text field, a number box, the Moon search and an open list; a detached tab; the list behind F1 |
 | `test_doc_view.py` | the documents in the Help window: every link between the documents leads to a heading or a file, no paragraph is missing, pictures fit, diagrams are links, Back and Find, letters typed in Find, a missing file; the start screen's guide; the guide has every tab, button and setting by its name on the screen; what the build packs |
-| `test_monitors.py` | Help and a detached tab open on the program's monitor, wholly visible: on three monitors (one with negative coordinates, one scaled), from a window that fills one or hangs over its edge |
+| `test_monitors.py` | Help and a detached tab open on the program's monitor, wholly visible: on three monitors (one with negative coordinates, one scaled), from a window that fills one or hangs over its edge; night mode on the scaled one |
+| `test_night.py` | night mode: every tab, Help, a detached tab, menus, lists, tooltips and questions in red alone, also after a change of size or a new message; the live picture in its colours, dimmed as the slider says, or red; the frames unchanged; the slider comes and goes; back by day; the mouse goes through; remembered |
 | `test_live_view.py` | the zoom steps with Fit in its place; zooming out through 100 % to 12.5 %, the label and the sky per screen pixel; the point under the pointer kept; drag to pan (clamped at the edges) without a click; a click sent after the double-click wait; double-click Fit ↔ 100 % without a click |
 | `test_gui.py` | the whole window: connect, preview, tabs, recording; tooltips everywhere; crop margin; detaching tabs; ADC arrow; Setup tab scale; mosaic map; Moon labels only on a followed Moon; the object picker, Object view and rotation warning; one button to record and stop, with and without a limit, also for a mosaic; measuring the image scale and using it |
 

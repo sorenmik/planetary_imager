@@ -192,6 +192,7 @@ More: [user guide](docs/user-guide.md#12-simulator) · [how it works](docs/desig
   **Measure** checks it on the live image (a planet's disk or a Moon plate solve) and corrects the
   Barlow factor ([user guide](docs/user-guide.md#3-setup-your-telescope-and-camera), [how it works](docs/design.md#measuring-the-image-scale)).
 * **Detachable tabs:** keep the Focus graph or the Simulator open in its own window.
+* **Night mode:** every window in red, so that your eyes stay used to the dark; the live picture is dimmed, and red too if you like.
 * **New versions:** once a day it asks GitHub whether a newer version is out and says so in a small bar
   (never during a recording; turn it off on the Setup tab). Nothing about you or your computer is sent
   ([how it works](docs/design.md#versions-and-releases)).
