@@ -1622,7 +1622,8 @@ flowchart TB
 * **A retake** (`MosaicRunner.retake`) runs the same loop over the missing tiles (and those a stopped run did not reach)
   with the plan, GoTo calibration, exposure and canvases of the run; only where the telescope points is solved again,
   with the picture as it lies now (the solver is told how far the field has turned: 180° after a meridian flip).
-  A tile taken again takes its place on the canvas instead of being averaged with a dim one.
+  A tile taken again takes the place of its first version on the canvas: the canvas keeps what was pasted by tile, and is
+  put together again without the dim one (which would else show as a dark rim, where the new tile fades out).
 * When it is done (or has failed) the mount returns to the Moon's centre. When it is stopped, with any of the Stop
   buttons, the mount stops where it is, also in the middle of a GoTo.
 

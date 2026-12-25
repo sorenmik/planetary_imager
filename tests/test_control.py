@@ -9,7 +9,7 @@ import pytest
 from planetary_imager.capture.engine import CaptureEngine
 from planetary_imager.control.guiding import (CalibrationError, DiskSource, LockOn, LockSettings, SurfaceSource,
                                                average_position, calibrate)
-from planetary_imager.control.mosaic import GotoCalibration, MosaicRunner, MosaicSettings, plan_mosaic
+from planetary_imager.control.mosaic import Canvas, GotoCalibration, MosaicRunner, MosaicSettings, plan_mosaic
 from planetary_imager.hardware.camera import Roi
 from planetary_imager.hardware.sim.camera import SimCamera
 from planetary_imager.hardware.sim.mount import SimMount
@@ -305,6 +305,21 @@ def test_mosaic_skips_the_night_side(tmp_path):
         eng.stop()
 
 
+@pytest.mark.parametrize("dim", [[0], [0, 1], [3]], ids=["the first", "two beside each other", "a later one"])
+def test_a_tile_taken_again_leaves_nothing_of_the_dim_one(dim):
+    """Along its edges, where the new tile fades out, the old one stayed mixed in: a rim of 0.8 times the light."""
+    plan = plan_mosaic(1890, 0.291, 3096, 2080, 0.15)
+    canvas, clean = Canvas(plan, 0.125), Canvas(plan, 0.125)
+    clear, dark = np.full((260, 387), 100, np.float32), np.full((260, 387), 20, np.float32)
+    for t in plan.tiles:
+        canvas.paste(t.index, dark if t.index in dim else clear, t.x, t.y)
+        clean.paste(t.index, clear, t.x, t.y)
+    assert canvas.image()[canvas.wt > 0].min() < 30
+    for i in dim:
+        canvas.paste(i, clear, plan.tiles[i].x, plan.tiles[i].y)
+    assert np.allclose(canvas.wt, clean.wt, atol=1e-4) and np.allclose(canvas.image()[canvas.wt > 0], 100, atol=0.1)
+
+
 @pytest.mark.parametrize("clouds, holes", [
     ({2: "while it is recorded", 4: 100, "rest": 30}, [2, 4]), ({0: 80}, [0]), ({0: 0, 1: 0, 2: 0, "rest": 90}, None)],
     ids=["some", "at the start", "from the fourth on"])
@@ -363,7 +378,7 @@ def test_mosaic_takes_the_tiles_behind_clouds_again(tmp_path, clouds, holes):
         # and in the picture nothing is left of the dim ones: each place is as bright as under the clearest sky
         on = (run.canvas_all.wt > 0.2) & (run.canvas_clear.image() > 0.3 * run._canvas_level() / run._clear_sky())
         ratio = run.canvas_all.image()[on] / run.canvas_clear.image()[on] / run._clear_sky()
-        assert np.percentile(ratio, 2) > 0.85 and np.percentile(ratio, 98) < 1.1
+        assert 0.95 < ratio.min() and ratio.max() < 1.05
     finally:
         eng.stop()
 

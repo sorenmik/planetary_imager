@@ -338,6 +338,7 @@ class Canvas:
         self.w, self.h = int(2 * half_w * k), int(2 * half_h * k)
         self.sum = np.zeros((self.h, self.w), np.float32)
         self.wt = np.zeros((self.h, self.w), np.float32)
+        self._tiles: dict[int, tuple] = {}  # what was pasted, by the tile's index
 
     def to_canvas(self, x: float, y: float) -> tuple[float, float]:
         return (x + self.ox) * self.k, (y + self.oy) * self.k
@@ -347,10 +348,22 @@ class Canvas:
         px, py = self.to_canvas(cx, cy)
         return int(round(px - w / 2)), int(round(py - h / 2))
 
-    def paste(self, img_ds: np.ndarray, cx: float, cy: float, valid: np.ndarray | None = None,
-              instead: bool = False) -> None:
-        """valid: 0..1 weight of each pixel (a turned tile has empty corners). instead: take the place of what is
-        there (a tile taken again) rather than be averaged with it."""
+    def paste(self, index: int, img_ds: np.ndarray, cx: float, cy: float, valid: np.ndarray | None = None) -> None:
+        """Put tile number `index` where it belongs, averaged with the ones it overlaps. valid: 0..1 weight of each
+        pixel (a turned tile has empty corners). A tile that is taken again takes the place of its first version, and
+        nothing is left of that: a dim one would show as a dark rim, where the new one fades out at its edges."""
+        again = index in self._tiles
+        self._tiles[index] = (img_ds, cx, cy, valid)
+        if not again:
+            self._add(self.sum, self.wt, *self._tiles[index])
+            return
+        total, wt = np.zeros_like(self.sum), np.zeros_like(self.wt)  # (the window may be drawing the old ones)
+        for t in self._tiles.values():
+            self._add(total, wt, *t)
+        self.sum, self.wt = total, wt
+
+    def _add(self, total: np.ndarray, wt: np.ndarray, img_ds: np.ndarray, cx: float, cy: float,
+             valid: np.ndarray | None) -> None:
         h, w = img_ds.shape
         x0, y0 = self.footprint(cx, cy, w, h)
         yy, xx = np.mgrid[0:h, 0:w]
@@ -363,11 +376,8 @@ class Canvas:
         if cx1 <= cx0 or cy1 <= cy0:
             return
         sl = (slice(cy0 - y0, cy1 - y0), slice(cx0 - x0, cx1 - x0))
-        if instead:
-            self.sum[cy0:cy1, cx0:cx1] *= 1 - feather[sl]
-            self.wt[cy0:cy1, cx0:cx1] *= 1 - feather[sl]
-        self.sum[cy0:cy1, cx0:cx1] += img_ds[sl] * feather[sl]
-        self.wt[cy0:cy1, cx0:cx1] += feather[sl]
+        total[cy0:cy1, cx0:cx1] += img_ds[sl] * feather[sl]
+        wt[cy0:cy1, cx0:cx1] += feather[sl]
 
     def image(self) -> np.ndarray:
         out = np.where(self.wt > 0, self.sum / np.maximum(self.wt, 1e-6), 0)
@@ -1113,7 +1123,6 @@ class MosaicRunner:
             measured, status = target.copy(), "unverified"
         self.current = measured
         tile.mx, tile.my = float(measured[0]), float(measured[1])
-        again = tile.status == "missing"
         level = float(np.percentile(img, 99.5))
         clear = 1.0 if first_tile else self._clearness(tile, img, valid, level)
         # skip tiles that show nothing at all (sky, night side). Only a safety net: the plan already leaves
@@ -1134,9 +1143,9 @@ class MosaicRunner:
                       f"{100 * tile.clear / self._clear_sky():.0f} % as bright as the others (clouds?): missing")
             return
         if status == "done":  # only verified positions become reference for later tiles
-            self.canvas.paste(img, measured[0], measured[1], valid, again)
-        self.canvas_all.paste(img, measured[0], measured[1], valid, again)
-        self.canvas_clear.paste(img / (clear or self._clear_sky()), measured[0], measured[1], valid, again)
+            self.canvas.paste(tile.index, img, measured[0], measured[1], valid)
+        self.canvas_all.paste(tile.index, img, measured[0], measured[1], valid)
+        self.canvas_clear.paste(tile.index, img / (clear or self._clear_sky()), measured[0], measured[1], valid)
         tile.status = status
         self._say(f"tile {tile.index + 1}/{len(self.plan.tiles)} r{tile.row}c{tile.col} {tile.status}"
                   f" (score {tile.score:.2f})")
