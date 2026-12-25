@@ -1,4 +1,4 @@
-"""The Capture tab: the display and the histogram, the camera's controls, region of interest, auto exposure, the object
+"""The Capture tab: the display, the camera's controls, region of interest, auto exposure, the object
 being imaged and where the recordings go."""
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ import logging
 import math
 import threading
 
-import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
@@ -21,7 +20,7 @@ from ...capture.engine import RecordSpec
 from ...bodies.catalog import BODIES, ORDER, by_name
 from ...config import resolve_out_dir
 from ...hardware.camera import Frame
-from ...imaging.autoexpose import AutoExposure, AutoExposureSettings, count_clipped, measure_level
+from ...imaging.autoexpose import AutoExposure, AutoExposureSettings
 from .. import theme
 from ..widgets import Panel, _pair_grid, _spin, box_plot, tip
 
@@ -54,7 +53,7 @@ def telescope_text(s) -> str:
 class CapturePanel(Panel):
     title = "Capture"
     tab_tip = ("Camera settings, region of interest, auto exposure, the object being imaged (and its Object "
-               "view), output folder and histogram.")
+               "view) and the output folder.")
 
     def __init__(self, win) -> None:
         super().__init__(win)
@@ -267,7 +266,7 @@ class CapturePanel(Panel):
         f.addRow(self.debayer)
         lay.addWidget(g)
 
-        g = QGroupBox("Display / histogram")
+        g = QGroupBox("Display")
         v = QVBoxLayout(g)
         row = QHBoxLayout()
         self.stretch = QCheckBox("Stretch")
@@ -291,16 +290,6 @@ class CapturePanel(Panel):
         row.addWidget(self.gamma_label)
         row.addWidget(self.gamma)
         v.addLayout(row)
-        self.hist = pg.PlotWidget()
-        self.hist.setFixedHeight(80)
-        self.hist.setMouseEnabled(False, False)
-        self.hist.hideAxis("left")
-        self.hist_curve = self.hist.plot(pen=pg.mkPen(theme.ORANGE, width=1.5), fillLevel=0,
-                                         brush=(255, 138, 0, 80))
-        v.addWidget(self.hist)
-        self.level = QLabel("")
-        self.level.setTextFormat(Qt.TextFormat.RichText)
-        v.addWidget(self.level)
         lay.insertWidget(0, g)  # built last (it uses the view), shown first
         lay.addStretch(1)
         self.stretch.toggled.connect(lambda v: setattr(win.view, "stretch", v))
@@ -308,7 +297,6 @@ class CapturePanel(Panel):
         self.clipping.toggled.connect(lambda v: setattr(win.view, "mark_clipped", v))
         self.object_view.toggled.connect(lambda v: win.object_view_changed())
         self.gamma.valueChanged.connect(lambda v: setattr(win.view, "gamma", v / 100))
-        self._n = 0
         self._tips()
 
     def _tips(self) -> None:
@@ -423,10 +411,6 @@ class CapturePanel(Panel):
         tip(self.gamma, "Contrast curve of the preview: left = darker mid-tones, right = brighter.\n"
                         "Display only: the saved data is not changed.")
         self.gamma_label.setToolTip(self.gamma.toolTip())
-        tip(self.hist, "Histogram of the pixel values (log scale). Left = black, right = full scale.\n"
-                       "A spike at the right edge means clipped (over-exposed) pixels.")
-        tip(self.level, "Peak brightness of the image, and how many pixels are clipped (at full scale: "
-                        "over-exposed, their detail is lost) with their share of the object's pixels.")
         tip(self.clipping, "Mark clipped (over-exposed) areas in the live view with moving red stripes. "
                            "Display only: the saved data is not changed.")
 
@@ -453,6 +437,7 @@ class CapturePanel(Panel):
                   self.planet_b, self.surface_b):
             w.setEnabled(free)
         self.centre_b.setEnabled(free and self.object_type() != "surface")
+        self.win.exposure_bar.refresh()
 
     def _show_camera_values(self) -> None:
         cam = self.ctx.camera
@@ -1090,30 +1075,6 @@ class CapturePanel(Panel):
         self.ae_status.setText(txt)
         if self._ae_once and self._ae.converged:
             self._ae_once = False
-
-    def on_frame(self, f: Frame) -> None:
-        self._n += 1
-        if self._n % 3:
-            return
-        d = f.data
-        # every 2nd row/column (4th for big frames) is plenty for a display; bincount is ~10x faster
-        # than np.histogram on integer data
-        step = 4 if d.size > 1_000_000 else 2
-        sub = np.ascontiguousarray(d[::step, ::step]).ravel()
-        if d.dtype == np.uint8:
-            hist = np.bincount(sub, minlength=256).reshape(128, 2).sum(axis=1)
-        else:
-            hist = np.bincount(sub >> 9, minlength=128)[:128]
-        self.hist_curve.setData(np.log10(hist + 1))
-        lv = measure_level(d, f.bit_depth)
-        n = count_clipped(d, f.bit_depth)
-        if n:
-            share = f" ({lv.clipped * 100:.2f}% of the object)" if lv.clipped >= 0.0001 else ""
-            count = f"{n:,}".replace(",", " ")  # (a thin space between thousands)
-            self.level.setText(f"peak {lv.level * 100:.0f}% of full scale  ·  <span style='color:{theme.ORANGE}'>"
-                               f"{count} pixel{'s' if n > 1 else ''} clipped{share}</span>")
-        else:
-            self.level.setText(f"peak {lv.level * 100:.0f}% of full scale  ·  no pixels clipped")
 
     def on_tick(self) -> None:
         eng = self.ctx.engine

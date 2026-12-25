@@ -22,6 +22,8 @@ The first release. For Windows (x64), Linux (x64) and Linux on ARM64 (Raspberry 
 - **A start screen**: *Try it with the simulator* or *Connect my camera*. The object is chosen at the left end
   of the toolbar, the tabs stand in two rows (adjusting above, taking pictures below), and one Record / Stop
   button starts and ends everything.
+- **Exposure, gain and histogram always in view**: a strip under the live view, the same on every tab, with the histogram and
+  the peak in % of full scale, how many pixels are clipped, the exposure, the gain and Auto.
 - **Snapshot** (under the live view, or S): saves the picture as a PNG file, with the camera's own 8 or 16 bits, also while
   recording.
 - **Keyboard shortcuts** for record, snapshot, preview, exposure, gain, auto exposure and zoom, from every tab. One rule: the
@@ -109,8 +111,8 @@ The first release. For Windows (x64), Linux (x64) and Linux on ARM64 (Raspberry 
   and the longest capture before rotation smears detail (with a quiet warning when a capture is longer).
   Jupiter's Great Red Spot longitude is updated once a day from IMCCE's JGRS service (JUPOS), with
   Sky & Telescope as the fallback.
-- **Clipping**: over-exposed areas are striped in the live view (Capture → Display → Clipping), and the
-  histogram says how many pixels are clipped.
+- **Clipping**: over-exposed areas are striped in the live view (Capture → Display → Clipping), and the number
+  beside the histogram says how many pixels are clipped.
 - **Measuring the real image scale** (Setup → Image scale → Measure): from the size of a planet's, the
   Sun's or the whole Moon's disk against its size tonight, or by plate solving a part of the Moon at many
   scales; then one click sets the Barlow factor that gives it. The Moon tab suggests it when the solves

@@ -290,7 +290,8 @@ src/planetary_imager/
                           windows, theme
     widgets.py            what the tabs and the other windows share: tooltips, number boxes, graphs, Panel
     tab_rows.py           the tabs beside the live view, in two rows
-    record_bar.py         the bar under the live view: the look-back buffer, and how far a recording is
+    exposure_bar.py       the strip under the live view: the histogram, the peak, exposure, gain and Auto
+    record_bar.py         the bar below it: the look-back buffer, and how far a recording is
     shortcuts.py          the keyboard shortcuts: the keys, what they do, and when they do not
     doc_view.py           a document of docs/ in the Help window: the user guide, and this one
     night.py              night mode: a layer on every window that makes it red, but for the live view
@@ -831,7 +832,7 @@ flowchart LR
   `minMaxLoc` when nothing is clipped). The mask is shrunk with the image by area averaging and every
   non-zero preview pixel is marked, so a lone clipped pixel survives. Marked pixels get diagonal stripes
   (a hot red, 4 px on, 4 px darkened) that crawl along with time, only inside the mask's bounding box.
-  The Capture tab counts the clipped values of the whole frame for the line under the histogram.
+  The strip under the live view counts the clipped values of the whole frame, beside its histogram.
 * **Taps** are small bounded queues that background controllers (guider, mosaic) read frames from,
   without affecting acquisition.
 
@@ -2079,7 +2080,7 @@ version).
 * **Clipping stripes**: the mask is one `cv2.inRange` (every channel below the clip level, inverted), and
   the stripes are drawn with OpenCV masks (`copyTo`, a lookup table for the darkening) from a stripe
   pattern made once, instead of NumPy boolean indexing. A mostly over-exposed Moon: preview 31 → 14 ms;
-  a slightly clipped planet 10.4 → 8.6 ms. The clipped-value count under the histogram is
+  a slightly clipped planet 10.4 → 8.6 ms. The clipped-value count beside the histogram is
   `cv2.countNonZero` of a `cv2.compare`: 3 → 1 ms. Both bit-identical.
 
 #### Collimation (GUI thread, ≤ 15 Hz)
@@ -2285,6 +2286,18 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
   step is a third of a stop on a series of round numbers, a gain step 1 dB on the camera's own scale
   (`ControlRange.to_db`). A key that is held down steps about 6 times a second, not Windows' 30. `LiveView.say` shows the
   result on the picture, since the Capture tab may not be the one in view.
+* **The strip under the live view** (`gui/exposure_bar.py`, `ExposureBar`): the histogram, the peak and the clipped values,
+  the exposure, the gain and Auto. It is outside the tabs, because a focus or an ADC reading needs a well exposed picture
+  too, and a changed exposure changes the sharpness.
+  * The Capture tab's boxes stay the ones that talk to the camera. Those of the strip are second boxes for the same values
+    (`_twin`): what is typed here goes there, and every change there (Auto, an object's own settings) shows here. A new
+    range comes with the signals blocked, or the old value, cut to fit, would go to the new camera.
+  * The histogram is in 128 steps from black to full scale, on a log scale, 5 times a second, from every 3rd row and column
+    (every 5th of a large frame). An odd step, so that it lands on all colours of a Bayer sensor: with 2 or 4 it would
+    see the red pixels only, and clipped green would not show. All the measuring takes 0.3 ms for 640×480 and 4 ms for
+    3096×2080 in 16 bits.
+  * It comes with the camera, together with the look-back bar below it. Most of its 52 px are taken from the messages. It fits
+    under the narrowest live view (480 px): the clipped pixels' share is left out then, and the histogram is small.
 * **Messages** below the live view; **status bar**: frame rate, size, frames, dropped; recording
   progress and write-queue fill; lock-on state.
 * **Tabs** (right), each a `Panel` in its own file in `gui/tabs/`. What they share with each other and with the other windows
@@ -2292,7 +2305,7 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
 
 | Tab | Panel | Holds |
 |---|---|---|
-| Capture | `CapturePanel` (`capture.py`) | display (stretch, gamma, legend, Object view) and histogram; camera controls; ROI, binning, stabilise, crop margin, move ROI; auto exposure; Object (Generic, Sun, Moon, planets) with Planet/Surface, target, output folder, raw/debayered |
+| Capture | `CapturePanel` (`capture.py`) | display (stretch, gamma, legend, clipping, Object view); camera controls; ROI, binning, stabilise, crop margin, move ROI; auto exposure; Object (Generic, Sun, Moon, planets) with Planet/Surface, target, output folder, raw/debayered |
 | Sequence | `SequencePanel` (`sequence.py`) | frames, seconds, repeats, interval; the longest capture before rotation smears detail, with a quiet warning |
 | Mount | `MountPanel` (`mount.py`) | mount type, site, GoTo speed; manual N/S/E/W and rates; tracking rate and Tracking on; RA/Dec, sky angle and site read in the background; lock-on: calibrate, hold at, gain, deadband, Lock, error plot |
 | Moon | `MoonPanel` (`moon.py`) | labels on/off, density, outlines, lit side only, grid; what to label; find a feature, Go to; solve status |
@@ -2405,6 +2418,7 @@ keeps them away from the real `config/settings.json`):
 | `test_ser.py`, `test_bayer.py` | SER round trip and header layout, a file read while it is written, a full disk; Bayer pattern for odd ROI positions, debayer channel order, preview conversion against a plain NumPy version |
 | `test_analysis.py`, `test_tracking.py`, `test_moon.py` | focus metric peaks at best focus, auto exposure converges (also on a star on the whole sensor, among hot pixels), ADC vector matches the injected dispersion; disk finding, small copies and their exact scales, every blurred frame of a surface followed, a reference from another exposure dropped; Moon phase |
 | `test_collimation.py` | donut offset, brightness cross-check, limb hint; learning the screws through the GUI and following the advice |
+| `test_exposure_bar.py` | the strip under the live view: the histogram's scale and every colour of a Bayer sensor; there on every tab; its boxes and the Capture tab's show and set the same; another camera's range; a number being typed; locked while recording; the wheel; the peak and the clipped pixels |
 | `test_snapshot.py` | a snapshot's pixels are the camera's (8 and 16 bits, mono, Bayer, colour), whatever the screen shows; name and folder; a full disk; while recording; closing waits for it |
 | `test_recording.py` | the pieces of a recording without a camera or an engine: limits, cuts and a full queue; one file's name, contents and clean-up; an error at any step |
 | `test_recording_ends.py` | a recording ends with a readable file and a reason: a full disk, a file held by another program, a refused ROI move; what waiting frames keep in memory |

@@ -184,6 +184,8 @@ class Shortcuts(QObject):
                cap.locked() or ("this camera has no such setting" if box is not None and not box.isEnabled() else ""))
         if why:
             self.win.view.say(f"{what}: {why}")
+        else:
+            self.win.exposure_bar.take_typed()
         return not why
 
     def _exposure(self, up: bool) -> None:

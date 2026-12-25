@@ -24,6 +24,7 @@ from ..imaging.stack_meter import StackMeter
 from .. import clock, config, notices, report, update
 from . import theme
 from .doc_view import GUIDE
+from .exposure_bar import ExposureBar
 from .live_view import LiveView, Overlays
 from .night import Dimmer, Night
 from .object_view import ObjectView, manual_px_to_sky
@@ -317,6 +318,7 @@ class MainWindow(QMainWindow):
         self.view.clicked.connect(self._clicked)
         self.view.right_clicked.connect(self._right_clicked)
         self.capture = CapturePanel(self)
+        self.exposure_bar = ExposureBar(self.capture)  # (under the live view, for every tab)
         self.sequence = SequencePanel(self)
         self.focus = FocusPanel(self)
         self.adc = AdcPanel(self)
@@ -388,6 +390,7 @@ class MainWindow(QMainWindow):
         pl.setContentsMargins(0, 0, 0, 0)
         pl.setSpacing(0)
         pl.addWidget(self.view, 1)
+        pl.addWidget(self.exposure_bar)
         under = QHBoxLayout()
         under.setSpacing(0)
         under.addWidget(self.record_bar, 1)
@@ -395,7 +398,7 @@ class MainWindow(QMainWindow):
         pl.addLayout(under)
         left.addWidget(picture)
         left.addWidget(self.logbox)
-        left.setSizes([800, 120])
+        left.setSizes([850, 75])
         split = QSplitter()
         split.addWidget(left)
         split.addWidget(self.tabs)
@@ -929,6 +932,7 @@ class MainWindow(QMainWindow):
             for p in self.panels:
                 p.on_connected()
             self.view.clear()
+            self.exposure_bar.clear()
             self.view.empty_text = ""
             self.start_view.say("")
             self.start_view.show()
@@ -1796,6 +1800,10 @@ class MainWindow(QMainWindow):
                     p.on_frame(f)
                 except Exception:  # noqa: BLE001
                     log.exception("panel analysis")
+            try:
+                self.exposure_bar.on_frame(f)
+            except Exception:  # noqa: BLE001
+                log.exception("exposure bar")
         ov = Overlays()
         if "object" in f.meta:
             ov.marker = f.meta["object"]

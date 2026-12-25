@@ -58,8 +58,8 @@ Practise it once with the simulator: the steps are the same.
    exposure) and **G** (more gain) until you see it.
 4. **Focus** tab: focus until the reading is green ([more](#6-focus)). With an ADC, set it on the **ADC** tab and focus
    again.
-5. **Capture** tab: choose a small region of interest, which gives more frames a second, and press **Auto once** (**A**).
-   No red stripes should show on the planet: they mark over-exposed areas.
+5. **Capture** tab: choose a small region of interest, which gives more frames a second. Then press **Auto** under the
+   picture (**A**). No red stripes should show on the planet: they mark over-exposed areas.
 6. **Mount** tab, if you like: **Calibrate**, then **Lock** keeps the planet in the middle.
 7. Press **● Record** (**R**). The recording ends by itself, before the planet's rotation smears the detail. The messages
    say where the file is: open it in your stacking program.
@@ -106,7 +106,17 @@ For the Moon, see [Moon](#10-moon-feature-names) and [Moon mosaic](#11-moon-mosa
   view while working in another tab. Close the window to put the tab back.
   The mouse wheel scrolls a tab; it changes a number, list or slider only after you click into it.
   Decimals can be typed with a point or a comma.
-* **The bar under the live view**: before a recording, the [look-back buffer](#look-back) (blue): how many seconds are
+* **Exposure and brightness** (just under the live view), the same on every tab, so that you also see them while you focus
+  or set the ADC:
+  * The **histogram** shows how many pixels are how bright, from black (left) to full scale (right), with dotted lines at 25,
+    50 and 75 %. A spike at the right edge means over-exposed pixels.
+  * **Peak** is how bright the brightest part of the object is; 70–80 % is a good value. Below it is how many pixels are
+    **clipped** (over-exposed: their detail is lost), with their share of the object if there is room. Both turn orange when any
+    are. A pixel counts as clipped at 98.5 % of full scale or more.
+  * **Exposure** and **Gain** are the same settings as on the Capture tab. While recording they can be read, but not
+    changed.
+  * **Auto** (**A**) finds both once, like *Auto once* on the [Capture tab](#4-capture-exposure-region-of-interest-stabilising).
+* **The bar below that**: before a recording, the [look-back buffer](#look-back) (blue): how many seconds are
   kept now. During a recording, how far it is (red): percent, the time so far and the time left, with the part from the
   buffer in blue, and the [stack S/N](#stack-sn). It also counts down to the next capture of a timelapse, shows the tiles of a Moon mosaic, and with the
   [seeing trigger](#seeing-trigger) the seeing now and what it waits for.
@@ -248,7 +258,7 @@ of its own and start it: it finds your settings by itself. The old folder can th
 
 * **Camera**: these settings and the region of interest are greyed out while recording, so every frame of a file is taken
   with the same ones.
-  * **Exposure** and **gain**: **Auto once** (below) finds them.
+  * **Exposure** and **gain**: **Auto once** (below) finds them. They are under the live view too.
   * **Offset**: added to every pixel, so that the darkest parts are not cut off at zero. Leave it, unless the histogram is
     squashed against its left edge.
   * **USB bandwidth**: how much of the USB connection the camera may use. Raise it for the highest frame rate; lower it if
@@ -291,9 +301,8 @@ of its own and start it: it finds your settings by itself. The old folder can th
 * **Display**: stretch, gamma, the legend, **Object view** on or off, and **Clipping**: clipped
   (over-exposed) areas get moving red stripes in the live view, so you see at once where detail is lost.
   They are found on the camera's own values, before the stretch and gamma, so only real over-exposure is
-  marked, and a single clipped pixel still shows when the image is shown smaller. Below the histogram:
-  the peak level and how many pixels are clipped (orange when any are), with their share of the object.
-  A pixel counts as clipped at 98.5 % of full scale or more.
+  marked, and a single clipped pixel still shows when the image is shown smaller. How many pixels are clipped is
+  [under the live view](#2-the-window), beside the histogram.
 
 ### Each object's own settings
 

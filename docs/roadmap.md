@@ -35,7 +35,7 @@ Version 0.1.0:
 * Performance work
 * Versions, releases and the update check
 * The Object view (the Sun, the Moon and the planets as they look now) and real planets in the simulator
-* Over-exposure highlight (moving stripes on clipped areas, the clipped-pixel count under the histogram)
+* Over-exposure highlight (moving stripes on clipped areas, the clipped-pixel count beside the histogram)
 * Measuring the real image scale (on a planet's disk or by plate solving the Moon) and correcting the Barlow factor with it
 * Mounts: built-in drivers for OnStep, ZWO AM, Meade / LX200, Celestron, Sky-Watcher and iOptron, every other mount through ASCOM, Alpaca or INDI (with help to install them), Find my mount, the connection window and tracking on / off
 * Cameras: Player One, QHYCCD, SVBONY and the ToupTek-made brands (Altair, Omegon, MallinCam, RisingCam …) besides ZWO, ASCOM, Alpaca and INDI cameras as a fallback; the makers' SDKs kept out of git and fetched by version
