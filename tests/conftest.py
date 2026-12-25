@@ -7,15 +7,23 @@ from planetary_imager.hardware.sim.camera import SimCamera
 from planetary_imager.hardware.sim.sky import SimSky
 
 
+@pytest.fixture
+def _guard():
+    """The patches that keep tests away from the user's files and the internet. A test that undoes its own
+    (monkeypatch.undo) leaves these alone: else its window, closing later, saves into the real settings."""
+    with pytest.MonkeyPatch.context() as m:
+        yield m
+
+
 @pytest.fixture(autouse=True)
-def _isolated_settings(tmp_path, monkeypatch):
+def _isolated_settings(tmp_path, _guard):
     """Never read or write the real config/settings.json (the main window saves settings on close)."""
     import planetary_imager.config as config
 
-    monkeypatch.setattr(config, "CONFIG_DIR", tmp_path / "config")
-    monkeypatch.setattr(config, "SETTINGS_FILE", tmp_path / "config" / "settings.json")
-    monkeypatch.setattr(config, "LEGACY_SETTINGS_FILES", [tmp_path / "old" / "settings.json",
-                                                          tmp_path / "legacy" / "settings.json"])
+    _guard.setattr(config, "CONFIG_DIR", tmp_path / "config")
+    _guard.setattr(config, "SETTINGS_FILE", tmp_path / "config" / "settings.json")
+    _guard.setattr(config, "LEGACY_SETTINGS_FILES", [tmp_path / "old" / "settings.json",
+                                                     tmp_path / "legacy" / "settings.json"])
 
 
 @pytest.fixture(autouse=True)
@@ -40,41 +48,41 @@ def _no_old_notices():
 
 
 @pytest.fixture(autouse=True)
-def _no_update_check(monkeypatch):
+def _no_update_check(_guard):
     """Tests never ask GitHub for new versions (the main window does so a few seconds after it starts)."""
     import planetary_imager.update as update
 
     def offline(*a, **k):
         raise OSError("no network in tests")
 
-    monkeypatch.setattr(update, "latest_release", offline)
+    _guard.setattr(update, "latest_release", offline)
 
 
 @pytest.fixture(autouse=True)
-def _no_sun_download(tmp_path, monkeypatch):
+def _no_sun_download(tmp_path, _guard):
     """Tests never download today's Sun (NASA SDO, NOAA): an empty cache in a temporary folder, offline."""
     import planetary_imager.bodies.sun_data as sun_data
 
     def offline(*a, **k):
         raise OSError("no network in tests")
 
-    monkeypatch.setattr(sun_data, "download", offline)
-    monkeypatch.setattr(sun_data, "_source", sun_data.SunSource(tmp_path / "sun"))
+    _guard.setattr(sun_data, "download", offline)
+    _guard.setattr(sun_data, "_source", sun_data.SunSource(tmp_path / "sun"))
 
 
 @pytest.fixture(autouse=True)
-def _no_weather(monkeypatch):
+def _no_weather(_guard):
     """Tests never ask Open-Meteo for the jet stream; they use saved answers."""
     import planetary_imager.weather as weather
 
     def offline(*a, **k):
         raise OSError("no network in tests")
 
-    monkeypatch.setattr(weather, "fetch", offline)
+    _guard.setattr(weather, "fetch", offline)
 
 
 @pytest.fixture(autouse=True)
-def _no_clock_check(monkeypatch):
+def _no_clock_check(_guard):
     """Tests never ask an internet time server (the main window checks the clock a few seconds after it
     starts); tests of the check itself use a local server."""
     import planetary_imager.clock as clock
@@ -86,18 +94,18 @@ def _no_clock_check(monkeypatch):
             raise OSError("no network in tests")
         return real(server, port, timeout)
 
-    monkeypatch.setattr(clock, "query", local_only)
+    _guard.setattr(clock, "query", local_only)
 
 
 @pytest.fixture(autouse=True)
-def _no_grs_download(monkeypatch):
+def _no_grs_download(_guard):
     """Tests never ask IMCCE or Sky & Telescope for the Great Red Spot's longitude."""
     import planetary_imager.bodies.grs_online as grs_online
 
     def offline(*a, **k):
         raise OSError("no network in tests")
 
-    monkeypatch.setattr(grs_online, "_get", offline)
+    _guard.setattr(grs_online, "_get", offline)
 
 
 # the simulated planets look as they do at the simulated moment: tests use one fixed moment, Jupiter at
@@ -106,7 +114,7 @@ PLANET_WHEN = datetime(2027, 2, 11, 12, 0, tzinfo=timezone.utc)
 
 
 @pytest.fixture(autouse=True)
-def _fixed_planet_time(monkeypatch):
+def _fixed_planet_time(_guard):
     from planetary_imager.hardware.sim import sky as sim_sky
     from planetary_imager.hardware.sim.scenes import BODIES
 
@@ -117,7 +125,7 @@ def _fixed_planet_time(monkeypatch):
         if scene in BODIES:
             self.set_time(PLANET_WHEN)
 
-    monkeypatch.setattr(sim_sky.SimSky, "__init__", fixed)
+    _guard.setattr(sim_sky.SimSky, "__init__", fixed)
 
 
 @pytest.fixture
@@ -150,7 +158,7 @@ def pytest_configure(config):
 
 
 @pytest.fixture(autouse=True)
-def _scan_only_simulators(request, monkeypatch):
+def _scan_only_simulators(request, _guard):
     """The main window's camera scan sees only the simulated cameras (no makers' libraries are loaded, and a
     camera that happens to be plugged in does not change the tests), unless the test is marked all_cameras."""
     if request.node.get_closest_marker("all_cameras") or request.config.getoption("--camera"):
@@ -158,7 +166,7 @@ def _scan_only_simulators(request, monkeypatch):
     from planetary_imager.hardware.cameras import registry
 
     only = [registry.BACKENDS["sim"]]
-    monkeypatch.setattr(registry, "backends", lambda: list(only))
+    _guard.setattr(registry, "backends", lambda: list(only))
 
 
 def check_pulse(m, sim, direction: str, ms: int, speed: float = 0.5 * 15.041, timed_by_us: bool = False) -> None:

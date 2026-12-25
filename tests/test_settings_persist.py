@@ -22,6 +22,12 @@ def test_default_out_dir_is_images_next_to_program():
     assert resolve_out_dir("/abs/path").is_absolute()
 
 
+def test_no_test_can_reach_the_real_settings(tmp_path, monkeypatch):
+    """One that undid its patches did: its window then closed and saved over the user's settings."""
+    monkeypatch.undo()
+    assert config.SETTINGS_FILE.is_relative_to(tmp_path)
+
+
 @pytest.mark.parametrize("which", [0, 1])
 def test_legacy_settings_are_migrated(tmp_path, which):
     old = config.LEGACY_SETTINGS_FILES[which]
