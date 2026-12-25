@@ -2221,7 +2221,8 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
   fills the page in. Each kind keeps its own settings.
 * **Help** (`gui/about_dialog.py`, `MainWindow.toggle_help`) opens on *User guide*, and later as it was left; F1 opens and
   closes its *Shortcuts*. It is a `Tool` window like a detached tab and does not take the keyboard, so that the keys can be
-  tried with the list open.
+  tried with the list open. Both open on the monitor the program is on (`MainWindow._put_beside`); a monitor to the left of
+  the main one has negative coordinates.
   *User guide* and *How it works* (`gui/doc_view.py`, `DocView`) are `docs/user-guide.md` and this document, drawn by Qt's
   own Markdown when the tab is first seen. Added to it: the names GitHub gives the headings, so that links work, also
   from one document to the other; Back, Contents and Find; pictures scaled to the window as they are loaded (2.3 s → 0.2 s
@@ -2411,6 +2412,7 @@ keeps them away from the real `config/settings.json`):
 | `test_stop.py` | stopping: `halt`, the limit on a relative GoTo, lock-on letting go with a wrong calibration but not in poor seeing, long guide pulses, Sky-Watcher tracking on after a disconnect; a calibration and a mosaic stopped (and the tracking rate put back), a slipping clutch; a camera that goes silent during a recording; the dropped-frame count |
 | `test_shortcuts.py` | the exposure and gain steps; each key; a second R at once, a key held down; nothing changes while recording; letters typed in a text field, a number box, the Moon search and an open list; a detached tab; the list behind F1 |
 | `test_doc_view.py` | the documents in the Help window: every link between the documents leads to a heading or a file, no paragraph is missing, pictures fit, diagrams are links, Back and Find, letters typed in Find, a missing file; the start screen's guide; the guide has every tab, button and setting by its name on the screen; what the build packs |
+| `test_monitors.py` | Help and a detached tab open on the program's monitor, wholly visible: on three monitors (one with negative coordinates, one scaled), from a window that fills one or hangs over its edge |
 | `test_live_view.py` | the zoom steps with Fit in its place; zooming out through 100 % to 12.5 %, the label and the sky per screen pixel; the point under the pointer kept; drag to pan (clamped at the edges) without a click; a click sent after the double-click wait; double-click Fit ↔ 100 % without a click |
 | `test_gui.py` | the whole window: connect, preview, tabs, recording; tooltips everywhere; crop margin; detaching tabs; ADC arrow; Setup tab scale; mosaic map; Moon labels only on a followed Moon; the object picker, Object view and rotation warning; one button to record and stop, with and without a limit, also for a mosaic; measuring the image scale and using it |
 

@@ -822,8 +822,8 @@ class MainWindow(QMainWindow):
 
     def show_help(self, page: str = "") -> None:
         """Open the Help window: the user guide, the keyboard shortcuts, design.md, and about the program. It stays open
-        beside the work, like a detached tab: the keyboard stays where it is, and the shortcuts go on working. page: see
-        AboutDialog.open; "": as it was left, at first the user guide."""
+        beside the work, like a detached tab: the keyboard stays where it is, and the shortcuts go on working. It opens on
+        the monitor the program is on. page: see AboutDialog.open; "": as it was left, at first the user guide."""
         from .about_dialog import AboutDialog
 
         if self._help is None:
@@ -831,6 +831,8 @@ class MainWindow(QMainWindow):
             self._put_beside(self._help)
         elif not self._help.isVisible():
             self._help.fill(self.ctx.settings)
+            if not self.screen().geometry().contains(self._help.frameGeometry().center()):
+                self._put_beside(self._help)  # (the program is on another monitor now)
         if page:
             self._help.open(page)
         self._help.show()
@@ -843,9 +845,13 @@ class MainWindow(QMainWindow):
             self.show_help(page)
 
     def _put_beside(self, win: QWidget) -> None:
-        """Next to the main window's right edge (on screen), not on top of the live view."""
-        g = self.frameGeometry()
-        win.move(max(0, g.right() - win.width() - 20), g.top() + 80)
+        """At the main window's right edge, not on top of the live view: on the same monitor, and wholly on it. (A monitor to
+        the left of the main one, or above it, has negative coordinates.)"""
+        g, room = self.frameGeometry(), self.screen().availableGeometry().adjusted(0, 0, -16, -40)  # (less its frame)
+        win.setScreen(self.screen())
+        win.resize(win.size().boundedTo(room.size()))
+        win.move(max(room.left(), min(g.right() - win.width() - 20, room.right() - win.width())),
+                 max(room.top(), min(g.top() + 80, room.bottom() - win.height())))
 
     def camera_setup(self) -> None:
         """Camera setup (⚙, or 'Other camera…'): the same layout as Mount setup."""
