@@ -299,8 +299,8 @@ class MosaicPanel(Panel):
     def _may_start(self) -> bool:
         """Whether a mosaic (or a retake) can start now; the Messages list says why not."""
         ctx = self.ctx
-        if ctx.mount is None or ctx.engine is None or not ctx.engine.running:
-            self.win.log("Moon mosaic: needs a connected mount and a running preview")
+        if why := ctx.no_pictures() or ("Connect a mount first" if ctx.mount is None else ""):
+            self.win.log(f"Moon mosaic: {why[0].lower() + why[1:]}")
             return False
         if ctx.mosaic and ctx.mosaic.active:
             return False

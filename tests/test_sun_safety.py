@@ -224,10 +224,10 @@ def test_a_thin_moon_is_near_the_sun_whatever_the_mount_says(mounted, monkeypatc
     real = ephemeris.view
     monkeypatch.setattr(ephemeris, "view", lambda key, *a: replace(real(key, *a), elongation=7.0) if key == "moon"
                         else real(key, *a))
-    w.ctx.engine = SimpleNamespace(running=True, recording=False)
+    w.ctx.engine, w.ctx.camera = SimpleNamespace(running=True, recording=False), SimpleNamespace()
     w.mosaic.start()
     assert w.near == [7.0] and w.ctx.mosaic is None and "The Moon mosaic cancelled" in w.logbox.toPlainText()
-    w.ctx.engine = None
+    w.ctx.engine = w.ctx.camera = None
 
 
 @pytest.mark.parametrize("why", ["the Sun has set", "the Sun is the object", "far away"])

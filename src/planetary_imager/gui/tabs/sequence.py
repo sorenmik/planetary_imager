@@ -392,8 +392,9 @@ class SequencePanel(Panel):
 
     def start(self) -> None:
         eng = self.ctx.engine
-        if eng is None or not eng.running:
-            self.win.log("Start the preview first")
+        if why := self.ctx.no_pictures():
+            self.win.view.say(why)
+            self.win.log(why)
             return
         if self.win.capture.measuring():
             self.win.log("Not recording yet: the best exposure is still being measured (Capture tab)")

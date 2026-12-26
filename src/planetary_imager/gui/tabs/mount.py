@@ -696,9 +696,11 @@ class MountPanel(Panel):
     def calibrate(self) -> None:
         from ...control.guiding import calibrate
 
+        if why := self.ctx.no_pictures():
+            self.win.log(f"Calibrate: {why[0].lower() + why[1:]}")
+            return
         m, eng = self._mount(), self.ctx.engine
-        if m is None or eng is None or not eng.running:
-            self.win.log("Need a mount and a running preview")
+        if m is None:
             return
         if not self.free_for("Calibrate"):
             return

@@ -204,6 +204,37 @@ def test_disconnecting_the_camera_while_it_records_asks(app, window, monkeypatch
     assert window.ctx.camera is None and len(asked) == 2
 
 
+def test_without_a_camera_everything_asks_for_one(app, window):
+    """They said "Start the preview first", even the Preview button."""
+    said = lambda: window.logbox.toPlainText().splitlines()[-1]  # noqa: E731
+    labels = {window.capture._advise_clicked: window.capture.adv_label, window.setup._measure_clicked: window.setup.measure_label}
+
+    def ask(first: str) -> None:
+        for press in (window.rec_btn.click, window.mosaic.start, window.mount_panel.calibrate):
+            window.log("")
+            press()
+            assert first.lower() in said().lower(), (press, said())
+        for press, label in labels.items():
+            press()
+            assert label.text() == first + "."
+        assert window.flats._why_not() == first + "."
+        assert not window.rec_btn.isChecked()
+
+    window.preview_btn.click()
+    assert not window.preview_btn.isChecked()
+    ask("Start the preview first")
+    window.cam_btn.click()
+    ask("Connect a camera first")
+    window.log("")
+    window.preview_btn.click()
+    assert "Connect a camera first" in said() and window.view.said == "Connect a camera first"
+    assert not window.preview_btn.isChecked()
+    window.moon.on.setChecked(True)
+    window.capture.set_object_type("surface")
+    window.moon.on_tick()
+    assert window.moon.status.text() == "Connect a camera to see labels."
+
+
 def test_the_question_when_closing(app, monkeypatch):
     from PySide6.QtWidgets import QMessageBox
 
@@ -443,7 +474,7 @@ def test_go_to_takes_the_name_as_typed(app, window):
     moon.find.setText("Plato")  # no Enter
     moon.goto_target()
     assert moon.target is not None and moon.target.name == "Plato"
-    assert "needs a connected mount" in window.logbox.toPlainText()
+    assert "Moon mosaic: connect a mount first" in window.logbox.toPlainText()
     moon.find.setText("Nowhere at all")
     moon.goto_target()
     assert moon.target is None and "no feature called “Nowhere at all”" in window.logbox.toPlainText()

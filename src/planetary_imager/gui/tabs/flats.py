@@ -197,8 +197,8 @@ class FlatsPanel(Panel):
     def _why_not(self) -> str:
         """Why none can be recorded now, "" when one can."""
         ctx = self.ctx
-        if ctx.engine is None or not ctx.engine.running:
-            return "Start the preview first."
+        if ctx.no_pictures():
+            return f"{ctx.no_pictures()}."
         if ctx.engine.recording or (ctx.sequencer is not None and ctx.sequencer.active):
             return "Stop the recording first."
         if ctx.mosaic is not None and ctx.mosaic.active:

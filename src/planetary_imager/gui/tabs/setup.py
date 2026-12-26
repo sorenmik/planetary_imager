@@ -479,7 +479,7 @@ class SetupPanel(Panel):
         ctx, win = self.ctx, self.win
         eng, cam = ctx.engine, ctx.camera
         key = win.capture.body_key()
-        why = ("Start the preview first." if eng is None or not eng.running or cam is None
+        why = (f"{ctx.no_pictures()}." if ctx.no_pictures()
                else "Pick the object at the top left first (Jupiter, Mars, Venus, the Sun, the Moon …)."
                if not key
                else "Not while the Moon mosaic runs." if ctx.mosaic is not None and ctx.mosaic.active

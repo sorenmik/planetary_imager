@@ -72,6 +72,12 @@ class AppContext:
     clock: object | None = None  # clock.ClockCheck: the computer clock's error, last measured
     jet: object | None = None  # weather.JetForecast: tonight's wind high above the site
 
+    def no_pictures(self) -> str:
+        """What to do first when something needs pictures and there are none, "" when they come."""
+        if self.camera is None or self.engine is None:
+            return "Connect a camera first"
+        return "" if self.engine.running else "Start the preview first"
+
     def image_scale(self) -> float | None:
         """Arcsec per (binned) pixel of the connected camera at the effective focal length, or None."""
         if self.camera is None:
@@ -1700,6 +1706,9 @@ class MainWindow(QMainWindow):
         eng = self.ctx.engine
         if eng is None:
             self.preview_btn.setChecked(False)
+            if on:
+                self.view.say(self.ctx.no_pictures())
+                self.log(self.ctx.no_pictures())
             return
         if on:
             try:

@@ -921,7 +921,7 @@ class CapturePanel(Panel):
 
         ctx = self.ctx
         eng, cam = ctx.engine, ctx.camera
-        why = ("Start the preview first." if eng is None or not eng.running or cam is None
+        why = (f"{ctx.no_pictures()}." if ctx.no_pictures()
                else "Not while recording." if eng.recording or (ctx.sequencer is not None and ctx.sequencer.active)
                else "Not while the Moon mosaic runs." if ctx.mosaic is not None and ctx.mosaic.active
                else f"Not while a {ctx.flat_dark.spec.kind} is recorded." if ctx.flat_dark is not None else "")

@@ -571,7 +571,7 @@ def test_setup_tab_measures_the_image_scale(tmp_path):
 
     try:
         st.measure_b.click()
-        assert "Start the preview" in st.measure_label.text()
+        assert "Connect a camera first" in st.measure_label.text()
         w.cam_combo.setCurrentText("Simulator ASI178MC")
         w.cam_btn.setChecked(True)
         pump(5, lambda: w.ctx.engine.frames > 0)
@@ -846,7 +846,7 @@ def test_one_button_records_and_stops(tmp_path):
         bar = w.findChild(QToolBar)
         assert bar.widgetForAction(bar.actions()[1]) is w.capture.body
         w.rec_btn.click()
-        assert "Start the preview first" in w.logbox.toPlainText() and w.rec_btn.text() == "● Record"
+        assert "Connect a camera first" in w.logbox.toPlainText() and w.rec_btn.text() == "● Record"
         w.cam_combo.setCurrentText("Simulator ASI178MC")
         w.cam_btn.setChecked(True)
         seq = w.sequence

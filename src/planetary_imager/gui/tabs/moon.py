@@ -254,7 +254,8 @@ class MoonPanel(Panel):
         if tr is None:
             self.status.setText("Labels off." if not self.on.isChecked()
                                 else "Labels pause in Planet mode (Capture → Follow)." if not surface
-                                else "Start the preview to see labels.")
+                                else "Start the preview to see labels." if eng is not None
+                                else "Connect a camera to see labels.")
         else:
             fr = tr.frame
             where = self._field_centre(fr)
