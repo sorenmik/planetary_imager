@@ -69,6 +69,28 @@ def test_mono_picture_is_blurred_once_and_the_same(sigma, collimation):
     assert np.allclose(sky._mono(colours), 0.04 * green * colours[1] + 0.95 * red * colours[2], atol=1e-5)
 
 
+def test_the_drift_sliders_do_not_make_the_object_jump():
+    """Moved after ten minutes, the object went to where that drift would have brought it since the start."""
+    now = [1000.0]
+    sky = SimSky("jupiter", clock=lambda: now[0])
+    o = sky.optics
+    o.pe_amplitude = 0.0
+    o.drift_ra, o.drift_dec = 0.0, 0.0
+    sky.set_scene("jupiter")
+    now[0] += 600
+    assert np.allclose(sky.pointing(), 0, atol=1e-6)
+    o.drift_ra, o.drift_dec = 1.0, -0.5
+    assert np.allclose(sky.pointing(), 0, atol=1e-6)
+    now[0] += 10  # (the object goes east and south, so the telescope points west and north of it)
+    assert np.allclose(sky.pointing(), (-10, 5), atol=0.01)
+    o.drift_ra = 0.0
+    assert np.allclose(sky.pointing(), (-10, 5), atol=0.01)
+    now[0] += 10
+    assert np.allclose(sky.pointing(), (-10, 10), atol=0.01)
+    sky.set_scene("mars")  # another object: centred again
+    assert np.allclose(sky.pointing(), 0, atol=1e-6)
+
+
 def test_object_outside_the_frame_leaves_only_sky(monkeypatch):
     monkeypatch.setattr(sim_sky, "SITE_MIN_SIGMA", 0.0)
     sky = SimSky("mars", seed=4)

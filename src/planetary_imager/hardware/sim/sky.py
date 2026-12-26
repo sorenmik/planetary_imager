@@ -215,6 +215,8 @@ class SimSky:
         self._seeing = _Seeing()
         self.mount: SimMount | None = None
         self.t0 = clock()
+        # how far the drift had moved the object (arcsec) when its speed was last changed, that speed ("/s), and when
+        self._drift = np.zeros(2), (0.0, 0.0), self.t0
         self.scene_name = scene
         self._scene: Scene | None = None
         self._scene_key: tuple | None = None
@@ -395,6 +397,7 @@ class SimSky:
             self.scene_name = name
             self._scene = None
             self.t0 = self.clock()
+            self._drift = np.zeros(2), (0.0, 0.0), self.t0
             if self.mount is not None:
                 self.mount.reset_to(*self.target_radec())
 
@@ -414,12 +417,21 @@ class SimSky:
     # -- kinematics ----------------------------------------------------
     def target_radec(self, t: float | None = None) -> tuple[float, float]:
         t = self.clock() if t is None else t
-        dt = t - self.t0
         cosd = math.cos(math.radians(self.TARGET_DEC0))
-        rate_e = self.optics.drift_ra + (self.MOON_RATE if self.scene_name == "moon" else 0.0)
-        ra = self.TARGET_RA0 + rate_e * dt / cosd / 54000.0
-        dec = self.TARGET_DEC0 + self.optics.drift_dec * dt / 3600.0
-        return ra, dec
+        east, north = self._drifted(t)
+        if self.scene_name == "moon":
+            east += self.MOON_RATE * (t - self.t0)
+        return self.TARGET_RA0 + east / cosd / 54000.0, self.TARGET_DEC0 + north / 3600.0
+
+    def _drifted(self, t: float) -> np.ndarray:
+        """How far the simulated tracking error has moved the object, arcsec. Another speed counts from when it is set: the
+        object must not jump to where that speed would have brought it since the start. (Without the lock: that is taken
+        while a picture is drawn, and the window asks here too.)"""
+        gone, speed, since = self._drift
+        now = self.optics.drift_ra, self.optics.drift_dec
+        if now != speed:
+            gone, speed, since = self._drift = gone + np.array(speed) * (t - since), now, t
+        return gone + np.array(speed) * (t - since)
 
     def pointing(self, t: float | None = None) -> np.ndarray:
         """Telescope pointing minus target position, on-sky arcsec (east, north)."""
