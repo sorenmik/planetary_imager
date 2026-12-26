@@ -579,10 +579,12 @@ class CapturePanel(Panel):
                 self._recordings = eng.recordings
             return
         self._recordings = eng.recordings
-        body = "moon" if ctx.mosaic is not None and ctx.mosaic.active else s.target_body
+        mosaic = ctx.mosaic is not None and ctx.mosaic.active
+        body = "moon" if mosaic else s.target_body
         if not body or not self._camera_key:  # (Generic: any object, each with its own brightness)
             return
-        size, binning = self.applied_roi or (f"{cam.roi.w}x{cam.roi.h}", cam.roi.bin)
+        roi = self.win.mosaic.roi_before() if mosaic else cam.roi  # (a mosaic takes the full sensor by itself)
+        size, binning = self.applied_roi or (f"{roi.w}x{roi.h}", roi.bin)
         new = object_memory.ObjectMemory(
             self._camera_key, body, *self._optics_now(), exposure_ms=self.exp.value(),
             gain=None if self.gain in self._missing else int(self.gain.value()), roi_size=size, binning=binning,

@@ -1051,7 +1051,7 @@ telescope (effective focal length and aperture, the same up to a ratio of 1.10).
 * *Written* by `CapturePanel._note_recording` when `CaptureEngine.recordings` has gone up (the slow tick, and before
   the object changes). The values are locked during the recording, so they are the file's. A recording is the sign
   that they were good; values used for finding or focusing never get in, nor those of a recording in which nothing
-  was seen (clouds). A Moon mosaic's tiles count for the Moon.
+  was seen (clouds). A Moon mosaic's tiles count for the Moon, but not the full sensor it takes by itself.
 * *Read* by `CapturePanel._recall` when the object changes, a camera connects, or the Setup tab's telescope has
   been left alone for a second and is another one. While something records or a sequence runs, another telescope waits for
   the end (`_busy`), and another object cannot be picked (`object_locked`; nor another scene of the simulator): the files

@@ -412,6 +412,10 @@ class MosaicPanel(Panel):
         if self.ctx.mosaic is not None and self.ctx.mosaic.active:
             self.win.mount_panel.stop_everything()
 
+    def roi_before(self):
+        """The image area set by the user: while a mosaic runs, the one it will put back."""
+        return self._restore[0] if self._restore is not None else self.ctx.camera.roi
+
     def _restore_camera(self) -> None:
         """Put the ROI and the stabiliser back as they were before the mosaic."""
         if self._restore is None:

@@ -309,3 +309,22 @@ def test_a_moon_mosaic_is_the_moons(app, make):
     cp._note_recording()
     w.ctx.mosaic = was
     assert [(m["body"], m["gain"], m["roi_size"]) for m in w.ctx.settings.object_settings] == [("moon", 120, "Full")]
+
+
+def test_the_full_sensor_of_a_mosaic_is_not_remembered(app, make):
+    """It is the mosaic's own choice: with no size picked yet it became the Moon's."""
+    from types import SimpleNamespace
+
+    w = make()
+    cp, cam = w.capture, w.ctx.camera
+    before, full = cam.roi, cam.full_roi(1)
+    assert cp.applied_roi is None and (before.w, before.h) != (full.w, full.h)
+    w.mosaic._restore = (before, 8, False, False, None)
+    w.ctx.engine.set_roi(full)
+    n = w.ctx.engine.frames
+    assert pump(app, lambda: w.ctx.engine.frames > n + 2)
+    w.ctx.mosaic, was = SimpleNamespace(active=True), w.ctx.mosaic
+    w.ctx.engine.recordings += 1  # (a tile)
+    cp._note_recording()
+    w.ctx.mosaic, w.mosaic._restore = was, None
+    assert [(m["body"], m["roi_size"]) for m in w.ctx.settings.object_settings] == [("moon", f"{before.w}x{before.h}")]
