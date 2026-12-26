@@ -365,7 +365,8 @@ the SDK needs one) from the base class. `ExposureLoopCamera` is for the single-e
 
 Gain units differ: ZWO's gain is in 0.1 dB, ToupTek's in percent (100 = unity), the others have no stated
 unit. `ControlRange.unit` says which, and auto exposure steps the gain in decibels whatever the unit
-(an unknown unit is taken to span 36 dB). Saved gain, offset and white balance values are applied only to
+(an unknown unit is taken to span 36 dB; one measured on a camera has a curve, `ControlRange.curve_db`: the ASI120MC
+spans 30.4 dB, and its last quarter gives 4 of them). Saved gain, offset and white balance values are applied only to
 a camera of the same family. 16-bit frames always carry the ADC's bits at the top; `Align16` detects
 SDKs that send them right-aligned (some ToupTek versions, SVBONY's RAW12).
 

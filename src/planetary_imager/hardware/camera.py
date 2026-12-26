@@ -73,6 +73,7 @@ class ControlRange:
     writable: bool = True
     description: str = ""
     unit: str = ""
+    curve_db: tuple[tuple[float, float], ...] = ()  # a gain measured on the camera: (value, dB), rising from min to max
 
     def clamp(self, value: float) -> int:
         return int(min(self.max, max(self.min, round(value))))
@@ -83,6 +84,8 @@ class ControlRange:
             return value / 10.0
         if self.unit == GAIN_PERCENT:
             return 20.0 * math.log10(max(value, 1.0) / 100.0)
+        if self.curve_db:
+            return float(np.interp(value, *zip(*self.curve_db)))
         return (value - self.min) / max(1, self.max - self.min) * UNKNOWN_GAIN_SPAN_DB
 
     def from_db(self, db: float) -> float:
@@ -90,6 +93,9 @@ class ControlRange:
             return db * 10.0
         if self.unit == GAIN_PERCENT:
             return 100.0 * 10 ** (db / 20.0)
+        if self.curve_db:
+            values, dbs = zip(*self.curve_db)
+            return float(np.interp(db, dbs, values))
         return self.min + db / UNKNOWN_GAIN_SPAN_DB * (self.max - self.min)
 
 

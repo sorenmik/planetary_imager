@@ -18,6 +18,9 @@ _NAME_TO_TYPE = {
     "high_speed": sdk.HIGH_SPEED_MODE,
 }
 _UNITS = {"gain": GAIN_DB10, "exposure": "µs", "bandwidth": "%", "temperature": "0.1 °C"}
+#: the old ASI120's gain (0-100) has no unit. Measured on 2026-12-26; an ASI120MM Mini spans 35.7 dB, as the app
+#: assumes of an unknown gain
+_GAIN_DB = {"ZWO ASI120MC": ((0, 0.0), (20, 7.9), (40, 15.4), (60, 22.6), (80, 27.4), (100, 30.4))}
 
 
 def model_name(name: str) -> str:
@@ -66,7 +69,7 @@ class ZwoCamera(PullVideoCamera):
                     caps[name] = ControlRange(name, c.MinValue, c.MaxValue, c.DefaultValue, bool(c.IsWritable),
                                               c.Description.decode(errors="replace"), _UNITS.get(name, ""))
         if "ASI120" in self.info.name and "gain" in caps:  # the ASI120's gain (0-100) is not in 0.1 dB steps
-            caps["gain"] = replace(caps["gain"], unit="")
+            caps["gain"] = replace(caps["gain"], unit="", curve_db=_GAIN_DB.get(self.info.name, ()))
         # planetary defaults: no auto (setting a control's value also turns its auto off)
         for name in ("gain", "exposure", "wb_r", "wb_b", "bandwidth"):
             if name in caps and caps[name].writable:

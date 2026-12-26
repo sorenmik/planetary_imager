@@ -543,11 +543,28 @@ def test_open_unknown_kind():
 # --------------------------------------------------------------------------- gain units, auto exposure
 @pytest.mark.parametrize("c", [ControlRange("gain", 0, 600, 0, unit=GAIN_DB10),
                                ControlRange("gain", 100, 5000, 100, unit=GAIN_PERCENT),
-                               ControlRange("gain", 0, 100, 0)])
+                               ControlRange("gain", 0, 100, 0),
+                               ControlRange("gain", 0, 100, 0, curve_db=((0, 0.0), (60, 22.6), (100, 30.4)))])
 def test_gain_db_round_trip(c):
     for v in (c.min, (c.min + c.max) / 2, c.max):
         assert c.from_db(c.to_db(v)) == pytest.approx(v)
     assert c.to_db(c.max) > c.to_db(c.min)
+
+
+def test_the_gain_of_the_asi120mc_follows_what_was_measured():
+    """Its last quarter gives 4 dB, not 9: Auto and the G key went much too far there. Other models keep the guess."""
+    def gain(name):
+        cam = ZwoCamera(0, asi=FakeAsiSdk([FakeSensor(fake_info(name, 1280, 960, 3.75))]))
+        cam.open()
+        try:
+            return cam.controls()["gain"]
+        finally:
+            cam.close()
+
+    g = gain("ZWO ASI120MC")
+    assert g.to_db(25) - g.to_db(0) == pytest.approx(9.8, abs=0.3)
+    assert g.to_db(100) - g.to_db(75) == pytest.approx(4.1, abs=0.3)
+    assert gain("ZWO ASI120MM Mini").curve_db == () and gain("ZWO ASI462MC").unit == GAIN_DB10
 
 
 def test_auto_exposure_steps_a_percent_gain_in_db():
