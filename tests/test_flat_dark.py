@@ -156,6 +156,10 @@ def test_no_flat_of_the_object_itself(setup):
 
 def test_the_bare_moon_is_no_flat(setup, sky, tmp_path):
     """It recorded 3.2 GB of it, and warned afterwards."""
+    from planetary_imager.lunar import maps
+
+    if not maps.available():
+        pytest.skip("Moon maps not downloaded: the made-up Moon is too smooth")
     eng, _ = setup
     sky.set_moon_lit(1.0, 90.0)
     sky.set_scene("moon")
