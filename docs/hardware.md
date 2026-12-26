@@ -9,7 +9,7 @@ What the program supports, and what has been tried on real equipment so far.
 | Supported | How it connects | Tested inside the house | Tested under the stars |
 |---|---|---|---|
 | **Cameras** | | | |
-| ZWO ASI | USB | ✅ ASI178MC, on Windows ([details](#zwo-asi178mc-inside-the-house))<br>✅ ASI120MM Mini, on Windows ([details](#zwo-asi120mm-mini-inside-the-house)) | – |
+| ZWO ASI | USB | ✅ ASI178MC, on Windows ([details](#zwo-asi178mc-inside-the-house))<br>✅ ASI120MM Mini, on Windows ([details](#zwo-asi120mm-mini-inside-the-house))<br>✅ ASI533MC Pro, on Windows ([details](#zwo-asi533mc-pro-inside-the-house)) | – |
 | Player One | USB | – | – |
 | QHYCCD | USB | – | – |
 | SVBONY | USB | – | – |
@@ -68,6 +68,28 @@ and Linux.
   library stops this camera only then.
 
 Not tried yet: a picture through a lens or telescope, dim light, pulling the cable, the window with this camera, and
+Linux.
+
+## ZWO ASI533MC Pro, inside the house
+
+26 December 2026, a cooled USB 3 camera on Windows 11, without a lens and behind a narrowband filter, so in dim light.
+Tested in the same way as the ASI178MC.
+
+| Tested | Result |
+|---|---|
+| Pictures in 8 and 16 bit, and with binning 1 to 4 | ✅ |
+| Exposure, 100 to 400 ms | ✅ The brightness follows within 1 % |
+| Gain, from 0 to 500 (50 dB) | ✅ 49.5 dB measured |
+| Offset, white balance, temperature | ✅ |
+| Moving the region of interest while streaming | ✅ It lands where the program says |
+| **Auto once**, from a black picture and from the longest exposure | ✅ Done in 2 to 3 s |
+| Recording for 4 s | ✅ No frame lost: 20 a second with the full sensor (3008 × 3008), 117 at 640 × 480 |
+| Stop and start | ✅ Stopping during a 2 s exposure takes 0.5 s |
+
+* The sensor is read from multiples of 16 pixels across, and ZWO's library does not tell. The program knows it.
+* The program has no control for the cooler.
+
+Not tried yet: a picture through a lens or telescope, bright light, pulling the cable, the window with this camera, and
 Linux.
 
 ## OnStep, inside the house
