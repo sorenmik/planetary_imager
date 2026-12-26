@@ -106,6 +106,7 @@ def box_plot(plot: "pg.PlotWidget") -> None:
     """Framed plot area ("box on": a line on all four sides) and a faint grid, for the analysis graphs."""
     plot.showGrid(x=True, y=True, alpha=0.25)
     plot.getPlotItem().getViewBox().setBorder(pg.mkPen(theme.MUTED, width=1))  # BORDER is too dark on black
+    plot.getAxis("bottom").enableAutoSIPrefix(False)  # (after a quarter of an hour the time was in "ks")
 
 
 class PointSpinBox(QDoubleSpinBox):

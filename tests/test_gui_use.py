@@ -417,6 +417,27 @@ def test_focus_is_green_only_after_moving_through_it(app, window, monkeypatch):
     assert "The exposure, the gain or the ROI changed" in tab.note.text()
 
 
+def test_the_focus_graphs_time(app, window, monkeypatch):
+    """It was shown in "ks", and a flat line was drawn for the time another tab was open."""
+    from planetary_imager.gui.tabs import focus
+
+    monkeypatch.setattr(focus, "GAP_S", 1.0)
+    tab = window.focus
+    tab._t0 -= 5000.0  # (the program has run for a while)
+    window.tabs.setCurrentWidget(window._scroll[tab])
+    assert pump(app, 20, lambda: len(tab.fa.samples) > 5)
+    assert tab.fa.samples[0].t < 0.1  # the graph starts at the first measurement
+    assert "ks" not in tab.plot.getAxis("bottom").labelString()
+    window.tabs.setCurrentWidget(window._scroll[window.capture])
+    pump(app, 1.5)
+    n = len(tab.fa.samples)
+    window.tabs.setCurrentWidget(window._scroll[tab])
+    assert pump(app, 20, lambda: len(tab.fa.samples) > n + 5)
+    pump(app, 0.5)
+    joined = tab.smooth.curve.opts["connect"]
+    assert not joined[n - 1] and joined[:n - 1].all() and joined[n:-1].all()
+
+
 def test_recording_to_a_bad_folder_is_reported_and_ends(app, window, tmp_path):
     (tmp_path / "file").write_text("not a folder")
     window.capture.out_dir.setText(str(tmp_path / "file" / "sub"))

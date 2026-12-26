@@ -14,6 +14,8 @@ from ...imaging.metrics import GOOD_FOCUS_PCT, FocusAssistant, sharpness
 from .. import theme
 from ..widgets import Panel, box_plot, style, tip
 
+GAP_S = 2.0  # no pictures for so long (another tab was open): the curve is not drawn across it
+
 
 class FocusPanel(Panel):
     title = "Focus"
@@ -46,7 +48,7 @@ class FocusPanel(Panel):
         self.plot.setLabel("bottom", "time", "s")
         self.plot.setLabel("left", "sharpness")
         box_plot(self.plot)
-        self.raw = self.plot.plot(pen=None, symbol="o", symbolSize=3, symbolBrush=(120, 120, 255, 120))
+        self.raw = self.plot.plot(pen=None, symbol="o", symbolSize=3, symbolBrush=(120, 120, 255, 170), symbolPen=None)
         self.smooth = self.plot.plot(pen=pg.mkPen((80, 220, 120), width=2))
         self.best_line = pg.InfiniteLine(angle=0, pen=pg.mkPen((255, 200, 0), style=Qt.PenStyle.DashLine))
         self.plot.addItem(self.best_line)
@@ -104,6 +106,8 @@ class FocusPanel(Panel):
             self.fa.reset_best()
         lum, _ = luma(f.data, 700)
         v = sharpness(lum, self.metric_combo.currentText())
+        if not self.fa.samples:
+            self._t0 = time.monotonic()  # the graph starts at the first measurement, like ADC and Collimation
         t = time.monotonic() - self._t0
         self.fa.add(t, v)
         if not self.plot_due():
@@ -112,7 +116,8 @@ class FocusPanel(Panel):
         ts = np.array([s.t for s in smp])
         vals = [s.value for s in smp]
         self.raw.setData(ts, vals)
-        self.smooth.setData(ts, [s.smooth for s in smp])
+        # (not across the time another tab was open: that was a flat line)
+        self.smooth.setData(ts, [s.smooth for s in smp], connect=np.append(np.diff(ts) < GAP_S, False))
         self.best_line.setValue(self.fa.best)
         # y range with room around the data (autorange hugs it and makes every wiggle look big)
         ref = vals + ([self.fa.best] if self.fa.best > 0 else [])  # best is 0 until known (and after Reset)
