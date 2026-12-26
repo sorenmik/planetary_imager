@@ -1,10 +1,11 @@
 import math
+from dataclasses import replace
 from datetime import datetime, timezone
 
 import numpy as np
 import pytest
 
-from planetary_imager.control.mosaic import MosaicSettings, estimate, plan_mosaic
+from planetary_imager.control.mosaic import MosaicSettings, estimate, measured_slew_s, plan_mosaic
 from planetary_imager.hardware.sim.camera import SimCamera
 from planetary_imager.hardware.sim.sky import SimSky
 from planetary_imager.imaging.moon import MoonPhase, SkyOrientation, lit_mask, moon_phase
@@ -104,6 +105,12 @@ def test_estimate_counts_frames_files_and_time():
     assert e.bytes == 300 * n * 3096 * 2080
     assert n * 10 < e.seconds < n * 20  # 10 s recording per tile plus a few seconds of moving
     s.seconds_per_tile = 5.0  # the time limit wins
+    # the next estimate knows how long this mount took: the same tiles, timed
+    slow = measured_slew_s(s, 30.0, [20.0] * 9)
+    again = estimate(p, replace(s, slew_s=slow), fps=30.0, bytes_per_frame=1)
+    assert slow > s.slew_s and again.seconds > e.seconds
+    assert abs(again.seconds - len(p.tiles) * 20.0) < 8 * (slow + 4)  # (and the calibration)
+    assert measured_slew_s(s, 30.0, [20.0] * 4) is None and measured_slew_s(s, 30.0, [0.1] * 9) == 0.1
     e2 = estimate(p, s, fps=30.0, bytes_per_frame=1)
     assert e2.frames == 150 * n and e2.seconds < e.seconds
 

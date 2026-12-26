@@ -171,6 +171,8 @@ class Settings:
     # cut each capture into files: "off", "rotation" (at the object's rotation limit) or "fixed" (split_seconds)
     split_mode: str = "off"
     split_seconds: float = 120.0
+    #: how long a move to the next tile of a Moon mosaic takes, by kind of mount (s): measured in the last one
+    mosaic_slew_s: dict = field(default_factory=lambda: {"Simulator": 0.2})
     end_sound: bool = True  # a sound when a recording (or the Moon mosaic) has ended by itself
     frame_log: bool = True  # a .csv beside each SER file: every frame's time, sharpness, position, brightness
     ae_max_exposure_ms: float = 10.0

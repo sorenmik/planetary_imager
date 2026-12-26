@@ -575,12 +575,24 @@ def estimate(plan: MosaicPlan, s: MosaicSettings, fps: float, bytes_per_frame: i
     per_frame = int(round(rec_s * fps))
     if s.frames_per_tile:
         per_frame = min(per_frame, s.frames_per_tile)
-    look = s.preview_frames / fps + 0.3  # averaged preview + registration
-    move = s.slew_s + 0.2 + s.settle_s
-    per_tile = move + look * 1.3 + rec_s + 0.5  # 1.3: some tiles need a correction move
-    calib = 8 * (move + look)
+    calib = 8 * (s.slew_s + 0.2 + s.settle_s + s.preview_frames / fps + 0.3)
     return MosaicEstimate(n, per_frame * n, n if per_frame else 0, per_frame * n * bytes_per_frame,
-                          calib + n * per_tile, fps)
+                          calib + n * (s.slew_s + _tile_s_without_slew(s, fps, rec_s)), fps)
+
+
+def _tile_s_without_slew(s: MosaicSettings, fps: float, rec_s: float) -> float:
+    look = s.preview_frames / fps + 0.3  # averaged preview + registration
+    return 0.2 + s.settle_s + look * 1.3 + rec_s + 0.5  # 1.3: some tiles need a correction move
+
+
+def measured_slew_s(s: MosaicSettings, fps: float, tiles_s: list[float]) -> float | None:
+    """What this mount really needed for a move to the next tile, from how long the tiles of a run took (None: too few):
+    mounts differ by far, and the next estimate can use it."""
+    if len(tiles_s) < 5:
+        return None
+    rec_s = min([x for x in (s.frames_per_tile / max(fps, 0.1) if s.frames_per_tile else None, s.seconds_per_tile) if x],
+                default=0.0)
+    return round(min(60.0, max(0.1, float(np.median(tiles_s)) - _tile_s_without_slew(s, max(fps, 0.1), rec_s))), 1)
 
 
 @dataclass
@@ -661,6 +673,7 @@ class MosaicRunner:
         self.state = "idle"
         self.current_tile: Tile | None = None
         self.todo: list[Tile] = []  # the tiles of this run (a retake: those that were missing), and how many of them
+        self.tiles_s: list[float] = []  # how long each tile took
         self.n_done = 0  # it has been to
         self._t_start = 0.0  # when the mosaic was started (a retake adds to the same mosaic and files)
         self._stop = threading.Event()
@@ -832,7 +845,9 @@ class MosaicRunner:
             for tile in self.todo:
                 self._check_stop()
                 self.current_tile = tile
+                t0 = time.monotonic()
                 self._do_tile(tap, tile)
+                self.tiles_s.append(time.monotonic() - t0)
                 self.n_done += 1
                 self._notify()
             self.state = "done"

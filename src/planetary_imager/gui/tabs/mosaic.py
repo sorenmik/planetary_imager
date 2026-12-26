@@ -9,6 +9,7 @@ import numpy as np
 from PySide6.QtWidgets import QCheckBox, QGroupBox, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout
 
 from ...config import resolve_out_dir
+from ...control.mosaic import measured_slew_s
 from ...hardware.mount import TRACK_RATES
 from ..widgets import Panel, _pair_grid, _spin, fmt_selen, style, tip
 from .sequence import fmt_duration_s
@@ -175,7 +176,9 @@ class MosaicPanel(Panel):
 
         cp = self.win.capture
         after = self.win.mount_panel.track.currentText()  # (the rate the Mount tab shows)
-        return MosaicSettings(tracking_rate_after=after if after in TRACK_RATES else "sidereal",
+        known = self.ctx.settings.mosaic_slew_s.get(self.ctx.settings.mount_choice)  # (from the last mosaic with it)
+        return MosaicSettings(**({"slew_s": known} if known else {}),
+                              tracking_rate_after=after if after in TRACK_RATES else "sidereal",
                               moon_diam_arcsec=self.diam.value() * 60, min_overlap=self.overlap.value() / 100,
                               limb_margin=self.limb_margin.value() / 100,
                               frames_per_tile=self.frames.value() or None,
@@ -347,8 +350,11 @@ class MosaicPanel(Panel):
         return (ctx.engine, ctx.mount, full.w, full.h, full.bin, self.win.capture.bits.currentIndex(),
                 round(ctx.camera.pixel_scale(ctx.settings.effective_focal_mm), 4))
 
+    _fps_run = 30.0  # the frame rate when the last mosaic began
+
     def _begin(self) -> None:
         self._error = False
+        self._fps_run = self._fps_full()
         self._t_start = time.monotonic()
         self._dirty = True
 
@@ -520,6 +526,9 @@ class MosaicPanel(Panel):
 
     def _tell_end(self, run) -> None:
         """In the window's messages: this tab may not be the one in view. (Missing tiles and errors are told by _log.)"""
+        slew = measured_slew_s(run.s, self._fps_run, run.tiles_s)
+        if slew is not None and self.ctx.mount is not None:
+            self.ctx.settings.mosaic_slew_s[self.ctx.settings.mount_choice] = slew
         took, n = fmt_duration_s(time.monotonic() - self._t_start), len(run.todo)
         where = run.files_prefix.parent if run.files_prefix is not None else None
         saved = f". It is in {where}" if where is not None and run.n_done else ""

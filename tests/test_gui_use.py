@@ -1959,8 +1959,12 @@ def test_the_messages_tell_when_a_mosaic_has_ended(app, window, mosaic, tmp_path
     assert tab.start_b.isEnabled() and not tab.stop_b.isEnabled()
     run.state, run.missing, run.n_done, run.todo = "done", lambda: [], 2, run.plan.tiles[:2]
     run.files_prefix, tab._restore, tab._t_start = tmp_path / "Moon" / "mosaic-1", before, time.monotonic() - 90
+    run.tiles_s, slews = [60.0] * 6, window.ctx.settings.mosaic_slew_s
+    window.ctx.settings.mount_choice, before_s = "Simulator", slews["Simulator"]
     assert pump(app, 5, lambda: "Moon mosaic complete: 2 tiles in 1 min" in said()), said()
     assert f"It is in {tmp_path / 'Moon'}" in said()
+    assert slews["Simulator"] > before_s + 20  # what this mount needed for a move: the next estimate uses it
+    assert tab._settings(tab._phase(), tab._orientation_guess()[0]).slew_s == slews["Simulator"]
     run.files_prefix = None
 
 

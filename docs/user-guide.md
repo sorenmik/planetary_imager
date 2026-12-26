@@ -732,6 +732,7 @@ and the plan line says how many frames, files, gigabytes and minutes the mosaic 
   **Minimum overlap** (default 20 %; the plan shows the overlap it gave). With **Skip the night side**
   the rows span only the sunlit height, the top and bottom rows are pulled in toward the light, and a
   tile whose sunlit Moon the others already cover is dropped.
+* **The time** it says is an estimate. After a mosaic it knows how long your mount needs from tile to tile, and is closer.
 * **Past the limb** (default 10 % of a tile) lets the outer tiles reach beyond the limb and the
   terminator, so GoTo and plate-solving errors do not cut them off.
 * **Moon diameter** is how large the Moon looks, which changes with its distance. With **From the Moon's distance** on, the
