@@ -9,7 +9,7 @@ What the program supports, and what has been tried on real equipment so far.
 | Supported | How it connects | Tested inside the house | Tested under the stars |
 |---|---|---|---|
 | **Cameras** | | | |
-| ZWO ASI | USB | ✅ ASI178MC, on Windows ([details](#zwo-asi178mc-inside-the-house)) | – |
+| ZWO ASI | USB | ✅ On Windows: ASI178MC ([details](#zwo-asi178mc-inside-the-house)), ASI120MM Mini ([details](#zwo-asi120mm-mini-inside-the-house)) | – |
 | Player One | USB | – | – |
 | QHYCCD | USB | – | – |
 | SVBONY | USB | – | – |
@@ -48,6 +48,27 @@ recorder from scripts, and `--camera-probe`, not the program's window.
 
 Not tried yet: a picture through a lens or telescope, auto exposure, pulling the cable, the window with this camera,
 and Linux.
+
+## ZWO ASI120MM Mini, inside the house
+
+26 December 2026, a mono USB 2 camera on Windows 11, without a lens. Tested in the same way as the ASI178MC.
+
+| Tested | Result |
+|---|---|
+| Pictures in 8 and 16 bit, and with binning 1 and 2 | ✅ |
+| Exposure, 1 to 8 ms | ✅ The brightness follows within 3 % (at 0.25 ms it is 9 % too dark) |
+| Gain, over its whole range | ✅ 35.7 dB, where the program assumes 36 |
+| Offset, USB bandwidth, temperature | ✅ |
+| Moving the region of interest while streaming | ✅ It lands where the program says |
+| **Auto once**, from a burnt-out and from a black picture | ✅ Done in 0.3 to 1.5 s |
+| Recording for 4 s | ✅ No frame lost: 30 a second with the full sensor (1280 × 960), 58 at 640 × 480 |
+| Stop and start | ✅ |
+
+* During a long exposure, changing the picture's size or disconnecting waits until the exposure has ended: ZWO's
+  library stops this camera only then.
+
+Not tried yet: a picture through a lens or telescope, dim light, pulling the cable, the window with this camera, and
+Linux.
 
 ## OnStep, inside the house
 
