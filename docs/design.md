@@ -1985,12 +1985,20 @@ overexposed planets, where saturation hid the shelf. Each radial profile is ther
 0.35 × the disk's interior brightness** (median at 0.45–0.75 R) before measuring the fall-off from the
 end of the clipped plateau (50 % → 10 %). That hides the shelf and keeps the tail, at any exposure.
 
-Because the planet's own structure produces a baseline of about 0.01–0.07, a strength below 0.10 is
-reported as "no significant asymmetry". In the simulator (unclipped and clipped exposures alike)
-Jupiter reads 0.07 / 0.12 / 0.20 at 1 / 2 / 3 % collimation error and ~0.45 at 6–12 %, with the
-direction within ~5° from 3 % up; Mars is about twice as sensitive. Limitations: an object in phase
-(Mars, Venus, a partial Moon limb) gives a biased result, and only the direction and a rough strength
-are reliable.
+**The flare b is what counts**, in radii of the Airy disk, and not b/a: seeing and defocus widen the whole limb (a), so out of
+focus b/a read 0.06 without an error and 0.2 with one of 15 %. The fit leaves out places that do not belong to the limb
+(Saturn's rings, a moon beside it). What it reads in the simulator, for seeing of 1 to 3″ in focus and out of it:
+
+| Error | 0 | 3 % | 6 % | 15 % |
+|---|---|---|---|---|
+| Jupiter at opposition | 0.01–0.03 | 0.14–0.36 | 0.40–0.77 | 0.68–1.23 |
+| Jupiter at a phase angle of 8° (its shadow side is softer) | 0.20 | 0.09–0.25 | 0.34–0.68 | 0.51–1.07 |
+| Mars, phase angle 3° and 33° | 0.08–0.16 | 0.30–0.54 | 0.65–1.05 | 0.63–1.25 |
+| Saturn, phase angle 6° | 0.03–0.10 | 0.23–0.63 | 0.62–1.06 | 0.71–1.18 |
+
+So below 0.25 it says nothing, and from 0.45 "likely miscollimated". The direction is right to about 10° then. It is only a
+hint: the tab asks to check it on a star, and never to turn a screw because of it. A planet lit from more than 50° to the
+side (Venus) is refused, as its shadow side reads 0.2 to 0.56 by itself.
 
 ### Display: target + history (all three methods)
 

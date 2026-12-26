@@ -604,7 +604,9 @@ for a star the donut or the in-focus star, whichever is seen. Pick a method by h
 * **Defocused star (donut)**: a bright star, strongly defocused. The most reliable; needed for learning
   the screws.
 * **In-focus star**: fine tuning near focus, in good seeing.
-* **Planet limb**: a quick hint (direction only) from an in-focus planet.
+* **Planet limb**: a quick hint from a planet: is its edge always softer on the same side? It cannot tell small errors, as
+  the planet's own shadow side is a little soft too, and it is best near the planet's opposition. So check it on a star before
+  you turn a screw. Venus cannot be used (it is only partly lit).
 
 The **target** (oriented like the live image) shows the error now as a big dot and single measurements
 of the last 10 seconds as small dots; a wide scatter means the seeing is too poor to trust the reading.

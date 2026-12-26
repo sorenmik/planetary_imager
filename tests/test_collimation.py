@@ -147,9 +147,92 @@ def test_what_kind_of_star_a_picture_shows():
     noise = np.random.default_rng(1).normal(20, 4, (400, 600)).clip(0, 255).astype(np.uint8)
     assert star_kind(noise, 20) is None and star_kind(np.zeros((400, 600), np.uint8), 20) is None
 
+def _flare(scene, day, err, angle=30.0, defocus=0.0, seeing=1.5):
+    """The limb's flare in radii of the Airy disk, as the Collimation tab gives it, and its direction."""
+    from planetary_imager.imaging.collimation import LimbAnalyzer
+    from planetary_imager.imaging.metrics import sharpness
+
+    sky = SimSky(scene, seed=3)
+    sky.set_time(day.replace(tzinfo=timezone.utc))
+    o = sky.optics
+    o.focus_pos, o.seeing_fwhm = o.best_focus + defocus, seeing
+    o.collimation_error, o.collimation_angle_deg = err, angle
+    cam = SimCamera(sky, "ASI178MC", realtime=False)
+    cam.open()
+    cam.set_roi(cam.centered_roi(640, 480))
+    cam.start()
+    cam.set_control("exposure", 10000)
+    cam.set_control("gain", 110)
+    la = LimbAnalyzer()
+    try:
+        for _ in range(24):
+            lum, (sx, _sy) = luma(cam.read_frame(3000).data, 900)
+            la.add(lum, sharpness(lum))
+        h = la.result()
+        return h.flare * cam.pixel_scale(o.focal_mm) / sx / (1.22 * 550e-9 / (o.aperture_mm / 1000) * 206265), h.angle_deg
+    finally:
+        cam.close()
+
+
+OPPOSITION, SIDE_ON = datetime(2027, 2, 10, 22), datetime(2026, 12, 26, 21)  # Jupiter's: phase angle 0.2 and 8.3 degrees
+
+
+@pytest.mark.parametrize("scene, day", [("jupiter", OPPOSITION), ("jupiter", SIDE_ON), ("mars", datetime(2027, 2, 19, 22)),
+                                        ("saturn", datetime(2026, 12, 26, 18))])
+@pytest.mark.parametrize("defocus, seeing", [(0, 1.5), (137, 1.5), (0, 3.0)])
+def test_the_limb_tells_an_error_from_none(scene, day, defocus, seeing):
+    """Both read "slight asymmetry, adjust the secondary": the planet's own shadow side gives some flare, Saturn's rings
+    disturbed the fit, and out of focus an error of 15 % read hardly more."""
+    from planetary_imager.gui.tabs.collimation import COLLIMATION_MODES
+
+    c = COLLIMATION_MODES[2]
+    flare, _ = _flare(scene, day, 0.0, defocus=defocus, seeing=seeing)
+    assert flare < c["good"]
+    flare, angle = _flare(scene, day, 0.15, defocus=defocus, seeing=seeing)
+    assert flare > c["warn"] and abs((angle - 30 + 180) % 360 - 180) < 15
+
 
 pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+def test_what_the_limb_says(tmp_path):
+    """Only a hint: it must not tell anybody to turn a screw, and Venus cannot be used."""
+    from PySide6.QtWidgets import QApplication
+
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow(Settings(out_dir=str(tmp_path), sim_scene="jupiter"))
+    w.show()
+
+    def pump(sec, until=lambda: False):
+        t = time.time()
+        while time.time() - t < sec and not until():
+            app.processEvents()
+            time.sleep(0.01)
+        return until()
+
+    try:
+        w.cam_combo.setCurrentText("Simulator ASI178MC")
+        w.cam_btn.setChecked(True)
+        assert pump(30, lambda: w.ctx.engine.frames > 0 and not w.capture._ae_once)
+        col, sky = w.collimation, w.ctx.sky
+        w.simulator._sim_when = SIDE_ON.replace(tzinfo=timezone.utc)
+        w.simulator._apply_time()
+        w.tabs.setCurrentWidget(w._scroll[col])
+        assert col.cfg["key"] == "limb"
+        for err, big, action in ((0.0, "no flare", "nothing to see here"), (0.15, "likely miscollimated", "Check it on a star")):
+            sky.optics.collimation_error, sky.optics.collimation_angle_deg = err, 30.0
+            pump(0.5)
+            col.reset()
+            assert pump(30, lambda: big in col.big.text() and action in col.action.text()), (col.big.text(), col.action.text())
+        w.capture.set_body("venus")
+        assert pump(30, lambda: "use a star" in col.big.text()) and "% lit" in col.info.text() and not col.action.text()
+    finally:
+        w.cam_btn.setChecked(False)
+        w.close()
 
 
 def test_learn_screws_then_follow_the_advice(tmp_path):

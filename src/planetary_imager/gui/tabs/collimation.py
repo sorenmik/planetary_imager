@@ -25,15 +25,17 @@ COLLIMATION_MODES = [
     # in-focus star: flare vector (first ring centroid - core) in FWHM; thresholds tuned on the simulator
     {"name": "In-focus star", "key": "star", "good": 0.30, "warn": 0.45, "span": 0.80, "unit": "",
      "label": "asymmetry", "avg": 60},
-    # planet limb: one-sided softness b/a
-    {"name": "Planet limb (hint)", "key": "limb", "good": 0.10, "warn": 0.18, "span": 0.30, "unit": "",
-     "label": "strength", "avg": 1},
+    # planet limb: how much softer it is on one side, in radii of the Airy disk (seeing and focus do not change that).
+    # Without an error it is up to 0.2: Jupiter's and Mars' own shadow side
+    {"name": "Planet limb (hint)", "key": "limb", "good": 0.25, "warn": 0.45, "span": 0.80, "unit": "",
+     "label": "flare", "avg": 1},
 ]
 LOOK_EVERY = 3  # frames: how often the picture is looked at to choose the method
 SURE_AFTER = 6  # looks in a row that say the same
 STAR_ARCSEC = 4.0  # a star in focus is not wider than this, in poor seeing either
 HISTORY_S = 300.0  # the graph scrolls over the last 5 minutes (like the Focus graph)
 MIN_TURN = 0.02  # recommended turns smaller than this (~7°) are not worth doing
+MAX_PHASE_DEG = 50.0  # a planet lit from further to the side has no limb all round (Venus; Mars reaches 47)
 LEARN_SAMPLES = 20  # donut measurements averaged per learning step
 LEARN_SETTLE_S = 1.0  # ignore frames this long after "Next" (frames already in flight)
 
@@ -260,9 +262,9 @@ class CollimationPanel(Panel):
                     "direction of the first ring relative to the core; it should shrink to noise when "
                     "collimated. Zones are approximate (tuned on the simulator).",
             "limb": "Image Jupiter/Mars/Saturn in focus. The sharpest frames are collected and the softness of the "
-                    "limb is measured all around. A consistent one-sided softness indicates coma "
-                    "(miscollimation). Strength < 0.10: no significant asymmetry (the planet's own structure "
-                    "contributes a little). Only the direction is reliable — confirm on a star.",
+                    "limb is measured all around. A flare always to the same side indicates coma (miscollimation). "
+                    "It is given in radii of the telescope's Airy disk. Under 0.25 it says nothing: the planet's own shadow "
+                    "side reads up to 0.2. This is only a hint, best near the planet's opposition: check it on a star.",
         }[self.cfg["key"]])
         c = self.cfg
         k = 100 if c["unit"] == "%" else 1
@@ -313,13 +315,21 @@ class CollimationPanel(Panel):
             vec = r.vector
             extra = f"FWHM {r.fwhm / sc:.1f} px"
         else:
+            view = self.win.body_view() if self._planet() else None
+            if view is not None and view.phase_angle > MAX_PHASE_DEG:
+                self._nothing("use a star")
+                self.info.setText(f"{self.win.capture.body.currentText()} is only {view.illuminated * 100:.0f} % lit: its shadow "
+                                  "side is soft, whatever the collimation. Point at a bright star")
+                return
             self.limb.add(lum, sharpness(lum))
             h = self.limb.result()
             if h is None:
                 self.big.setText(f"collecting… {self.limb.count}/10")
                 return
-            a = math.radians(h.angle_deg)
-            vec = (h.strength * math.cos(a), h.strength * math.sin(a))
+            a, s = math.radians(h.angle_deg), self.ctx.settings
+            airy = 1.22 * 550e-9 / (s.aperture_mm / 1000) * 206265  # arcsec
+            flare = h.flare / sc * self.ctx.camera.pixel_scale(s.effective_focal_mm) / airy
+            vec = (flare * math.cos(a), flare * math.sin(a))
             extra = f"stability {h.confidence:.2f}, {h.frames} best of {self.limb.count} frames"
             self._vecs.clear()  # the limb result is already a running estimate
 
@@ -385,8 +395,8 @@ class CollimationPanel(Panel):
         col = "#3c3" if m < c["good"] else "#cc3" if m < c["warn"] else "#c33"
         val = f"{m * 100:.1f} % of R" if c["unit"] == "%" else f"{m:.2f}"
         if c["key"] == "limb":
-            word = ("no significant asymmetry" if m < c["good"] else
-                    "slight asymmetry" if m < c["warn"] else "likely miscollimation")
+            word = ("no flare to one side" if m < c["good"] else
+                    "slight flare to one side" if m < c["warn"] else "likely miscollimated")
             self.big.setText(f"<span style='color:{col}'>{word} ({val})</span>")
         else:
             self.big.setText(f"<span style='color:{col}'>{c['label']} {val}</span>")
@@ -394,7 +404,8 @@ class CollimationPanel(Panel):
                   if self.win.capture.ae_cont.isChecked() else "")
         self.info.setText(f"error toward {ang:.0f}° in the image (0° = right, 90° = down)\n{extra}{tip_ae}")
         if m < c["good"]:
-            self.action.setText("✓ within tolerance\n" + ("try the in-focus star to fine-tune"
+            self.action.setText("✓ nothing to see here\na star shows smaller errors" if c["key"] == "limb" else
+                                "✓ within tolerance\n" + ("try the in-focus star to fine-tune"
                                                            if c["key"] == "donut" else ""))
             return
         rec = self._recommend(cur)
@@ -404,6 +415,8 @@ class CollimationPanel(Panel):
             self.action.setText("Turn " + "  ·  ".join(parts) + ("\nlarge: do half, then re-measure" if big else ""))
         elif c["key"] == "donut":
             self.action.setText("Learn the screws (below)\nto get turn instructions")
+        elif c["key"] == "limb":  # (only a hint: nobody should turn a screw because of it)
+            self.action.setText("Check it on a star\nbefore you turn a screw")
         else:
             self.action.setText("Adjust the secondary\nuse the donut mode for exact turns")
 

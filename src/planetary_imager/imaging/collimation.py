@@ -289,6 +289,7 @@ def analyze_star(lum: np.ndarray) -> StarSymmetry | None:
 class LimbHint:
     angle_deg: float  # direction of the softer/flared limb (coma direction)
     strength: float  # b/a of w(theta) = a + b cos(theta - phi)
+    flare: float  # b: how much wider the limb is there, px (seeing and focus change a, and leave this)
     confidence: float  # 0..1 from the stability of phi across sub-batches
     widths: np.ndarray  # mean edge width per angle
     angles_deg: np.ndarray
@@ -360,12 +361,22 @@ class LimbAnalyzer:
         return len(self._rows)
 
     def _fit(self, rows: list[np.ndarray]) -> tuple[float, float, float, np.ndarray]:
-        W = np.nanmean(np.vstack(rows), axis=0)
+        all_ = np.vstack(rows)
+        n = np.isfinite(all_).sum(axis=0)
+        W = np.where(n > 0, np.nansum(all_, axis=0) / np.maximum(n, 1), np.nan)
         th = np.radians(np.arange(self.n_angles) * 360.0 / self.n_angles)
-        ok = np.isfinite(W)
-        A = np.column_stack([np.ones(ok.sum()), np.cos(th[ok]), np.sin(th[ok])])
-        (a, b, c), *_ = np.linalg.lstsq(A, W[ok], rcond=None)
-        return a, b, c, W
+        A = np.column_stack([np.ones(self.n_angles), np.cos(th), np.sin(th)])
+        seen = ok = np.isfinite(W)
+        for _ in range(6):
+            abc, *_ = np.linalg.lstsq(A[ok], W[ok], rcond=None)
+            # once more without the places that do not belong to the limb: Saturn's rings, a moon beside it
+            off = np.abs(W - A @ abc)
+            near = seen & (off < max(0.15 * np.median(W[seen]), 4.4 * np.median(off[ok])))
+            if (near == ok).all() or near.sum() < self.n_angles / 2:
+                break
+            ok = near
+        a, b, c = abc
+        return float(a), float(b), float(c), W
 
     def result(self) -> LimbHint | None:
         if len(self._rows) < 10:
@@ -383,5 +394,5 @@ class LimbAnalyzer:
                 _, bb, cc, _ = self._fit(sub)
                 phis.append(math.atan2(cc, bb))
         R = abs(np.mean(np.exp(1j * np.array(phis)))) if phis else 0.0
-        return LimbHint(math.degrees(phi), math.hypot(b, c) / max(a, 1e-6), float(R), W,
+        return LimbHint(math.degrees(phi), math.hypot(b, c) / max(a, 1e-6), math.hypot(b, c), float(R), W,
                         np.arange(self.n_angles) * 360.0 / self.n_angles, len(keep))
