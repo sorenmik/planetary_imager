@@ -25,7 +25,7 @@ mount set up; the features at the end need a clear night.
 * Start from a terminal with `-v` (`planetary-imager --hardware -v`, or `scripts/run.sh hardware -v`), so
   the driver's messages are printed. Keep that output: it is the most useful part of a report.
 * Install the maker's camera driver (Windows) or udev rules (Linux) first, as in the
-  [user guide](user-guide.md#13-connecting-your-own-equipment). For Player One, QHY, SVBONY and the
+  [user guide](user-guide.md#14-connecting-your-own-equipment). For Player One, QHY, SVBONY and the
   ToupTek-made brands, also the maker's capture software: the app uses its library.
 * **Safety with a mount**: balance the telescope, keep cables free to move, and stay within reach of the
   power switch. Start with a low GoTo speed (Mount tab). **In daylight, cap the telescope and the finder
@@ -100,12 +100,13 @@ planetary-imager --camera-probe <kind> --probe-report probe-<model>.txt
 | Preview | A clean picture with no fine grid pattern, no tint, no stripes or torn frames. |
 | ROI sizes | 320×240, 640×480, the full sensor, bin 2 (and 3, 4 if offered). Each is used as soon as it is picked, with the planet still in the picture. No errors in the messages; the frame rate goes up as the ROI gets smaller. |
 | ROI moves | **Centre on object** and the stabiliser's *Move ROI to follow planet* move the read-out area while the preview runs, without long stalls. |
-| 8 and 16 bit | On the same scene the *peak … % of full scale* under the histogram is about the same in both. If 16 bit reads about 1/16 (or 1/4) of 8 bit, the 16-bit data is aligned wrongly: report it with the camera's bit depth. |
+| 8 and 16 bit | On the same scene the **Peak** in % under the live view is about the same in both. If 16 bit reads about 1/16 (or 1/4) of 8 bit, the 16-bit data is aligned wrongly: report it with the camera's bit depth. |
 | Long exposures | At 2 s: changing the image size and *Disconnect* answer at once, and the preview goes on (a new picture every 2 s). |
 | Frame rate | Note the frame rate at 640×480, 8 bit, and the dropped frames in the status bar. If frames stall or drop, lower the USB bandwidth and note where it became steady. |
 | Auto exposure | **Auto once** settles on a bright target, with the level within the Capture tab's target. The gain steps look sensible (the gain unit differs per maker). |
 | Clipping | Stripes appear on a clipped area (a lamp, a sunlit roof) and the clipped-pixel count goes up. |
 | Recording | Record about 200 frames in 8 bit and in 16 bit. Open them in AutoStakkert!, PIPP or SER Player: the right size, the right colour mode, the timestamps rising. The `.txt` file next to each holds the camera, ROI, exposure, gain and frame rate. |
+| Flats and darks | Record the Moon (or a lamp) with *Keep the image area still* on (Flats and darks tab). **Record flat** with a lit white cloth over the telescope ends with the histogram a little above the middle; **Record dark** starts by itself once the lid is on. AutoStakkert! makes a master frame of each and takes them for the recording. Exposure, gain and image size are as before afterwards. |
 | Look back | The bar under the image says *Buffer filling*, then *Buffer ready*. Wave a hand in front of the telescope (or cover it), wait 3 s, press Record: the wave is in the file. With a large image at full speed, how many seconds fit in the memory? The percent and the time left run evenly to 100 %. |
 | Seeing trigger | On a planet, for some minutes: set the limit (Sequence tab) a little above the dips of the graph, press Record. The bar says what it waits for, turns green in a dip, and the recording starts by itself. The red band in the graph begins at the start of the dip. Cover the telescope while it waits: *no reading now*, and nothing is recorded. |
 | End of a recording | The computer makes a sound when a recording ends by itself, loud enough at the telescope. The size and the free space on the Sequence tab agree with the file and the disk. |

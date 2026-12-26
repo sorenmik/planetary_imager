@@ -28,7 +28,7 @@ not need Python.
 | **Linux on ARM** (64-bit: Raspberry Pi 4 / 5 and similar, with Raspberry Pi OS 13 *Trixie*, Ubuntu 24.04 or newer) | `planetary-imager-<version>-linux-arm64.tar.gz` | The same as Linux above. New, and not yet tried on a real Raspberry Pi |
 
 * Put the folder wherever you like. Settings and recordings are kept elsewhere
-  ([where](docs/user-guide.md#14-files-and-settings)), so a new version finds them, and an old folder can be
+  ([where](docs/user-guide.md#15-files-and-settings)), so a new version finds them, and an old folder can be
   deleted.
 * Windows may say it *protected your PC*, because the program is not signed: *More info* → *Run anyway*.
 * No telescope at hand? Press **Try it with the simulator** when the program has started.
@@ -86,7 +86,7 @@ and how much it gains over the exposure set now. **Fix** keeps that exposure: fr
 exposure changes only the gain, so the brightness follows haze and the planet's height while the
 exposure stays where tonight's air wants it.
 
-![Auto exposure and advice on Jupiter under a fast jet stream: 30 ms is set, the burst advises about 5 ms for about 35 % more signal-to-noise in the fine detail, with a button to fix it](docs/media/exposure_advice.png)
+![Auto exposure and advice on Jupiter under a fast jet stream: 30 ms is set, the burst advises about 4 ms for about 40 % more signal-to-noise in the fine detail, with a button to fix it](docs/media/exposure_advice.png)
 
 More: [user guide](docs/user-guide.md#exposure-advice) · how it works: [auto exposure](docs/design.md#8-auto-exposure-planetary-style), [the advice](docs/design.md#exposure-advice-imagingdetailpy-imagingexposure_advicepy)
 
@@ -178,7 +178,7 @@ practised (and tested) at your desk.
 
 ![The simulator's scenes: Jupiter with changing seeing, Saturn, Mars, the Sun, the Moon and a defocused star](docs/media/simulator.webp)
 
-More: [user guide](docs/user-guide.md#12-simulator) · [how it works](docs/design.md#5-simulators)
+More: [user guide](docs/user-guide.md#13-simulator) · [how it works](docs/design.md#5-simulators)
 
 ### And also
 
@@ -190,6 +190,8 @@ More: [user guide](docs/user-guide.md#12-simulator) · [how it works](docs/desig
 * **WinJUPOS-ready files:** `2026-12-20-2112_4-Jupiter.ser` (midpoint UTC) with a `.txt` file of the settings. ([how it works](docs/design.md#file-naming-works-with-winjupos))
 * **Exposure always in view:** the histogram, the peak in %, exposure, gain and an Auto button are under the picture on every tab.
 * **Snapshots:** one key (S) saves the picture as a PNG file with the camera's own 8 or 16 bits, also while recording.
+* **Flats and darks**, if you want them: for the Moon and the Sun, recorded with the settings of your last recording, with the flat's
+  exposure found by itself. Your stacking program applies them. ([user guide](docs/user-guide.md#12-flats-and-darks), [how it works](docs/design.md#flats-and-darks))
 * **Your optics:** telescope, Barlow or reducer, and camera give the image scale that everything uses.
   **Measure** checks it on the live image (a planet's disk or a Moon plate solve) and corrects the
   Barlow factor ([user guide](docs/user-guide.md#3-setup-your-telescope-and-camera), [how it works](docs/design.md#measuring-the-image-scale)).

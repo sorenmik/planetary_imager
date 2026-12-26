@@ -47,7 +47,7 @@ HERO_FEATURE = "Copernicus"
 MOON_WHEN = datetime(2026, 12, 18, 21, 0)  # local time: a waxing gibbous Moon, terminator near Copernicus
 ORANGE = QColor(255, 150, 30)
 WEBP_QUALITY = 85  # animations are lossy WebP: a tenth of a GIF's size (the simulator's noise defeats GIF)
-SIZE = (1320, 800)  # window size for the animations: the whole toolbar and the graphs fit; they are saved at SCALE
+SIZE = (1360, 800)  # window size for the animations: the whole toolbar and the graphs fit; they are saved at SCALE
 SCALE = 0.68
 
 QLocale.setDefault(QLocale(QLocale.Language.English, QLocale.Country.UnitedStates))  # "30.000 ms", not "30,000"
@@ -57,6 +57,9 @@ if sys.platform == "win32":  # the font Windows gives the app; offscreen would p
     app.setFont(QFont("Segoe UI", 9))
 theme.apply(app)
 from planetary_imager.gui.main_window import MainWindow  # noqa: E402  (after the theme: plots read it)
+from planetary_imager.hardware.cameras import registry  # noqa: E402
+
+registry.backends = lambda: [registry.BACKENDS["sim"]]  # (no maker's library is loaded, no real camera is in a picture)
 
 
 # ------------------------------------------------------------------ helpers
@@ -713,9 +716,50 @@ def exposure_advice() -> None:
         a.close()
 
 
+def flats() -> None:
+    """The Flats and darks tab while it records a flat for a recording of the Moon: the dust on the sensor shows."""
+    a = App(sim_scene="moon", object_type="surface", target="Moon", flat_dark_frames=500)
+    try:
+        w, sim = a.w, a.w.simulator
+        a.moon()
+        sim.dust.setChecked(True)
+        w.flats.still.setChecked(True)
+        a.roi("1024x768")
+        a.auto_exposure()
+        w.sequence.frames.setValue(100)
+        w.rec_btn.click()
+        pump_until(lambda: a.w.ctx.engine.last_light is not None and not w.busy(), 60, "recording")
+        a.tab(w.flats)
+        sim.front.setCurrentIndex(sim.front.findData("cloth"))
+        pump(0.5)
+        w.flats.flat_b.click()
+        pump_until(lambda: w.ctx.engine.record_status().get("frames", 0) > 200, 60, "flat")
+        pump(0.6)
+        save_png(a.grab(), "flats.png")
+        pump_until(lambda: w.ctx.flat_dark is None, 60, "end of the flat")
+    finally:
+        a.close()
+
+
+def night() -> None:
+    """Night mode, with the slider for the picture's brightness on the live view."""
+    a = App(sim_scene="jupiter")
+    try:
+        a.roi("640x480")
+        a.roi("640x480", centre_on_object=True)
+        a.auto_exposure()
+        a.tab(a.w.focus)
+        pump(4.0)
+        a.w.night_b.setChecked(True)
+        pump(1.0)
+        save_png(a.grab(), "night.png")
+    finally:
+        a.close()
+
+
 SHOTS = {"hero": hero, "focus": focus, "adc": adc, "collimation": collimation, "lock": lock,
          "moon_goto": moon_goto, "mosaic_plan": mosaic_plan, "mosaic_run": mosaic_run, "simulator": simulator,
-         "object_view": object_view, "exposure_advice": exposure_advice}
+         "object_view": object_view, "exposure_advice": exposure_advice, "flats": flats, "night": night}
 
 
 def main(names: list[str]) -> int:

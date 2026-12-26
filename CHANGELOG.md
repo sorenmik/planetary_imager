@@ -26,6 +26,9 @@ The first release. For Windows (x64), Linux (x64) and Linux on ARM64 (Raspberry 
   the peak in % of full scale, how many pixels are clipped, the exposure, the gain and Auto.
 - **Snapshot** (under the live view, or S): saves the picture as a PNG file, with the camera's own 8 or 16 bits, also while
   recording.
+- **Flats and darks** (a tab of their own, for the Moon and the Sun): short recordings your stacking program corrects a
+  capture with. They get the image area, gain and bit depth of the last recording; the flat's exposure is found by itself, the
+  dark starts when the telescope is covered. The tab tells when the image area moved during a recording, so that no flat fits it.
 - **Keyboard shortcuts** for record, snapshot, preview, exposure, gain, auto exposure and zoom, from every tab. One rule: the
   letter is more, Shift + the letter is less. F1 lists them.
 - **Night mode** (bottom right, or N): every window in red, so that your eyes stay used to the dark. The live picture keeps

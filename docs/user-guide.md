@@ -17,10 +17,11 @@ toolbar. For how the program works inside, see [design.md](design.md) (in *Help*
 9. [Mount: lock-on and click to centre](#9-mount-lock-on-and-click-to-centre)
 10. [Moon: feature names](#10-moon-feature-names)
 11. [Moon mosaic](#11-moon-mosaic)
-12. [Simulator](#12-simulator)
-13. [Connecting your own equipment](#13-connecting-your-own-equipment)
-14. [Files and settings](#14-files-and-settings)
-15. [When something does not work](#15-when-something-does-not-work)
+12. [Flats and darks](#12-flats-and-darks)
+13. [Simulator](#13-simulator)
+14. [Connecting your own equipment](#14-connecting-your-own-equipment)
+15. [Files and settings](#15-files-and-settings)
+16. [When something does not work](#16-when-something-does-not-work)
 
 ---
 
@@ -30,7 +31,7 @@ toolbar. For how the program works inside, see [design.md](design.md) (in *Help*
 connected, two buttons lie over the live view:
 
 * **Try it with the simulator** connects a simulated camera (an ASI178MC) and a simulated mount, and shows Jupiter
-  as a telescope would: out of focus at first. The [Simulator](#12-simulator) tab has the focuser, the seeing and
+  as a telescope would: out of focus at first. The [Simulator](#13-simulator) tab has the focuser, the seeing and
   the wind; the other tabs work as they would at the telescope.
 * **Connect my camera** looks for cameras and connects the one it finds. With several, it takes the one used the
   last time, or opens the list for you to choose. If it finds none, **Camera setup** says what your camera needs.
@@ -44,7 +45,7 @@ found and the simulated ones; for mounts *None*, *Simulator*, the mounts you hav
 found. **⟳** looks for devices (cameras: plug one in and press it; mounts: it asks the serial ports, the
 mounts' WiFi, Alpaca and INDI, so it runs only when you press it). **⚙**, or the list's last entry
 *Other camera…* / *Other mount…*, opens the setup window for a device that is not in the list
-([more](#13-connecting-your-own-equipment)).
+([more](#14-connecting-your-own-equipment)).
 
 ### A night with a planet, step by step
 
@@ -64,7 +65,8 @@ Practise it once with the simulator: the steps are the same.
 7. Press **● Record** (**R**). The recording ends by itself, before the planet's rotation smears the detail. The messages
    say where the file is: open it in your stacking program.
 
-For the Moon, see [Moon](#10-moon-feature-names) and [Moon mosaic](#11-moon-mosaic).
+For the Moon, see [Moon](#10-moon-feature-names) and [Moon mosaic](#11-moon-mosaic). For the Moon and the Sun there are also
+[flats and darks](#12-flats-and-darks), if you want them.
 
 ## 2. The window
 
@@ -84,7 +86,7 @@ For the Moon, see [Moon](#10-moon-feature-names) and [Moon mosaic](#11-moon-mosa
   Mercury to Neptune. Pick it first: it fills in the target name for the files, chooses how the object is followed
   (Planet or Surface), and shows the **Object view**. The simulator's sky follows. *Generic* is for anything else
   (a star, a comet): no Object view.
-* **● Record** (toolbar) starts a recording and becomes **■ Stop** while anything records, a Moon mosaic too. Its
+* **● Record** (toolbar) starts a recording and becomes **■ Stop** while anything records, a Moon mosaic or a flat too. Its
   tooltip says when the recording will stop by itself ([more](#5-sequence-recording)).
 * **Snapshot** (under the live view, on the right, or **S**) saves the picture as a PNG file, also while a recording runs.
   It goes to the folder of the recordings, with the time in UTC in its name: `2026-12-25-2134_5-Jupiter-snapshot.png`.
@@ -99,7 +101,7 @@ For the Moon, see [Moon](#10-moon-feature-names) and [Moon mosaic](#11-moon-mosa
   | Row | Tabs | For |
   |---|---|---|
   | Top | Setup, Mount, Collimation, Focus, ADC, Simulator | setting up and adjusting the equipment (or the simulated one) |
-  | Bottom | Capture, Sequence, Moon, Moon mosaic | taking pictures |
+  | Bottom | Capture, Sequence, Moon, Moon mosaic, Flats and darks | taking pictures |
 
   Any tab can be opened in its own window: double-click the tab, right-click → *Detach*, or
   the ⇱ button at the right end of the tabs. That way you can keep the Focus graph or the Simulator in
@@ -134,6 +136,8 @@ For the Moon, see [Moon](#10-moon-feature-names) and [Moon mosaic](#11-moon-mosa
   * In red, green looks like orange. Where a colour tells you something (the focus curve, the zones of the collimation),
     read the number beside it, or press **N** for a moment.
   * It is remembered for the next start. Other programs, the taskbar and the windows of ASCOM drivers stay as they are.
+
+  ![Night mode on the Focus tab: everything is red but the live picture, which is dimmed; the slider for its brightness is at the bottom of the live view](media/night.png)
 * **Help** (right end of the toolbar) can stay open while you work, above the main window: the keys go on working. Press it
   again to close it. Its tabs:
   * *User guide*: this guide. **Contents** goes to the list of chapters, **◀ Back** to where you were before you followed a
@@ -288,7 +292,8 @@ of its own and start it: it finds your settings by itself. The old folder can th
 * **Software stabilise** reads a slightly larger area and saves a window centred on the planet: small
   drift and most of the image motion disappear from the recording. **Move ROI to follow planet** moves
   the read-out area on the sensor when the planet wanders further. The saved size is always the ROI
-  size you chose. **Crop margin** is how much more is read on each side: the planet can drift that far, but a larger margin
+  size you chose. (For the Moon and the Sun with a flat, turn both off: see [Flats and darks](#12-flats-and-darks).)
+  **Crop margin** is how much more is read on each side: the planet can drift that far, but a larger margin
   means fewer frames a second. **Show it in the preview** shows the margin around the saved area (the white box).
 * **Follow**: **Planet** follows the planet's disk. **Surface** (Moon,
   Sun) locks on to the surface features instead, so stabilising and following also work when the frame
@@ -752,7 +757,73 @@ through the clouds is kept too, so such a tile can have two files: use the newer
 A preview PNG and `tiles.json` (each tile's planned and measured position, score and file name, and
 the solved path) are saved next to the SER files, to help with stitching (Microsoft ICE, Hugin, …).
 
-## 12. Simulator
+## 12. Flats and darks
+
+You can do without this chapter. Flats and darks can make a stack of the **Moon** or the **Sun** cleaner; for **planets** they
+are rarely worth it.
+
+* A **flat** is a short recording of an evenly lit surface. It shows what the telescope and the camera add to every picture:
+  the shadows of dust, dark corners, and in H-alpha rings and uneven light.
+* A **dark** is a short recording with the telescope covered. It shows hot pixels and the sensor's glow.
+
+The program only records them. Your stacking program uses them to correct the recording. The recording itself is never changed.
+
+![The Flats and darks tab while it records a flat for a recording of the Moon: the live view shows the shadows of the dust on the sensor](media/flats.png)
+
+### Keep the image area still
+
+The dust stays in one place on the sensor. So a flat or a dark fits only when **every frame of the recording comes from the
+same part of the sensor**. Two settings on the Capture tab move that part while you record: *Software stabilise* and *Move ROI
+to follow planet*, which is on at first. That is good for planets, and wrong here.
+
+1. Before you record the Moon or the Sun, tick **Keep the image area still on the sensor**. It turns both off. Untick it to
+   have them back.
+2. Let the **mount** hold the object instead: *Calibrate* once, then *Lock* on the
+   [Mount tab](#9-mount-lock-on-and-click-to-centre). Then the telescope follows the object, and the image area stays where
+   it is.
+
+If the area did move during the last recording, the tab says so, with how many times. The recording is fine for stacking,
+but no flat or dark fits it. The `.txt` file beside each recording has the number too (`ROIMoves`).
+
+### Record them
+
+Record the object first, and the flat right after it. **Do not turn or take off the camera, change the focus or the Barlow,
+or clean anything in between.**
+
+* **Made for**: *The last recording* takes the same part of the sensor, bit depth, gain and white balance as that recording,
+  also when you have changed them since, and puts the file beside it. *The settings now* is for a recording you make
+  afterwards.
+* **Frames**: 500 at first. A few hundred are plenty. Below it is how big the file gets.
+* **Record flat** finds the exposure by itself (the histogram a little above the middle), records, and sets the exposure back.
+  It says so when there is too little or too much light, when part of the picture is dark, and when the lamp flickers.
+* **Record dark** waits until you have covered the telescope, and starts by itself when the picture is dark. It uses the
+  exposure and the gain of the recording. **It is covered: record now** starts it at once.
+* **Stop**, or **■ Stop** in the toolbar, ends it. What is recorded so far is kept.
+
+Lock-on lets go when a flat or a dark starts, as there is nothing to follow. Press *Lock* again afterwards.
+
+The files are named like the recording, with `-flat` or `-dark` at the end: `2026-12-25-2134_5-Moon-flat.ser`.
+
+### What to put over the telescope
+
+| | How |
+|---|---|
+| **Flat for the Moon** | A white cloth, for example a T-shirt, stretched smoothly over the front of the telescope. Light it evenly with a dimmed light panel, or a tablet that shows a white page. |
+| **Flat of the Sun** | **Leave the solar filter on.** Stretch clear cling film or a thin clear plastic bag over the front, on top of the filter, so that nothing on the Sun is sharp. Point at the middle of the disk, away from sunspots. This is where a flat helps most, above all in H-alpha. |
+| **Dark** | The telescope's lid. A cloth lets light through. Short exposures hardly need a dark; long ones at a high gain do, for example with a methane filter. |
+
+Many lamps flicker, which shows in short exposures. Dim the lamp or add a layer of cloth: the longer exposure evens it out.
+
+### Use them when you stack
+
+In AutoStakkert, use the menu **Image Calibration**: create a master frame from the flat, and one from the dark if you made
+one. Then load them as master flat and master dark before you stack the recording. The frames must have the same size as
+those of the recording, which *Made for* sees to.
+
+To try it at your desk, turn on *Dust on the sensor* on the [Simulator tab](#13-simulator), and choose the white cloth or the
+lid under *Over the front*.
+
+## 13. Simulator
 
 Active when a simulated camera is connected. **Scene**: Jupiter, Saturn, Mars, Venus, Mercury, Uranus,
 Neptune, the Moon, the Sun or a star. It follows the object picked in the toolbar (and picks it), and the
@@ -780,6 +851,7 @@ What you can change:
 | **Collimation error**, **Collimation angle**, the **secondary screws** (**⅛ turn**, **1/32 turn**) | practise collimation, and learning the screws |
 | **Drift RA**, **Drift Dec** | a mount that does not follow exactly: lock-on should cancel it |
 | **Camera rotation** | the camera turned in the focuser |
+| **Over the front**, **Dust on the sensor** | a lit white cloth or the lid over the telescope, and dust with dark corners: practise [flats and darks](#12-flats-and-darks) |
 | **Real Barlow off by** | the image's scale differs from the Setup tab's by this many percent: practise *Image scale → Measure*, and see the Moon solves measure it or fail. When you use the measured Barlow factor this goes back to about 0, as the simulated telescope stays as it is |
 | **GoTo top speed**, **GoTo acceleration** | how the simulated mount moves |
 | **Meridian flip** | moves the simulated telescope to the other side of the pier (equatorial) |
@@ -789,7 +861,7 @@ list (Mount setup), choose the kind *Simulator* and a **Protocol** (OnStep, ZWO 
 iOptron, Alpaca or INDI). A simulated controller of that kind then sits between the app and the simulated
 mount, so each driver can be tried without its mount. *Direct* skips the driver.
 
-## 13. Connecting your own equipment
+## 14. Connecting your own equipment
 
 Cameras and mounts have one setup window each, with the same layout: **⚙** next to the list (or the
 list's *Other camera…* / *Other mount…*) opens it.
@@ -862,7 +934,7 @@ list's *Other camera…* / *Other mount…*) opens it.
 Which other cameras are planned: [README](../README.md#supported-hardware) and
 [design.md](design.md#4-hardware-support).
 
-## 14. Files and settings
+## 15. Files and settings
 
 Nothing is written into the program's own folder, so you can replace or delete it at any time. In the table,
 *user folder* is `%LOCALAPPDATA%\Planetary Imager` on Windows (paste it into the Explorer's address bar) and
@@ -887,10 +959,11 @@ that folder.
 * **Recordings** go to `<target>/<date>/` in the output folder.
   Each SER file has a `.txt` file beside it with the settings it was recorded with, including the
   computer clock's error at the last check (`ClockError_s`), and a [frame log](#5-sequence-recording)
-  (`.csv`) with every frame's time, sharpness, position and brightness.
+  (`.csv`) with every frame's time, sharpness, position and brightness. [Flats and darks](#12-flats-and-darks) and
+  snapshots go into the same folder; the `.txt` file of a flat or a dark names the recording it was made for (`MadeFor`).
 
 
-## 15. When something does not work
+## 16. When something does not work
 
 **Report a problem** (bottom right of the window, and on the Setup tab) is for errors, and just as much for
 what is missing or confusing. It opens a text with the version, the camera, the settings that matter, the last
@@ -912,7 +985,7 @@ the complete log, `app.log`.
 | "Calibration failed: the object moves by itself" | Switch **Tracking on** (Mount tab) and choose the right rate (Lunar for the Moon). Wind or clouds can cause it too: try again. |
 | "Calibration failed: … did not bring the object back" / "should be at right angles" | Very large backlash, a clutch that slips, a cable that pulls, wind or clouds. Tighten the clutches and try again. |
 | "The mount is not aligned yet" | Do the alignment on the hand controller. Until then a Celestron mount refuses every GoTo. |
-| "Your settings cannot be saved" | The folder it names is full or may not be written to (see [Files and settings](#14-files-and-settings)). |
+| "Your settings cannot be saved" | The folder it names is full or may not be written to (see [Files and settings](#15-files-and-settings)). |
 | The mosaic stops: "tile … could not be recorded" | The Output folder (Capture tab) cannot be written to, or its disk is full. |
 | "Refused a relative GoTo" / "the picture moved … of what the mount was told" | The mount's clutches are tight, and focal length, Barlow and pixel size are right (Setup tab); then calibrate again. |
 | A file named `.recording-….ser.part` | A recording that was cut short (the program or the computer stopped), or that another program held open. Rename it to end in `.ser`: the frames can be read, but may lack their times. |

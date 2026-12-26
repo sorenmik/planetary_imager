@@ -45,10 +45,12 @@ Version 0.1.0:
 * A seeing trigger: Record waits until the seeing is good, for one capture or for each of a sequence
 * A clock check against internet time (a warning when the computer's clock is off, and an option to correct the recording times)
 * One recording cut into files at the rotation limit, each ready to stack and for WinJUPOS to derotate
-* Exposure advice from a one-second burst (the exposure that keeps the most detail in tonight's seeing, with a Use button)
+* Exposure advice from a one-second burst (the exposure that keeps the most detail in tonight's seeing, with a button that fixes it)
 * The stack's S/N while recording and a frame log (`.csv`) beside each SER file
 * A jet-stream forecast in the Object view (off by default; data from Open-Meteo)
 * Each object's own settings: exposure, gain, ROI, binning and bit depth of its last recording, per camera and telescope
+* Exposure, gain, the peak and the histogram in view on every tab; keyboard shortcuts; snapshots as PNG files; night mode; the user guide in the program
+* Flats and darks recorded for the stacking program, matched to the last recording
 
 ## 2. Next: more equipment
 
@@ -76,7 +78,6 @@ against simulated SDKs and devices only, so trying them on real equipment comes 
 
 | Item | What | Why |
 |---|---|---|
-| **Darks and flats** | Record a master dark and a master flat from the Capture tab. Apply them live to the preview and, if chosen, to the recording. Save them next to the captures for stacking programs. | Essential in H-alpha: Newton's rings, dust and uneven illumination. They also help on the Moon. |
 | **Solar mosaics** | The Moon mosaic's planner and tile placement, used on the Sun's disk (the whole disk, no phase). | Full-disk H-alpha and white-light images at long focal lengths need mosaics too. |
 | **Prominence mode** | Help for prominences: mark or mask the over-exposed disk, or record a second, longer exposure right after the disk. | Prominences need several times the disk's exposure. |
 | **H-alpha in the Object view** | Today's H-alpha image of the Sun next to the white-light one. | Shows where the filaments and prominences are before slewing there. |

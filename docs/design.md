@@ -60,6 +60,7 @@ It runs on Windows (x64) and Linux (x64 and ARM64).
 | Live view, region of interest (ROI), exposure, gain, offset, white balance, 8/16-bit, binning | Stacking, wavelets, derotation |
 | Auto exposure designed for planetary work | GoTo by object name (outside the Moon) |
 | SER recording, raw Bayer (default) or debayered RGB | Plate solving against star catalogues |
+| Flats and darks, recorded to match a recording | Applying them: the stacking program does |
 | Sequences: N frames or T seconds, repeated every X minutes | Motorised focuser control (planned; the focus meter is ready for it) |
 | Keeping the object centred: software crop, hardware ROI move, mount lock-on | Filter wheels (planned, see the [roadmap](roadmap.md)) |
 | Focus helper (sharpness over time) | |
@@ -255,6 +256,7 @@ src/planetary_imager/
   capture/
     engine.py             CaptureEngine: acquisition, taps, stabiliser hook, look-back, start and stop of a recording
     recording.py          Recording: its queue, limits and writer thread; RecordingFile: one SER file with .csv and .txt
+    flat_dark.py          a flat or a dark that matches a recording: the camera set for it, the exposure found, the cover awaited
     snapshot.py           one frame as a PNG file
     stabilizer.py         software crop + hardware ROI recentring (planet / surface)
     sequencer.py          N frames / T seconds, repeats
@@ -764,6 +766,9 @@ flowchart TB
   and CH4 (889 nm) pass a dimmer copy of the red. The camera's own sensor is unchanged: through R, a colour
   camera's green and blue pixels stay dark. A simulated filter wheel will set it.
 * **Clouds** (`Optics.clouds_pct`, the Simulator tab) take away that share of all light.
+* **Over the front** (`Optics.front`) puts an evenly lit cloth or the lid over the telescope: no sky, only light or
+  noise. **Dust on the sensor** (`Optics.dust`) dims the corners by up to 30 % and adds round shadows that stay where they
+  are on the sensor. Together they are there to practise and to test flats and darks. Neither is saved.
 * **Noise**: shot and read noise are drawn as one Gaussian with their summed variance, taken as a stretch
   of a bank of normal values drawn once, starting at a random place each time (drawing 6 million values
   per frame took ~40 ms). Every pixel gets its own value in every frame and stacks average down as
@@ -858,7 +863,8 @@ flowchart LR
 `<out>/<Target>/<YYYY-MM-DD>/<YYYY-MM-DD-HHMM_T>-<Target>[-<tag>].ser`, where the time is the
 **midpoint** of the capture (in UTC, T = tenths of a minute). Files are written under a temporary name
 and renamed when they are closed. A `.txt` sidecar records the camera, ROI, exposure, gain, offset,
-white balance, bit depth, frame count, frames per second, dropped frames and telescope.
+white balance, bit depth, frame count, frames per second, dropped frames and telescope, and how often the ROI moved on
+the sensor (`ROIMoves`).
 
 **Times.** Every time written (SER timestamps, the name, the `.txt`) is the frame's UTC time from the
 computer's clock, plus `RecordSpec.time_correction_s`. `clock.py` measures the clock's error with SNTP
@@ -869,6 +875,35 @@ a few seconds after the start and every 2 hours (ten minutes' wait after a failu
 blocked). The `.txt` always gets `ClockError_s` (computer minus true time) with when and where it was
 measured; with *Correct the recording times* the correction is minus that error, and `TimeCorrection_s`
 records it. The app never sets the clock: that needs administrator rights.
+
+### Flats and darks
+
+They are recorded, never applied (`capture/flat_dark.py`, the Flats and darks tab). A stacking program applies them, can do it
+again another way, and a wrong flat then spoils nothing. A correction written into the recording could not be taken out.
+
+* **What must match.** Dust shadows, the glow and hot pixels stay in one place on the sensor. So the frames of the recording and
+  those of the flat or dark must show the same pixels, with the same binning, bit depth, gain, offset and white balance, and a
+  dark needs the same exposure. `Taken` holds all that for a recording; `CaptureEngine.last_light` keeps it for the last
+  recording of an object (`RecordSpec.kind` "light").
+* **When none fits.** The software crop cuts another part out of each frame, and the ROI keeper moves the ROI: either moves the
+  dust in the recording. `Taken.moves` counts it, the tab warns, and the `.txt` has it. Holding the object with the mount
+  avoids it, so the tab has one checkbox for both settings. They stay on by default: for planets they matter more than a
+  flat.
+* **A run** (`FlatDarkRun`, a thread of its own) turns the crop and the keeper off, sets the ROI, bit depth and controls of
+  the recording, takes its frames through the normal recording, and puts everything back, also after an error or Stop.
+  Lock-on lets go first: under a cloth there is nothing to follow.
+* **A flat's exposure.** Four frames are averaged in 16 × 12 parts, for each colour. The brightest colour should be at 55 % of
+  full scale on average, and its brightest part at 80 % at most. Up to 20 looks, at most 1 s of exposure (or the
+  recording's own, if that is longer). It refuses light that is too weak or too strong, and a picture with a part darker than
+  20 % of its brightest one: that is an object on a dark sky, not a lit surface. Two things it only says: detail left over after
+  a smooth surface is taken out (more than 4 %: craters, or much dust, which it cannot tell apart), and light that changes by more
+  than 2 % from frame to frame (a flickering lamp).
+* **A dark** starts when the picture has been dark for a second: no part of it brighter than the others beyond what noise
+  explains, after a median filter that takes hot pixels out. This cannot tell a covered telescope from an empty
+  dark sky, and strong amplifier glow can keep it waiting. The button *It is covered: record now* is for the second case, and
+  the tab asks for the lid.
+* **Files.** Beside the recording, with the tag `flat` or `dark`; the `.txt` has `Kind` and `MadeFor`. They do not count as a
+  recording of the object, so its remembered settings (section 8) stay.
 
 ---
 
@@ -2207,10 +2242,10 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
   then the only camera, the one used the last time, or the list; none: Camera setup). *User guide* opens it in the Help
   window.
 * **One button records and stops** (`MainWindow.toggle_record`): ● Record starts what the Sequence tab says, and is
-  ■ Stop while anything records, a Moon mosaic included. Its tooltip and the Sequence tab say when a recording ends
+  ■ Stop while anything records, a Moon mosaic, a flat and a dark included. Its tooltip and the Sequence tab say when a recording ends
   by itself; without a limit it runs until Stop.
-* **Tab order** (`MainWindow.tab_order`): as a night goes: Setup, Mount, Collimation, Focus, ADC, Capture, Sequence,
-  Moon, Moon mosaic, Simulator. The program opens on Capture.
+* **Tab order** (`MainWindow.tab_rows`), as a night goes: on top Setup, Mount, Collimation, Focus, ADC, Simulator; below
+  Capture, Sequence, Moon, Moon mosaic, Flats and darks. The program opens on Capture.
 * **Device lists**: each holds the devices that can be
   connected now (cameras: found and simulated; mounts: None, Simulator, the ones set up, the ones found),
   and ends with *Other camera…* / *Other mount…*, which opens the setup window and leaves the list as it
@@ -2310,11 +2345,12 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
 | Mount | `MountPanel` (`mount.py`) | mount type, site, GoTo speed; manual N/S/E/W and rates; tracking rate and Tracking on; RA/Dec, sky angle and site read in the background; lock-on: calibrate, hold at, gain, deadband, Lock, error plot |
 | Moon | `MoonPanel` (`moon.py`) | labels on/off, density, outlines, lit side only, grid; what to label; find a feature, Go to; solve status |
 | Moon mosaic | `MosaicPanel` (`mosaic.py`) | diameter, overlap, past the limb, skip night side, frames/seconds per tile, exposure on the brightest tile; plan; Start/Stop; Take the missing tiles; Moon map; log |
+| Flats and darks | `FlatsPanel` (`flats.py`) | keep the image area still; made for the last recording or the settings now, frames; Record flat, Record dark, Stop; how to take them, for the object picked |
 | Focus | `FocusPanel` (`focus.py`) | metric, % of best, sharpness plot |
 | ADC | `AdcPanel` (`adc.py`) | dispersion readout, trend, plot, always show arrow |
 | Collimation | `CollimationPanel` (`collimation.py`) | method, readout, advice, target, history plot, auto exposure, learn screws |
 | Setup | `SetupPanel` (`setup.py`) | telescope name, aperture, focal length, Barlow; camera and pixel size; simulated Custom sensor; image scale and sampling; camera orientation for the Object view (north angle, mirrored); the Great Red Spot's longitude and drift (updated from IMCCE / Sky & Telescope once a day); program version and the update check |
-| Simulator | `SimulatorPanel` (`simulator.py`) | scene, date and time, mount state and meridian flip, sliders, collimation screws |
+| Simulator | `SimulatorPanel` (`simulator.py`) | scene, date and time, mount state and meridian flip, sliders, the front of the telescope and dust, collimation screws |
 
 * **Object view** (`gui/object_view.py`, a child widget of the live view in its top right corner): the
   picked body as it looks now, turned like the image, with its axis, rotation arrow and facts; ⓘ all the
@@ -2421,6 +2457,7 @@ keeps them away from the real `config/settings.json`):
 | `test_exposure_bar.py` | the strip under the live view: the histogram's scale and every colour of a Bayer sensor; there on every tab; its boxes and the Capture tab's show and set the same; another camera's range; a number being typed; locked while recording; the wheel; the peak and the clipped pixels |
 | `test_snapshot.py` | a snapshot's pixels are the camera's (8 and 16 bits, mono, Bayer, colour), whatever the screen shows; name and folder; a full disk; while recording; closing waits for it |
 | `test_recording.py` | the pieces of a recording without a camera or an engine: limits, cuts and a full queue; one file's name, contents and clean-up; an error at any step |
+| `test_flat_dark.py` | flats and darks: how the light and a dark picture are judged; the exposure found, and the camera as it was afterwards; the same pixels and settings as the recording, and a warning when they moved; Stop, the camera or the preview stopped, closing; the tab and the simulated dust |
 | `test_recording_ends.py` | a recording ends with a readable file and a reason: a full disk, a file held by another program, a refused ROI move; what waiting frames keep in memory |
 | `test_engine.py`, `test_settings_persist.py` | capture engine, recording, sequencer, a capture cut into files (none lost between them, until stopped); each capture of a sequence waiting for good seeing, stopped or let go while it waits; settings saved and restored, and taken over from an older version; the downloaded program keeps nothing in its own folder |
 | `test_object_memory.py` | each object's own settings: per camera and telescope, kept only from recordings, back after picking the object, connecting, restarting or changing the Barlow, not during a recording; each camera's own gain and offset |
