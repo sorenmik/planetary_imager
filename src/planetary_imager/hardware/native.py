@@ -62,6 +62,8 @@ class LibSpec:
     #: Windows folders the maker's own software installs the library in (environment variables are expanded)
     windows_dirs: tuple[str, ...] = ()
     linux_dirs: tuple[str, ...] = ()
+    #: Linux libraries that this one uses without naming them as needed: loaded before it, or Linux refuses it
+    linux_needs: tuple[str, ...] = ()
 
     def filename(self, system: str | None = None) -> str:
         system = system or sys.platform
@@ -109,22 +111,39 @@ class LibSpec:
 _dll_dirs: dict[str, object] = {}  # Windows: folders added to the DLL search (kept open)
 
 
+def why(e: OSError) -> str:
+    """Why a library did not load. In a finished build PyInstaller's own error says "not found" whatever the reason
+    is; the system's error is its cause."""
+    return str(e.__cause__ or e)
+
+
+def load_file(spec: LibSpec, path: str) -> ctypes.CDLL:
+    """This very file (or name), with what it needs around it. Raises OSError."""
+    if os.path.isabs(path) and sys.platform.startswith("win"):
+        folder = os.path.dirname(path)
+        # libraries next to it (QHY's tbb.dll and ftd2xx.dll) are found there
+        if folder not in _dll_dirs and os.path.isdir(folder):
+            try:
+                _dll_dirs[folder] = os.add_dll_directory(folder)
+            except OSError:
+                pass
+    if sys.platform.startswith("linux"):
+        for name in spec.linux_needs:
+            try:
+                ctypes.CDLL(name, mode=ctypes.RTLD_GLOBAL)  # (global: its functions are there for the next library)
+            except OSError as e:
+                log.info("%s, which the %s library needs, did not load: %s", name, spec.vendor, why(e))
+    return ctypes.CDLL(path)
+
+
 def load(spec: LibSpec, override: str | None = None) -> tuple[ctypes.CDLL, str]:
     """(the library, the path it was loaded from). Raises LibraryNotFound."""
     errors = []
     for cand in spec.candidates(override):
-        if os.path.isabs(cand) and sys.platform.startswith("win"):
-            folder = os.path.dirname(cand)
-            # libraries next to it (QHY's tbb.dll and ftd2xx.dll) are found there
-            if folder not in _dll_dirs and os.path.isdir(folder):
-                try:
-                    _dll_dirs[folder] = os.add_dll_directory(folder)
-                except OSError:
-                    pass
         try:
-            lib = ctypes.CDLL(cand)
+            lib = load_file(spec, cand)
         except OSError as e:
-            errors.append(f"{cand}: {e}")
+            errors.append(f"{cand}: {why(e)}")
             continue
         log.info("%s SDK library: %s", spec.vendor, cand)
         return lib, cand

@@ -2,11 +2,16 @@
 contract in camera_contract.py). ``--camera=<kind>`` also runs the contract on a real camera."""
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import io
 import json
+import shutil
+import subprocess
+import sys
 import time
 import zipfile
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
@@ -583,6 +588,68 @@ def test_library_not_found_lists_the_places():
     spec = native.LibSpec("nobody", "NoSuchLib123.dll", "libNoSuchLib123.so")
     with pytest.raises(native.LibraryNotFound, match="nobody camera library"):
         native.load(spec)
+
+
+def test_svbony_library_gets_libusb_first_on_linux(monkeypatch):
+    """Its x64 build for Linux calls libusb without naming it as needed."""
+    loaded = []
+    monkeypatch.setattr(ctypes, "CDLL", lambda name, mode=None: loaded.append((name, mode)))
+    svbony, zwo = (registry.library(registry.BACKENDS[k]) for k in ("svbony", "zwo"))
+    monkeypatch.setattr(sys, "platform", "linux")
+    native.load(svbony, "/here/libSVBCameraSDK.so")
+    assert loaded == [("libusb-1.0.so.0", ctypes.RTLD_GLOBAL), ("/here/libSVBCameraSDK.so", None)]
+    loaded.clear()
+    native.load(zwo, "/here/libASICamera2.so")  # names what it needs
+    assert loaded == [("/here/libASICamera2.so", None)]
+    loaded.clear()
+    monkeypatch.setattr(sys, "platform", "win32")
+    native.load(svbony, "SVBCameraSDK.dll")
+    assert loaded == [("SVBCameraSDK.dll", None)]
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux") or shutil.which("cc") is None,
+                    reason="only Linux loads libraries this way, and it takes a C compiler")
+def test_library_that_does_not_name_what_it_needs(tmp_path):
+    """The same with two small real libraries: one calls the other without naming it."""
+    def make(name: str, code: str) -> str:
+        (tmp_path / f"{name}.c").write_text(code)
+        out = tmp_path / f"lib{name}.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-o", str(out), str(tmp_path / f"{name}.c")], check=True)
+        return str(out)
+
+    usb = make("pi_usb", "int pi_usb_answer(void) { return 42; }\n")
+    camera = make("pi_camera", "int pi_usb_answer(void);\nint pi_camera_answer(void) { return pi_usb_answer(); }\n")
+    spec = native.LibSpec("nobody", "x.dll", "libpi_camera.so")
+    with pytest.raises(native.LibraryNotFound, match="undefined symbol: pi_usb_answer"):
+        native.load(spec, camera)
+    lib, path = native.load(replace(spec, linux_needs=(usb,)), camera)
+    assert path == camera and lib.pi_camera_answer() == 42
+
+
+def test_libraries_that_do_not_load_are_told_with_the_reason(tmp_path, monkeypatch):
+    """What stops a build: a library of the manifest that is missing, or there but refused by the system."""
+    def cdll(name, mode=None):
+        if "zwo" in str(name):  # as in a finished build: PyInstaller's error, with the system's as its cause
+            raise OSError("Failed to load dynlib/dll. Most likely it was not found") from OSError("undefined symbol: usb")
+
+    monkeypatch.setattr(ctypes, "CDLL", cdll)
+    monkeypatch.setattr(native, "SDK_DIR", tmp_path)
+    tag = native.platform_tag()
+    here, elsewhere = {"platforms": {tag: {}}}, {"platforms": {"other-x64": {}}}
+    monkeypatch.setattr(sdk_store, "load_manifest", lambda: {"sdks": {"zwo": here, "playerone": here, "qhy": here,
+                                                                      "svbony": elsewhere}})
+    for key in ("zwo", "playerone"):
+        (tmp_path / key / tag).mkdir(parents=True)
+        (tmp_path / key / tag / registry.library(registry.BACKENDS[key]).filename()).write_bytes(b"x")
+    qhy = registry.library(registry.BACKENDS["qhy"]).filename()
+    assert registry.try_libraries() == {"zwo": "undefined symbol: usb", "playerone": "",
+                                        "qhy": f"{qhy} is not in the program"}
+
+
+def test_every_library_of_the_manifest_has_a_driver():
+    """(try_libraries looks its driver up by the maker's key.)"""
+    for key in sdk_store.load_manifest()["sdks"]:
+        assert registry.library(registry.BACKENDS[key]).vendor == key
 
 
 # --------------------------------------------------------------------------- the SDK store

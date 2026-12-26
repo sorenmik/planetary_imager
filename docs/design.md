@@ -403,7 +403,9 @@ the packing script knows has an entry).
 The other makers' libraries come from their own software; `hardware/native.py` looks in this order: the
 file chosen in Camera setup (⚙ next to the camera list, `sdk_paths`), the maker's environment variable
 (`QHY_LIB`, `ALTAIRCAM_LIB` …), the included copy, the maker's install folders, next to the executable,
-the system's search.
+the system's search. SVBONY's x64 library for Linux calls `libusb` but does not name it as needed, so Linux refuses
+to load it alone; `LibSpec.linux_needs` names what is loaded before a library. The smoke test of a build loads every
+included library (`registry.try_libraries`) and stops the build when one does not load.
 
 **Testing.** `sim/fake_sdks.py` stands in for each maker's binding and renders a simulated sky, and
 `sim/camera_servers.py` serves fake Alpaca and INDI cameras; `tests/camera_contract.py` runs the same

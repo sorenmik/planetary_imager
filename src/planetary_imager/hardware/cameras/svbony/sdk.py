@@ -12,7 +12,8 @@ from ctypes import POINTER, Structure, byref, c_char, c_char_p, c_float, c_int, 
 from ....notices import OutsideError
 from ...native import LibSpec, load
 
-LIB = LibSpec("svbony", "SVBCameraSDK.dll", "libSVBCameraSDK.so", env="SVBONY_LIB")
+# (the x64 build for Linux calls libusb, but does not name it as needed as the ARM64 one does)
+LIB = LibSpec("svbony", "SVBCameraSDK.dll", "libSVBCameraSDK.so", env="SVBONY_LIB", linux_needs=("libusb-1.0.so.0",))
 
 ERRORS = ["SUCCESS", "INVALID_INDEX", "INVALID_ID", "INVALID_CONTROL_TYPE", "CAMERA_CLOSED", "CAMERA_REMOVED",
           "INVALID_PATH", "INVALID_FILEFORMAT", "INVALID_SIZE", "INVALID_IMGTYPE", "OUTOF_BOUNDARY", "TIMEOUT",

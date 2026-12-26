@@ -95,6 +95,12 @@ def _smoke_test(app, window_class) -> int:
         except ImportError as e:
             print(f"smoke test: the {b.key} camera driver is missing: {e}", flush=True)
             return 1
+    libraries = registry.try_libraries()
+    for key, problem in libraries.items():
+        print(f"smoke test: the {key} camera library {'does not load: ' + problem if problem else 'loads'}", flush=True)
+    if not libraries or any(libraries.values()):
+        print("smoke test: the camera makers' libraries are not all there", flush=True)
+        return 1
     from .gui.doc_view import DESIGN, GUIDE, docs_folder
 
     for name in (GUIDE, DESIGN):  # what the Help window shows

@@ -23,6 +23,7 @@ import threading
 import time
 from dataclasses import dataclass
 
+from .. import native, sdk_store
 from ..camera import Camera, CameraError
 
 log = logging.getLogger(__name__)
@@ -175,6 +176,24 @@ def library(backend: Backend):
 
         return sdk.lib_spec(backend.key)
     return importlib.import_module(backend.module + ".sdk", __package__).LIB
+
+
+def try_libraries() -> dict[str, str]:
+    """Load every maker's library that comes with the app on this computer: maker -> "" or why it does not load.
+    (For the smoke test of a build. A camera scan only logs it, and shows no cameras of that maker.)"""
+    tag, sdks = native.platform_tag(), sdk_store.load_manifest().get("sdks", {})
+    out = {}
+    for key in sorted(k for k, sdk in sdks.items() if tag in sdk.get("platforms", {})):
+        spec = library(BACKENDS[key])
+        path = spec.bundled()
+        try:
+            if path is None:
+                raise OSError(f"{spec.filename()} is not in the program")
+            native.load_file(spec, str(path))
+            out[key] = ""
+        except OSError as e:
+            out[key] = native.why(e)
+    return out
 
 
 def library_status(backend: Backend, settings) -> tuple[str, str]:
