@@ -1713,6 +1713,11 @@ class MainWindow(QMainWindow):
         if self.sequence.sound.isChecked():
             QApplication.beep()
 
+    def warn(self, msg: str) -> None:
+        """Something that cannot wait until the next look at the screen: in the messages, with a sound."""
+        self.log("⚠ " + msg)
+        self.end_sound()
+
     def _still_recording(self) -> str:
         """What closing the program would break off, "" for nothing."""
         ctx = self.ctx

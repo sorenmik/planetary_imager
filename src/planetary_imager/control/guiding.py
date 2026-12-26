@@ -448,6 +448,7 @@ class LockOn:
         self._new_aim = False
         self._tries: list[tuple[np.ndarray, np.ndarray]] = []  # (error, how far it was corrected) since the last lock
         self.state = "idle"  # idle | moving | correcting | locked | centred | lost | let go | error
+        self.lost = False  # nothing seen for lost_timeout_s (clouds): worth telling
         self.why = ""  # why it ended by itself (let go, error)
         self.error_px: np.ndarray | None = None
         self.history: list[tuple[float, float, float]] = []  # (t, ex, ey): the averaged errors acted on
@@ -588,8 +589,9 @@ class LockOn:
                     self.state = "lost"
                     if time.monotonic() - last_ok > self.s.lost_timeout_s:
                         self._integral[:] = 0
+                        self.lost = True
                     continue
-                last_ok = time.monotonic()
+                last_ok, self.lost = time.monotonic(), False
                 if self.cal.flip_unknown(self.sky):
                     self.state, self.why = "let go", FLIP_WHY
                     break

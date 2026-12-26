@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from planetary_imager.hardware.sim import scenes
-from planetary_imager.imaging.tracking import FOLLOW_MIN_RESPONSE, find_disk, follow_shift, phase_shift
+from planetary_imager.imaging.tracking import FOLLOW_MIN_RESPONSE, find_disk, follow_shift, locate_disk, phase_shift
 
 
 def _moon_patch(dx=0, dy=0):
@@ -71,6 +71,22 @@ def test_find_disk(cam):
     # frame px = 2*c + 0.5 ; sensor = roi + frame
     assert abs(cam.roi.x + 2 * d.cx + 0.5 - exp[0]) < 10
     assert abs(cam.roi.y + 2 * d.cy + 0.5 - exp[1]) < 10
+
+
+@pytest.mark.parametrize("gain", [510, 400, 300])
+def test_noise_is_no_planet(sky, cam, gain):
+    """Behind clouds at a high gain a patch of noise was taken for the planet, and lock-on moved the mount after it."""
+    from planetary_imager.imaging.debayer import luma
+
+    cam.set_control("exposure", 10000)
+    cam.set_control("gain", gain)
+    sky.optics.clouds_pct = 100.0
+    for _ in range(4):
+        data = cam.read_frame().data
+        assert locate_disk(data, coarse=128) is None and find_disk(luma(data, max_side=800)[0]) is None
+    sky.optics.clouds_pct = 99.0  # (hardly anything left of it, but there)
+    data = cam.read_frame().data
+    assert locate_disk(data, coarse=128) is not None and find_disk(luma(data, max_side=800)[0]) is not None
 
 
 def test_frame_small_luma_is_shared_per_frame():

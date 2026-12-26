@@ -39,8 +39,25 @@ def _levels(img: np.ndarray) -> tuple[float, float, float]:
     return float(v[lo]), float(v[hi]), float(np.std(v[:mid + 1])) + 1e-3
 
 
+#: find_disk(): how far the object must stand above the rest, in units of the pixels' noise. Noise alone gives a patch at
+#: 2 to 3 (behind clouds at a high gain); real objects are above 60, also behind clouds that take 99 % of their light
+MIN_CONTRAST = 6.0
+
+
+def _contrast(img: np.ndarray, patch: np.ndarray, box: tuple[int, int, int, int], area: int) -> float:
+    """How far the patch (a mask in the box x, y, w, h) stands above the rest of the image, in units of the noise. That
+    is taken from the difference of neighbouring pixels. (The darker half of the image tells nothing at a high gain and a
+    low offset: it is all 0 there.)"""
+    x, y, w, h = box
+    inside = cv2.mean(img[y:y + h, x:x + w], patch)[0]
+    rest = (cv2.mean(img)[0] * img.size - inside * area) / max(1, img.size - area)
+    d = cv2.absdiff(img[:, 1:], img[:, :-1])
+    d = cv2.min(d, 4 * cv2.mean(d)[0] + 1e-6)  # (the edge of the object is no noise)
+    return (inside - rest) / (cv2.norm(d) / np.sqrt(2 * d.size) + 1e-3)
+
+
 def find_disk(img: np.ndarray, min_snr: float = 8.0, min_area: int = 12) -> Disk | None:
-    """Locate a bright object on dark sky by thresholded intensity-weighted moments."""
+    """Locate a bright object on dark sky by thresholded intensity-weighted moments. None when there is only noise."""
     if img.size == 0:
         return None
     small = img if img.dtype == np.float32 else img.astype(np.float32)
@@ -62,7 +79,10 @@ def find_disk(img: np.ndarray, min_snr: float = 8.0, min_area: int = 12) -> Disk
     if area < min_area:
         return None
     x, y, w, h = (int(stats[k, i]) for i in (cv2.CC_STAT_LEFT, cv2.CC_STAT_TOP, cv2.CC_STAT_WIDTH, cv2.CC_STAT_HEIGHT))
+    patch = cv2.compare(labels[y:y + h, x:x + w], k, cv2.CMP_EQ)
     x, y = x + mx, y + my
+    if _contrast(small, patch, (x, y, w, h), area) < MIN_CONTRAST:
+        return None
     pad = max(2, int(0.15 * max(w, h)))
     x0, y0 = max(0, x - pad), max(0, y - pad)
     x1, y1 = min(small.shape[1], x + w + pad), min(small.shape[0], y + h + pad)

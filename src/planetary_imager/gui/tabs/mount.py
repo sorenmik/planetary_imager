@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 from .. import theme
 from ..widgets import Panel, _pair_grid, _spin, box_plot, style, tip
 
+LOST_AGAIN_S = 60.0  # broken clouds: that lock-on lost the object is told at most this often
 NO_ANSWER_S = 5.0  # a mount silent for so long, and asked three times or more, has lost its cable or its power
 
 OBJECT_RATE = {"sun": "solar", "moon": "lunar"}  # the tracking rate of an object; the others: sidereal
@@ -217,6 +218,8 @@ class MountPanel(Panel):
         self._cal_stop = threading.Event()  # ends a running calibration
         self._cal_thread: threading.Thread | None = None
         self._cal_restored = False  # the calibration comes from the settings, not from this session
+        self._lost_told: float | None = None  # when it was told that lock-on lost the object, until it sees it again
+        self._lost_last = -LOST_AGAIN_S
         self._reaiming = False  # a clicked spot is on its way to the centre (stabiliser paused)
         self._spot = ("", 0.0)  # that spot, for the messages, and when it was clicked
         tip(self.pos_label, "Mount position (RA / Dec) as reported by the mount.")
@@ -922,12 +925,30 @@ class MountPanel(Panel):
                 if lock is not None:
                     self.win.log("Lock-on: clicked spot centred" + self._arrived())
                 self._resume_stabiliser()
+        self._tell_lost()
         lk = self.ctx.lock or self._centring
-        if lk is not None:
+        if lk is not None and lk.state == "lost":
+            self.err.setText("lost: waiting until it is seen again")
+        elif lk is not None:
             e = lk.error_px
             self.err.setText(f"{lk.state}" + (f"  ·  error {math.hypot(*e):.1f} px  ·  rms {lk.rms_px:.1f} px"
                                                if e is not None else ""))
         self._update_plot()
+
+    def _tell_lost(self) -> None:
+        """Lock-on does not see the object any more, or sees it again: that is told once, not for every cloud."""
+        lk = self.ctx.lock
+        what = "the planet" if self.win.capture.object_type() == "planet" else "the surface"
+        now = time.monotonic()
+        if lk is None or not lk.active:
+            self._lost_told = None
+        elif lk.lost and self._lost_told is None and now - self._lost_last >= LOST_AGAIN_S:
+            self._lost_told = self._lost_last = now
+            self.win.warn(f"Lock-on does not see {what} any more: clouds, or it has left the picture. The mount gets no "
+                          "corrections until it is seen again")
+        elif not lk.lost and self._lost_told is not None:
+            self._lost_told = None
+            self.win.log(f"Lock-on sees {what} again")
 
     def on_frame(self, f) -> None:
         if self.plot_due():

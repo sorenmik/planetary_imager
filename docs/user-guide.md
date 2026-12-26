@@ -436,8 +436,8 @@ The line below the settings says what **● Record** in the toolbar will do with
 after 1 min 55 s*, how big the recording gets, and how much room is left on the disk (orange when that is too little).
 While recording the button is **■ Stop**; what is recorded so far is kept.
 
-**Sound at the end**: the computer's warning sound when a recording has ended by itself (after the last capture of a
-sequence, not after each), when it failed, and at the end of a Moon mosaic. Closing the program while it records asks
+**Sound at the end and for warnings**: the computer's warning sound when a recording has ended by itself (after the last
+capture of a sequence, not after each), when it failed, at the end of a Moon mosaic, and when lock-on no longer sees the object. Closing the program while it records asks
 first.
 
 Files are saved as `<Target>/YYYY-MM-DD/YYYY-MM-DD-HHMM_T-<Target>.ser`, where the time is the
@@ -631,7 +631,8 @@ rather than continuous Auto.
    sensor centre or where the object is now; *Gain* is how much of the error each correction takes
    away, and errors smaller than the *Deadband* are left alone (seeing). The graph shows the error of
    every frame. If five corrections in a row only make the error bigger, lock-on **lets go** and says so:
-   calibrate again.
+   calibrate again. Behind clouds the state is **lost**: the mount gets no corrections until the object is seen again. The
+   messages say both, with a sound for the first.
 
 What is tracked follows Capture → Follow: the planet's disk, or (Surface) the whole field.
 

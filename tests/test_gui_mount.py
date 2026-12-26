@@ -120,6 +120,42 @@ def test_connect_in_the_background_and_tracking_switch(app, tmp_path):
         srv.close()
 
 
+def test_a_lost_lock_is_told_with_a_sound(app, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.main_window import MainWindow
+    from planetary_imager.gui.tabs import mount
+
+    w = MainWindow(Settings(out_dir=str(tmp_path)))
+    sounds = []
+    monkeypatch.setattr(w, "end_sound", lambda: sounds.append(1))
+    lock = SimpleNamespace(active=True, lost=False, state="locked", why="", error_px=(1.0, 1.0), rms_px=1.0, history=[],
+                           fast=[], stop=lambda: None, request_stop=lambda: None)
+    text = lambda: w.logbox.toPlainText()  # noqa: E731
+    try:
+        w.ctx.lock = lock
+        w.mount_panel.on_tick()
+        assert "does not see" not in text() and not sounds
+        lock.lost, lock.state = True, "lost"
+        for _ in range(3):
+            w.mount_panel.on_tick()
+        assert text().count("Lock-on does not see the planet any more") == 1 and len(sounds) == 1
+        assert w.mount_panel.err.text().startswith("lost")
+        lock.lost, lock.state = False, "locked"
+        w.mount_panel.on_tick()
+        assert "Lock-on sees the planet again" in text()
+        lock.lost = True  # the next cloud comes at once: not another message and sound
+        w.mount_panel.on_tick()
+        assert len(sounds) == 1
+        monkeypatch.setattr(mount, "LOST_AGAIN_S", 0.0)
+        w.mount_panel.on_tick()
+        assert len(sounds) == 2
+    finally:
+        w.ctx.lock = None
+        w.close()
+
+
 def test_failed_connect_says_why(app, tmp_path, monkeypatch):
     from PySide6.QtWidgets import QMessageBox
 

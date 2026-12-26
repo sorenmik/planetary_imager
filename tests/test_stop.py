@@ -224,6 +224,37 @@ def test_lock_on_lets_go_before_the_object_is_gone():
         eng.stop()
 
 
+def test_lock_on_waits_behind_clouds():
+    """At a high gain it followed the noise: errors of 200 px, and the mount moved."""
+    sky, m, cam, eng = _rig("jupiter", Roi(1228, 800, 640, 480))
+    cam.set_control("gain", 510)
+    sky.optics.clouds_pct = 90.0
+    pulses = []
+    m.pulse_guide = lambda d, ms: pulses.append((d, ms))
+
+    def until(what, timeout=30):
+        t0 = time.time()
+        while not what() and time.time() - t0 < timeout:
+            time.sleep(0.02)
+        assert what(), lock.state
+
+    lock = LockOn(eng, m, Calibration(np.eye(2) * 0.05), DiskSource(), (1548, 1040),
+                  LockSettings(interval_s=0.1, deadband_px=30, lost_timeout_s=0.5))
+    lock.start()
+    try:
+        until(lambda: lock.state == "locked")
+        sky.optics.clouds_pct = 100.0
+        until(lambda: lock.lost)
+        n, seen = len(pulses), len(lock.history)
+        time.sleep(2.0)
+        assert lock.state == "lost" and (len(pulses), len(lock.history)) == (n, seen)
+        sky.optics.clouds_pct = 90.0
+        until(lambda: lock.state == "locked" and not lock.lost)
+    finally:
+        lock.stop()
+        eng.stop()
+
+
 def _mosaic(m, eng, cam, sky, tmp_path, logs):
     s = MosaicSettings(frames_per_tile=3, settle_s=0.1, preview_frames=2, out_dir=str(tmp_path), min_overlap=0.25)
     return MosaicRunner(eng, m, cam.pixel_scale(sky.optics.focal_mm), s, log_cb=logs.append)

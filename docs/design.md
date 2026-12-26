@@ -1366,7 +1366,8 @@ flowchart LR
 ```
 
 * The Mount tab plots the error of every frame (fast, thin lines) and of every loop step.
-* While the object is lost, nothing is sent to the mount.
+* While the object is lost, nothing is sent to the mount. After 5 s that is told, with a sound (`MountPanel._tell_lost`, at
+  most once a minute), and also when it is seen again.
 * **It lets go** (`LockOn._not_helping`) when the corrections push the object away: with a calibration from the other
   side of the pier, a camera turned since, or a mount that does not track. The rule: the error has grown 5 times in a
   row, by more than 3 deadbands, and the picture has not moved the way it was pushed. The last part matters. In a
@@ -2128,7 +2129,10 @@ frame the copy covers. Every user converts positions with the copy's **own scale
 
 1. Shrink to a 128 px copy; find the disk there: threshold from the background / peak / noise levels
    (a grid sample of ≤ 65k px, one partial sort), connected components on **the mask's bounding box
-   only** (labelling is the slow step), moments of the thresholded box.
+   only** (labelling is the slow step), moments of the thresholded box. The object must stand 6 times the
+   noise above the rest (`_contrast`), the noise taken from neighbouring pixels. Behind clouds at a high gain the
+   darker half of the picture is all 0, so the older test took a patch of noise for the planet, and lock-on moved the
+   mount after it. Noise reaches 2 to 3, a planet with 0.3 % of its light left 17 and more.
 2. Refine the centre with moments on the full-resolution 2×2 means of the disk's box only.
 
 Full frame: 7.3 → 1.6 ms; with the stabiliser around it, 6.9 → 1.3 ms (benchmarks below).
@@ -2554,7 +2558,7 @@ keeps them away from the real `config/settings.json`):
 | `test_start.py` | the program on any computer: started on the Moon without its maps, folders with letters like ø (maps, today's Sun, mosaic files, the theme's icons), decimals typed with a point or a comma in any language; a minimised window and a hidden tab do no work |
 | `test_gui_use.py` | the window in use: the seeing trigger from the simulated air to the file, what is changed while it waits, no waiting on the Moon; a well exposed first picture of every simulated object, in the middle of the sensor; where a recording was saved, a recording that fails reported and not repeated for ever, the mouse wheel scrolling a tab without changing a value, *Go to* with a name as typed; the ■ button during a GoTo and a calibration, the mount stopped on disconnect and on closing, an unplugged camera; Jupiter's moon events following a changed time; a slow mount never holds up the window; the Moon tab's Go to with mounts of different guide rates; one thing at a time moving the mount; ■ during and after a Go to; a click on the Moon: a GoTo for a long way, pulses for a short one, when the mount refuses and near the meridian; stopped, locked, not found again |
 | `test_moon_maps.py` | the Moon maps that come with the program (no download, exact enough, damaged), those of an older version; the download broken off, damaged or offline: nothing half is kept, the next try works; damaged maps downloaded again; not for the Sun |
-| `test_stop.py` | stopping: `halt`, the limit on a relative GoTo, lock-on letting go with a wrong calibration but not in poor seeing, long guide pulses, Sky-Watcher tracking on after a disconnect; a calibration and a mosaic stopped (and the tracking rate put back), a slipping clutch; a camera that goes silent during a recording; the dropped-frame count |
+| `test_stop.py` | stopping: `halt`, the limit on a relative GoTo, lock-on waiting behind clouds at a high gain, and letting go with a wrong calibration but not in poor seeing, long guide pulses, Sky-Watcher tracking on after a disconnect; a calibration and a mosaic stopped (and the tracking rate put back), a slipping clutch; a camera that goes silent during a recording; the dropped-frame count |
 | `test_shortcuts.py` | the exposure and gain steps; each key; a second R at once, a key held down; nothing changes while recording; letters typed in a text field, a number box, the Moon search and an open list; a detached tab; the list behind F1 |
 | `test_doc_view.py` | the documents in the Help window: every link between the documents leads to a heading or a file, no paragraph is missing, pictures fit, diagrams are links, Back and Find, letters typed in Find, a missing file; the start screen's guide; the guide has every tab, button and setting by its name on the screen; what the build packs |
 | `test_monitors.py` | Help and a detached tab open on the program's monitor, wholly visible: on three monitors (one with negative coordinates, one scaled), from a window that fills one or hangs over its edge; night mode on the scaled one |

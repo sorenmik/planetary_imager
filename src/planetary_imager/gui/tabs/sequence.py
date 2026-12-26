@@ -98,7 +98,7 @@ class SequencePanel(Panel):
         f.addRow("Frames", self.frames)
         f.addRow("Duration", self.seconds)
         f.addRow("", self.seconds_auto)
-        self.sound = QCheckBox("Sound at the end")
+        self.sound = QCheckBox("Sound at the end and for warnings")
         self.sound.setChecked(s.end_sound)
         f.addRow("", self.sound)
         self.free = FreeSpace()
@@ -119,7 +119,8 @@ class SequencePanel(Panel):
         tip(self.buffer, "What is in the look-back buffer now. The bar under the live image shows it too. It starts again after "
                          "a recording, and when the exposure, gain or image size changes.")
         tip(self.sound, "The computer's warning sound when a recording has ended by itself: the last capture of a sequence, "
-                        "one that failed, or the Moon mosaic. Not when you press Stop.")
+                        "one that failed, or the Moon mosaic. Not when you press Stop.\n"
+                        "Also when lock-on no longer sees the object.")
         tip(self.lookback, "Start each recording this many seconds before you press Record: the moment of steady "
                            "air that made you press it is in the file. The frames are kept in memory while "
                            "not recording (at most 512 MB: fewer seconds with large frames at a high frame "
