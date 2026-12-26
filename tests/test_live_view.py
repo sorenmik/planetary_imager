@@ -139,3 +139,73 @@ def test_double_click_toggles_fit_and_100_percent_without_a_click(view):
     while time.time() - t < 1.0:
         app.processEvents()
     assert clicks == []
+
+
+def _magenta(widget) -> np.ndarray:
+    """Where the widget shows something in that colour (a mask)."""
+    from PySide6.QtGui import QImage
+
+    img = widget.grab().toImage().convertToFormat(QImage.Format.Format_RGB888)
+    a = np.frombuffer(img.constBits(), np.uint8).reshape(img.height(), img.bytesPerLine())[:, :img.width() * 3]
+    a = a.reshape(img.height(), img.width(), 3).astype(int)
+    return (a[..., 0] > 120) & (a[..., 1] < 90) & (a[..., 2] > 120)
+
+
+def test_names_stay_inside_the_picture(view):
+    """At its edge they ran over the black beside it."""
+    from PySide6.QtGui import QColor
+
+    v, app = view
+    v.resize(1000, 500)  # wider than the picture
+    app.processEvents()
+    corners = [v.sensor_to_widget(x, y) for x, y in ((1000, 500), (1320, 740))]
+    x0, y0, x1, y1 = corners[0].x(), corners[0].y(), corners[1].x(), corners[1].y()
+    assert x0 > 100 and x1 < 900
+    for at in ((1001, 501), (1318, 620), (1003, 738), (1160, 501)):
+        v.overlays.labels = [(*at, "Montes Apenninus and more", QColor(255, 0, 255), True)]
+        v.update()
+        app.processEvents()
+        ys, xs = np.nonzero(_magenta(v))
+        assert len(xs) > 30, at
+        assert xs.min() >= x0 - 2 and xs.max() <= x1 + 2 and ys.min() >= y0 - 2 and ys.max() <= y1 + 2, at
+    v.overlays.labels = [(990, 620, "Beside it", QColor(255, 0, 255), True)]  # its place is not in the picture
+    v.update()
+    app.processEvents()
+    assert not _magenta(v).any()
+
+
+def test_the_object_views_compass_covers_no_name(view):
+    from PySide6.QtGui import QPixmap
+
+    from planetary_imager.gui.object_view import CANVAS, COMPASS_PX, _Canvas
+
+    c = _Canvas(view[0])
+    c.pixmap = QPixmap(CANVAS, CANVAS)
+    c.pixmap.fill(0)
+    c.show()
+    for x, y in ((12, CANVAS - 12), (20, CANVAS - 40), (6, CANVAS - 30), (30, CANVAS - 8)):
+        c.state = {"sky_to_px": np.eye(2), "sky_unit_to_px": np.array([[0.0, 1.0], [-1.0, 0.0]]), "pole": None, "arc": None,
+                   "labels": [{"en": (x - CANVAS / 2, y - CANVAS / 2), "text": "Ganymede", "colour": "#ff00ff"}]}
+        c.repaint()
+        seen = _magenta(c)
+        assert seen.sum() > 15, (x, y)
+        assert not seen[CANVAS - 2 * COMPASS_PX:, :2 * COMPASS_PX].any(), (x, y)
+    c.close()
+
+
+def test_an_open_list_shows_whole_names():
+    from PySide6.QtWidgets import QApplication, QComboBox
+
+    from planetary_imager.gui.widgets import wide_list
+
+    app = QApplication.instance() or QApplication([])
+    box, name = QComboBox(), "Sky-Watcher / SynScan (motor controller) · 192.168.4.1:11880"
+    box.addItems(["None", name])
+    box.resize(150, 24)
+    box.show()
+    wide_list(box)
+    box.showPopup()
+    app.processEvents()
+    assert box.view().viewport().width() >= box.view().fontMetrics().horizontalAdvance(name)
+    box.hidePopup()
+    box.close()

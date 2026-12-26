@@ -43,7 +43,7 @@ from .tabs.mount import MountPanel
 from .tabs.sequence import SequencePanel
 from .tabs.setup import SetupPanel
 from .tabs.simulator import SimulatorPanel
-from .widgets import copy_tips_to_labels, style, tip, wheel_scrolls_only
+from .widgets import copy_tips_to_labels, style, tip, wheel_scrolls_only, wide_list
 
 log = logging.getLogger(__name__)
 messages = logging.getLogger("planetary_imager.messages")  # (the message list, in the log file too)
@@ -810,6 +810,7 @@ class MainWindow(QMainWindow):
             self._cam_refs[key] = r
             self.cam_combo.addItem(text, key)
         self.cam_combo.addItem("Other camera…", OTHER)
+        wide_list(self.cam_combo)
         idx = self._camera_item(cur)
         if idx >= 0:
             self.cam_combo.setCurrentIndex(idx)
@@ -1137,6 +1138,7 @@ class MainWindow(QMainWindow):
             idx = combo.findData(self._found_mounts[int(select[6:])].kind)
         combo.setCurrentIndex(idx if idx >= 0 else 0)
         combo.blockSignals(False)
+        wide_list(combo)
         self._mount_index = combo.currentIndex()
         if hasattr(self, "mount_btn"):
             self._mount_tooltip()

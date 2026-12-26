@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 CANVAS = 232  # px, the picture
+COMPASS_PX = 23  # half the width of the corner (bottom left) with the north and east arrows
 REFRESH_S = 2.0  # how often the picture is drawn again
 EVENTS_HOURS = 12.0  # Jupiter's moon events: how far ahead they are searched
 EVENTS_EVERY = timedelta(minutes=10)  # ... and how often, in the time shown (the simulator's can jump)
@@ -152,12 +153,13 @@ class _Canvas(QWidget):
         # they would cover one already written)
         p.setFont(QFont(p.font().family(), 7))
         fm = p.fontMetrics()
-        placed: list[QRectF] = []
+        compass = QRectF(0, CANVAS - 2 * COMPASS_PX, 2 * COMPASS_PX, 2 * COMPASS_PX)
+        placed: list[QRectF] = [compass]
 
         def write(x: float, y: float, text: str) -> None:
             r = QRectF(x, y - fm.ascent(), fm.horizontalAdvance(text), fm.height())
-            step = fm.height() if y < CANVAS - 2 * fm.height() else -fm.height()
-            for _ in range(6):
+            step = fm.height() if y < CANVAS - 2 * fm.height() and not r.intersects(compass) else -fm.height()
+            for _ in range(8):
                 if not any(r.intersects(o) for o in placed):
                     break
                 r.translate(0, step)
@@ -201,7 +203,7 @@ class _Canvas(QWidget):
         if self.drag_deg:
             r = math.radians(self.drag_deg)
             m = np.array([[math.cos(r), -math.sin(r)], [math.sin(r), math.cos(r)]]) @ m
-        o = QPointF(22, CANVAS - 22)
+        o = QPointF(COMPASS_PX - 1, CANVAS - COMPASS_PX + 1)
         p.setFont(QFont(p.font().family(), 7, QFont.Weight.Bold))
         for vec, name in (((0.0, 1.0), "N"), ((1.0, 0.0), "E")):
             d = m @ np.array(vec) * 14

@@ -102,6 +102,12 @@ def _pair_grid(box: QGroupBox, rows: list) -> QGridLayout:
     return grid
 
 
+def wide_list(combo: QComboBox) -> None:
+    """Make the open list as wide as its longest entry (after filling it): the box itself may be narrower."""
+    v = combo.view()
+    v.setMinimumWidth(v.sizeHintForColumn(0) + 2 * v.frameWidth() + v.verticalScrollBar().sizeHint().width() + 8)
+
+
 def box_plot(plot: "pg.PlotWidget") -> None:
     """Framed plot area ("box on": a line on all four sides) and a faint grid, for the analysis graphs."""
     plot.showGrid(x=True, y=True, alpha=0.25)

@@ -595,8 +595,9 @@ class LiveView(QWidget):
         view = QRectF(self.rect())
         sc, ox, oy = self._geometry()
         img = QRectF(ox, oy, self._frame.data.shape[1] * sc, self._frame.data.shape[0] * sc)
+        area = img.intersected(view)
         p.save()
-        p.setClipRect(img.intersected(view))  # lines (grid) end at the image's edge
+        p.setClipRect(area)  # lines (grid) end at the image's edge
         for item in o.polys:
             pts, col, closed = item[:3]
             poly = QPolygonF([self.sensor_to_widget(float(x), float(y)) for x, y in pts])
@@ -619,7 +620,12 @@ class LiveView(QWidget):
             fm = p.fontMetrics()
             w, h = fm.horizontalAdvance(text), fm.height()
             r = QRectF(q.x() - w / 2, q.y() - h / 2, w, h)
-            if not view.contains(r) or any(r.adjusted(-3, -1, 3, 1).intersects(t) for t in taken):
+            if not area.contains(q):
+                continue
+            # at the picture's edge moved in, not written on the black beside it
+            r.moveLeft(max(area.left(), min(r.left(), area.right() - w)))
+            r.moveTop(max(area.top(), min(r.top(), area.bottom() - h)))
+            if not area.contains(r) or any(r.adjusted(-3, -1, 3, 1).intersects(t) for t in taken):
                 continue
             taken.append(r)
             base = QPointF(r.left(), r.top() + fm.ascent())
