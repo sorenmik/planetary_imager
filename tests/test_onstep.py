@@ -111,6 +111,24 @@ def test_a_refused_move_says_why(onstep):
         m.goto(*m.get_radec())
 
 
+def test_a_parked_mount_says_that_it_is_parked(onstep):
+    """Tracking on, what helps in standby, is refused too. A real one was parked when it was switched on."""
+    m, sim, srv = onstep
+    sim.set_tracking(False)
+    srv.parked = True
+    for srv.standby in (True, False):
+        for what in (lambda: m.move("N", "center"), lambda: m.set_tracking(True), lambda: m.goto(*m.get_radec())):
+            with pytest.raises(MountError, match="refused.*: it is parked. Unpark it first"):
+                what()
+        assert not sim.tracking and not any(sim._vel) and not sim.is_slewing()
+    m.set_tracking(False)
+    srv.parked = False
+    m.set_tracking(True)
+    m.move("N", "center")
+    assert sim.tracking and any(sim._vel)
+    m.halt()
+
+
 def test_a_version_that_does_not_tell_errors_is_asked_once(onstep, monkeypatch):
     """The wait for its answer would hold back the Stop of a short press on an arrow button."""
     m, sim, srv = onstep

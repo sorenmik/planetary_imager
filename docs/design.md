@@ -548,7 +548,7 @@ Rules every driver keeps:
 | Slewing? | `:D#` (`:GU#` on OnStep and ZWO: no `N` while slewing; ZWO: `:Gps#` 2 = parked) | `#` when idle | OnStep answers `:D#` with "arrived" while it still catches up with the sky (4–5 s, measured on an alt-az mount with firmware 5.1), and refuses pulses, moves and GoTos until then |
 | Pulse guide | `:Mg[nsew]DDDD#` | (none) | OnStep up to 16 s a command (in alt-az mode it turns the axes: see [Mount type](#mount-type-field-rotation-and-meridian-flips)), ZWO 9999 ms; Meade: `:RG#`, `:M[nsew]#`, wait, `:Q[nsew]#` |
 | Move / stop | `:Mn# :Ms# :Me# :Mw#` / `:Qn#`… / `:Q#` | (none) | |
-| Why not? | `:GE#`, right after a move | two digits, `00` = it moves | OnStep only. It does not say that it refuses a move, and it refuses all of them from power-on until it has tracked once (17, standby). A refused GoTo gives the same number, less 14 |
+| Why not? | `:GE#`, right after a move or `:Te#` | two digits, `00` = it does it | OnStep only. It does not say that it refuses a move, and it refuses all of them from power-on until it has tracked once (17, standby). A refused GoTo gives the same number, less 14. A parked one answers 17 to a move too, but it refuses `:Te#` (9): after a 17 the driver looks for `P` in `:GU#` |
 | Rate | `:RG# :RC# :RM# :RS#` | (none) | ZWO: `:R1#`, `:R4#`, `:R7#`, `:R9#` |
 | GoTo speed | `:SX93,n#` (n = 1..5: 200, 150, 100, 75, 50 %) | `1` / `0` | OnStep only |
 | Tracking rate | `:TQ#` sidereal, `:TL#` lunar, `:TS#` solar | (none) | |

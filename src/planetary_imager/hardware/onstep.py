@@ -9,9 +9,10 @@ from .mount import MountError
 from .transport import SerialTransport, TcpTransport, Transport  # noqa: F401  (re-exported)
 
 
+PARKED = "it is parked. Unpark it first, on the hand controller or in OnStep's own app"
 #: why OnStep does not move (its CommandErrors): the number ':GE#' gives; ':MS#' answers with the same, less 14
-REFUSED = {15: "the target is below the horizon limit", 16: "the target is above the overhead limit",
-           17: "it is in standby since it was switched on. Switch Tracking on once (Mount tab)", 18: "it is parked",
+REFUSED = {9: PARKED, 15: "the target is below the horizon limit", 16: "the target is above the overhead limit",
+           17: "it is in standby since it was switched on. Switch Tracking on once (Mount tab)", 18: PARKED,
            19: "a GoTo is running", 20: "a limit of the mount is reached", 21: "a motor driver reports a fault",
            22: "it is still moving", 23: "it gives no reason"}
 
@@ -37,20 +38,27 @@ class OnStepMount(Lx200Mount):
         why = REFUSED.get(14 + int(first)) if first.isdigit() else None
         return f": {why}" if why else ""
 
+    def _refused(self) -> str | None:
+        """Why it did not do the last command. (Ask right after it, with the lock held: nothing may come in between.)"""
+        if not self._tells_errors:
+            return None
+        try:
+            error = int(self.command(":GE#", "hash", timeout=0.5))
+        except (MountError, ValueError):
+            self._tells_errors = False  # an older version: do not wait again, the Stop comes after this
+            return None
+        if error == 17 and "P" in self._status():
+            error = 18  # it says "in standby" first, but a parked one does not wake up on Tracking on
+        return REFUSED.get(error)
+
     def move(self, direction: str, rate: str = "center") -> None:
         """OnStep gives no answer to a move, also when it refuses it. After power-on it refuses all of them, until it has
         tracked once."""
-        with self._lock:  # (':GE#' tells about the last command: nothing may come in between)
+        with self._lock:
             super().move(direction, rate)
-            if not self._tells_errors:
-                return
-            try:
-                error = int(self.command(":GE#", "hash", timeout=0.5))
-            except (MountError, ValueError):
-                self._tells_errors = False  # an older version: do not wait again, the Stop comes after this
-                return
-        if error in REFUSED:
-            raise MountError(f"the mount refused: {REFUSED[error]}")
+            why = self._refused()
+        if why:
+            raise MountError(f"the mount refused: {why}")
 
     def set_slew_speed(self, percent: int) -> bool:
         n = self._SLEW_PRESET.get(int(percent))
@@ -68,8 +76,11 @@ class OnStepMount(Lx200Mount):
             return None
 
     def set_tracking(self, on: bool) -> None:
-        if self.command(":Te#" if on else ":Td#", "char") != "1":
-            raise MountError(f"OnStep refused to turn tracking {'on' if on else 'off'}")
+        with self._lock:
+            if self.command(":Te#" if on else ":Td#", "char") == "1":
+                return
+            why = self._refused()
+        raise MountError(f"OnStep refused to turn tracking {'on' if on else 'off'}" + (f": {why}" if why else ""))
 
     def get_alignment(self) -> str | None:
         try:

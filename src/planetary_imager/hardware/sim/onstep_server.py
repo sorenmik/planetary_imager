@@ -36,6 +36,7 @@ class FakeLx200Server:
         self._high_precision = dialect != "meade"  # a classic LX200 starts in low precision (:U# toggles)
         #: OnStep's standby after power-on: it moves only after it has tracked once, or on a GoTo
         self.standby = dialect == "onstep" and not mount.tracking
+        self.parked = False  # OnStep: then it refuses to move and to track
         self._error = 0  # of the last command, for OnStep's ':GE#'
         mount.pulses_turn_axes = dialect == "onstep"
         self._stop = threading.Event()
@@ -100,7 +101,7 @@ class FakeLx200Server:
 
     def _refuses(self) -> bool:
         """OnStep refuses a move without an answer: only ':GE#', sent next, tells why."""
-        self._error = 17 if self.standby else 22 if self._syncing() else 0
+        self._error = 17 if self.standby else 18 if self.parked else 22 if self._syncing() else 0
         return self._error != 0
 
     def handle(self, cmd: str) -> str | None:
@@ -149,7 +150,9 @@ class FakeLx200Server:
             if cmd == "MS":
                 if meade and self._target[1] < -60:
                     return "1Object Below Horizon#"
-                self.standby = False
+                self.standby = self.standby and self.parked
+                if self.parked:
+                    return "4"
                 if self._refuses():
                     return str(self._error - 14)
                 m.goto(*self._target)
@@ -186,7 +189,8 @@ class FakeLx200Server:
                 m.set_tracking_rate({"TQ": "sidereal", "TL": "lunar", "TS": "solar"}[cmd])
                 return None
             if cmd in ("Te", "Td") and not meade:
-                if self._syncing():
+                self._error = 9 if self.parked and cmd == "Te" else 22 if self._syncing() else 0
+                if self._error:
                     return "0"
                 self.standby = self.standby and cmd == "Td"
                 m.set_tracking(cmd == "Te")
@@ -195,7 +199,7 @@ class FakeLx200Server:
                 pct = {"1": 200, "2": 150, "3": 100, "4": 75, "5": 50}.get(cmd[5:])
                 return "1" if pct is not None and m.set_slew_speed(pct) else "0"
             if cmd == "GU" and not meade:
-                st = ("" if m.tracking else "n") + ("" if m.is_slewing() or self._syncing() else "N") + "p"
+                st = ("" if m.tracking else "n") + ("" if m.is_slewing() or self._syncing() else "N") + "pP"[self.parked]
                 if z:
                     st += "Z" if m.sky.mount_type == "altaz" else "G"
                 else:

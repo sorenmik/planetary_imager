@@ -214,6 +214,13 @@ def test_an_arrow_button_says_why_the_mount_does_not_move(app, tmp_path):
         w._mount_ready("LX200 (OnStep, Meade)", {}, m, None)
         assert pump(app, 5, lambda: w.mount_panel.track_on.isEnabled() and not w.mount_panel.track_on.isChecked())
         north = next(b for b in w.mount_panel.findChildren(QPushButton) if b.text() == "N")
+        srv.parked = True
+        north.pressed.emit()
+        assert "move: the mount refused: it is parked. Unpark it first" in w.logbox.toPlainText()
+        w.mount_panel.track_on.click()
+        assert "tracking: OnStep refused to turn tracking on: it is parked. Unpark it first" in w.logbox.toPlainText()
+        assert not w.mount_panel.track_on.isChecked() and "Switch Tracking on" not in w.logbox.toPlainText()
+        srv.parked = False
         north.pressed.emit()
         assert not any(sim._vel)
         assert "Switch Tracking on once (Mount tab)" in w.logbox.toPlainText()
