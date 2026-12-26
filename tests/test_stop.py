@@ -260,6 +260,22 @@ def _mosaic(m, eng, cam, sky, tmp_path, logs):
     return MosaicRunner(eng, m, cam.pixel_scale(sky.optics.focal_mm), s, log_cb=logs.append)
 
 
+def test_a_mosaic_stopped_before_its_first_tile_saves_in_the_moons_folder(tmp_path):
+    """Its map landed beside the folders of the objects."""
+    sky, m, cam, eng = _rig("moon", Roi(0, 0, 1548, 1040, 2))
+    run = _mosaic(m, eng, cam, sky, tmp_path, [])
+    try:
+        run.start()
+        time.sleep(0.5)
+        run.stop()
+        assert run.state == "stopped" and run.out_path is None
+        day = tmp_path / "Moon" / f"{datetime.now(timezone.utc):%Y-%m-%d}"
+        assert run.files_prefix.parent == day and [p.name for p in tmp_path.iterdir()] == ["Moon"]
+        assert {p.suffix for p in day.iterdir()} == {".png", ".json"}
+    finally:
+        eng.stop()
+
+
 def test_mosaic_stopped_without_going_back(tmp_path):
     """However it is stopped: it used to drive back to the Moon's centre with the Mosaic tab's own Stop."""
     sky, m, cam, eng = _rig("moon", Roi(0, 0, 1548, 1040, 2))

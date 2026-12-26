@@ -18,6 +18,7 @@ import cv2
 import numpy as np
 
 from ..capture.engine import CaptureEngine, FrameTap, RecordSpec
+from ..capture.naming import capture_dir
 from ..hardware.camera import Frame
 from ..hardware.mount import Mount
 from ..imaging.autoexpose import AutoExposure, AutoExposureSettings, ExposureLevel, measure_level
@@ -1245,8 +1246,8 @@ class MosaicRunner:
         return float(np.percentile(downsample(f, self.s.k), 99.5)) if f is not None else 0.0
 
     def _save(self, t_start: float) -> None:
-        d = self.out_path or Path(self.s.out_dir)
         try:
+            d = self.out_path or capture_dir(self.s.out_dir, "Moon", t_start)  # (stopped before the first tile)
             d.mkdir(parents=True, exist_ok=True)
             stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime(t_start))
             self.files_prefix = d / f"mosaic-{stamp}"
