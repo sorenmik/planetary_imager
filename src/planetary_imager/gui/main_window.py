@@ -190,10 +190,12 @@ def ask_close(parent, what: str) -> bool:
 
 
 class DetachedPanel(QWidget):
-    """A side tab shown in its own window. Closing the window puts the tab back."""
+    """A side tab shown in its own window. Its "Put back" button, or closing the window, puts the tab back. (The button,
+    because on Linux the window may have no X: under GNOME on Wayland Qt draws the title bar, and leaves the X out when it
+    cannot read GNOME's setting for it.)"""
 
     def __init__(self, parent: QWidget, title: str, content: QWidget, on_close) -> None:
-        # Qt.Tool: stays above the main window and is not a separate taskbar entry
+        # Qt.Tool: stays above the main window and is not a separate taskbar entry; the keyboard shortcuts work in it
         super().__init__(parent, Qt.WindowType.Tool)
         self.setWindowTitle(f"{title} — Planetary Imager")
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -201,6 +203,16 @@ class DetachedPanel(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(content)
         content.show()
+        self.back = QToolButton()
+        self.back.setText("⇲ Put back")
+        self.back.setAccessibleName("Put the tab back")
+        tip(self.back, "Close this window and put its tab back in the main window.")
+        self.back.clicked.connect(self.close)
+        top = QHBoxLayout()
+        top.setContentsMargins(4, 2, 4, 2)
+        top.addStretch(1)
+        top.addWidget(self.back)
+        lay.insertLayout(0, top)  # (added after the content: the keyboard goes to the content first)
         self._on_close = on_close
 
     def closeEvent(self, e) -> None:  # noqa: N802
@@ -345,7 +357,7 @@ class MainWindow(QMainWindow):
         det.setText("⇱")
         det.setAccessibleName("Detach tab")
         tip(det, "Open the current tab in its own window, so it stays visible while you use another tab.\n"
-                 "Close that window to put the tab back.")
+                 "“Put back” in that window puts the tab back.")
         det.clicked.connect(lambda: self.detach_panel(self._panel_at(self.tabs.currentIndex())))
         self.tabs = TabRows(len(self.tab_rows), det)
         self.tabs.double_clicked.connect(lambda i: self.detach_panel(self._panel_at(i)))
@@ -1763,11 +1775,12 @@ class MainWindow(QMainWindow):
         size = self.tabs.size()
         self.tabs.removeTab(self.tabs.indexOf(sc))
         win = DetachedPanel(self, p.title, sc, on_close=lambda: self.attach_panel(p))
-        win.resize(max(380, size.width()), max(420, min(size.height(), 700)))
+        top = win.layout().itemAt(0).sizeHint().height()  # (the row with "Put back": not at the panel's cost)
+        win.resize(max(380, size.width()), max(420, min(size.height(), 700)) + top)
         self._put_beside(win)
         self._detached[p] = win
         win.show()
-        self.log(f"“{p.title}” opened in its own window; close it to put the tab back")
+        self.log(f"“{p.title}” opened in its own window; “Put back” there puts the tab back")
 
     def attach_panel(self, p) -> None:
         if self._detached.pop(p, None) is None:

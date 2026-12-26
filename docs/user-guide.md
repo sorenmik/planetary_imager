@@ -105,7 +105,8 @@ For the Moon, see [Moon](#10-moon-feature-names) and [Moon mosaic](#11-moon-mosa
 
   Any tab can be opened in its own window: double-click the tab, right-click → *Detach*, or
   the ⇱ button at the right end of the tabs. That way you can keep the Focus graph or the Simulator in
-  view while working in another tab. Close the window to put the tab back.
+  view while working in another tab. *⇲ Put back* at the top of the window puts the tab back, and so does closing
+  the window.
   The mouse wheel scrolls a tab; it changes a number, list or slider only after you click into it.
   Decimals can be typed with a point or a comma.
 * **Exposure and brightness** (just under the live view), the same on every tab, so that you also see them while you focus

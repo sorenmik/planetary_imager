@@ -137,6 +137,20 @@ def test_the_window_has_adjusting_above_and_recording_below(window):
     assert t.tabText(t.currentIndex()) == "Focus" and t.row(t.currentIndex()) == 0
 
 
+def test_a_button_in_its_own_window_puts_a_tab_back(window):
+    """On Linux that window may have no X."""
+    for p in window.tab_order:
+        window.detach_panel(p)
+        own = window._detached[p]
+        pump(0.05)
+        assert own.back.isVisible() and own.rect().contains(own.back.geometry()), p.title
+        assert own.back.geometry().bottom() < window._scroll[p].geometry().top(), p.title  # (not over the panel)
+        assert not own.back.hasFocus(), p.title  # (the space bar would put the tab back)
+        QTest.mouseClick(own.back, Qt.MouseButton.LeftButton)
+        assert not window._detached and window._panel_at(window.tabs.currentIndex()) is p
+        assert [window._panel_at(i) for i in range(window.tabs.count())] == window.tab_order
+
+
 def sideways(w: MainWindow) -> dict:
     """The tabs that must be scrolled sideways: tab -> pixels."""
     out = {}

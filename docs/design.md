@@ -2413,7 +2413,9 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
   font), so that no tab scrolls sideways. It is set when the window opens, and grows if a camera's controls need more
   when it is connected, unless the user has dragged the edge. A new row in a tab should fit in about 420 px.
 * **Detachable tabs**: double-click a tab, right-click → Detach, or ⇱: the panel moves into its own
-  window and keeps receiving frames; closing the window puts it back in its place.
+  window and keeps receiving frames; *⇲ Put back* or closing the window puts it back in its place. The button is there
+  because on Linux the window may have no X: under GNOME on Wayland Qt draws the title bar itself, and leaves the X out
+  when it cannot read GNOME's setting for it (the settings portal).
 * **The Sun** (`MainWindow.solar_filter_fitted`): with a real camera, the first time in a session that the Sun is
   picked, or a camera is connected while it is the object, a question about the solar filter comes first. *No*
   keeps the previous object, or leaves the camera unconnected. The simulator never asks.
