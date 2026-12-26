@@ -2,8 +2,8 @@
 
 The camera and mount drivers are written from the makers' documents and headers. The automated tests run
 them against simulated SDKs and simulated mount controllers ([design.md](design.md#cameras)), so the logic
-is checked, but how each real device behaves is not. This page lists what to try on real equipment, in a
-useful order, and what to report.
+is checked, but how a real device behaves is known only once it has been tried ([so far](hardware.md)). This
+page lists what to try on real equipment, in a useful order, and what to report.
 
 Most camera checks work in daylight, aimed at something far away through a window. Mount checks need the
 mount set up; the features at the end need a clear night.
@@ -39,7 +39,7 @@ window at something still and far away with detail in it (a roof, a tree line, a
 1. The automated checks of 2.1, keeping the probe's report (about 10 minutes).
 2. The table in 2.2, down to *Recording*.
 3. 2.3 for a mono camera, 2.4 for a colour one, and the maker's row in 2.5.
-4. A row in [section 6](#6-what-has-been-tested), and an issue for anything that failed, with the report.
+4. An issue that says what worked and what failed, with the probe's report ([section 5](#5-reporting)).
 
 The rest of 2.2 (long run, unplugging) and the night-time features (section 4) can wait for a later
 session.
@@ -210,15 +210,13 @@ with:
 * the terminal output from `-v`, and a screenshot or a short SER file for anything visual;
 * the readings asked for above (8- and 16-bit peak levels, frame rate, the bandwidth that worked).
 
-A report that something works is as useful as one that it does not: it moves the device into the table
-below.
+A report that something works is as useful as one that it does not: it marks the device as tested in
+[Supported hardware](hardware.md).
 
 ## 6. What has been tested
 
-| Device | Connection | Tested by, date | Version | Result |
-|---|---|---|---|---|
-| ZWO ASI120MM (mono) | USB 2 | planned | | |
-| ZWO colour camera (model?) | USB 3 | planned | | |
-| Altair camera (model?) | USB | planned | | |
+[Supported hardware](hardware.md) has a table of every camera and mount the program supports, with what has been
+tested inside the house and under the stars.
 
-Add a row for each device tried, with a link to its issue when there is one.
+For each device tried, mark it there and add a short section with the date, the connection, the firmware and what
+worked, with a link to its issue when there is one.

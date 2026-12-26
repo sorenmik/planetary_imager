@@ -217,8 +217,8 @@ More: [user guide](docs/user-guide.md#13-simulator) · [how it works](docs/desig
 | **Focusers** | focus by hand, with the focus meter | motorised focusers |
 | **Computer** | Windows 10/11 (x64), Linux (x64, and ARM64 such as a Raspberry Pi 4 / 5) | |
 
-**Beta:** so far all of it is tested with simulated cameras and mounts, made from the makers' documents, and none
-of it on real equipment. Try a mount with a hand on its power switch, and please
+**Beta:** all of it is tested with simulated cameras and mounts, made from the makers' documents, but hardly any of it on
+real equipment yet: see [what has been tested](docs/hardware.md). Try a mount with a hand on its power switch, and please
 [tell us](docs/hardware-testing.md) what works and what does not.
 
 More detail (protocols, commands, what a new driver needs): [docs/design.md](docs/design.md#4-hardware-support).

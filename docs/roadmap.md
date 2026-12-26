@@ -55,8 +55,8 @@ Version 0.1.0:
 ## 2. Next: more equipment
 
 The program now drives the common planetary cameras and nearly every mount. All drivers are tested
-against simulated SDKs and devices only, so trying them on real equipment comes first: what to try is in
-[hardware-testing.md](hardware-testing.md).
+against simulated SDKs and devices, but hardly any on real equipment yet ([so far](hardware.md)), so that
+comes first: what to try is in [hardware-testing.md](hardware-testing.md).
 
 | Item | What | Why |
 |---|---|---|
