@@ -9,7 +9,7 @@ What the program supports, and what has been tried on real equipment so far.
 | Supported | How it connects | Tested inside the house | Tested under the stars |
 |---|---|---|---|
 | **Cameras** | | | |
-| ZWO ASI | USB | – | – |
+| ZWO ASI | USB | ✅ ASI178MC, on Windows ([details](#zwo-asi178mc-inside-the-house)) | – |
 | Player One | USB | – | – |
 | QHYCCD | USB | – | – |
 | SVBONY | USB | – | – |
@@ -26,6 +26,28 @@ What the program supports, and what has been tried on real equipment so far.
 | Any other mount | ASCOM (Windows), ASCOM Alpaca or INDI | – | – |
 
 What to install for each of them is in the [user guide](user-guide.md#14-connecting-your-own-equipment).
+
+## ZWO ASI178MC, inside the house
+
+26 December 2026, the cooled ASI178MC on Windows 11, without a lens. The tests ran the program's camera driver and its
+recorder from scripts, and `--camera-probe`, not the program's window.
+
+| Tested | Result |
+|---|---|
+| Pictures in 8 and 16 bit, and with binning 1 to 4 | ✅ |
+| Exposure, 40 to 320 ms | ✅ The brightness follows exactly |
+| Exposure of 2 s | ✅ Stopping halfway takes 0.05 s |
+| Gain, offset, white balance, USB bandwidth, high speed | ✅ |
+| Moving the region of interest while streaming | ✅ It lands where the program says |
+| Recording the full sensor (3096 × 2080) for 4 s on USB 3 | ✅ No frame lost, in 8 bit: 24 a second, and 48 with high speed |
+| Stop and start | ✅ |
+
+* On a USB 2 connection the full sensor gives 5 frames a second.
+* High speed with the USB bandwidth at 100 % loses frames. At 80 % it is as fast and loses none.
+* The program has no control for the cooler.
+
+Not tried yet: a picture through a lens or telescope, auto exposure, pulling the cable, the window with this camera,
+and Linux.
 
 ## OnStep, inside the house
 
