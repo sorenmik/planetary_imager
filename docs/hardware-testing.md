@@ -68,7 +68,7 @@ planetary-imager --camera-probe <kind> --probe-report probe-<model>.txt
 
   | Check | What it measures | What to look for |
   |---|---|---|
-  | Camera, Controls | what the driver reports: sensor, pixel size, mono or colour, ADC bits, binnings; every control's range and value | the right model and sensor; no control that cannot be read |
+  | Camera, Controls | what the driver reports: sensor, pixel size, mono or colour, ADC bits, binnings; every control's range and value | the right model and sensor; no control that cannot be read. WARN *USB 2 speed*: another port or cable, or the frame rates say nothing about the camera |
   | Exposure | an exposure that puts the picture at about 30 % of full scale | WARN *too dark*: aim at something brighter, the next checks need light |
   | 16 bit | the same scene at 8 and 16 bit, as a fraction of full scale | about equal. FAIL *right-aligned*: the 16-bit data sits in the low bits |
   | Frame rate | frames per second and dropped frames at the full sensor, 640 × 480 (8 and 16 bit), 320 × 240 and each binning, at 1 ms | higher for smaller ROIs; WARN on dropped frames: try a lower USB bandwidth |

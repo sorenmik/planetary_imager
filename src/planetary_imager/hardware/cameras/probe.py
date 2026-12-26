@@ -25,7 +25,7 @@ from typing import Callable
 
 import numpy as np
 
-from ..camera import Camera, Frame, Roi
+from ..camera import USB_SLOW, Camera, Frame, Roi
 
 OK, WARN, FAIL, INFO, SKIP = "OK", "WARN", "FAIL", "INFO", "SKIP"
 STALE_FRAMES = 4  # after an ROI move: the last of this many is judged
@@ -149,6 +149,8 @@ class Probe:
                                  + (f", serial {i.serial}" if i.serial else ""))
         if i.max_width <= 0 or i.max_height <= 0 or i.pixel_um <= 0:
             self.add("Camera", FAIL, "the sensor size or pixel size is missing")
+        if i.usb_slow:
+            self.add("Camera", WARN, USB_SLOW)
 
     def controls(self) -> None:
         lines, bad = [], []

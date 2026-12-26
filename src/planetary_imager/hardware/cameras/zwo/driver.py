@@ -47,6 +47,7 @@ class ZwoCamera(PullVideoCamera):
             bit_depth=raw.BitDepth, bins=bins, usb3=bool(raw.IsUSB3Camera),
             area_align=1024 if "120" in name and not raw.IsUSB3Camera else 1,
             x_align=4,  # the library rounds the start down to 4 sensor pixels (measured on an ASI178MC)
+            usb_slow=bool(raw.IsUSB3Camera) and not raw.IsUSB3Host,
         )
 
     def _sdk_open(self) -> dict[str, ControlRange]:

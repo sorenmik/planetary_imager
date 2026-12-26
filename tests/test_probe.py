@@ -7,7 +7,7 @@ import pytest
 
 from planetary_imager.__main__ import main
 from planetary_imager.hardware.camera import CameraInfo, Roi
-from planetary_imager.hardware.cameras.probe import FAIL, OK, SKIP, Probe
+from planetary_imager.hardware.cameras.probe import FAIL, INFO, OK, SKIP, WARN, Probe
 from planetary_imager.hardware.cameras.touptek.driver import ToupCamera
 from planetary_imager.hardware.cameras.zwo.driver import ZwoCamera
 from planetary_imager.hardware.sim.fake_sdks import FakeAsiSdk, FakeSensor, FakeToupSdk, fake_info
@@ -121,6 +121,13 @@ def test_probe_passes_a_good_camera():
     assert res["Delay"][0].status == OK and res["Delay"][0].detail.count("up to 0 frames") == 2
     rates = res["Frame rate"][0].detail
     assert "full bin 2" in rates and "16 bit" in rates
+
+
+def test_probe_says_that_the_camera_is_on_a_usb_2_connection():
+    asi = FakeAsiSdk()
+    asi.usb3_host = False
+    checks = _run(ZwoCamera(0, asi=asi), only="identity")["Camera"]
+    assert [c.status for c in checks] == [INFO, WARN] and "USB 2 speed" in checks[1].detail
 
 
 def test_probe_leaves_out_frames_from_before_a_move():

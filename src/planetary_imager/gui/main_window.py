@@ -18,7 +18,7 @@ from ..capture.engine import CaptureEngine
 from ..capture.sequencer import Sequencer
 from ..capture.snapshot import save_snapshot
 from ..config import Settings
-from ..hardware.camera import Camera, CameraError, sensor_text
+from ..hardware.camera import USB_SLOW, Camera, CameraError, sensor_text
 from ..hardware.mount import Mount
 from ..imaging.stack_meter import StackMeter
 from .. import clock, config, notices, report, update
@@ -985,6 +985,8 @@ class MainWindow(QMainWindow):
                  f"{cam.info.pixel_um:g} µm, {sensor_text(cam.info.bayer)}"
                  f"{' (set on the Setup tab)' if overridden else ''}, {ctx.image_scale():.3f}\"/px at "
                  f"{ctx.settings.effective_focal_mm:.0f} mm")
+        if cam.info.usb_slow:
+            self.log(f"⚠ {cam.info.name} is {USB_SLOW}.")
         if ctx.sky is not None and ctx.settings.sim_scene != "star":
             # the simulated sky shows this object: the Capture tab's object is it
             self.capture.set_body(ctx.settings.sim_scene, announce=False, follow_sim=False)

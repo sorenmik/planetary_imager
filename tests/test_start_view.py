@@ -130,3 +130,21 @@ def test_with_several_cameras_the_last_one_used_or_a_choice(app, make):
     w.start_view.camera_b.click()
     assert pump(app, 5, lambda: w.ctx.camera is not None)
     assert w.cam_combo.currentData() == "zwo:ASI462MC"
+
+
+@pytest.mark.parametrize("slow", [False, True])
+def test_a_usb3_camera_on_a_usb2_connection_is_told(app, make, monkeypatch, slow):
+    """An ASI178MC gave 5 pictures a second instead of 25, and nothing said why."""
+    w = make(before=["ASI178MC"])
+    opened = registry.open_camera
+
+    def open_camera(ref, s, sky):
+        cam = opened(ref, s, sky)
+        cam.info = replace(cam.info, usb_slow=slow)
+        return cam
+
+    monkeypatch.setattr(registry, "open_camera", open_camera)
+    assert w.select_camera("zwo:ASI178MC")
+    w.cam_btn.setChecked(True)
+    assert w.ctx.camera is not None
+    assert ("a USB 3 camera, connected at USB 2 speed" in w.logbox.toPlainText()) is slow

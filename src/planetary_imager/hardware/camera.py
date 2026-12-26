@@ -93,6 +93,11 @@ class ControlRange:
         return self.min + db / UNKNOWN_GAIN_SPAN_DB * (self.max - self.min)
 
 
+#: what the program says of a camera with CameraInfo.usb_slow
+USB_SLOW = ("a USB 3 camera, connected at USB 2 speed: large pictures come much more slowly. Push the plug in, or try "
+            "another USB port or cable")
+
+
 @dataclass(frozen=True)
 class CameraInfo:
     name: str
@@ -110,6 +115,7 @@ class CameraInfo:
     x_align: int = 2  # the ROI's start: even keeps the Bayer phase (some cameras want more)
     y_align: int = 2
     serial: str = ""  # the camera's serial number or other lasting id, "" if it has none
+    usb_slow: bool = False  # a USB 3 camera on a USB 2 connection (only some makers' libraries tell)
 
 
 @dataclass

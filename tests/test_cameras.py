@@ -282,6 +282,17 @@ def test_a_camera_that_rounds_the_roi_start_in_other_steps():
     cam.close()
 
 
+@pytest.mark.parametrize("fast", [True, False])
+def test_a_usb3_camera_on_a_usb2_connection_is_noticed(fast):
+    asi, toup = FakeAsiSdk(), FakeToupSdk()
+    asi.usb3_host = toup.usb3_host = fast
+    assert ZwoCamera(0, asi=asi).info.usb_slow is not fast
+    assert ToupCamera(toup.enum()[0], "altaircam", toup=toup).info.usb_slow is not fast
+    old = FakeAsiSdk([FakeSensor(fake_info("ZWO ASI120MM", 1280, 960, 3.75))])  # a USB 2 camera: nothing is wrong
+    old.usb3_host = fast
+    assert not ZwoCamera(0, asi=old).info.usb_slow
+
+
 def test_zwo_serial_and_units():
     cam = ZwoCamera(0, asi=FakeAsiSdk())
     cam.open()

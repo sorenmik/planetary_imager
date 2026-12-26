@@ -62,6 +62,7 @@ class FakeAsiSdk:
         self.path = "fake"
         self.opened: set[int] = set()
         self.refuse_live_move = False
+        self.usb3_host = True  # False: the USB 3 camera hangs on a USB 2 connection
         from ..cameras.zwo import sdk as asi
 
         self.asi = asi
@@ -81,7 +82,8 @@ class FakeAsiSdk:
         bayer = {"RGGB": 0, "BGGR": 1, "GRBG": 2, "GBRG": 3}.get(s.bayer or "", 0)
         return SimpleNamespace(Name=s.name.encode(), CameraID=index, MaxWidth=s.max_width, MaxHeight=s.max_height,
                                IsColorCam=int(s.is_color), BayerPattern=bayer, SupportedBins=[*s.bins, 0],
-                               PixelSize=s.pixel_um, BitDepth=s.bit_depth, IsUSB3Camera=1)
+                               PixelSize=s.pixel_um, BitDepth=s.bit_depth, IsUSB3Camera=int("ASI120" not in s.name),
+                               IsUSB3Host=int(self.usb3_host))
 
     def open(self, cam_id: int) -> None:
         self.opened.add(cam_id)
@@ -279,6 +281,7 @@ class FakeToupSdk:
         self.prefix = "Altaircam_"
         self.handles: dict[int, dict] = {}
         self.events: list[int] = []  # extra events to send (EVENT_DISCONNECTED ...)
+        self.usb3_host = True  # False: the USB 3 camera hangs on a USB 2 port
 
     def version(self) -> str:
         return "60.32549.20260908"
@@ -290,6 +293,8 @@ class FakeToupSdk:
             flag = tp.FLAG_RAW12 | tp.FLAG_RAW8 | tp.FLAG_USB30 | tp.FLAG_BLACKLEVEL | tp.FLAG_GETTEMPERATURE
             if not s.info.is_color:
                 flag |= tp.FLAG_MONO
+            if not self.usb3_host:
+                flag |= tp.FLAG_USB30_OVER_USB20
             out.append(tp.Device(f"tp-{i}", s.info.name, s.info.name, flag, 3, s.info.pixel_um, s.info.max_width,
                                  s.info.max_height))
         return out

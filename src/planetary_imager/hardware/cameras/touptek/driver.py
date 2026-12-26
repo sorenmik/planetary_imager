@@ -41,7 +41,8 @@ class ToupCamera(PullVideoCamera):
         self.info = CameraInfo(
             name=device.model, max_width=device.max_width, max_height=device.max_height, pixel_um=device.pixel_um,
             is_color=color, bayer="RGGB" if color else None, bit_depth=adc_bits(device.flag), bins=(1, 2, 3, 4),
-            usb3=bool(device.flag & sdk.FLAG_USB30), width_align=2, height_align=2)
+            usb3=bool(device.flag & sdk.FLAG_USB30), width_align=2, height_align=2,
+            usb_slow=bool(device.flag & sdk.FLAG_USB30_OVER_USB20))
         self.h = None
         self._cond = threading.Condition()
         self._ready = 0  # frames announced by the SDK and not yet pulled
