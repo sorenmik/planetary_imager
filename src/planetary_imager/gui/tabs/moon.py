@@ -473,15 +473,20 @@ class MoonPanel(Panel):
         self.click_info.setText("Right-clicked: " + " · ".join(lines))
 
     # ------------------------------------------------------------------ find / go to
+    _guessed = ""  # what was typed, when no feature has that name and the target is the nearest one
+
     def _find(self, text: str) -> None:
         from ...lunar import features as F
 
+        self._guessed = ""
         f = F.find(text)
+        if f is None and (f := F.guess(text)) is not None:
+            self._guessed = text.strip()
+            self.find.setText(f.name)
+        self.target = f
         if f is None:
-            self.target = None
             self.find_info.setText(f"No feature called “{text.strip()}”.")
             return
-        self.target = f
         self._update_find_info()
 
     def _clear_target(self) -> None:
@@ -493,7 +498,10 @@ class MoonPanel(Panel):
         t = self.target
         if t is None:
             return
-        desc = f"{t.name}: {t.kind}, {t.diameter_km:.0f} km, at {fmt_selen((t.lat, t.lon))}."
+        size = f", {t.diameter_km:.0f} km" if t.kind != "landing site" else ""
+        desc = f"{t.name}: {t.kind}{size}, at {fmt_selen((t.lat, t.lon))}."
+        if self._guessed:
+            desc = f"No “{self._guessed}”: did you mean this one? " + desc
         fr = self.tracker.frame if self.tracker is not None else None
         cam = self.ctx.camera
         if fr is not None and cam is not None:
@@ -533,6 +541,9 @@ class MoonPanel(Panel):
         typed = self.find.text().strip()
         if typed and (self.target is None or self.target.name != typed):
             self._find(typed)  # (typed without pressing Enter)
+            if self._guessed and self.target is not None:  # (a guess does not move the mount)
+                self.win.log(f"Moon: no feature called “{typed}”. If you mean {self.target.name}, press Go to again")
+                return
         t, m, cam = self.target, self.ctx.mount, self.ctx.camera
         fr = self.tracker.frame if self.tracker is not None else None
         if t is None:

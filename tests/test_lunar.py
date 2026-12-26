@@ -773,3 +773,21 @@ def test_solver_turn_is_the_same_for_square_pixels_and_right_for_others():
                 assert np.allclose(_turned(m, deg, mirror), old(m, deg, mirror), atol=1e-12)
                 assert np.allclose(_turned(m @ k_inv, deg, mirror), old(m, deg, mirror) @ k_inv, atol=1e-12)
 
+
+
+@pytest.mark.parametrize("typed, meant", [
+    ("Kopernikus", "Copernicus"), ("copernicus ", "Copernicus"), ("Tyco", "Tycho"), ("Ptolemaios", "Ptolemaeus"),
+    ("Archimedis", "Archimedes"), ("Gassendy", "Gassendi"), ("Mare Imbrum", "Mare Imbrium"), ("Aristarcus", "Aristarchus"),
+    ("Theophilos", "Theophilus"), ("apollo 17", "Apollo 17"), ("Apollo17", "Apollo 17"), ("Klavius", "Clavius"),
+    ("Posidonios", "Posidonius"), ("Plato", "Plato"), ("Nowhere at all", None), ("xyz", None), ("", None), ("Hyginius", "Hyginus")])
+def test_names_as_people_type_them(typed, meant):
+    f = features.find(typed) or features.guess(typed)
+    assert (f.name if f else None) == meant
+
+
+def test_the_apollo_sites_are_where_their_surroundings_are():
+    for site, near in (("Apollo 11", "Statio Tranquillitatis"), ("Apollo 12", "Snowman"), ("Apollo 14", "Triplet"),
+                       ("Apollo 15", "Apennine Front"), ("Apollo 16", "Stone Mountain"), ("Apollo 17", "Taurus Littrow Valley")):
+        a, b = features.find(site), features.find(near)
+        assert abs(a.lat - b.lat) < 0.25 and abs(a.lon - b.lon) < 0.25, site
+    assert "Apollo 11" in features.names() and features.find("Apollo").kind == "crater"

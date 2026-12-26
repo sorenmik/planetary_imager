@@ -612,6 +612,15 @@ def test_go_to_takes_the_name_as_typed(app, window):
     moon.find.setText("Nowhere at all")
     moon.goto_target()
     assert moon.target is None and "no feature called “Nowhere at all”" in window.logbox.toPlainText()
+    moon.find.setText("Kopernikus")  # (as in German and Danish)
+    moon.goto_target()
+    said = window.logbox.toPlainText().splitlines()[-1]
+    assert "no feature called “Kopernikus”. If you mean Copernicus, press Go to again" in said
+    assert moon.find.text() == "Copernicus" and "did you mean this one? Copernicus: crater, 96 km" in moon.find_info.text()
+    moon.goto_target()
+    assert "needs a connected mount" in window.logbox.toPlainText().splitlines()[-1]
+    moon._find("Apollo 11")
+    assert moon.find_info.text().startswith("Apollo 11: landing site, at 0.7°N 23.5°E")
 
 
 @pytest.fixture

@@ -8,6 +8,9 @@ what to draw on each displayed frame.
 from __future__ import annotations
 
 import csv
+import difflib
+import re
+import unicodedata
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -65,9 +68,50 @@ def _arrays() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     return (np.array([x.lat for x in f]), np.array([x.lon for x in f]), np.array([x.diameter_km for x in f]))
 
 
+def _apollo(number: int, lat: float, lon: float, lander: str) -> Feature:
+    return Feature(f"Apollo {number}", "landing site", lat, lon, 1.0, f"The landing site of the lunar module {lander}")
+
+
+#: The Gazetteer has only the features around them (selenographic, from the pictures of the Lunar Reconnaissance Orbiter)
+APOLLO = (_apollo(11, 0.6742, 23.4731, "Eagle"), _apollo(12, -3.0124, -23.4216, "Intrepid"),
+          _apollo(14, -3.6459, -17.4719, "Antares"), _apollo(15, 26.1324, 3.6333, "Falcon"),
+          _apollo(16, -8.9734, 15.5011, "Orion"), _apollo(17, 20.1911, 30.7723, "Challenger"))
+
+
 def find(name: str) -> Feature | None:
+    """The feature with exactly this name (in small or capital letters)."""
     key = name.strip().lower()
-    return next((f for f in load() if f.name.lower() == key), None)
+    return next((f for f in APOLLO + load() if f.name.lower() == key), None)
+
+
+def _sound(name: str) -> str:
+    """A name as it sounds, roughly: Kopernikus and Copernicus are the same, and so are Tyco and Tycho."""
+    s = "".join(c for c in unicodedata.normalize("NFKD", name.lower()) if c.isalnum())
+    for a, b in (("sch", "sh"), ("ph", "f"), ("th", "t"), ("ch", "c"), ("ck", "c"), ("qu", "cv"), ("k", "c"), ("q", "c"),
+                 ("z", "c"), ("y", "i"), ("j", "i"), ("w", "v"), ("ae", "e"), ("ai", "e"), ("oe", "e"), ("ø", "o"), ("æ", "e")):
+        s = s.replace(a, b)
+    return re.sub(r"(.)\1+", r"\1", s)
+
+
+@lru_cache(maxsize=1)
+def _sounds() -> dict[str, Feature]:
+    """The biggest feature for each sound. (Without the lettered craters: "Plato B" is not a spelling of Plato.)"""
+    out: dict[str, Feature] = {}
+    for f in APOLLO + tuple(sorted(load(), key=lambda f: -f.diameter_km)):
+        if f.kind != "satellite crater":
+            out.setdefault(_sound(f.name), f)
+    return out
+
+
+def guess(name: str) -> Feature | None:
+    """The feature that is probably meant by a name that no feature has: spelt as in another language, or a letter wrong."""
+    key, sounds = _sound(name), _sounds()
+    if len(key) < 4:
+        return None
+    if key in sounds:
+        return sounds[key]
+    close = difflib.get_close_matches(key, sounds, n=1, cutoff=0.8)
+    return sounds[close[0]] if close else None
 
 
 def labels(frame: MoonFrame, width: int, height: int, min_px: float = 12.0, kinds=DEFAULT_KINDS,
@@ -119,7 +163,7 @@ def group_of(kind: str) -> str:
 
 def names() -> list[str]:
     """Every feature name, for completion."""
-    return [f.name for f in load()]
+    return [f.name for f in APOLLO + load()]
 
 
 def outline(frame: MoonFrame, feature: Feature, n: int = 36) -> tuple[np.ndarray, np.ndarray, np.ndarray]:

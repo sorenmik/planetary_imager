@@ -707,7 +707,8 @@ Setup tab (Image scale → Measure) so that everything else uses it too. Much fu
   1–30°).
 * **Right-click** the preview: the lunar latitude and longitude, the height of the Sun there and the
   named features at that spot (with the origin of the name).
-* **Find a feature**: type a name. If it is in view it is outlined in white; if not, an arrow points to
+* **Find a feature**: type a name, also *Apollo 11* to *17*. When no feature has that name, the nearest one is shown
+  (*Kopernikus* finds Copernicus), and *Go to* wants a second press. If it is in view it is outlined in white; if not, an arrow points to
   it with the distance; **Clear** stops marking it. **Go to** moves the mount there (needs the Mount tab calibration) and then
   centres it precisely. Not while a Moon mosaic or a calibration moves the mount: only one of them can. Close to the
   meridian it asks first, as some mounts turn the telescope over to the other side of the pier there.
