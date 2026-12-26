@@ -46,7 +46,7 @@ class ZwoCamera(PullVideoCamera):
             is_color=bool(raw.IsColorCam), bayer=sdk.BAYER.get(raw.BayerPattern) if raw.IsColorCam else None,
             bit_depth=raw.BitDepth, bins=bins, usb3=bool(raw.IsUSB3Camera),
             area_align=1024 if "120" in name and not raw.IsUSB3Camera else 1,
-            x_align=4,  # the library rounds the start down to 4 sensor pixels (measured on an ASI178MC)
+            x_align=16,  # see _sdk_start_pos
             usb_slow=bool(raw.IsUSB3Camera) and not raw.IsUSB3Host,
         )
 
@@ -83,8 +83,10 @@ class ZwoCamera(PullVideoCamera):
         self.sdk.set_roi_format(self.id, roi.w, roi.h, roi.bin, sdk.IMG_RAW16 if bit_depth == 16 else sdk.IMG_RAW8)
 
     def _sdk_start_pos(self, x: int, y: int) -> tuple[int, int]:
+        """The library rounds the start down to 4 sensor pixels across, and says so when asked. But some sensors are
+        read from multiples of 16 only (the ASI533MC), and that it does not say: x_align is 16 for every model."""
         self.sdk.set_start_pos(self.id, x, y)
-        return self.sdk.get_start_pos(self.id)  # (another model may round in other steps)
+        return self.sdk.get_start_pos(self.id)
 
     def _sdk_start(self) -> None:
         self.sdk.start_video(self.id)

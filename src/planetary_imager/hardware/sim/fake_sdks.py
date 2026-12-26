@@ -63,6 +63,8 @@ class FakeAsiSdk:
         self.opened: set[int] = set()
         self.refuse_live_move = False
         self.usb3_host = True  # False: the USB 3 camera hangs on a USB 2 connection
+        self.sensor_step = 4  # the sensor is read from multiples of this many pixels across
+        self._told: dict[int, tuple[int, int]] = {}  # where the library says that the ROI starts
         from ..cameras.zwo import sdk as asi
 
         self.asi = asi
@@ -136,13 +138,15 @@ class FakeAsiSdk:
         s = self._check(cam_id)
         if s.running and self.refuse_live_move:
             raise self.asi.AsiError("ASISetStartPos", 14)
-        # rounded down to 4 sensor pixels across and 2 down, without a word (measured on an ASI178MC, 2026-12-26)
+        # rounded down to 4 sensor pixels across and 2 down, without a word (measured on an ASI178MC, 2026-12-26).
+        # The sensor itself may be read in coarser steps, and nothing tells (the ASI533MC: 16)
         b = s.roi.bin
-        s.roi = Roi(x * b // 4 * 4 // b, y * b // 2 * 2 // b, s.roi.w, s.roi.h, b)
+        self._told[cam_id] = x * b // 4 * 4 // b, y * b // 2 * 2 // b
+        s.roi = Roi(x * b // self.sensor_step * self.sensor_step // b, self._told[cam_id][1], s.roi.w, s.roi.h, b)
 
     def get_start_pos(self, cam_id: int) -> tuple[int, int]:
         s = self._check(cam_id)
-        return s.roi.x, s.roi.y
+        return self._told.get(cam_id, (s.roi.x, s.roi.y))
 
     def dropped(self, cam_id: int) -> int:
         return 0

@@ -20,7 +20,7 @@ import pytest
 from camera_contract import check_camera
 from planetary_imager.config import Settings
 from planetary_imager.hardware import native, sdk_store
-from planetary_imager.hardware.camera import GAIN_DB10, GAIN_PERCENT, ControlRange, FrameQueue, Roi
+from planetary_imager.hardware.camera import GAIN_DB10, GAIN_PERCENT, CameraInfo, ControlRange, FrameQueue, Roi
 from planetary_imager.hardware.cameras import registry
 from planetary_imager.hardware.cameras.registry import CameraRef
 from planetary_imager.hardware.cameras.zwo.driver import ZwoCamera
@@ -30,6 +30,7 @@ from planetary_imager.hardware.cameras.qhy.driver import QhyCamera
 from planetary_imager.hardware.cameras.svbony.driver import SvbonyCamera
 from planetary_imager.hardware.cameras.touptek.driver import ToupCamera
 from planetary_imager.hardware.sim.fake_sdks import FakeAsiSdk, FakePoaSdk, FakeQhySdk, FakeSensor, FakeSvbSdk, FakeToupSdk, fake_info
+from planetary_imager.hardware.sim.sky import SimSky
 from planetary_imager.imaging.autoexpose import AutoExposure, AutoExposureSettings
 
 
@@ -239,27 +240,32 @@ def test_zwo_live_move_refused_restarts():
     cam = ZwoCamera(0, asi=asi)
     cam.open()
     cam.start()
-    r = cam.move_roi(100, 60)
-    assert asi.sensors[0].roi.x == r.x == 100 and cam.running
+    r = cam.move_roi(112, 60)
+    assert asi.sensors[0].roi.x == r.x == 112 and cam.running
     cam.close()
 
 
-@pytest.mark.parametrize("bin", [1, 2])
-@pytest.mark.parametrize("streaming", [False, True])
-def test_zwo_the_roi_is_where_the_camera_put_it(bin, streaming):
-    """ZWO's library rounds the start down to 4 sensor pixels and says nothing: at every other place the frames were
-    labelled 2 pixels too far to the right (found on an ASI178MC)."""
-    asi = FakeAsiSdk()
+@pytest.mark.parametrize("sensor_step", [4, 16])
+@pytest.mark.parametrize("bin", [1, 2, 3, 4])
+def test_zwo_the_roi_is_where_the_sensor_is_read(bin, sensor_step):
+    """ZWO's library rounds the start down to 4 sensor pixels (ASI178MC). The ASI533MC's sensor is read from multiples of
+    16, and the library still says 4: the frames were labelled up to 12 pixels too far to the right."""
+    info = CameraInfo("ZWO ASI533MC Pro", 3008, 3008, 3.76, True, "RGGB", 14, (1, 2, 3, 4))
+    asi = FakeAsiSdk([FakeSensor(info)])
+    asi.sensor_step = sensor_step
     cam = ZwoCamera(0, asi=asi)
     cam.open()
-    cam.set_roi(cam.centered_roi(320, 240, bin=bin))
-    if streaming:
-        cam.start()
-    for x in range(100, 109):
-        moved = cam.move_roi(x, x + 1)
-        assert moved == cam.roi == asi.sensors[0].roi, x
-        assert abs(moved.x - x) < 4 and abs(moved.y - x - 1) < 2
-        assert cam.set_roi(moved.moved(x + 2, 50)) == asi.sensors[0].roi
+    for streaming in (False, True):
+        cam.set_roi(cam.centered_roi(320, 240, bin=bin))
+        if streaming:
+            cam.start()
+        for x in range(100, 134):
+            moved = cam.move_roi(x, x + 1)
+            assert moved == cam.roi == asi.sensors[0].roi, x
+            assert abs(moved.x - x) <= 8 and abs(moved.y - x - 1) < 2  # (the nearest place there is)
+            assert cam.set_roi(moved.moved(x + 2, 50)) == asi.sensors[0].roi
+        last = cam.move_roi(9999, 9999)
+        assert last == asi.sensors[0].roi and last.x + last.w <= 3008 // bin and last.y + last.h <= 3008 // bin
     cam.close()
 
 
@@ -267,19 +273,30 @@ def test_a_camera_that_rounds_the_roi_start_in_other_steps():
     """A model with steps the driver does not know: the ROI is still the one that the library tells."""
     class Coarse(FakeAsiSdk):
         def set_start_pos(self, cam_id, x, y):
-            super().set_start_pos(cam_id, x // 16 * 16, y // 8 * 8)
+            super().set_start_pos(cam_id, x // 32 * 32, y // 8 * 8)
 
     asi = Coarse()
     cam = ZwoCamera(0, asi=asi)
     cam.open()
-    assert cam.set_roi(Roi(108, 60, 320, 240)) == Roi(96, 56, 320, 240) == cam.roi
+    assert cam.set_roi(Roi(112, 60, 320, 240)) == Roi(96, 56, 320, 240) == cam.roi
     cam.start()
-    assert cam.move_roi(220, 100) == Roi(208, 96, 320, 240) == asi.sensors[0].roi
+    assert cam.move_roi(240, 100) == Roi(224, 96, 320, 240) == asi.sensors[0].roi
     f = cam.read_frame(2000)
     assert f.roi == cam.roi and f.bayer == "RGGB"
     asi.refuse_live_move = True  # ... also when the stream has to be started again for the move
-    assert cam.move_roi(108, 60) == Roi(96, 56, 320, 240) == cam.roi and cam.running
+    assert cam.move_roi(112, 60) == Roi(96, 56, 320, 240) == cam.roi and cam.running
     cam.close()
+
+
+@pytest.mark.parametrize("step", [1, 2, 4, 16])
+def test_the_roi_start_goes_to_the_nearest_step(step):
+    cam = SimCamera(SimSky("jupiter"))
+    cam.info = replace(cam.info, max_width=1001, max_height=500, x_align=step)
+    last = (1001 - 320) // step * step
+    for x in range(-5, 700):
+        at = cam.normalize_roi(Roi(x, 10, 320, 240)).x
+        assert at % step == 0 and 0 <= at <= last
+        assert at == last or abs(at - max(x, 0)) <= step // 2, x
 
 
 @pytest.mark.parametrize("fast", [True, False])

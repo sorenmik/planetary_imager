@@ -112,7 +112,7 @@ class CameraInfo:
     width_align: int = 8
     height_align: int = 2
     area_align: int = 1  # ASI120: w*h must be a multiple of 1024
-    x_align: int = 2  # the ROI's start: even keeps the Bayer phase (some cameras want more)
+    x_align: int = 2  # the ROI's start: even keeps the Bayer phase (ZWO's cameras want more)
     y_align: int = 2
     serial: str = ""  # the camera's serial number or other lasting id, "" if it has none
     usb_slow: bool = False  # a USB 3 camera on a USB 2 connection (only some makers' libraries tell)
@@ -216,9 +216,14 @@ class Camera(ABC):
         if info.area_align > 1:
             while (w * h) % info.area_align and h > info.height_align:
                 h -= info.height_align
-        x = int(np.clip(roi.x, 0, maxw - w)) // info.x_align * info.x_align
-        y = int(np.clip(roi.y, 0, maxh - h)) // info.y_align * info.y_align
-        return Roi(x, y, w, h, b)
+        return Roi(self._aligned(roi.x, maxw - w, info.x_align), self._aligned(roi.y, maxh - h, info.y_align), w, h, b)
+
+    @staticmethod
+    def _aligned(start: float, last: int, step: int) -> int:
+        """The multiple of `step` nearest to `start` (of two, the lower one), from 0 to `last`. Always rounding down
+        would put an area with steps of 16 beside the object it follows."""
+        v = (int(np.clip(start, 0, last)) + (step - 1) // 2) // step
+        return min(v, last // step) * step
 
     def full_roi(self, bin: int = 1) -> Roi:
         return self.normalize_roi(Roi(0, 0, self.info.max_width // bin, self.info.max_height // bin, bin))
