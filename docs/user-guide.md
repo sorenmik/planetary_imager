@@ -980,7 +980,8 @@ the complete log, `app.log`.
 | The mosaic stops: "could not find where on the Moon the telescope points" | As for a failing plate solve (above). Or start it from a part of the Moon with more detail than a smooth mare. |
 | No Moon labels | Capture → Follow must be *Surface*; the preview must run. From source: the Moon maps must have finished downloading (see the messages). |
 | "Calibrate first" / click does nothing | Calibrate on the Mount tab; a click centres only in Surface mode and not while recording. |
-| "No pictures from the camera" | Its cable or USB port: disconnect and connect it again. A running recording ends after 10 s and keeps the frames it has. |
+| "No pictures from the camera" | Its cable or USB port: disconnect and connect it again. If that does not help, the camera itself may have locked up, and only unplugging it brings it back: disconnect, unplug it, plug it in and connect it. A running recording ends after 10 s and keeps the frames it has. |
+| "… hung at 16 ms exposure" | The camera maker's library stopped answering at that exposure and image size. The program started the pictures again with a slightly longer exposure, so there is nothing to do. If it comes back often, choose another exposure or image size. |
 | "a USB 3 camera, connected at USB 2 speed" | Large pictures come much more slowly. Push the plug in, use a USB 3 port (often blue) and a USB 3 cable, and leave out hubs. Then connect again. Only ZWO's cameras and those made by ToupTek tell the program. |
 | "The mount does not answer" | Its cable, its power or the network: disconnect and connect it again. "The mount answers again" means it came back by itself. |
 | "The mount refused: it is in standby" | OnStep moves only after it has tracked once since it was switched on: switch **Tracking on** (Mount tab). You can switch it off again. |

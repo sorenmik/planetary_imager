@@ -1923,7 +1923,8 @@ class MainWindow(QMainWindow):
         if bool(eng.silent_s) != self._was_silent:
             self._was_silent = bool(eng.silent_s)
             self.log(f"⚠ No pictures from the camera for {eng.silent_s:.0f} s. Check its cable, then disconnect and "
-                     f"connect it again.{' (' + eng.error + ')' if eng.error else ''}" if eng.silent_s
+                     "connect it again. If that does not help: disconnect, unplug the camera, plug it in and connect "
+                     f"it.{' (' + eng.error + ')' if eng.error else ''}" if eng.silent_s
                      else "The camera sends pictures again")
         if ctx.camera is not None and ctx.camera.settings_changed:
             ctx.camera.settings_changed = False

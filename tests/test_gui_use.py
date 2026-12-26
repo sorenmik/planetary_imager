@@ -1129,6 +1129,7 @@ def test_unplugged_camera_is_told(app, window, monkeypatch):
     read = cam.read_frame
     cam.read_frame = lambda timeout_ms=1000: time.sleep(0.05)
     assert pump(app, 15, lambda: "No pictures from the camera" in window.logbox.toPlainText())
+    assert "unplug the camera" in window.logbox.toPlainText()  # (one that has locked up needs it)
     assert "no pictures" in window.st_fps.text()
     cam.read_frame = read
     assert pump(app, 15, lambda: "sends pictures again" in window.logbox.toPlainText())
