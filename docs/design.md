@@ -479,7 +479,9 @@ know every frame's settings.
 ROI rules come from `CameraInfo` (`width_align`, `height_align`, `x_align`, `y_align`, `area_align`) and
 are enforced in the base class: ZWO and SVBONY want widths in multiples of 8, Player One and QHY of 4, the
 others of 2; heights are even, and the start x and y are **even**, so the Bayer phase never changes. The
-ASI120 also needs `w*h % 1024 == 0`.
+ASI120 also needs `w*h % 1024 == 0`. ZWO's library rounds the start x down to 4 sensor pixels without an error
+(measured on an ASI178MC), so its `x_align` is 4, and the driver asks the library where the ROI really is: what
+`_sdk_start_pos` returns is the ROI that the frames are labelled with.
 
 **Mono and colour** are one field: each driver turns its SDK's answer (ZWO `IsColorCam`, Player One
 `isColorCamera`, QHY `CAM_COLOR`, SVBONY `IsColorCam`, ToupTek `FLAG_MONO`, ASCOM / Alpaca `SensorType`,

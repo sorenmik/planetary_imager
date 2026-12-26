@@ -20,7 +20,7 @@ import pytest
 from camera_contract import check_camera
 from planetary_imager.config import Settings
 from planetary_imager.hardware import native, sdk_store
-from planetary_imager.hardware.camera import GAIN_DB10, GAIN_PERCENT, ControlRange, FrameQueue
+from planetary_imager.hardware.camera import GAIN_DB10, GAIN_PERCENT, ControlRange, FrameQueue, Roi
 from planetary_imager.hardware.cameras import registry
 from planetary_imager.hardware.cameras.registry import CameraRef
 from planetary_imager.hardware.cameras.zwo.driver import ZwoCamera
@@ -241,6 +241,44 @@ def test_zwo_live_move_refused_restarts():
     cam.start()
     r = cam.move_roi(100, 60)
     assert asi.sensors[0].roi.x == r.x == 100 and cam.running
+    cam.close()
+
+
+@pytest.mark.parametrize("bin", [1, 2])
+@pytest.mark.parametrize("streaming", [False, True])
+def test_zwo_the_roi_is_where_the_camera_put_it(bin, streaming):
+    """ZWO's library rounds the start down to 4 sensor pixels and says nothing: at every other place the frames were
+    labelled 2 pixels too far to the right (found on an ASI178MC)."""
+    asi = FakeAsiSdk()
+    cam = ZwoCamera(0, asi=asi)
+    cam.open()
+    cam.set_roi(cam.centered_roi(320, 240, bin=bin))
+    if streaming:
+        cam.start()
+    for x in range(100, 109):
+        moved = cam.move_roi(x, x + 1)
+        assert moved == cam.roi == asi.sensors[0].roi, x
+        assert abs(moved.x - x) < 4 and abs(moved.y - x - 1) < 2
+        assert cam.set_roi(moved.moved(x + 2, 50)) == asi.sensors[0].roi
+    cam.close()
+
+
+def test_a_camera_that_rounds_the_roi_start_in_other_steps():
+    """A model with steps the driver does not know: the ROI is still the one that the library tells."""
+    class Coarse(FakeAsiSdk):
+        def set_start_pos(self, cam_id, x, y):
+            super().set_start_pos(cam_id, x // 16 * 16, y // 8 * 8)
+
+    asi = Coarse()
+    cam = ZwoCamera(0, asi=asi)
+    cam.open()
+    assert cam.set_roi(Roi(108, 60, 320, 240)) == Roi(96, 56, 320, 240) == cam.roi
+    cam.start()
+    assert cam.move_roi(220, 100) == Roi(208, 96, 320, 240) == asi.sensors[0].roi
+    f = cam.read_frame(2000)
+    assert f.roi == cam.roi and f.bayer == "RGGB"
+    asi.refuse_live_move = True  # ... also when the stream has to be started again for the move
+    assert cam.move_roi(108, 60) == Roi(96, 56, 320, 240) == cam.roi and cam.running
     cam.close()
 
 

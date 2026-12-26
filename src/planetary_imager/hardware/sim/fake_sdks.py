@@ -134,7 +134,9 @@ class FakeAsiSdk:
         s = self._check(cam_id)
         if s.running and self.refuse_live_move:
             raise self.asi.AsiError("ASISetStartPos", 14)
-        s.roi = Roi(x, y, s.roi.w, s.roi.h, s.roi.bin)
+        # rounded down to 4 sensor pixels across and 2 down, without a word (measured on an ASI178MC, 2026-12-26)
+        b = s.roi.bin
+        s.roi = Roi(x * b // 4 * 4 // b, y * b // 2 * 2 // b, s.roi.w, s.roi.h, b)
 
     def get_start_pos(self, cam_id: int) -> tuple[int, int]:
         s = self._check(cam_id)

@@ -57,8 +57,9 @@ class PullVideoCamera(Camera):
         """Size, binning and pixel format (the stream is stopped)."""
         raise NotImplementedError
 
-    def _sdk_start_pos(self, x: int, y: int) -> None:
-        """The ROI's start (binned pixels). May raise while streaming: the stream is then restarted."""
+    def _sdk_start_pos(self, x: int, y: int) -> tuple[int, int] | None:
+        """The ROI's start (binned pixels). May raise while streaming: the stream is then restarted.
+        Returns where the camera really put it, when the SDK tells (it may round); None: where it was asked for."""
         raise NotImplementedError
 
     def _sdk_start(self) -> None:
@@ -93,6 +94,14 @@ class PullVideoCamera(Camera):
             yield
         finally:
             self._read_lock.release()
+
+    def _place(self, roi: Roi) -> Roi:
+        """Put the ROI's start there; returns the ROI the camera really reads."""
+        at = self._sdk_start_pos(roi.x, roi.y)
+        if at is None or at == (roi.x, roi.y):
+            return roi
+        log.info("%s: ROI start (%d, %d) asked, (%d, %d) taken", self.info.name, roi.x, roi.y, *at)
+        return roi.moved(*at)
 
     # -- the Camera API ------------------------------------------------------------------------
     def open(self) -> None:
@@ -139,8 +148,7 @@ class PullVideoCamera(Camera):
             if was:
                 self.stop()
             self._sdk_format(roi, 16 if bit_depth > 8 else 8)
-            self._sdk_start_pos(roi.x, roi.y)
-            self._roi = roi
+            self._roi = roi = self._place(roi)
             self._bit_depth = 16 if bit_depth > 8 else 8
             if was:
                 self.start()
@@ -152,7 +160,7 @@ class PullVideoCamera(Camera):
             moved = False
             if self.live_move or not self._running:
                 try:
-                    self._sdk_start_pos(new.x, new.y)
+                    new = self._place(new)
                     moved = True
                 except Exception as e:  # noqa: BLE001 - the SDK refuses while streaming
                     log.info("live ROI move refused (%s), restarting the stream", e)
@@ -160,7 +168,7 @@ class PullVideoCamera(Camera):
                 was = self._running
                 if was:
                     self.stop()
-                self._sdk_start_pos(new.x, new.y)
+                new = self._place(new)
                 if was:
                     self.start()
             elif self._running and new != self._roi:
