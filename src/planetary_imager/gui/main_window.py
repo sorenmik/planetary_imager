@@ -37,6 +37,7 @@ from .tabs.capture import CapturePanel
 from .tabs.collimation import CollimationPanel
 from .tabs.focus import FocusPanel
 from .tabs.moon import MoonPanel
+from .tabs.flats import FlatsPanel
 from .tabs.mosaic import MosaicPanel
 from .tabs.mount import MountPanel
 from .tabs.sequence import SequencePanel
@@ -65,6 +66,7 @@ class AppContext:
     sky_angle: object | None = None  # control.field.SkyAngle of the connected mount
     lock: object | None = None
     mosaic: object | None = None
+    flat_dark: object | None = None  # capture.flat_dark.FlatDarkRun while a flat or a dark is made, else None
     fake_server: object | None = None
     driver_pixel_um: float = 0.0  # the connected camera's pixel size as its driver reports it
     clock: object | None = None  # clock.ClockCheck: the computer clock's error, last measured
@@ -325,17 +327,18 @@ class MainWindow(QMainWindow):
         self.mount_panel = MountPanel(self)
         self.moon = MoonPanel(self)
         self.mosaic = MosaicPanel(self)
+        self.flats = FlatsPanel(self)
         self.mount_panel.update_track_mode()
         self.collimation = CollimationPanel(self)
         self.setup = SetupPanel(self)
         self.simulator = SimulatorPanel(self)
         # The capture panel comes first: on connect it applies the ROI before the others see the camera.
-        self.panels = [self.capture, self.sequence, self.mount_panel, self.moon, self.mosaic, self.focus, self.adc,
-                       self.collimation, self.setup, self.simulator]
+        self.panels = [self.capture, self.sequence, self.mount_panel, self.moon, self.mosaic, self.flats, self.focus,
+                       self.adc, self.collimation, self.setup, self.simulator]
         # the tabs, each row in the order of a night. Top: set up and adjust the equipment (or the simulated one);
-        # bottom: take pictures, and what is only for the Moon
+        # bottom: take pictures, what is only for the Moon, and last what few need
         self.tab_rows = [[self.setup, self.mount_panel, self.collimation, self.focus, self.adc, self.simulator],
-                         [self.capture, self.sequence, self.moon, self.mosaic]]
+                         [self.capture, self.sequence, self.moon, self.mosaic, self.flats]]
         self.tab_order = [p for row in self.tab_rows for p in row]
         # detaching tabs: double-click a tab, right-click → Detach, or the ⇱ button at the end of the tabs
         det = QToolButton()
@@ -607,9 +610,7 @@ class MainWindow(QMainWindow):
     def _show_update_bar(self) -> None:
         """Show the bar when a newer version is out, but not while recording or running a mosaic."""
         v = None if self._update_dismissed else self.update_available()
-        ctx = self.ctx
-        busy = (ctx.engine is not None and ctx.engine.recording) or bool(ctx.sequencer and ctx.sequencer.active) \
-            or bool(ctx.mosaic and ctx.mosaic.active)
+        busy = self.busy()
         if v is not None and not busy:
             self.update_bar.show_release(v)
         self.update_bar.setVisible(v is not None and not busy)
@@ -1635,6 +1636,7 @@ class MainWindow(QMainWindow):
         else:
             if self.ctx.sequencer and self.ctx.sequencer.active:
                 self.ctx.sequencer.stop()
+            self.flats.abort()
             eng.stop()
             self.preview_btn.setText("▶ Preview")
 
@@ -1643,6 +1645,8 @@ class MainWindow(QMainWindow):
         ctx = self.ctx
         if ctx.mosaic is not None and ctx.mosaic.active:
             self.mosaic.stop()
+        elif ctx.flat_dark is not None:
+            self.flats.stop()
         elif (ctx.sequencer is not None and ctx.sequencer.active) or (ctx.engine is not None and ctx.engine.recording):
             self.sequence.stop()
         else:
@@ -1670,11 +1674,12 @@ class MainWindow(QMainWindow):
         self._snapshots.submit(work)
 
     def busy(self) -> bool:
-        """Something records, or is about to: a recording, repeated captures (also between two), a Moon mosaic."""
+        """Something records, or is about to: a recording, repeated captures (also between two), a Moon mosaic, a flat or a
+        dark."""
         ctx = self.ctx
         return bool((ctx.engine is not None and ctx.engine.recording)
                     or (ctx.sequencer is not None and ctx.sequencer.active)
-                    or (ctx.mosaic is not None and ctx.mosaic.active))
+                    or (ctx.mosaic is not None and ctx.mosaic.active) or ctx.flat_dark is not None)
 
     def show_recording(self) -> None:
         """The Record button: "■ Stop" while something records, greyed out while the best exposure is measured (the
@@ -1694,6 +1699,8 @@ class MainWindow(QMainWindow):
         ctx = self.ctx
         if ctx.mosaic is not None and ctx.mosaic.active:
             return "The Moon mosaic is still running."
+        if ctx.flat_dark is not None:
+            return f"A {ctx.flat_dark.spec.kind} is being recorded."
         if ctx.engine is not None and ctx.engine.recording:
             return "A recording is still running."
         if ctx.sequencer is not None and ctx.sequencer.active and ctx.sequencer.state == "seeing":
@@ -1833,7 +1840,7 @@ class MainWindow(QMainWindow):
         if key != self._meter_key:  # (a new recording, or none any more)
             self._meter_key = key
             self.stack_meter.reset()
-        if key is None or (self.ctx.mosaic is not None and self.ctx.mosaic.active):
+        if key is None or (self.ctx.mosaic is not None and self.ctx.mosaic.active) or self.ctx.flat_dark is not None:
             return
         if now - self._meter_t < 0.1 or f.data.ndim != 2:
             return
@@ -1954,7 +1961,8 @@ class MainWindow(QMainWindow):
         self.slow.stop()
         self._mount_connecting = None  # a connect still running lets go of the mount when it finishes
         # the mount first, and each step on its own: one that fails must not leave the mount moving or a file open
-        steps = [lambda: self.mount_panel.stop_everything(wait=True), self.moon._stop_tracker, self._snapshots.shutdown]
+        steps = [lambda: self.mount_panel.stop_everything(wait=True), self.moon._stop_tracker, self.flats.abort,
+                 self._snapshots.shutdown]
         if ctx.sequencer and ctx.sequencer.active:
             steps.append(ctx.sequencer.stop)
         steps += [x.stop for x in (ctx.engine,) if x]
@@ -1998,6 +2006,7 @@ class MainWindow(QMainWindow):
             s.mosaic_frames = int(self.mosaic.frames.value())
             s.mosaic_seconds = self.mosaic.seconds.value()
             s.mosaic_expose_brightest = self.mosaic.expose_brightest.isChecked()
+            s.flat_dark_frames = int(self.flats.frames.value())
             s.adc_always_arrow = self.adc.always_arrow.isChecked()
             s.collimation_mode = self.collimation.mode.currentIndex()
             s.collimation_auto = self.collimation.auto.isChecked()

@@ -81,11 +81,12 @@ class CaptureEngine:
         self._new_object = False  # see new_object()
         self._rec: Recording | None = None
         self._rec_lock = threading.Lock()
-        self.recordings = 0  # started so far (the window remembers what each was taken with)
+        self.recordings = 0  # of the object, started so far (the window remembers what each was taken with)
         self.fps = 0.0
         self.frames = 0
         self._last_frame_t: float | None = None
         self.last_result: RecordResult | None = None
+        self.last_light: tuple[RecordSpec, RecordResult] | None = None  # the last recording of an object: no flat, no dark
         self.error: str | None = None  # why the camera's last read failed
         self.silent_s = 0.0  # no frame for this long although one was due (0: all is well)
         self._interval_s = 0.0  # between the last two frames
@@ -215,7 +216,8 @@ class CaptureEngine:
         except Exception:
             rec.end()
             raise
-        self.recordings += 1
+        if spec.kind == "light":
+            self.recordings += 1
 
     def _begin(self, rec: Recording) -> None:
         lb = self._lookback
@@ -294,6 +296,8 @@ class CaptureEngine:
     def _write_recording(self, rec: Recording, on_done: Callable[[RecordResult], None] | None) -> None:
         """The writer thread."""
         rec.result = self.last_result = rec.write()
+        if rec.spec.kind == "light" and rec.result.taken is not None:
+            self.last_light = rec.spec, rec.result
         with self._rec_lock:
             if self._rec is rec:
                 self._rec = None

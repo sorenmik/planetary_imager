@@ -128,7 +128,8 @@ def window(app, tmp_path):
 def test_the_window_has_adjusting_above_and_recording_below(window):
     t = window.tabs
     assert [[t.tabText(i) for i in range(t.count()) if t.row(i) == r] for r in (0, 1)] == [
-        ["Setup", "Mount", "Collimation", "Focus", "ADC", "Simulator"], ["Capture", "Sequence", "Moon", "Moon mosaic"]]
+        ["Setup", "Mount", "Collimation", "Focus", "ADC", "Simulator"],
+        ["Capture", "Sequence", "Moon", "Moon mosaic", "Flats and darks"]]
     QTest.mouseDClick(button(t, "Focus"), Qt.MouseButton.LeftButton)  # in its own window
     assert list(window._detached) == [window.focus] and "Focus" not in names(t)
     window._detached[window.focus].close()

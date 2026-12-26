@@ -157,6 +157,7 @@ class Settings:
     mosaic_frames: int = 300
     mosaic_seconds: float = 0.0
     mosaic_expose_brightest: bool = True  # set the (fixed) exposure on the brightest tile first
+    flat_dark_frames: int = 500  # of a flat or a dark
     adc_always_arrow: bool = False  # draw the ADC dispersion arrow on the preview whatever tab is open
 
     # camera controls, pushed to the camera on connect (without one: the camera keeps its own value). The exposure

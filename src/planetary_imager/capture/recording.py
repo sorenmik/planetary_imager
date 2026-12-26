@@ -12,14 +12,14 @@ import queue
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
 
 from .. import __version__
-from ..hardware.camera import Camera, Frame
+from ..hardware.camera import Camera, Frame, Roi
 from ..imaging.debayer import debayer
 from ..imaging.ser import SerWriter
 from ..notices import tell
@@ -57,6 +57,20 @@ class RecordSpec:
     # asked for more lines of the .txt when a file is finished, in the writer thread: (the time of the recording's first
     # frame as in CaptureEngine.record_status, the file's frames) -> {name: value}
     measured: Callable[[float, int], dict] | None = None
+    kind: str = "light"  # "light": pictures of the object; "flat" | "dark": frames to correct those with (flat_dark)
+
+
+@dataclass(frozen=True)
+class Taken:
+    """How frames were taken: what a flat and a dark must have in common with the pictures they are for."""
+
+    roi: Roi  # the part of the sensor in the first frame's picture
+    exposure_us: int
+    gain: int
+    bit_depth: int
+    debayered: bool = False
+    moves: int = 0  # how often that part moved on the sensor during the recording (ROI following, software stabilising)
+    controls: dict = field(default_factory=dict)  # offset and white balance, of a camera that has them
 
 
 @dataclass
@@ -69,6 +83,7 @@ class RecordResult:
     error: str | None = None
     segments: list = field(default_factory=list)  # every file of a capture cut into segments, in order
     before_s: float = 0.0  # how much of it is from before Record (the look-back buffer)
+    taken: Taken | None = None
 
 
 class Recording:
@@ -94,6 +109,8 @@ class Recording:
         self._file: RecordingFile | None = None
         self._start = 0.0  # the first frame of the whole recording
         self._written = 0
+        self._taken: Taken | None = None
+        self._at = (0, 0)  # where the last frame written was on the sensor
         self._late: str | None = None  # what went wrong with a file finished on the way
         self._dropped_told = 0  # how many of self.dropped the files have in their counts
         self._camera_count = 0  # the camera's own count of lost frames, when last asked
@@ -164,6 +181,12 @@ class Recording:
             self._file = RecordingFile(self.spec, self.camera, f, data, ts, self._start)
             if not self._written and self.before_s:
                 self._file.settings["LookBack_s"] = f"{self.before_s:.2f}"
+        at = f.roi.x, f.roi.y
+        if self._taken is None:
+            self._taken = Taken(f.roi, f.exposure_us, f.gain, 16 if data.dtype == np.uint16 else 8, data.ndim == 3)
+        elif at != self._at:
+            self._taken = replace(self._taken, moves=self._taken.moves + 1)
+        self._at = at
         # (measured for the frame log only while the writer keeps up)
         self._file.write(f, data, ts, measure=self.q.qsize() <= self.q.maxsize // 2)
         self._written += 1
@@ -225,7 +248,8 @@ class Recording:
             self.saved.append(last)
         dur = max(1e-6, self._file.last - self._start)
         return RecordResult(last.path, self._written, dropped, dur, _fps(self._written, dur), error=err,
-                            segments=[r.path for r in self.saved] or [last.path], before_s=self.before_s)
+                            segments=[r.path for r in self.saved] or [last.path], before_s=self.before_s,
+                            taken=replace(self._taken, controls=self._file.controls))
 
 
 class RecordingFile:
@@ -238,6 +262,8 @@ class RecordingFile:
         self.frames = 0
         self.lost = 0  # frames that should have been in it (Recording._count_lost)
         self.first = self.last = ts
+        self.controls: dict = {}  # offset and white balance, asked for when it is finished
+        self._at, self._moves = (f.roi.x, f.roi.y), 0
         self.settings = {"Exposure_ms": f.exposure_us / 1000, "Gain": f.gain,
                          "ROI": f"{f.roi.x},{f.roi.y},{f.roi.w}x{f.roi.h} bin{f.roi.bin}",
                          "Sensor": "colour" if f.bayer else "mono", "Bayer": f.bayer or "-", "Debayered": data.ndim == 3}
@@ -267,6 +293,8 @@ class RecordingFile:
             self._log.add(ts, values)
         self.last = ts
         self.frames += 1
+        if (f.roi.x, f.roi.y) != self._at:
+            self._at, self._moves = (f.roi.x, f.roi.y), self._moves + 1
 
     def abort(self) -> None:
         """Close and delete it."""
@@ -321,8 +349,10 @@ class RecordingFile:
         info = {"Camera": self.camera.info.name, "Target": spec.target, "Frames": self.frames, "Dropped": self.lost,
                 "Duration_s": f"{dur:.2f}", "FPS": f"{_fps(self.frames, dur):.2f}" if self.frames > 1 else "0",
                 "Start_UTC": _iso(self.first), "Mid_UTC": _iso((self.first + self.last) / 2), "End_UTC": _iso(self.last),
-                **self.settings, "BitDepth": self._ser.bit_depth, "Telescope": spec.telescope,
+                **self.settings, "ROIMoves": self._moves, "BitDepth": self._ser.bit_depth, "Telescope": spec.telescope,
                 "Software": f"Planetary Imager {__version__}", **spec.extra}
+        if spec.kind != "light":
+            info["Kind"] = spec.kind
         if segment is not None:
             info |= {"Segment": segment, "SegmentLength_s": f"{spec.segment_s:g}"}
         if spec.time_correction_s:
@@ -332,6 +362,7 @@ class RecordingFile:
         for k in ("offset", "wb_r", "wb_b", "bandwidth", "high_speed"):
             with contextlib.suppress(Exception):
                 info[k] = self.camera.get_control(k)
+        self.controls = {k: info[k] for k in ("offset", "wb_r", "wb_b") if k in info}
         return info
 
     def _write_txt(self, info: dict, quiet: bool) -> None:

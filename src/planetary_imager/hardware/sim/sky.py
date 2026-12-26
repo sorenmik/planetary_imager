@@ -85,6 +85,11 @@ FILTERS: dict[str, SimFilter] = {
 }
 
 
+#: what can be over the front of the simulated telescope
+FRONTS = {"open": "Nothing", "cloth": "A lit white cloth", "lid": "The lid"}
+CLOTH_FLUX = 6.0e5  # electrons a second and (unbinned) pixel, of the lit cloth
+
+
 @dataclass
 class Optics:
     focal_mm: float = 2500.0  # what the Setup tab says (focal length times the Barlow)
@@ -122,6 +127,8 @@ class Optics:
     goto_accel_deg_s2: float = 0.5
     filter: str = "None"  # the filter in front of the camera (a key of FILTERS)
     clouds_pct: float = 0.0  # how much of the light clouds take away (0: a clear sky)
+    front: str = "open"  # what is over the front of the telescope: a key of FRONTS
+    dust: bool = False  # dust on the sensor window, and corners darker than the middle (what a flat takes out)
 
     @property
     def filt(self) -> SimFilter:
@@ -132,6 +139,24 @@ class Optics:
         """How much of the scene's blue, green and red light reaches the camera: what clouds and filter let through."""
         clear = 1.0 - min(100.0, max(0.0, self.clouds_pct)) / 100.0
         return tuple(clear * t for t in self.filt.bgr)
+
+
+def _dust(w: int, h: int) -> np.ndarray:
+    """How much light reaches each pixel of a sensor: less towards the corners, and round shadows of dust (rings, as the
+    telescope's secondary mirror throws them)."""
+    y, x = np.mgrid[-1:1:h * 1j, -1:1:w * 1j].astype(np.float32)
+    out = 1.0 - 0.15 * (x * x + y * y)
+    rng = np.random.default_rng(11)
+    for _ in range(max(6, w * h // 60_000)):
+        r, depth = float(rng.uniform(9, 28)), float(rng.uniform(0.08, 0.25))
+        cx, cy = rng.uniform(0, w), rng.uniform(0, h)
+        x0, x1 = int(max(0, cx - 2 * r)), int(min(w, cx + 2 * r))
+        y0, y1 = int(max(0, cy - 2 * r)), int(min(h, cy + 2 * r))
+        yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+        d = np.hypot(xx - cx, yy - cy)
+        ring = np.clip(r - d, 0, 1) * np.clip(d - 0.35 * r, 0, 1)
+        out[y0:y1, x0:x1] *= 1 - depth * cv2.GaussianBlur(ring, (0, 0), 1.5)
+    return out
 
 
 def fast_blur(img: np.ndarray, sigma: float) -> np.ndarray:
@@ -185,6 +210,7 @@ class SimSky:
         self._noise_bank: np.ndarray | None = None  # standard normal values, drawn once (see _noise)
         self._sky_banks: dict = {}  # empty sky as recorded with the latest camera settings: see _sky_noise
         self._planes_cache: tuple | None = None  # (scene image, its B, G, R planes): see _scene_planes
+        self._dust_cache: tuple | None = None  # (sensor size, how much light reaches each pixel): see _dust
         self._lock = threading.RLock()
         self._seeing = _Seeing()
         self.mount: SimMount | None = None
@@ -474,6 +500,11 @@ class SimSky:
             p = self.pointing(t) + tilt
             sigma_seeing = math.hypot(self._seeing.fwhm * self.optics.filt.seeing / 2.355, smear)
             defocus = o.defocus_arcsec_per_step * abs(o.focus_pos - o.best_focus)
+            if o.front != "open":  # (no sky, no object)
+                light = np.full((roi.h, roi.w), 1.0 if o.front == "cloth" else 0.0, np.float32)
+                planes = [light] * 3 if info.bayer else [self._mono([light] * 3)]
+                return self._expose(info, self._through_dust(planes, info, roi), CLOTH_FLUX * b * b, roi, exposure_us, gain,
+                                    offset, wb_r, wb_b, bit_depth)
             scene = self.scene
 
             m_sky = self.sensor_to_sky_matrix(info) / ps  # unit-scale rotation/flip
@@ -502,7 +533,7 @@ class SimSky:
                 tr = np.array([wc + p[0] / ss, hc - p[1] / ss]) + a @ np.array([ou, ov])
                 src = self._scene_planes(scene)
                 sigma_px = math.hypot(sigma_seeing, defocus) / scb
-                if info.bayer and sigma_px >= SITE_MIN_SIGMA:
+                if info.bayer and sigma_px >= SITE_MIN_SIGMA and not o.dust:
                     return self._render_sites(info, scene, src, lin, tr, shifts, ang, sigma_px, roi, scb, p,
                                               scene.flux * (b * b), exposure_us, gain, offset, wb_r, wb_b, bit_depth)
                 planes = []
@@ -520,7 +551,19 @@ class SimSky:
                     planes = [self._mono(planes)]
                 planes = [self._blurred(c, sigma_px, scb) for c in planes]
                 scale = scene.flux * (b * b)
+            planes = self._through_dust(planes, info, roi)
             return self._expose(info, planes, scale, roi, exposure_us, gain, offset, wb_r, wb_b, bit_depth)
+
+    def _through_dust(self, planes: list, info: CameraInfo, roi: Roi) -> list:
+        """The light that is left behind the dust and in the darker corners. They stay where they are on the sensor."""
+        if not self.optics.dust:
+            return planes
+        size = info.max_width, info.max_height
+        if self._dust_cache is None or self._dust_cache[0] != size:
+            self._dust_cache = size, _dust(*size)
+        b = roi.bin
+        through = self._dust_cache[1][roi.y * b:(roi.y + roi.h) * b:b, roi.x * b:(roi.x + roi.w) * b:b]
+        return [cv2.multiply(p, through.copy()) for p in planes]
 
     def _mono(self, planes) -> np.ndarray:
         """What a mono sensor collects of the three colours, through the filter in front of it."""

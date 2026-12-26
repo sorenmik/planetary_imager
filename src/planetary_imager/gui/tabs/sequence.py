@@ -400,6 +400,9 @@ class SequencePanel(Panel):
         if self.ctx.mosaic is not None and self.ctx.mosaic.active:
             self.win.log("The Moon mosaic is running: it records its tiles by itself")
             return
+        if self.ctx.flat_dark is not None:
+            self.win.log(f"Not recording yet: a {self.ctx.flat_dark.spec.kind} is being recorded (Flats and darks tab)")
+            return
         self.follow_limit()
         seg = self.segment_seconds()
         if self.split.currentData() == "rotation" and seg is None:
@@ -640,6 +643,8 @@ class SequencePanel(Panel):
         """For the status bar: "● REC 512 of 3000 f / 5.1 s" (rs: the engine's record_status)."""
         mosaic = self.ctx.mosaic is not None and self.ctx.mosaic.active  # (it has limits of its own)
         frames, seconds = (0, 0.0) if mosaic else (int(self.frames.value()), self.seconds.value())
+        if rs["spec"].kind != "light":
+            frames, seconds = rs["spec"].max_frames, 0.0
         return (f"  ● REC {rs['frames']}" + (f" of {frames}" if frames else "") + f" f / {rs['elapsed']:.1f}"
                 + (f" of {seconds:g}" if seconds else "") + f" s, {fmt_bytes(rs['bytes'])}")
 

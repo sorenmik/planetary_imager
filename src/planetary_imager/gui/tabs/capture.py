@@ -424,6 +424,8 @@ class CapturePanel(Panel):
             return "not while recording (every frame of a file has the same settings)"
         if ctx.mosaic is not None and ctx.mosaic.active:
             return "not while the Moon mosaic runs (every tile has the same settings)"
+        if ctx.flat_dark is not None:
+            return f"not while a {ctx.flat_dark.spec.kind} is recorded"
         if self._advising is not None:
             return "not while the best exposure is being measured"
         return ""
@@ -902,7 +904,8 @@ class CapturePanel(Panel):
         eng, cam = ctx.engine, ctx.camera
         why = ("Start the preview first." if eng is None or not eng.running or cam is None
                else "Not while recording." if eng.recording or (ctx.sequencer is not None and ctx.sequencer.active)
-               else "Not while the Moon mosaic runs." if ctx.mosaic is not None and ctx.mosaic.active else "")
+               else "Not while the Moon mosaic runs." if ctx.mosaic is not None and ctx.mosaic.active
+               else f"Not while a {ctx.flat_dark.spec.kind} is recorded." if ctx.flat_dark is not None else "")
         if why:
             self.adv_label.setText(why)
             return
@@ -1027,8 +1030,8 @@ class CapturePanel(Panel):
 
     def run_auto_exposure(self, f: Frame) -> None:
         """Called on every preview frame (from the main window)."""
-        if self.ctx.camera is None or self._advising is not None:
-            return  # (nor during the exposure advice's burst: it sets the exposure itself)
+        if self.ctx.camera is None or self._advising is not None or self.ctx.flat_dark is not None:
+            return  # (nor during the exposure advice's burst, a flat and a dark: they set the exposure themselves)
         if self.ctx.engine.recording:
             return  # never change exposure or gain inside a SER file ("Auto once" waits until it ends)
         if self.ctx.mosaic is not None and self.ctx.mosaic.active:

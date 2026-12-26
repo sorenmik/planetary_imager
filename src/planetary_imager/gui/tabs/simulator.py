@@ -4,7 +4,7 @@ from __future__ import annotations
 from PySide6.QtCore import QDateTime, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
-    QComboBox, QDateTimeEdit, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QPushButton, QSlider,
+    QCheckBox, QComboBox, QDateTimeEdit, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QPushButton, QSlider,
     QVBoxLayout,
 )
 
@@ -59,7 +59,7 @@ class SimulatorPanel(Panel):
         self.scene.addItems(list(SCENE_NAMES))
         self.scene.setCurrentText(win.ctx.settings.sim_scene)
         f.addRow("Scene", self.scene)
-        from ...hardware.sim.sky import FILTERS
+        from ...hardware.sim.sky import FILTERS, FRONTS
 
         self.filter = QComboBox()
         for key, flt in FILTERS.items():
@@ -104,6 +104,18 @@ class SimulatorPanel(Panel):
         self._slider(f, "focus_pos", "Focus knob", -600, 800, 1)
         self._slider(f, "barlow_error_pct", "Real Barlow off by (%)", -30, 30, 1)
         self._slider(f, "camera_angle_deg", "Camera rotation (°)", 0, 359, 1)
+        self.front = QComboBox()
+        for key, name in FRONTS.items():
+            self.front.addItem(name, key)
+        tip(self.front, "What is over the front of the simulated telescope. Practise with the Flats and darks tab: a lit white "
+                        "cloth for a flat, the lid for a dark.")
+        self.front.currentIndexChanged.connect(lambda _: self._optic("front", self.front.currentData()))
+        f.addRow("Over the front", self.front)
+        self.dust = QCheckBox("Dust on the sensor")
+        tip(self.dust, "Shadows of dust, and corners darker than the middle: what a flat takes out. They stay in the same place "
+                       "on the sensor while the object moves.")
+        self.dust.toggled.connect(lambda on: self._optic("dust", on))
+        f.addRow(self.dust)
         lay.addWidget(g)
 
         # collimation: the error itself, and the secondary screws to practise taking it out (and the screw
@@ -193,6 +205,7 @@ class SimulatorPanel(Panel):
         if sky is None:
             return
         sky.set_time(self._sim_when)
+        sky.optics.front, sky.optics.dust = self.front.currentData(), self.dust.isChecked()
         self.win.apply_mount_type()
         self.show_optics()
 
@@ -206,6 +219,10 @@ class SimulatorPanel(Panel):
             s.setValue(int(round(getattr(sky.optics, key) * scale)))
             s.blockSignals(False)
             lb.setText(self._shown(key, getattr(sky.optics, key)))
+
+    def _optic(self, key: str, v) -> None:
+        if self.ctx.sky is not None:
+            setattr(self.ctx.sky.optics, key, v)
 
     @staticmethod
     def _shown(key: str, v: float) -> str:

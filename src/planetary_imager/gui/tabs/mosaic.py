@@ -293,6 +293,9 @@ class MosaicPanel(Panel):
         if ctx.engine.recording or (ctx.sequencer is not None and ctx.sequencer.active):
             self.win.log("Moon mosaic: stop the recording first")
             return False
+        if ctx.flat_dark is not None:
+            self.win.log(f"Moon mosaic: not while a {ctx.flat_dark.spec.kind} is recorded")
+            return False
         if self.win.capture.measuring():
             self.win.log("Moon mosaic: wait until the best exposure is measured (Capture tab)")
             return False

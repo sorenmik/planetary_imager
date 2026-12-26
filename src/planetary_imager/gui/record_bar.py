@@ -152,6 +152,8 @@ class RecordBar(QWidget):
         if mosaic is not None and mosaic.active:
             return self.win.mosaic.bar_state()
         st = eng.record_status()
+        if ctx.flat_dark is not None:
+            return self.win.flats.bar_state(st)
         n = seq.spec.repeat_count if seq is not None and seq.active and seq.spec is not None else 1
         which = f"{seq.index} of {n}" if n else f"{seq.index}"
         if st.get("spec") is not None:

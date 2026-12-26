@@ -482,7 +482,8 @@ class SetupPanel(Panel):
         why = ("Start the preview first." if eng is None or not eng.running or cam is None
                else "Pick the object at the top left first (Jupiter, Mars, Venus, the Sun, the Moon …)."
                if not key
-               else "Not while the Moon mosaic runs." if ctx.mosaic is not None and ctx.mosaic.active else "")
+               else "Not while the Moon mosaic runs." if ctx.mosaic is not None and ctx.mosaic.active
+               else f"Not while a {ctx.flat_dark.spec.kind} is recorded." if ctx.flat_dark is not None else "")
         if why:
             self.measure_label.setText(why)
             return

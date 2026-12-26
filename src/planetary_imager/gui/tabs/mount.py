@@ -271,7 +271,8 @@ class MountPanel(Panel):
         mosaic, cal = self.ctx.mosaic, self._cal_thread
         busy = ("the Moon mosaic runs" if mosaic is not None and mosaic.active else
                 "Go to moves the mount" if self.win.moon.going() else
-                "the mount is being calibrated" if cal is not None and cal.is_alive() else None)
+                "the mount is being calibrated" if cal is not None and cal.is_alive() else
+                f"a {self.ctx.flat_dark.spec.kind} is recorded" if self.ctx.flat_dark is not None else None)
         if busy is not None:
             self.win.log(f"{what}: not while {busy}")
         return busy is None
