@@ -18,7 +18,12 @@ class StillScene:
 
     unbinned_start: the SDK takes the ROI start in unbinned pixels, so a binned ROI reads from the wrong place.
     right_aligned: 16-bit data in the low bits, as some SDKs send it.
+    cast: how bright the red, green and blue pixels see the scene. blur: how far out of focus it is, pixels.
     """
+
+    cast = (1.0, 1.0, 1.0)
+    blur = 4.0
+    noise = 0.0
 
     def __init__(self, unbinned_start: bool = False, right_aligned: bool = False, brightness: float = 1.0) -> None:
         self.unbinned_start = unbinned_start
@@ -32,7 +37,7 @@ class StillScene:
             import cv2
 
             rng = np.random.default_rng(7)
-            img = cv2.GaussianBlur(rng.random((info.max_height, info.max_width), dtype=np.float32), (0, 0), 4)
+            img = cv2.GaussianBlur(rng.random((info.max_height, info.max_width), dtype=np.float32), (0, 0), self.blur)
             img = (img - img.min()) / (img.max() - img.min())
             h, w = info.max_height // b * b, info.max_width // b * b
             self._full[key] = img[:h, :w].reshape(h // b, b, w // b, b).mean(axis=(1, 3))
@@ -41,11 +46,29 @@ class StillScene:
     def render(self, info, roi: Roi, exposure_us, gain, offset, wb_r, wb_b, bit_depth) -> np.ndarray:
         img = self._binned(info, roi.bin)
         x, y = (roi.x // roi.bin, roi.y // roi.bin) if self.unbinned_start else (roi.x, roi.y)
-        level = np.clip(img[y:y + roi.h, x:x + roi.w] * (exposure_us / 20000) * self.brightness, 0, 1)
+        level = img[y:y + roi.h, x:x + roi.w] * (exposure_us / 20000) * self.brightness
+        r, g, b = self.cast
+        level = level * np.tile([[r, g], [g, b]], (roi.h // 2, roi.w // 2))
+        if self.noise:
+            level = level + self._rng.normal(0, self.noise, level.shape)
+        level = np.clip(level, 0, 1)
         if bit_depth == 8:
             return (level * 255).astype(np.uint8)
         top = (level * ((1 << info.bit_depth) - 1)).astype(np.uint16)
         return top if self.right_aligned else top << (16 - info.bit_depth)
+
+
+class NoLens(StillScene):
+    """A colour camera without a lens: light that changes slowly over the sensor, noise, and the red, green and blue
+    pixels at levels of their own."""
+
+    cast = (0.8, 1.0, 0.5)
+    noise = 0.005
+    _rng = np.random.default_rng(3)
+
+    def _binned(self, info: CameraInfo, b: int) -> np.ndarray:
+        h, w = info.max_height // b, info.max_width // b
+        return 0.6 + 0.2 * np.linspace(0, 1, w)[None, :] + 0.1 * np.linspace(0, 1, h)[:, None]
 
 
 class LateScene(StillScene):
@@ -67,12 +90,18 @@ def _zwo(scene: StillScene) -> ZwoCamera:
     return ZwoCamera(0, asi=FakeAsiSdk([FakeSensor(fake_info("ZWO ASI462MC"), scene)]))
 
 
-def _run(cam) -> dict[str, list]:
+def _run(cam, only: str = "") -> dict[str, list]:
+    """The whole probe, or only this step (after it has found its exposure)."""
     cam.open()
     try:
         probe = Probe(cam, say=lambda _: None)
         probe.rate_s = 0.2
-        checks = probe.run()
+        if only:
+            probe.settle_exposure()
+            getattr(probe, only)()
+            checks = probe.checks
+        else:
+            checks = probe.run()
     finally:
         cam.close()
     out: dict[str, list] = {}
@@ -111,6 +140,33 @@ def test_probe_finds_a_start_in_unbinned_pixels():
     assert res["ROI bin 1"][0].status == OK  # unbinned, the two units are the same
     assert res["ROI bin 2"][0].status == FAIL
     assert "not where the app asked" in res["ROI bin 2"][0].detail
+
+
+def test_probe_does_not_judge_the_place_without_a_lens():
+    """It said FAIL on an ASI178MC without a lens, though every area was right: the grid of red, green and blue pixels
+    looks the same everywhere."""
+    res = _run(_zwo(NoLens()), only="roi_moves")
+    for b in (1, 2):
+        c = res[f"ROI bin {b}"][0]
+        assert c.status == SKIP and "with a lens" in c.detail, c
+
+
+def test_probe_does_not_judge_the_place_by_a_pattern_that_repeats():
+    """A wall of bricks or a blind, and a start in the wrong units: the place found is one of many that fit."""
+    scene = StillScene(unbinned_start=True)
+    scene._binned = lambda info, b: np.tile(
+        np.random.default_rng(5).random((40, 40)), (info.max_height // b // 40 + 1, info.max_width // b // 40 + 1))
+    assert _run(_zwo(scene), only="roi_moves")["ROI bin 2"][0].status == SKIP
+
+
+@pytest.mark.parametrize("wrong", [False, True])
+def test_probe_judges_the_place_with_a_colour_cast_and_out_of_focus(wrong):
+    scene = StillScene(unbinned_start=wrong, brightness=1.5)
+    scene.cast, scene.blur = (0.8, 1.0, 0.5), 15.0
+    res = _run(_zwo(scene), only="roi_moves")
+    assert res["ROI bin 1"][0].status == OK, res["ROI bin 1"][0].detail
+    c = res["ROI bin 2"][0]
+    assert c.status == (FAIL if wrong else OK) and ("not where" in c.detail) == wrong, c
 
 
 def test_probe_finds_right_aligned_16_bit():

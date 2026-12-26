@@ -54,6 +54,9 @@ class Probe:
     #: scene moves a little between frames (seeing, heat shimmer, wind). The faults this is for, a start taken
     #: in other units or ignored, are off by far more.
     move_tolerance = 12
+    #: found elsewhere, the match must be this much better than any other place further than this many pixels away.
+    #: A smooth picture (no lens, out of focus) and a pattern that repeats fit nearly as well in many places.
+    clear_by, clear_of = 0.05, 32
 
     def __init__(self, cam: Camera, say: Callable[[str], None] = print, quick: bool = False) -> None:
         self.cam = cam
@@ -122,6 +125,17 @@ class Probe:
         """The mean as a fraction of full scale (raw data, 8 or 16 bit)."""
         full = 255.0 if frames[0].data.dtype == np.uint8 else 65535.0
         return float(np.mean([f.data.mean() for f in frames])) / full
+
+    @staticmethod
+    def _without_mosaic(img: np.ndarray) -> np.ndarray:
+        """A raw picture with its four kinds of pixels (R, G, G, B) brought to the same mean. A colour camera's grid of
+        them is the same everywhere: with it, a picture without any detail matches at every even place (0.97 on an
+        ASI178MC without a lens)."""
+        out = img.astype(np.float32)
+        mean = out.mean()
+        for y, x in ((0, 0), (0, 1), (1, 0), (1, 1)):
+            out[y::2, x::2] *= mean / max(float(out[y::2, x::2].mean()), 1e-3)
+        return out
 
     def _test_roi(self, bin: int = 1) -> Roi:
         return self.cam.centered_roi(640, 480, bin=bin)
@@ -336,7 +350,7 @@ class Probe:
         if not ref_frames:
             self.add(name, FAIL, "no full frame")
             return
-        ref = np.mean([f.data.astype(np.float32) for f in ref_frames], axis=0)
+        ref = self._without_mosaic(np.mean([f.data.astype(np.float32) for f in ref_frames], axis=0))
         roi = self._stream(cam.centered_roi(320, 240, bin=b), 8, self.exposure)
         if not self._frames(1, roi, timeout_s=10):
             self.add(name, FAIL, "no frames at 320 x 240")
@@ -358,7 +372,7 @@ class Probe:
                                      f"{self.move_timeout_s:g} s")
                 cam.stop()
                 return
-            tpl = got[-1].data.astype(np.float32)
+            tpl = self._without_mosaic(got[-1].data)
             if tpl.std() < 1.5:  # a flat patch (sky, a wall): nothing to find it by
                 unjudged += 1
                 continue
@@ -368,9 +382,15 @@ class Probe:
                 unjudged += 1
                 continue
             dx, dy = fx - moved.x, fy - moved.y
-            lines.append(f"asked ({moved.x}, {moved.y}), found at ({fx}, {fy}), match {score:.2f}")
-            if max(abs(dx), abs(dy)) > self.move_tolerance:
+            wrong = max(abs(dx), abs(dy)) > self.move_tolerance
+            if wrong:
+                n = self.clear_of
+                res[max(0, fy - n):fy + n + 1, max(0, fx - n):fx + n + 1] = -1
+                if res.max() > score - self.clear_by:
+                    unjudged += 1
+                    continue
                 off.append((moved, dx, dy))
+            lines.append(f"asked ({moved.x}, {moved.y}), found at ({fx}, {fy}), match {score:.2f}")
         cam.stop()
         timing = f"a move takes {np.mean(waits) * 1000:.0f} ms on average, {max(waits) * 1000:.0f} ms at most"
         where = "\n".join(lines)
@@ -380,7 +400,7 @@ class Probe:
                                  f"at ({m.x}, {m.y}); {len(off)} of {len(lines)} moves\n{where}\n{timing}")
         elif not lines:
             self.add(name, SKIP, f"{timing}; where the frames came from could not be judged: aim at a still "
-                                 "scene with detail across the whole field")
+                                 "scene with detail across the whole field, with a lens or telescope and in focus")
         else:
             self.add(name, WARN if max(waits) > 2 else OK,
                      f"{len(lines)} moves landed where asked (within {self.move_tolerance} pixels)"
