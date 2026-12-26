@@ -949,8 +949,9 @@ class MountPanel(Panel):
             self.err.setText("lost: waiting until it is seen again")
         elif lk is not None:
             e = lk.error_px
-            self.err.setText(f"{lk.state}" + (f"  ·  error {math.hypot(*e):.1f} px  ·  rms {lk.rms_px:.1f} px"
-                                               if e is not None else ""))
+            rms = lk.rms_px
+            self.err.setText(f"{lk.state}" + (f"  ·  error {math.hypot(*e):.1f} px" if e is not None else "")
+                             + (f"  ·  rms {rms:.1f} px" if rms == rms else ""))
         self._update_plot()
 
     def _tell_lost(self) -> None:

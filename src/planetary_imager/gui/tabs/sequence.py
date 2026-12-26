@@ -102,7 +102,7 @@ class SequencePanel(Panel):
         self.sound.setChecked(s.end_sound)
         f.addRow("", self.sound)
         self.free = FreeSpace()
-        self._was_active = False
+        self._was_active = self._was_waiting = False
         self._plan_shown = ""  # in the Record button's tooltip
         lay.addWidget(g)
         g = QGroupBox("Look back (buffer)")
@@ -687,7 +687,10 @@ class SequencePanel(Panel):
             self.win.log(f"Saved {r.path.name} ({r.frames} frames, {fmt_duration_s(r.duration_s)})")
         self._segments_logged = len(saved) if st else 0
         ended = self._was_active and not seq.active
-        self._was_active = seq.active
+        if ended and seq.told_to_stop and self._was_waiting:  # (between two captures: nothing is saved, so nothing said so)
+            n = len(seq.results)
+            self.win.log(f"Stopped: no more captures after the {'first' if n == 1 else f'{n} made'}")
+        self._was_active, self._was_waiting = seq.active, seq.state == "waiting"
         if ended and not seq.told_to_stop:
             self.win.end_sound()
         new = seq.results[self._results_seen:]
@@ -699,7 +702,7 @@ class SequencePanel(Panel):
                 self.win.log(f"⚠ The recording failed after {r.frames} frames: {r.error}")
                 self.win.recording_failed(r.error, r.frames)
             elif len(r.segments) > 1 and r.path is not None:
-                self.win.log(f"Saved {r.path.name}: the capture was cut into {len(r.segments)} files")
+                self.win.log(f"Saved: the capture was cut into {len(r.segments)} files, in {r.path.parent}")
             elif r.path is not None:
                 try:
                     size = f", {fmt_bytes(r.path.stat().st_size)}"

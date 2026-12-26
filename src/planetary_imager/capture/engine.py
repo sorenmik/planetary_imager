@@ -22,7 +22,7 @@ from .stabilizer import Stabilizer
 
 log = logging.getLogger(__name__)
 
-LOOKBACK_MAX_BYTES = 512 * 1024 * 1024  # the look-back buffer never holds more than this
+LOOKBACK_MAX_BYTES = 512_000_000  # the look-back buffer never holds more than this
 
 
 # one wait for the next frame: a new image size, Record or Disconnect waits this long at most, not for the end of a

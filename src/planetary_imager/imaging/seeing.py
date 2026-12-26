@@ -39,6 +39,7 @@ TILT_COEF = 0.17  # one axis, G-tilt (centroid)
 LAMBDA_M = 0.5e-6  # the seeing is given at 500 nm
 WINDOW_S = 5.0  # each reading uses this many seconds of positions
 MIN_SAMPLES = 40
+MAX_FWHM = 10.0  # arcsec: worse than any night one observes in. A star out of focus (its middle jumps), or wind
 MIN_SPAN_S = 2.0
 STALE_S = 1.0  # no centre for so long: the planet is gone (clouds, a slew), and the last centres say nothing about now
 MAX_DT_TAU_S = 0.02  # the time scale needs samples at least this close together
@@ -150,4 +151,6 @@ class SeeingMonitor:
             var /= max(MIN_KEPT, kept)
         sigma = math.sqrt(var) * scale_arcsec_px
         fwhm, r0 = seeing_from_motion(sigma, aperture_mm / 1000)
+        if fwhm > MAX_FWHM:
+            return None
         return SeeingReading(fwhm, r0, sigma, None if tau is None else tau * 1000, len(t), averaged)

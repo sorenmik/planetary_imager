@@ -458,6 +458,7 @@ class LockOn:
         self.lost = False  # nothing seen for lost_timeout_s (clouds): worth telling
         self.why = ""  # why it ended by itself (let go, error)
         self.error_px: np.ndarray | None = None
+        self._there_at: float | None = None  # when the object first was on the target (since lock-on or a new spot)
         self.history: list[tuple[float, float, float]] = []  # (t, ex, ey): the averaged errors acted on
         # every frame's own error (t = exposure start), also while a correction pulse moves the field:
         # for watching (seeing jitter, the pulses acting), not for steering
@@ -474,7 +475,7 @@ class LockOn:
         (Calibration.px_per_arcsec): a long way is made with one GoTo, and only the rest with pulses, which take
         three seconds for 19"."""
         self.src.aim(x, y)
-        self._goto, self._new_aim = px_per_arcsec, True
+        self._goto, self._new_aim, self._there_at = px_per_arcsec, True, None
         self.state = "correcting"  # (not "locked" until it has measured the new error)
 
     def _go(self, tap: FrameTap, px_per_arcsec: np.ndarray, e: np.ndarray) -> bool:
@@ -534,7 +535,8 @@ class LockOn:
 
     @property
     def rms_px(self) -> float:
-        h = self.history[-30:]
+        """How well it holds: over the last 30 errors, without those of the way to the target. nan: not there yet."""
+        h = [p for p in self.history[-30:] if self._there_at is not None and p[0] >= self._there_at]
         if not h:
             return float("nan")
         return float(np.sqrt(np.mean([ex * ex + ey * ey for _, ex, ey in h])))
@@ -610,6 +612,7 @@ class LockOn:
                 self.history.append((time.time(), float(e[0]), float(e[1])))
                 del self.history[:-600]
                 if np.hypot(*e) < self.s.deadband_px:
+                    self._there_at = self._there_at or self.history[-1][0]
                     self.state = "locked"
                     self._tries.clear()
                     if self.s.once:

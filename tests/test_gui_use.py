@@ -204,6 +204,28 @@ def test_disconnecting_the_camera_while_it_records_asks(app, window, monkeypatch
     assert window.ctx.camera is None and len(asked) == 2
 
 
+def test_stopping_between_two_captures_is_told(app, window):
+    seq, said = window.sequence, lambda: window.logbox.toPlainText()
+    seq.frames.setValue(3)
+    seq.repeat.setValue(0)
+    seq.interval.setValue(1)
+    seq.start()
+    assert pump(app, 20, lambda: window.ctx.sequencer.state == "waiting" and seq._was_waiting)
+    window.rec_btn.click()
+    assert pump(app, 10, lambda: "Stopped: no more captures after the first" in said())
+
+
+def test_a_cut_capture_says_where_it_is(app, window, tmp_path):
+    seq = window.sequence
+    seq.frames.setValue(0)
+    seq.seconds.setValue(3)
+    seq.segment_seconds = lambda: 1.0
+    seq.start()
+    assert pump(app, 30, lambda: "the capture was cut into" in window.logbox.toPlainText())
+    folder = next((tmp_path / "out").rglob("*.ser")).parent
+    assert f"files, in {folder}" in window.logbox.toPlainText()
+
+
 def test_the_legend_calls_a_star_no_planet(app, window):
     """"Detected planet centre" stood beside a star too."""
     shown = lambda: window.view.overlays.marker_text  # noqa: E731
@@ -701,6 +723,7 @@ def test_what_the_bar_says_of_the_buffer(monkeypatch):
 def test_the_bar_under_the_image_from_buffer_to_saved(app, window):
     seq, eng, bar = window.sequence, window.ctx.engine, window.record_bar
     assert pump(app, 5, lambda: bar.isVisible()) and "Buffer off" in bar.state.text
+    assert pump(app, 20, lambda: not window.capture._ae_once)  # (Auto, once after connecting, empties the buffer)
     seq.lookback.setValue(2)
     assert pump(app, 10, lambda: bar.state.kind == "buffer" and bar.state.done == 1.0)
     seq.frames.setValue(0)
@@ -1895,6 +1918,9 @@ def test_a_measured_barlow_is_done_with_when_it_is_used(app, window):
 
     st = window.setup
     focal = window.ctx.settings.effective_focal_mm
+    st._measured = focal * 0.9999, SimpleNamespace(how="on Jupiter", factor=1.0, uncertainty=0.002)
+    st._show_measured()
+    assert "+0.0% from" in st.measure_label.text()  # (it was "-0.0%")
     st._measured = focal * 1.1, SimpleNamespace(how="on Jupiter", factor=1.1, uncertainty=0.002)
     st._show_measured()
     assert "instead of" in st.measure_label.text() and st.use_b.isVisibleTo(st)

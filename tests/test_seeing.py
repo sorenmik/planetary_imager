@@ -60,6 +60,14 @@ def test_no_reading_without_enough_data_or_after_a_jump():
     assert m.reading(0.1, 254) is None
 
 
+def test_what_no_night_is_like_is_no_seeing():
+    """A star out of focus: its middle jumps about, and it said "seeing 13.9″"."""
+    m = SeeingMonitor(window_s=5.0)
+    for t, x, y in ou_track(motion_from_seeing(14.0, 0.254) / 0.1, 0.03, 200, 6):
+        m.add(t, x, y)
+    assert m.reading(0.1, 254.0) is None and m.reading(0.01, 254.0) is not None  # (the same at a finer scale: 1")
+
+
 def test_slow_frames_give_no_time_scale():
     m = SeeingMonitor()
     for t, x, y in ou_track(4.0, 0.03, 20, 5):

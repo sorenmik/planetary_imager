@@ -950,7 +950,7 @@ class MosaicRunner:
             self.scale *= factor
             before = len(self.plan.tiles)
             self._make_plan()
-            self._say(f"the image scale is {factor - 1:+.1%} off the one the Setup tab gives: planned again with "
+            self._say(f"the image scale is {round(factor - 1, 3) + 0.0:+.1%} off the one the Setup tab gives: planned again with "
                       f"the measured scale, {len(self.plan.tiles)} tiles (was {before}). Measure it on the "
                       "Setup tab to correct it for good")
         off = self._add_field(frame, img.shape, time.time())

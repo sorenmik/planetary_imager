@@ -254,9 +254,12 @@ def test_lock_on_waits_behind_clouds():
 
     lock = LockOn(eng, m, Calibration(np.eye(2) * 0.05), DiskSource(), (1548, 1040),
                   LockSettings(interval_s=0.1, deadband_px=30, lost_timeout_s=0.5))
+    assert np.isnan(lock.rms_px)
+    lock.history = [(time.time(), 200.0, 0.0)]  # on the way to the target: not how well it holds
     lock.start()
     try:
         until(lambda: lock.state == "locked")
+        assert lock.rms_px < 30
         sky.optics.clouds_pct = 100.0
         until(lambda: lock.lost)
         n, seen = len(pulses), len(lock.history)

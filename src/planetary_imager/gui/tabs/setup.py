@@ -550,7 +550,7 @@ class SetupPanel(Panel):
         s, cam = self.ctx.settings, self.ctx.camera
         eff = s.effective_focal_mm
         barlow = focal / s.focal_mm
-        off = focal / eff - 1
+        off = round(focal / eff - 1, 3) + 0.0  # (+ 0.0: no "-0.0%")
         lines = [f"Measured {r.how}: real focal length {focal:.0f} mm ± {r.uncertainty:.1%}, "
                  f"{off:+.1%} from the {eff:.0f} mm set."]
         if cam is not None:
