@@ -11,13 +11,15 @@ from contextlib import contextmanager
 
 import numpy as np
 
+from ...notices import tell
 from ..camera import Camera, CameraError, ControlRange, Frame, FrameQueue, Roi, shift_bayer
 
 log = logging.getLogger(__name__)
 
 
 READ_SLICE_MS = 100  # the SDK is asked for a frame for this long at a time: stop and close wait no longer
-STOP_WAIT_S = 2.0  # a read that has not ended by then: the SDK hangs
+STOP_WAIT_S = 2.5  # a read that has not ended by then: the SDK hangs (longer than hangs_after_s and a new start)
+HANG_TRIES = 3  # so often in a row the exposure is changed a little after a hanging read, then the camera is given up
 
 
 class PullVideoCamera(Camera):
@@ -28,9 +30,18 @@ class PullVideoCamera(Camera):
     (``Frame.roi_sure``, ``exposure_sure``). ``--camera-probe`` counts how many it really are."""
 
     settle_frames = 4
+    #: A read is asked to wait READ_SLICE_MS. One that lasts this many seconds hangs, and the stream is stopped under
+    #: it (see _watch_reads). Only for an SDK that was seen to stand that; None: a hanging read is left alone
+    hangs_after_s: float | None = None
 
     def __init__(self) -> None:
         super().__init__()
+        self._reading_since: float | None = None  # when the SDK was asked for a frame (monotonic), None between reads
+        self._hung = False  # the stream was stopped under a read
+        self._hangs = 0  # in a row, without a frame in between
+        self._hung_at = 0  # the exposure at the first of them
+        self._watch_lock = threading.Lock()  # the watcher stops the stream only under the very read that hangs
+        self._watch_end: threading.Event | None = None
         self._roi_from = self._setting_from = 0  # the frames after this one (their seq) are sure again
         self._read_lock = threading.RLock()  # held during a read; taken before _lock, never after it
         self._read_break: list[None] = []  # an entry for each call that waits for the read to end
@@ -181,12 +192,77 @@ class PullVideoCamera(Camera):
             self._sdk_start()
             self._roi_from = self._setting_from = self._seq  # (nothing is on its way)
             self._running = True
+            if self.hangs_after_s is not None and self._watch_end is None:
+                self._watch_end = threading.Event()
+                threading.Thread(target=self._watch_reads, args=(self._watch_end, self.hangs_after_s),
+                                 name="camera watch", daemon=True).start()
 
     def stop(self) -> None:
         with self._between_reads(), self._lock:
             if self._running:
                 self._sdk_stop()
             self._running = False
+            if self._watch_end is not None:
+                self._watch_end.set()
+                self._watch_end = None
+
+    # -- a read that hangs ----------------------------------------------------------------------
+    def _watch_reads(self, end: threading.Event, after_s: float) -> None:
+        """(a thread of its own while the stream runs) Stops the stream under a read that does not come back: that
+        ends the read. The reading thread then starts the stream again."""
+        while not end.wait(0.1):
+            since = self._reading_since
+            if since is None or time.monotonic() - since < after_s:
+                continue
+            with self._watch_lock:
+                if self._reading_since != since:
+                    continue  # (it came back just now)
+                self._hung = True
+                try:
+                    self._sdk_stop()
+                except Exception:  # noqa: BLE001
+                    log.exception("stopping the stream under a read that hangs")
+            end.wait(1.0)  # (it did not help: once more)
+
+    def _read(self, buf: np.ndarray, wait_ms: int) -> bool | None:
+        """_sdk_read, watched. None: it hung, and the stream was started again with a slightly longer exposure."""
+        got, error = False, None
+        self._reading_since = time.monotonic()
+        try:
+            got = self._sdk_read(buf, wait_ms)
+        except Exception as e:  # noqa: BLE001 - raised below, unless the stop under the read caused it
+            error = e
+        self._reading_since = None
+        with self._watch_lock:  # (not before the watcher's stop is over)
+            hung, self._hung = self._hung, False
+        if hung:
+            self._start_after_hang()
+            return None
+        if error is not None:
+            raise error
+        if got and self._hangs:
+            self._hangs = 0
+            self.settings_changed = True
+            tell(f"{self.info.name} hung at {self._hung_at / 1000:g} ms exposure (a fault in its maker's library). The "
+                 f"exposure is now {self._cache.get('exposure', 0) / 1000:g} ms, and the pictures come again")
+        return got
+
+    def _start_after_hang(self) -> None:
+        """The same exposure would hang again at once (measured), one a little longer does not."""
+        with self._lock:
+            old = new = self._cache.get("exposure", 0)
+            if not self._hangs:
+                self._hung_at = old
+            self._hangs += 1
+            if self._hangs <= HANG_TRIES and "exposure" in self._caps:
+                new = self._caps["exposure"].clamp(old * (1 + 0.01 * 3 ** (self._hangs - 1)))  # 1, 3, 9 %
+                self._sdk_set("exposure", new)
+                self._cache["exposure"] = new
+            self._sdk_start()
+            self._roi_from = self._setting_from = self._seq
+        log.warning("%s: no answer from its library at %d µs; stopped, started again at %d µs", self.info.name, old, new)
+        if self._hangs > HANG_TRIES:
+            raise CameraError(f"{self.info.name}: its library hangs, also with other exposures")
 
     def dropped_frames(self) -> int:
         try:
@@ -207,9 +283,9 @@ class PullVideoCamera(Camera):
                 exp, gain = self._cache.get("exposure", 0), self._cache.get("gain", 0)
                 roi_from, setting_from = self._roi_from, self._setting_from
             buf = np.empty(r.w * r.h * (2 if bd == 16 else 1), np.uint8)
-            while not self._sdk_read(buf, max(1, min(READ_SLICE_MS, round((end - time.monotonic()) * 1000)))):
-                if self._read_break or time.monotonic() >= end:
-                    return None
+            while not (got := self._read(buf, max(1, min(READ_SLICE_MS, round((end - time.monotonic()) * 1000))))):
+                if got is None or self._read_break or time.monotonic() >= end:
+                    return None  # (after a hang the exposure is not exp any more)
         data = buf.view("<u2" if bd == 16 else np.uint8).reshape(r.h, r.w)
         self._seq += 1
         # (a change during the read is not in the label, nor in the frame: that one had begun)

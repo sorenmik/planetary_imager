@@ -64,6 +64,7 @@ class FakeAsiSdk:
         self.refuse_live_move = False
         self.usb3_host = True  # False: the USB 3 camera hangs on a USB 2 connection
         self.sensor_step = 4  # the sensor is read from multiples of this many pixels across
+        self.hangs_at = range(0)  # exposures (us) at which a read ends only when the stream is stopped under it
         self._told: dict[int, tuple[int, int]] = {}  # where the library says that the ROI starts
         from ..cameras.zwo import sdk as asi
 
@@ -157,8 +158,19 @@ class FakeAsiSdk:
     def stop_video(self, cam_id: int) -> None:
         self.sensors[cam_id].running = False
 
+    def hang(self, cam_id: int) -> bool:
+        """An ASI120MC does this at 320x240 and 16 ms (measured 2026-12-26). Returns after stop_video; False: all well."""
+        s = self.sensors[cam_id]
+        if not s.running or s.exposure_us not in self.hangs_at:
+            return False
+        while s.running:
+            time.sleep(0.005)
+        return True
+
     def get_video_data(self, cam_id: int, buf, size: int, wait_ms: int) -> int:
         s = self._check(cam_id)
+        if self.hang(cam_id):
+            return self.asi.ERR_TIMEOUT
         if not s.running:
             time.sleep(min(wait_ms, 50) / 1000)
             return self.asi.ERR_TIMEOUT

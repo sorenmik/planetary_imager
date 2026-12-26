@@ -50,6 +50,10 @@ class ZwoCamera(PullVideoCamera):
             usb_slow=bool(raw.IsUSB3Camera) and not raw.IsUSB3Host,
         )
 
+    #: measured on an ASI120MC (2026-12-26): at 320x240 and 16 ms (in 16 bit also 18 ms) ASIGetVideoData never returns,
+    #: whatever wait it was given. A stop from another thread ends it. The same exposure hangs again, 16.1 ms does not
+    hangs_after_s = 1.5
+
     def _sdk_open(self) -> dict[str, ControlRange]:
         self.sdk.open(self.id)
         serial = self.sdk.serial(self.id)

@@ -1135,6 +1135,18 @@ def test_unplugged_camera_is_told(app, window, monkeypatch):
     assert "fps" in window.st_fps.text()
 
 
+def test_an_exposure_the_driver_chose_is_shown(app, window):
+    """After a hang the driver goes on with another exposure (PullVideoCamera): the exposure box shows it."""
+    cam, box = window.ctx.camera, window.capture.exp
+    assert pump(app, 20, lambda: not window.capture._ae_once)  # (it changes the exposure of the first pictures)
+    cam.set_control("exposure", 16_160)
+    pump(app, 0.5)
+    assert box.value() != pytest.approx(16.16)  # (it is not read all the time)
+    cam.settings_changed = True
+    assert pump(app, 10, lambda: box.value() == pytest.approx(16.16))
+    assert cam.get_control("exposure") == 16_160 and not cam.settings_changed
+
+
 def _settled(app, window):
     """Auto exposure ended; the level and the clipped share of a picture taken after it."""
     from planetary_imager.imaging.autoexpose import measure_level

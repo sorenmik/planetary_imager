@@ -151,6 +151,8 @@ class Camera(ABC):
     info: CameraInfo
     #: how many frames after a change may still have been taken before it (0: every frame's settings are known)
     settle_frames = 0
+    #: the driver changed the exposure by itself: the window shows the camera's values again, and sets this back
+    settings_changed = False
 
     def __init__(self) -> None:
         self._lock = threading.RLock()

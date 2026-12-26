@@ -473,8 +473,15 @@ know every frame's settings.
 
 **No call under a read**: stopping an SDK's stream or closing its camera while another thread is inside its
 "next frame" call can take the program down. `PullVideoCamera` holds `_read_lock` during a read; `stop`, `close`,
-`set_roi` and `move_roi` tell a read to end and wait for it. When the SDK does not come back within 2 s
+`set_roi` and `move_roi` tell a read to end and wait for it. When the SDK does not come back within 2.5 s
 (`STOP_WAIT_S`: a bad cable, a hung driver) they raise a `CameraError` and leave the camera open.
+
+**A read that hangs** (ZWO only): at 320 × 240 and 16 ms (in 16 bit also 18 ms), `ASIGetVideoData` never comes back on
+an ASI120MC (measured 2026-12-26), although it is asked to wait 100 ms. The acquire thread was then inside it for good,
+so not even "No pictures" was told. Here the rule above has an exception: when a read lasts longer than `hangs_after_s` (1.5 s), a
+watcher thread stops the stream under it, which ended the read every time (over 20). The same exposure hangs again at once,
+so the reading thread starts the stream with 1 % more (then 3 %, then 9 %), and tells the user when the pictures
+come again. For other makers' libraries nobody has seen whether they stand such a stop: `hangs_after_s` is None.
 
 ROI rules come from `CameraInfo` (`width_align`, `height_align`, `x_align`, `y_align`, `area_align`) and
 are enforced in the base class: ZWO and SVBONY want widths in multiples of 8, Player One and QHY of 4, the

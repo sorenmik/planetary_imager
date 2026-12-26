@@ -38,6 +38,15 @@ def _close_without_a_question(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _slow_pictures_are_no_hang(_guard):
+    """The simulated sky needs about a second to draw its first picture, more on a busy computer. (Tests of a hang set
+    the limit themselves.)"""
+    from planetary_imager.hardware.cameras.zwo.driver import ZwoCamera
+
+    _guard.setattr(ZwoCamera, "hangs_after_s", 20.0)
+
+
+@pytest.fixture(autouse=True)
 def _no_old_notices():
     """What one test told is no news to the next one's window."""
     from planetary_imager import notices

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from planetary_imager import notices
 from planetary_imager.capture.engine import CaptureEngine, RecordSpec
 from planetary_imager.capture.stabilizer import Stabilizer, StabilizerSettings
 from planetary_imager.hardware.camera import CameraError, Frame, Roi
@@ -51,6 +52,8 @@ class LiveAsiSdk(FakeAsiSdk):
         end = time.monotonic() + wait_ms / 1000
         self.reading = True
         try:
+            if self.hang(cam_id):
+                return self.asi.ERR_TIMEOUT
             while True:
                 if time.monotonic() >= self.since + self.now.exposure_us / 1e6:
                     n = self.now
@@ -142,6 +145,7 @@ def test_no_call_stops_the_stream_during_a_read(call):
 def test_a_camera_that_hangs_is_not_closed_under_its_read(monkeypatch):
     """Its library does not come back from a read (a bad cable): Disconnect says so instead of closing it."""
     monkeypatch.setattr(common, "STOP_WAIT_S", 0.3)
+    monkeypatch.setattr(ZwoCamera, "hangs_after_s", None)  # (as the makers' whose library may not stand a stop then)
     sdk = LiveAsiSdk()
     cam = ZwoCamera(0, asi=sdk)
     cam.open()
@@ -165,6 +169,96 @@ def test_a_camera_that_hangs_is_not_closed_under_its_read(monkeypatch):
     reader.join(2.0)
     cam.close()  # it came back: now it closes
     assert not sdk.opened and sdk.touched_while_reading == []
+
+
+def _until(condition, timeout: float = 8.0) -> bool:
+    end = time.monotonic() + timeout
+    while not condition() and time.monotonic() < end:
+        time.sleep(0.01)
+    return bool(condition())
+
+
+@pytest.fixture
+def told():
+    """What the window's message list would say."""
+    said = []
+    notices.show_with(said.append)
+    return said
+
+
+def test_a_read_that_hangs_is_ended_and_the_pictures_come_again(live, tmp_path, monkeypatch, told):
+    """An ASI120MC at 320x240 and 16 ms: ZWO's library never came back with the next picture, and nothing told. Also in
+    a recording. The same exposure hangs again after a new start, so it must become another one."""
+    monkeypatch.setattr(ZwoCamera, "hangs_after_s", 0.3)
+    c = live(1)
+    c.sdk.hangs_at = range(16_000, 16_001)
+    assert c.engine.add_tap().frames(3)
+    done = []
+    c.engine.start_recording(RecordSpec(out_dir=str(tmp_path), target="Test", max_seconds=2.0), done.append)
+    tap = c.engine.add_tap()
+    c.engine.set_control("exposure", 16_000)
+    assert _until(lambda: told)
+    assert len(told) == 1 and "hung at 16 ms" in told[0] and "now 16.16 ms" in told[0]
+    assert c.camera.get_control("exposure") == 16_160 and c.camera.settings_changed
+    seen = [f for f in tap.frames(400, timeout=1.0) if f.exposure_sure]
+    assert seen[-1].exposure_us == 16_160 and {f.exposure_us for f in seen} <= {1000, 16_160}
+    assert all(_truth(f)[1] == f.exposure_us // 1000 for f in seen)
+    assert _until(lambda: done) and not done[0].error
+    with SerReader(done[0].path) as r:
+        assert {int(r.frame(i).ravel()[-1]) for i in range(len(r))} == {1, 16}  # from before it and after it
+
+
+def test_a_read_that_goes_on_hanging_is_told(live, monkeypatch, told):
+    """No exposure helps: that is said, the exposure is not raised for ever, and Disconnect works."""
+    monkeypatch.setattr(ZwoCamera, "hangs_after_s", 0.2)
+    c = live(1)
+    c.sdk.hangs_at = range(5000, 10**9)
+    c.engine.set_control("exposure", 10_000)
+    assert _until(lambda: c.engine.error) and "hangs, also with other exposures" in c.engine.error
+    time.sleep(0.8)  # (some more of them)
+    assert 10_000 < c.camera.get_control("exposure") < 11_500 and not told
+    c.engine.stop()
+    c.camera.close()
+    assert not c.sdk.opened and _until(lambda: not [t for t in threading.enumerate() if t.name == "camera watch"])
+
+
+def test_the_first_picture_after_a_hang_has_the_right_label():
+    sdk = LiveAsiSdk()
+    cam = ZwoCamera(0, asi=sdk)
+    cam.hangs_after_s = 0.3
+    cam.open()
+    try:
+        cam.set_control("exposure", 16_000)
+        sdk.hangs_at = range(16_000, 16_001)
+        cam.start()
+        assert cam.read_frame(5000) is None  # (that one was asked for at 16 ms)
+        f = cam.read_frame(5000)
+        assert f.exposure_us == 16_160 and f.exposure_sure
+    finally:
+        cam.close()
+
+
+@pytest.mark.parametrize("call", ["stop", "close", "set_roi"])
+def test_a_hang_holds_no_call(call):
+    """The stream is stopped, or the camera closed, while a read hangs: the call gets its turn, and nothing is lost."""
+    sdk = LiveAsiSdk()
+    cam = ZwoCamera(0, asi=sdk)
+    cam.hangs_after_s = 0.3
+    cam.open()
+    cam.set_roi(Roi(400, 200, 320, 240))
+    cam.set_control("exposure", 16_000)
+    sdk.hangs_at = range(16_000, 16_001)
+    cam.start()
+    reader = threading.Thread(target=lambda: cam.read_frame(5000))
+    reader.start()
+    time.sleep(0.1)
+    cam.set_roi(Roi(0, 0, 320, 240)) if call == "set_roi" else getattr(cam, call)()
+    reader.join(2.0)
+    assert not reader.is_alive()
+    if call == "set_roi":
+        assert _truth(cam.read_frame())[0] == 0
+    cam.close()
+    assert not sdk.opened
 
 
 def _truth(f) -> tuple[int, int]:

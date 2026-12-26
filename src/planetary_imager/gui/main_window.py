@@ -1925,6 +1925,9 @@ class MainWindow(QMainWindow):
             self.log(f"⚠ No pictures from the camera for {eng.silent_s:.0f} s. Check its cable, then disconnect and "
                      f"connect it again.{' (' + eng.error + ')' if eng.error else ''}" if eng.silent_s
                      else "The camera sends pictures again")
+        if ctx.camera is not None and ctx.camera.settings_changed:
+            ctx.camera.settings_changed = False
+            self.capture._show_camera_values()
         rs = eng.record_status()
         self.show_recording()
         self.st_rec.setText(self.sequence.progress_text(rs) + f"  queue {rs['queue'] * 100:.0f}%" if rs else "")
