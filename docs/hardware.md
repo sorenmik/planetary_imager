@@ -20,6 +20,7 @@ What the program supports, and what has been tried on real equipment so far.
 | OnStep / OnStepX | USB or WiFi | ✅ OnStep in alt-az mode, over USB ([details](#onstep-inside-the-house)) | – |
 | ZWO AM3, AM5, AM7 | USB or WiFi | – | – |
 | Sky-Watcher equatorial mounts: EQ3 to EQ8, HEQ5, AZ-EQ5/6, Star Adventurer GTi | USB, EQDIR cable, hand controller in PC-direct mode, or WiFi | – | – |
+| Sky-Watcher alt-az mounts: AZ-GTi (also on a wedge, as an equatorial mount), Virtuoso, the GoTo Dobsons | USB, EQDIR cable, hand controller in PC-direct mode, or WiFi | ✅ AZ-GTi, over WiFi ([details](#sky-watcher-az-gti-inside-the-house)) | – |
 | Celestron with a NexStar or StarSense hand controller | The hand controller's USB or serial port | – | – |
 | iOptron CEM26 to CEM120, GEM28, GEM45 | USB or WiFi | – | – |
 | Meade LX200, Autostar and compatibles | Serial port, or a serial-to-network adapter | – | – |
@@ -138,6 +139,32 @@ scripts, not from its window, and went by the position the mount reports.
 | Disconnect during a slow move | ✅ The mount stops |
 
 Not tried yet: WiFi, an equatorial OnStep, OnStepX, and calibration and lock-on, which need a camera.
+
+## Sky-Watcher AZ-GTi, inside the house
+
+26 December 2026, motor controller 3.40, over the mount's own WiFi. It stood on a tripod, level and pointing north,
+without a telescope. The tests ran the program's Sky-Watcher drivers from scripts, not from its window, and went by the
+position the mount reports.
+
+| Tested | Alt-az | Equatorial |
+|---|---|---|
+| Connect, right after switching the mount on | ✅ | ✅ |
+| Slow and fast moves in all four directions | ✅ | ✅ |
+| Holding its place in the sky after every stop | ✅ | ✅ |
+| Following the sky | ✅ Never more than 2.2″ off in 40 s, at 35° altitude | ✅ 1.3″ in 5 s |
+| Guide pulses in all four directions | ✅ Within 2″ | ✅ Within 1″ |
+| GoTo, up to 3° | ✅ Ends within about 3″, in 3 s | ✅ Ends within about 4″, in 3 s (with the driver as it was before the last changes) |
+| A long GoTo: 130° round and 35° up | ✅ In about 35 s | – |
+| Stop a GoTo halfway | ✅ | ✅ (as above) |
+| Disconnect during a slow move | ✅ The mount stops | ✅ The move stops, and it goes on following the sky |
+
+* The mount does not say how it stands. **Type** on the Mount tab decides which of the two the program uses.
+* In alt-az mode the program steers both motors itself, so the mount follows the sky only while the program is connected.
+* It counts from where it stood when it was switched on. If it was turned by hand since, calibrate with the object in
+  the picture, or switch it off and on again, level and pointing north.
+
+Not tried yet: a wedge (the equatorial tests ran on the level tripod), a cable, the window with this mount, and
+calibration and lock-on, which need a camera.
 
 ## Have you tried yours?
 
