@@ -41,6 +41,7 @@ class RecordSpec:
     debayer: bool = False
     observer: str = ""
     telescope: str = ""
+    aperture_mm: float = 0.0  # for the .txt; 0: not known
     extra: dict = field(default_factory=dict)
     # added to every time written (SER timestamps, file name, .txt): the computer clock's measured error with
     # the sign turned (clock.ClockCheck), when the user asked for the times to be corrected
@@ -351,6 +352,7 @@ class RecordingFile:
                 "Duration_s": f"{dur:.2f}", "FPS": f"{_fps(self.frames, dur):.2f}" if self.frames > 1 else "0",
                 "Start_UTC": _iso(self.first), "Mid_UTC": _iso((self.first + self.last) / 2), "End_UTC": _iso(self.last),
                 **self.settings, "ROIMoves": self._moves, "BitDepth": self._ser.bit_depth, "Telescope": spec.telescope,
+                **({"Aperture_mm": f"{spec.aperture_mm:g}"} if spec.aperture_mm else {}),
                 "Software": f"Planetary Imager {__version__}", **spec.extra}
         if spec.kind != "light":
             info["Kind"] = spec.kind

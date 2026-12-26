@@ -1171,7 +1171,7 @@ class CapturePanel(Panel):
         return RecordSpec(out_dir=str(resolve_out_dir(self.out_dir.text())), target=self.target.text() or "Target", tag=tag,
                           max_frames=max_frames or None, max_seconds=max_seconds or None,
                           debayer=self.debayer_on(), observer=s.observer,
-                          telescope=telescope_text(s), extra=self.win.clock_record_info(),
+                          telescope=telescope_text(s), aperture_mm=s.aperture_mm, extra=self.win.clock_record_info(),
                           time_correction_s=self.win.time_correction(),
                           frame_log=self.win.sequence.frame_log.isChecked() if hasattr(self.win, "sequence")
                           else s.frame_log,

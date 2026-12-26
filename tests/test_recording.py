@@ -102,7 +102,7 @@ def _file(tmp_path, camera=None, bayer="RGGB", dtype=np.uint8, **kw):
 
 
 def test_a_finished_file(tmp_path):
-    file = _file(tmp_path, tag="R", telescope="C8", extra={"Seeing": "good"}, time_correction_s=-0.25, segment_s=60)
+    file = _file(tmp_path, tag="R", telescope="C8", aperture_mm=203.2, extra={"Seeing": "good"}, time_correction_s=-0.25, segment_s=60)
     assert file.path.name == ".recording-1766520000.ser.part" and file.path.exists()
     file.lost = 3
     r = file.finish(segment=2)
@@ -116,6 +116,7 @@ def test_a_finished_file(tmp_path):
     assert txt["Frames"] == "3" and txt["Dropped"] == "3" and txt["Mid_UTC"] == "2025-12-23T20:00:01.000+00:00"
     assert txt["ROI"] == "8,4,60x40 bin1" and txt["Exposure_ms"] == "5.0" and txt["Sensor"] == "colour"
     assert txt["Segment"] == "2" and txt["SegmentLength_s"] == "60" and txt["TimeCorrection_s"] == "-0.250"
+    assert txt["Telescope"] == "C8" and txt["Aperture_mm"] == "203.2"
     assert txt["Seeing"] == "good" and txt["FrameLog"] == r.path.with_suffix(".csv").name
     assert txt["offset"] == "8" and "bandwidth" not in txt  # (this camera has none)
 
