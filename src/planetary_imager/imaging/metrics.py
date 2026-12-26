@@ -82,11 +82,22 @@ class FocusSample:
 GOOD_FOCUS_PCT = {"laplacian": 85, "brenner": 90, "fft": 85}
 
 
+def _stretches(t: np.ndarray, so: np.ndarray, seconds: float) -> list[tuple[float, float]]:
+    """From when to when it was so without a break, for at least so many seconds (and four pictures)."""
+    edge = np.flatnonzero(np.diff(np.concatenate([[False], so, [False]]).astype(np.int8)))
+    return [(t[a], t[b - 1]) for a, b in zip(edge[::2], edge[1::2]) if t[b - 1] - t[a] >= seconds and b - a >= 4]
+
+
 class FocusAssistant:
     """Rolling sharpness history with a seeing-robust percentile curve and best-so-far memory."""
 
-    FELL = 0.8  # through focus: the curve was below this part of the best, on both sides of it,
-    FELL_S = 1.5  # for this long (poor seeing alone makes shorter dips)
+    # through focus: twice away from the best, with the best between. Away is the curve below this part of the best for this
+    # long (poor seeing alone makes shorter dips), or
+    FELL, FELL_S = 0.8, 1.5
+    # every single picture far below it for a shorter time: after a quick turn the curve, a percentile over 1.5 s, has not
+    # fallen yet. (No planet in steady focus did that in 2 minutes, also in 3" seeing; out of focus it is 0.05 to 0.15)
+    FAR, FAR_S = 0.3, 0.7
+    NEAR = 0.9  # and a picture as good as this is at the best
 
     def __init__(self, window_s: float = 1.5, percentile: float = 90.0, history_s: float = 300.0) -> None:
         self.window_s = window_s
@@ -129,13 +140,14 @@ class FocusAssistant:
         if self._through_at is not None and self.best > 1.25 * self._through_at:
             self._through_at = None  # much better now: that was not the focus
         if self._through_at is None and self.best > 0:
-            t = np.array([s.t for s in self.samples])
-            low = np.array([s.smooth for s in self.samples]) < self.FELL * self.best
-            low &= t > self._since
-            edge = np.flatnonzero(np.diff(np.concatenate([[False], low, [False]]).astype(np.int8)))
-            runs = [(a, b - 1) for a, b in zip(edge[::2], edge[1::2]) if t[b - 1] - t[a] >= self.FELL_S]
-            if any(t[b] < self.best_t for _, b in runs) and any(t[a] > self.best_t for a, _ in runs):
-                self._through_at = self.best
+            t, value, smooth = np.array([(s.t, s.value, s.smooth) for s in self.samples if s.t > self._since]).reshape(-1, 3).T
+            away = _stretches(t, smooth < self.FELL * self.best, self.FELL_S) \
+                + _stretches(t, value < self.FAR * self.best, self.FAR_S)
+            if away:  # (not "before and after the time of the best": who starts near focus had the best at the start)
+                first_end, last_start = min(b for _, b in away), max(a for a, _ in away)
+                at_best = t[value >= self.NEAR * self.best]
+                if ((at_best > first_end) & (at_best < last_start)).any():
+                    self._through_at = self.best
         return self._through_at is not None
 
     @property

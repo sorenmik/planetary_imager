@@ -1274,8 +1274,10 @@ Focus is done by hand, so the tool is a **live meter with memory**:
 * **Green from 85 % of the best** (`GOOD_FOCUS_PCT`; 90 % for Brenner, which changes less). In steady focus the seeing
   alone moves the curve: in simulated seeing of 2–2.5″ on Jupiter, Mars and a star it is above 95 % for 5–32 % of the time
   with the Laplacian, and above 85 % for about half.
-* **Through focus** (`FocusAssistant.through_focus`): the curve has been below 80 % of the best for 1.5 s on both sides of
-  it. Before that the best is only the best so far, and the reading would be 100 % wherever the focuser stands. In
+* **Through focus** (`FocusAssistant.through_focus`): twice away from the best, with the best between. Away is the curve
+  below 80 % of it for 1.5 s, or every single picture below 30 % for 0.7 s: a quick turn is over before the curve, a
+  percentile over 1.5 s, has fallen. Before that the best is only the best so far, and the reading would be 100 % wherever
+  the focuser stands. In
   poor seeing (2″ and more) the dips of steady focus can pass for it after some 20 s; by then the focus is right anyway. A
   value 25 % above that best starts the search again.
 * **The best starts again** when the exposure changes by 15 %, the gain by 2 % of its range, or the size of the ROI: a

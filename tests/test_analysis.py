@@ -55,6 +55,22 @@ def test_the_best_focus_is_known_only_after_moving_through_it():
     assert not fa.through_focus()  # (what was before does not count)
 
 
+def test_a_quick_turn_through_the_focus_counts():
+    """The curve is a percentile over 1.5 s: after a quick turn out and back it had not fallen yet."""
+    fa = FocusAssistant()
+    _curve(fa, [(0, 0.3), (1, 0.3), (2, 5.0), (3, 0.3), (4, 0.3), (5, 5.0), (7, 5.0)])
+    assert fa.through_focus() and fa.percent_of_best > 90
+
+
+def test_starting_near_the_focus_counts():
+    """The best was at the very start, so nothing had been "before" it, however often the focuser went through."""
+    fa = FocusAssistant()
+    _curve(fa, [(0, 5.0), (3, 5.0), (6, 1.0), (9, 1.0)])  # out on one side
+    assert not fa.through_focus()
+    _curve(fa, [(9, 1.0), (12, 4.8), (12.5, 4.8), (15, 1.0), (18, 1.0)])  # back through it, and out on the other side
+    assert fa.through_focus()
+
+
 def test_adc_vector(cam):
     o = cam.sky.optics
     o.adc_dispersion, o.adc_angle_deg = 2.0, 90.0
