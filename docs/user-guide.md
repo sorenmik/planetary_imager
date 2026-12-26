@@ -438,8 +438,8 @@ after 1 min 55 s*, how big the recording gets, and how much room is left on the 
 While recording the button is **■ Stop**; what is recorded so far is kept.
 
 **Sound at the end and for warnings**: the computer's warning sound when a recording has ended by itself (after the last
-capture of a sequence, not after each), when it failed, at the end of a Moon mosaic, and when lock-on no longer sees the object. Closing the program while it records asks
-first.
+capture of a sequence, not after each), when it failed, at the end of a Moon mosaic, and when lock-on no longer sees the object. Closing the program or
+disconnecting the camera while it records asks first.
 
 Files are saved as `<Target>/YYYY-MM-DD/YYYY-MM-DD-HHMM_T-<Target>.ser`, where the time is the
 **midpoint** of the capture in UTC and T is tenths of a minute: WinJUPOS reads it directly. Each file

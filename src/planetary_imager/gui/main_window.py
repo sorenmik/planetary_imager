@@ -179,9 +179,17 @@ def ask_meridian(parent, what: str, instead: str) -> bool:
 
 
 def ask_close(parent, what: str) -> bool:
-    box = QMessageBox(QMessageBox.Icon.Warning, "Close the program?", what, parent=parent)
-    box.setInformativeText("Closing the program stops it. What is recorded so far is kept.")
-    yes = box.addButton("Stop and close", QMessageBox.ButtonRole.AcceptRole)
+    return _ask_stop(parent, "Close the program?", what, "Closing the program", "Stop and close")
+
+
+def ask_disconnect(parent, what: str) -> bool:
+    return _ask_stop(parent, "Disconnect the camera?", what, "Disconnecting the camera", "Stop and disconnect")
+
+
+def _ask_stop(parent, title: str, what: str, doing: str, button: str) -> bool:
+    box = QMessageBox(QMessageBox.Icon.Warning, title, what, parent=parent)
+    box.setInformativeText(f"{doing} stops it. What is recorded so far is kept.")
+    yes = box.addButton(button, QMessageBox.ButtonRole.AcceptRole)
     no = box.addButton("Go on recording", QMessageBox.ButtonRole.RejectRole)
     box.setDefaultButton(no)
     box.setEscapeButton(no)
@@ -929,7 +937,16 @@ class MainWindow(QMainWindow):
     def toggle_camera(self, on: bool) -> None:
         ctx = self.ctx
         if not on:
-            self.preview_btn.setChecked(False)
+            what = self._still_recording()
+            if what and not ask_disconnect(self, what):
+                self.cam_btn.blockSignals(True)
+                self.cam_btn.setChecked(True)
+                self.cam_btn.blockSignals(False)
+                return
+            if ctx.mosaic is not None and ctx.mosaic.active:
+                self.mount_panel.stop_everything(wait=True)
+            self.preview_btn.setChecked(False)  # (ends a recording too, and waits for its file)
+            self.sequence.on_tick()  # (what was saved is told; without the sequencer nobody would)
             self._disconnect_mount_if_sim()
             if ctx.engine:
                 ctx.engine.stop()
@@ -943,6 +960,8 @@ class MainWindow(QMainWindow):
             ctx.sky = None
             self.cam_btn.setText("Connect camera")
             self.log("Camera disconnected")
+            self.show_recording()
+            self.st_rec.setText("")
             for p in self.panels:
                 p.on_connected()
             self.view.clear()
@@ -1720,7 +1739,7 @@ class MainWindow(QMainWindow):
         self.end_sound()
 
     def _still_recording(self) -> str:
-        """What closing the program would break off, "" for nothing."""
+        """What closing the program or disconnecting the camera would break off, "" for nothing."""
         ctx = self.ctx
         if ctx.mosaic is not None and ctx.mosaic.active:
             return "The Moon mosaic is still running."

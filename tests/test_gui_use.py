@@ -178,6 +178,32 @@ def test_closing_while_it_records_asks(app, window, monkeypatch, tmp_path):
     assert len(list((tmp_path / "out").rglob("*.ser"))) == 1  # what was recorded is there
 
 
+def test_disconnecting_the_camera_while_it_records_asks(app, window, monkeypatch, tmp_path):
+    """It ended the recording without a question or a "Saved", and the button stayed on Stop."""
+    from planetary_imager.gui import main_window
+
+    asked, answers = [], [False, True]
+    monkeypatch.setattr(main_window, "ask_disconnect", lambda parent, what: asked.append(what) or answers.pop(0))
+    seq = window.sequence
+    seq.frames.setValue(0)
+    seq.seconds.setValue(0)
+    window.rec_btn.click()
+    assert pump(app, 10, lambda: window.ctx.engine.record_status().get("frames", 0) > 5)
+    assert pump(app, 5, lambda: "Stop" in window.rec_btn.text())
+    window.cam_btn.click()
+    assert asked == ["A recording is still running."] and window.ctx.engine.recording
+    assert window.cam_btn.isChecked() and window.cam_btn.text() == "Disconnect camera"
+    window.cam_btn.click()
+    assert window.ctx.camera is None and window.cam_btn.text() == "Connect camera"
+    path, = (tmp_path / "out").rglob("*.ser")
+    assert f"Saved {path}" in window.logbox.toPlainText()
+    assert window.rec_btn.text() == "● Record" and not window.rec_btn.isChecked() and not window.st_rec.text()
+    window.cam_btn.click()  # connected again, and nothing to ask about
+    assert pump(app, 20, lambda: window.ctx.engine is not None and window.ctx.engine.frames > 0)
+    window.cam_btn.click()
+    assert window.ctx.camera is None and len(asked) == 2
+
+
 def test_the_question_when_closing(app, monkeypatch):
     from PySide6.QtWidgets import QMessageBox
 
@@ -193,7 +219,8 @@ def test_the_question_when_closing(app, monkeypatch):
     with monkeypatch.context() as m:
         m.setattr(QMessageBox, "exec", press_enter)
         assert main_window.ask_close(None, "A recording is still running.") is False
-    assert seen == [("A recording is still running.", "Go on recording", "Go on recording")]
+        assert main_window.ask_disconnect(None, "A recording is still running.") is False
+    assert seen == [("A recording is still running.", "Go on recording", "Go on recording")] * 2
 
 
 def test_nothing_to_ask_when_nothing_runs(app, window, mosaic, monkeypatch):
