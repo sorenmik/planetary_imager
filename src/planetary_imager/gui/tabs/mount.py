@@ -963,8 +963,9 @@ class MountPanel(Panel):
             self._lost_told = None
         elif lk.lost and self._lost_told is None and now - self._lost_last >= LOST_AGAIN_S:
             self._lost_told = self._lost_last = now
-            self.win.warn(f"Lock-on does not see {what} any more: clouds, or it has left the picture. The mount gets no "
-                          "corrections until it is seen again")
+            tell = self.win.log if now - self.win.planet_warned_at < 15.0 else self.win.warn  # (one sound for the same cloud)
+            tell(f"Lock-on does not see {what} any more: clouds, or it has left the picture. The mount gets no "
+                 "corrections until it is seen again")
         elif not lk.lost and self._lost_told is not None:
             self._lost_told = None
             self.win.log(f"Lock-on sees {what} again")

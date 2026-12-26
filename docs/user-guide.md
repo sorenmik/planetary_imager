@@ -109,6 +109,9 @@ For the Moon, see [Moon](#10-moon-feature-names) and [Moon mosaic](#11-moon-mosa
   the window.
   The mouse wheel scrolls a tab; it changes a number, list or slider only after you click into it.
   Decimals can be typed with a point or a comma.
+* **Is the planet still there?** When it is cut off at the edge of the picture, or has left it, that stands on the live view for
+  as long as it is so (⚠), and in the messages. During a recording there is a sound too. The recording goes on. *Move ROI to follow
+  planet* on the Capture tab, or lock-on, keeps the planet in the picture.
 * **Exposure and brightness** (just under the live view), the same on every tab, so that you also see them while you focus
   or set the ADC:
   * The **histogram** shows how many pixels are how bright, from black (left) to full scale (right), with dotted lines at 25,
@@ -439,7 +442,7 @@ after 1 min 55 s*, how big the recording gets, and how much room is left on the 
 While recording the button is **■ Stop**; what is recorded so far is kept.
 
 **Sound at the end and for warnings**: the computer's warning sound when a recording has ended by itself (after the last
-capture of a sequence, not after each), when it failed, at the end of a Moon mosaic, and when lock-on no longer sees the object. Closing the program or
+capture of a sequence, not after each), when it failed, at the end of a Moon mosaic, when the planet leaves the picture or is cut off at its edge during a recording, and when lock-on no longer sees the object. Closing the program or
 disconnecting the camera while it records asks first.
 
 Files are saved as `<Target>/YYYY-MM-DD/YYYY-MM-DD-HHMM_T-<Target>.ser`, where the time is the
@@ -1007,6 +1010,7 @@ the complete log, `app.log`.
 | The mosaic stops: "tile … could not be recorded" | The Output folder (Capture tab) cannot be written to, or its disk is full. |
 | "Refused a relative GoTo" / "the picture moved … of what the mount was told" | The mount's clutches are tight, and focal length, Barlow and pixel size are right (Setup tab); then calibrate again. |
 | A file named `.recording-….ser.part` | A recording that was cut short (the program or the computer stopped), or that another program held open. Rename it to end in `.ser`: the frames can be read, but may lack their times. |
+| "… is cut off at the … edge", "… has left the picture" | The planet has drifted, or wind or a cable moved the telescope: bring it back, and take a larger region of interest, *Move ROI to follow planet* (Capture tab) or lock-on. "Not seen any more" can also be clouds. |
 | Frames dropped while recording | The disk is too slow: watch the queue % in the status bar; use a smaller ROI or 8 bit. |
 | "The spot was not found again after the GoTo" | The GoTo went too far or not far enough: measure the image scale (Setup → Image scale → Measure). Then click again. |
 | "Lock-on let go" | The corrections pushed the object away. Calibrate again: the camera was turned, or the telescope is on the other side of the pier. And check that the mount is tracking. |

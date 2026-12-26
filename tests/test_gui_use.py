@@ -226,6 +226,60 @@ def test_a_cut_capture_says_where_it_is(app, window, tmp_path):
     assert f"files, in {folder}" in window.logbox.toPlainText()
 
 
+def test_a_planet_that_leaves_the_picture_is_told(app, window, monkeypatch):
+    """The recording went on without it, and nobody knew."""
+    from planetary_imager.gui import main_window
+
+    sounds, sky, seq = [], window.ctx.sky, window.sequence
+    said = lambda what: what in window.logbox.toPlainText()  # noqa: E731
+    monkeypatch.setattr(main_window.QApplication, "beep", lambda: sounds.append(1))
+    monkeypatch.setattr(main_window, "WATCH_AGAIN_S", 0.0)
+    monkeypatch.setattr(main_window, "WATCH_AGAIN_RECORDING_S", 0.0)
+    window.capture.set_body("jupiter")
+    window.capture.roi_combo.setCurrentText("640x480")
+    window.capture.apply_roi()
+    window.capture.keeper.setChecked(False)
+    sky.optics.drift_ra = sky.optics.drift_dec = sky.optics.pe_amplitude = 0.0
+    assert pump(app, 20, lambda: not window.capture._ae_once and window._planet_watch._armed)
+    assert window.view.alert == "" and not said("Jupiter is") and not said("Jupiter has")
+    # in the preview: on the picture and in the messages
+    scale = window.ctx.image_scale()
+
+    def move(px):  # how far from the middle, to one side
+        sky.manual_offset = np.array([px * scale, 0.0])
+
+    f, info = window.ctx.engine.latest(), window.ctx.camera.info
+    r, edge = f.meta["disk_r"], 0
+
+    def room():  # from its middle to the nearest edge
+        x, y = sky.object_sensor_pos(info)
+        return min(x - f.roi.x, f.roi.x + f.roi.w - x, y - f.roi.y, f.roi.y + f.roi.h - y)
+
+    while room() > 0.5 * r:
+        edge += 2
+        move(edge)
+    assert pump(app, 20, lambda: said("Jupiter is cut off at the")), window.view.alert
+    assert "is cut off at the" in window.view.alert and not sounds
+    window.view.grab()  # (it is drawn without an error)
+    move(0.0)
+    assert pump(app, 10, lambda: window.view.alert == "")
+    # and in a recording with a sound
+    seq.frames.setValue(0)
+    seq.seconds.setValue(0)
+    seq.start()
+    assert pump(app, 10, lambda: window.ctx.engine.recording and window._planet_watch._armed)
+    move(5 * edge)
+    assert pump(app, 20, lambda: said("The recording goes on")) and sounds and "Jupiter" in window.view.alert
+    assert window.ctx.engine.recording
+    move(0.0)
+    assert pump(app, 20, lambda: said("Jupiter is in the picture again")) and window.view.alert == ""
+    window.ctx.sequencer.stop()
+    window.capture.set_object_type("surface")  # the Moon fills it: nothing to miss
+    move(5 * edge)
+    pump(app, 4)
+    assert window.view.alert == ""
+
+
 def test_the_legend_calls_a_star_no_planet(app, window):
     """"Detected planet centre" stood beside a star too."""
     shown = lambda: window.view.overlays.marker_text  # noqa: E731

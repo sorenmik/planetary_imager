@@ -124,6 +124,8 @@ class Stabilizer:
                 px, py = disk.cx, disk.cy  # frame px
                 frame.meta["object"] = (roi.x + px, roi.y + py)  # binned sensor px
                 frame.meta["disk_r"] = disk.radius
+                x, y, bw, bh = disk.bbox
+                frame.meta["disk_box"] = (roi.x + x, roi.y + y, bw, bh)
                 self._maybe_move_roi(frame, px, py, camera)
         if not self.s.crop_enabled:
             return frame

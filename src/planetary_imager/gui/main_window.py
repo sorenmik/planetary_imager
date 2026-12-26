@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -15,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..capture.engine import CaptureEngine
+from ..capture.planet_watch import PlanetWatch, sides_cut
 from ..capture.sequencer import Sequencer
 from ..capture.snapshot import save_snapshot
 from ..config import Settings
@@ -50,6 +52,7 @@ messages = logging.getLogger("planetary_imager.messages")  # (the message list, 
 
 #: the last entry of the camera and mount lists: not a device, it opens the setup window
 OTHER = "__other__"
+WATCH_AGAIN_S, WATCH_AGAIN_RECORDING_S = 60.0, 20.0  # that the planet has left the picture is said at most this often
 MERIDIAN_OK_S = 3 * 3600.0  # "Go on" near the meridian counts for this long (the next night, ask again)
 MOUNT_SITE_EVERY_S = 60.0  # how often a connected mount is asked for its site
 
@@ -312,6 +315,8 @@ class MainWindow(QMainWindow):
         self.help_btn = QPushButton("Help")
         self.help_btn.clicked.connect(lambda: self.toggle_help())
         self._help = None  # its window, once it has been opened
+        self._planet_watch = PlanetWatch()
+        self._watch_told: dict[str, float] = {}  # "cut" | "gone" -> when it was last said
         tip(self.help_btn, "The user guide, the keyboard shortcuts (F1) and how the program works inside; the version, the "
                            "licence, and the credits (the camera makers' SDKs included, the data and the libraries it "
                            "uses).")
@@ -974,6 +979,8 @@ class MainWindow(QMainWindow):
             for p in self.panels:
                 p.on_connected()
             self.view.clear()
+            self._planet_watch.reset()
+            self._show_alert("")
             self.exposure_bar.clear()
             self.view.empty_text = ""
             self.start_view.say("")
@@ -1448,6 +1455,7 @@ class MainWindow(QMainWindow):
         """The object picked on the Capture tab changed ("" = generic): the simulator shows it too."""
         if not hasattr(self, "simulator"):
             return  # (still building the window)
+        self._planet_watch.reset()
         s = self.ctx.settings
         if sync_sim and key and key != s.sim_scene:
             self.simulator.show_scene(key)
@@ -1869,6 +1877,53 @@ class MainWindow(QMainWindow):
         current = self._panel_at(self.tabs.currentIndex())
         return [p for p in self.panels if p is current or p in self._detached or p.always_active]
 
+    # ------------------------------------------------------------------ is the planet still there?
+    _gone_told = False
+    planet_warned_at = -math.inf  # (with a sound)
+
+    def _watch_planet(self, f, raw, now: float) -> None:
+        """Say when the planet is cut off at the edge of the picture, or has left it: on the live view as long as it is so,
+        in the messages, and with a sound while it is recorded. (A mosaic, a flat and the exposure advice are no pictures of
+        a planet to look after.)"""
+        ctx, watch = self.ctx, self._planet_watch
+        if (self.capture.object_type() != "planet" or ctx.flat_dark is not None or self.capture.measuring()
+                or (ctx.mosaic is not None and ctx.mosaic.active)):
+            watch.reset()
+            self._show_alert("")
+            return
+        if not f.roi_sure:
+            return
+        box = f.meta.get("disk_box")
+        # (found on a small copy, 128 px wide: half a pixel of that is the edge. The crop's edge is not one of the sensor's)
+        near = 0.5 * max(f.roi.w, f.roi.h) / 128 if raw is None or raw.roi == f.roi else 0.0
+        sides = None if box is None else sides_cut(box, (f.roi.x, f.roi.y, f.roi.w, f.roi.h), near)
+        what = watch.look(now, sides, (f.exposure_us, f.gain))
+        body = self.capture.body.currentText() if self.capture.body_key() else "The object"
+        at = " and ".join(watch.sides)
+        text = {"cut": f"{body} is cut off at the {at} edge of the picture",
+                "gone": f"{body} has left the picture at the {at} edge" if at else
+                        f"{body} is not seen any more: clouds, or it has left the picture"}.get(watch.state, "")
+        self._show_alert(text)
+        if what in ("cut", "gone"):
+            recording = ctx.engine is not None and ctx.engine.recording
+            if now - self._watch_told.get(what, -math.inf) < (WATCH_AGAIN_RECORDING_S if recording else WATCH_AGAIN_S):
+                return  # (broken clouds: it stands on the live view all the same)
+            self._watch_told[what] = now
+            self._gone_told = what == "gone"
+            if recording:
+                self.planet_warned_at = now
+                self.warn(f"{text}. The recording goes on")
+            else:
+                self.log(f"⚠ {text}")
+        elif what == "back" and self._gone_told:
+            self._gone_told = False
+            self.log(f"{body} is in the picture again")
+
+    def _show_alert(self, text: str) -> None:
+        if self.view.alert != text:
+            self.view.alert = text
+            self.view.update()
+
     # ------------------------------------------------------------------ loops
     def _frame_tick(self) -> None:
         eng = self.ctx.engine
@@ -1888,6 +1943,10 @@ class MainWindow(QMainWindow):
         except Exception:  # noqa: BLE001
             log.exception("stack S/N")
         self.capture.run_auto_exposure(f)
+        try:
+            self._watch_planet(f, raw, now)
+        except Exception:  # noqa: BLE001
+            log.exception("planet watch")
         if self.isMinimized():
             return  # (nobody sees the rest)
         visible = self.visible_panels()

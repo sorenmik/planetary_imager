@@ -259,6 +259,7 @@ src/planetary_imager/
     recording.py          Recording: its queue, limits and writer thread; RecordingFile: one SER file with .csv and .txt
     flat_dark.py          a flat or a dark that matches a recording: the camera set for it, the exposure found, the cover awaited
     snapshot.py           one frame as a PNG file
+    planet_watch.py       is the planet cut off at the edge of the picture, or gone?
     stabilizer.py         software crop + hardware ROI recentring (planet / surface)
     sequencer.py          N frames / T seconds, repeats
     object_memory.py      what each object was last recorded with, per camera and telescope
@@ -2575,6 +2576,7 @@ keeps them away from the real `config/settings.json`):
 | `test_lunar.py` | ephemeris against Meeus, places on the Moon against JPL Horizons, round trips, feature names and outlines, grid, names following a small noisy image; solver (known, turned, blind, refused, near), on simulated cameras, the tracker; the mosaic finding its start |
 | `test_exposure_advice.py` | the detail measure free of noise bias (mono and Bayer), the pixel pairs and band, the planet's box; blur curves of synthetic bursts in slow and fast seeing; shorter advice for a bright target, longer for a faint one; the exposures named as equally good; a camera too slow, no detail; the noise model |
 | `test_stack_meter.py` | the frame log's values (sharpness, position) and rows, a recording writing it; the stack's S/N from all samples of a recording, 0 from noise alone |
+| `test_planet_watch.py` | the planet cut off at an edge, gone, back: told once it has lasted, and not for a wobble, before it was seen or after a new exposure |
 | `test_seeing.py` | motion and seeing as inverses (r0 for 1.5″ on 254 mm), a reading through mount drift with its time scale, none without data, scale or after a jump; long exposures corrected or flagged; the simulator's seeing read back through the engine; no reading behind clouds or without pictures; the trigger's count of good seconds; the look-back buffer starting a file before Record without a gap or a repeated frame, or after the last change of exposure or gain, and its memory cap |
 | `test_weather.py` | Open-Meteo's answer (the fastest level, missing values, refused answers), the hour now and the calmest, the rule of thumb, the position rounded in the request, the Object view's row; the main window asking only when turned on, once, and dropping the forecast when turned off |
 | `test_clock.py` | SNTP against a local fake server: a clock slow, fast and right; refused answers (not synchronised, wrong mode, another request's reply, short); the corrected times in a recording; the main window's warning and correction |

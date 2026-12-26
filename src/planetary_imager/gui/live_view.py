@@ -229,6 +229,7 @@ class LiveView(QWidget):
         self.has_clipped = False  # the shown frame has some
         self.empty_text = ""  # shown while there is no image
         self.said = ""  # see say()
+        self.alert = ""  # stands on the picture for as long as it is so: the planet has left it
         self.night = False  # night mode: its texts in red and the picture dimmed; the colours stay as they are
         self.night_light = 1.0  # how bright the picture is then, 0–1 (on the screen alone: the frames are not touched)
         self.night_red = False  # the picture and the marks in red too (gui/night.py does it)
@@ -572,20 +573,23 @@ class LiveView(QWidget):
         p.drawText(r, Qt.AlignmentFlag.AlignCenter, txt)
 
     def _draw_said(self, p: QPainter) -> None:
-        """What say() was given, at the top in the middle: the corners have the legend, the zoom and the Object view."""
-        if not self.said:
-            return
+        """The alert, and what say() was given, at the top in the middle: the corners have the legend, the zoom and the Object view."""
         p.setFont(QFont(self.font().family(), 13))
         fm = p.fontMetrics()
-        txt = fm.elidedText(self.said, Qt.TextElideMode.ElideRight, self.width() - 40)
-        w, h = fm.horizontalAdvance(txt) + 24, fm.height() + 12
-        r = QRectF((self.width() - w) / 2, 12, w, h)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(0, 0, 0, 190))
-        p.drawRoundedRect(r, 6, 6)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(self._ink(QColor(theme.TEXT)))
-        p.drawText(r, Qt.AlignmentFlag.AlignCenter, txt)
+        y = 12
+        for text, col in ((f"⚠ {self.alert}" if self.alert else "", theme.ORANGE_HI), (self.said, theme.TEXT)):
+            if not text:
+                continue
+            txt = fm.elidedText(text, Qt.TextElideMode.ElideRight, self.width() - 40)
+            w, h = fm.horizontalAdvance(txt) + 24, fm.height() + 12
+            r = QRectF((self.width() - w) / 2, y, w, h)
+            y += h + 4
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(0, 0, 0, 190))
+            p.drawRoundedRect(r, 6, 6)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(self._ink(QColor(col)))
+            p.drawText(r, Qt.AlignmentFlag.AlignCenter, txt)
 
     def _draw_features(self, p: QPainter, o: Overlays) -> None:
         """Feature outlines, labels (no overlaps; the first ones win) and the info callout."""

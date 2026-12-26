@@ -120,7 +120,8 @@ class SequencePanel(Panel):
                          "a recording, and when the exposure, gain or image size changes.")
         tip(self.sound, "The computer's warning sound when a recording has ended by itself: the last capture of a sequence, "
                         "one that failed, or the Moon mosaic. Not when you press Stop.\n"
-                        "Also when lock-on no longer sees the object.")
+                        "Also when the planet leaves the picture or is cut off at its edge during a recording, and when "
+                        "lock-on no longer sees the object.")
         tip(self.lookback, "Start each recording this many seconds before you press Record: the moment of steady "
                            "air that made you press it is in the file. The frames are kept in memory while "
                            "not recording (at most 512 MB: fewer seconds with large frames at a high frame "
