@@ -514,6 +514,15 @@ def test_go_to_does_not_depend_on_the_pulses(app, window, with_mount, monkeypatc
     assert before > 400 and after < (0.01 if aligned else 0.06) * before
 
 
+def test_after_a_goto_the_new_field_is_being_solved(app, window):
+    """The live view said "solved 1798311376 s ago" until the next solve."""
+    from types import SimpleNamespace
+
+    solved = window.moon._solved
+    assert solved(SimpleNamespace(t_solved=0.0)) == "solving the new field"
+    assert solved(SimpleNamespace(t_solved=time.time() - 12.0)) == "solved 12 s ago"
+
+
 def _north_pulses_go_south(window, m):
     """What some ASCOM and INDI mounts do on one side of the pier. The calibration shows it as it is."""
     from dataclasses import replace

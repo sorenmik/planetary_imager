@@ -234,6 +234,11 @@ class MoonPanel(Panel):
         self._stop_tracker()  # a new camera: solve afresh
         self.on_tick()
 
+    @staticmethod
+    def _solved(tr) -> str:
+        """When the last solve was. (t_solved 0: a Go to has ended, and the new field is not solved yet.)"""
+        return f"solved {time.time() - tr.t_solved:.0f} s ago" if tr.t_solved else "solving the new field"
+
     def on_tick(self) -> None:
         eng = self.ctx.engine
         self._margin_shown = self.win.capture.show_margin.isChecked()
@@ -256,7 +261,7 @@ class MoonPanel(Panel):
             txt = f"Plate solve: {tr.status}."
             if fr is not None:
                 txt += (f"\nField centre {where}, {fr.km_per_px:.2f} km/px. "
-                        f"Solved {time.time() - tr.t_solved:.0f} s ago"
+                        f"{self._solved(tr).capitalize()}"
                         + ("; following the image." if tr.tracking else "; lost the field, solving again."))
             off = getattr(tr, "scale_off", None)
             if fr is not None and off is not None:
@@ -361,8 +366,7 @@ class MoonPanel(Panel):
             ov.labels.append((sx, sy, f_.name, col, strong))
         if self.grid.isChecked():
             self._grid_overlay(ov, local, r, s)
-        age = time.time() - tr.t_solved
-        ov.texts.append(f"Moon: {self._field_centre(fr)} · {fr.km_per_px:.2f} km/px · solved {age:.0f} s ago")
+        ov.texts.append(f"Moon: {self._field_centre(fr)} · {fr.km_per_px:.2f} km/px · {self._solved(tr)}")
         if self.info is not None:
             lat, lon, sx, sy, lines, t0 = self.info
             if lat is not None:  # stays on the clicked ground when the field moves
