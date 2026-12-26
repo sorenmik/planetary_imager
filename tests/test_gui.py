@@ -323,6 +323,7 @@ def test_setup_tab_sets_the_image_scale(tmp_path):
         st.barlow.setValue(2.0)
         assert s.barlow == 2.0 and s.effective_focal_mm == 4000.0
         assert stopped and w.moon.tracker is None  # its solve had the old scale: it solves afresh
+        w._tell_scale()  # (a second after the last change)
         assert "Image scale now" in w.logbox.toPlainText()
         assert sky.optics.focal_mm == 4000.0  # the simulator renders the new scale ...
         assert w.ctx.image_scale() == pytest.approx(206.265 * 3.0 * b / 4000.0)  # ... and the app measures it

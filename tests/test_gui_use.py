@@ -1998,6 +1998,29 @@ def test_an_advice_is_forgotten_with_its_object(app, window):
     assert gone()
 
 
+def test_a_typed_focal_length_is_one_message(app, window):
+    """There were two for every digit."""
+    from planetary_imager.control.guiding import Calibration
+
+    window.ctx.calibration = Calibration(np.eye(2) * 0.03)
+    said = lambda: window.logbox.toPlainText()  # noqa: E731
+    focal = window.setup.focal.value()
+    for v in (200, 201, 2010, 2000):
+        window.setup.focal.setValue(v)
+        pump(app, 0.2)
+    assert "Image scale now" not in said()
+    assert pump(app, 5, lambda: "Image scale now" in said())
+    pump(app, 1.5)
+    window.ctx.calibration = None
+    line, = [x for x in said().splitlines() if "mage scale" in x]
+    assert "(2000 mm, 3.75 µm). If it really changed on the telescope (another Barlow), calibrate lock-on again" in line
+    window.setup.focal.setValue(1500)  # and back: nothing has changed
+    window.setup.focal.setValue(2000)
+    pump(app, 1.5)
+    assert said().count("Image scale now") == 1
+    window.setup.focal.setValue(focal)
+
+
 def test_a_measured_barlow_is_done_with_when_it_is_used(app, window):
     from types import SimpleNamespace
 

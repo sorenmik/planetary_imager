@@ -316,6 +316,10 @@ class MainWindow(QMainWindow):
         self.help_btn.clicked.connect(lambda: self.toggle_help())
         self._help = None  # its window, once it has been opened
         self._planet_watch = PlanetWatch()
+        self._scale_timer = QTimer(self)
+        self._scale_timer.setSingleShot(True)
+        self._scale_timer.setInterval(1000)
+        self._scale_timer.timeout.connect(self._tell_scale)
         self._watch_told: dict[str, float] = {}  # "cut" | "gone" -> when it was last said
         tip(self.help_btn, "The user guide, the keyboard shortcuts (F1) and how the program works inside; the version, the "
                            "licence, and the credits (the camera makers' SDKs included, the data and the libraries it "
@@ -1711,11 +1715,22 @@ class MainWindow(QMainWindow):
             return
         self.moon._stop_tracker()  # its last solve has the old scale; it starts again on the next tick
         self.mosaic.plan_changed()
+        if self._scale_told is None:
+            self._scale_told = old
+        self._scale_timer.start()
+
+    _scale_told: float | None = None  # the scale before the changes that are not told yet
+
+    def _tell_scale(self) -> None:
+        """Once the number has been left alone for a second: typing "2500" are four focal lengths."""
+        ctx, s, before = self.ctx, self.ctx.settings, self._scale_told
+        self._scale_told = None
+        if ctx.camera is None or before is None or self._applied_scale is None or abs(self._applied_scale - before) < 1e-9 * before:
+            return
         self.log(f"Image scale now {ctx.image_scale():.3f}\"/px ({s.effective_focal_mm:.0f} mm, "
-                 f"{cam.info.pixel_um:g} µm)")
-        if ctx.calibration is not None:
-            self.log("If the image scale really changed on the telescope (another Barlow), calibrate lock-on "
-                     "again (Mount tab): its calibration is in pixels.")
+                 f"{ctx.camera.info.pixel_um:g} µm)"
+                 + (". If it really changed on the telescope (another Barlow), calibrate lock-on again (Mount tab)"
+                    if ctx.calibration is not None else ""))
 
     def toggle_preview(self, on: bool) -> None:
         eng = self.ctx.engine
