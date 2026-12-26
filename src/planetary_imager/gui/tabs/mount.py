@@ -460,6 +460,9 @@ class MountPanel(Panel):
             return
         s.mount_type = kind
         self.win.apply_mount_type()
+        m = self.ctx.mount
+        if m is not None and m.driven_as_type and m.get_alignment() != kind:
+            self.win.log(f"{m.describe()} is still driven as before: disconnect the mount and connect it again")
         if self.ctx.calibration is not None:
             if self.ctx.lock:
                 self.lock_b.setChecked(False)
@@ -739,6 +742,9 @@ class MountPanel(Panel):
                 or not (self._surface() or DiskSource().position(f) is not None)):
             return
         at, name = self.win.body_view(), self.win.capture.body.currentText()
+        cal, sky = ctx.calibration, ctx.sky_angle
+        # pulses that turn the axes go on moving the picture as measured, wherever the mount thinks it points
+        axes = cal.for_pulses(sky) if cal is not None and sky is not None and sky.axis_pulses else None
         try:
             res = m.points_at(at.ra / 15.0, at.dec)
         except Exception as e:  # noqa: BLE001  (what comes next tells that the mount does not answer)
@@ -747,13 +753,16 @@ class MountPanel(Panel):
         if res is None:
             return
         off, turned = res
-        self.win.log(f"The mount's own position was {off:.0f}° away from {name}, as after turning the telescope by hand. "
-                     f"It counts from {name} now. (Not {name} in the picture? Choose the right object at the top left)")
+        self.win.log(f"The mount's own position was {off:.{0 if off >= 10 else 1}f}° away from {name}, as after turning "
+                     f"the telescope by hand. It counts from {name} now. (Not {name} in the picture? Choose the right "
+                     "object at the top left)")
         ctx.sky_angle.invalidate()
-        ctx.sky_angle.read()
-        cal = ctx.calibration
+        now = ctx.sky_angle.read()
         if cal is not None and not self._cal_restored:  # (one from another night was made with north known)
-            ctx.calibration = replace(cal, J=cal.J * (1, -1) if turned else cal.J, meridian=ctx.sky_angle.meridian)
+            if axes is not None:
+                ctx.calibration = replace(axes, sky_angle=now).in_sky_directions(sky)
+            else:
+                ctx.calibration = replace(cal, J=cal.J * (1, -1) if turned else cal.J, meridian=ctx.sky_angle.meridian)
 
     def mount_key(self) -> str:
         """This mount, for what is remembered about it: its kind, and what it calls itself."""

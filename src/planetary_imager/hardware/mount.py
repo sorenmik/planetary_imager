@@ -60,6 +60,8 @@ class Mount(ABC):
     #: in alt-az mode, do guide pulses turn the axes (N: up, E: down in azimuth)? False: they go north and east on the
     #: sky, as far as is known
     pulses_turn_axes: bool = False
+    #: the mount cannot tell how it is set up, and is driven as the Type on the Mount tab said when it was connected
+    driven_as_type: bool = False
 
     @abstractmethod
     def connect(self) -> None: ...
@@ -110,6 +112,9 @@ class Mount(ABC):
     def get_longitude(self) -> float | None:
         """Site longitude, degrees east positive."""
         return None
+
+    def set_site(self, latitude: float, longitude: float) -> None:
+        """The Mount tab's site has changed (for drivers that work out themselves where the mount points)."""
 
     def get_pier_side(self) -> str | None:
         """'E' or 'W' (German equatorial), None when not known or not a German mount."""

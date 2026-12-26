@@ -971,6 +971,31 @@ def test_the_picked_object_tells_the_mount_where_it_points(app, window, with_mou
     assert len(told) == 3
 
 
+def test_the_position_from_the_object_when_pulses_turn_the_axes(app, window, with_mount, monkeypatch):
+    """An AZ-GTi that did not stand level or to the north. The calibration measured what its pulses do, and they go on
+    doing that. How the sky lies in the picture is worked out from its position, so that changes."""
+    from planetary_imager.control.guiding import Calibration
+
+    p, ctx, m = window.mount_panel, window.ctx, with_mount
+    p.mount_type.setCurrentIndex(p.mount_type.findData("altaz"))
+    right = m.get_radec()
+    place = [((right[0] + 4.0) % 24, right[1] - 15.0)]
+    monkeypatch.setattr(m, "pulses_turn_axes", True, raising=False)
+    monkeypatch.setattr(m, "get_radec", lambda: place[0])
+    monkeypatch.setattr(m, "points_at", lambda ra, dec: place.__setitem__(0, right) or (3.4, False))
+    sky, axes = ctx.sky_angle, np.array([[0.04, 0.01], [-0.01, 0.05]])
+    sky.max_age_s = 0.0
+    assert pump(app, 10, lambda: ctx.engine.latest() is not None)
+    wrong = sky.read()
+    p._calibrated(None, Calibration(axes, wrong).in_sky_directions(sky))
+    assert abs(sky.read() - wrong) > 5 and ctx.calibration.sky_angle == pytest.approx(sky.read(), abs=0.1)
+    assert np.allclose(ctx.calibration.for_pulses(sky).J, axes, rtol=0.02)
+    fresh = Calibration(axes, sky.read()).in_sky_directions(sky)
+    turn = np.degrees(np.arctan2(*ctx.calibration.J[::-1, 1]) - np.arctan2(*fresh.J[::-1, 1]))
+    assert abs((turn + 180) % 360 - 180) < 1
+    assert "3.4° away from Jupiter" in window.logbox.toPlainText()
+
+
 def test_calibration_from_the_other_side_of_the_pier_is_not_used(app, window, with_mount):
     """Yesterday's, with a mount that does not say on which side it is."""
     from datetime import timedelta

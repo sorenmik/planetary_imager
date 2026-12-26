@@ -193,6 +193,37 @@ def test_simulator_protocols_from_the_toolbar(app, tmp_path, protocol):
         w.close()
 
 
+def test_a_sky_watcher_is_driven_as_the_type_says(app, tmp_path):
+    """An AZ-GTi stands level or on a wedge, and cannot tell. A type chosen afterwards counts from the next connect."""
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.main_window import MainWindow
+    from planetary_imager.hardware.synscan import SkyWatcherMount
+    from planetary_imager.hardware.synscan_altaz import SkyWatcherAltAzMount
+
+    s = Settings(out_dir=str(tmp_path), mount_type="altaz")
+    s.mount_params = {"Simulator": {"protocol": "Sky-Watcher"}}
+    w = MainWindow(s)
+    try:
+        w.cam_combo.setCurrentText("Simulator ASI120MC")  # (they share one sky)
+        w.cam_btn.setChecked(True)
+        assert w.ctx.sky is not None
+        w.choose_mount("Simulator")
+        w.mount_btn.setChecked(True)
+        assert type(w.ctx.mount) is SkyWatcherAltAzMount and "AZ-GTi" in w.ctx.mount.describe()
+        ra, dec = w.ctx.sky.mount.true_radec()
+        assert w.ctx.mount.get_radec() == (pytest.approx(ra, abs=0.001), pytest.approx(dec, abs=0.01))
+        tab = w.mount_panel
+        tab.mount_type.setCurrentIndex(tab.mount_type.findData("eq"))
+        assert "is still driven as before: disconnect the mount and connect it again" in w.logbox.toPlainText()
+        w.mount_btn.setChecked(False)
+        w.mount_btn.setChecked(True)
+        assert type(w.ctx.mount) is SkyWatcherMount
+        tab.latitude.setValue(40.0)
+        assert w.ctx.mount.get_latitude() == 40.0
+    finally:
+        w.close()
+
+
 def test_an_arrow_button_says_why_the_mount_does_not_move(app, tmp_path):
     """OnStep does nothing after power-on until it has tracked once, and nobody told the user."""
     from PySide6.QtWidgets import QPushButton

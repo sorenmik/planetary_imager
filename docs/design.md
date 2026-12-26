@@ -210,6 +210,7 @@ src/planetary_imager/
     onstep.py             OnStepMount(Lx200Mount)
     nexstar.py            CelestronMount (NexStar hand-controller protocol)
     synscan.py            SkyWatcherMount (motor-controller protocol, EQMOD's pointing model)
+    synscan_altaz.py      SkyWatcherAltAzMount: the same protocol, azimuth and altitude, steered along the sky from here
     ioptron.py            IoptronMount (iOptron command language v3)
     ascom_common.py       AscomLikeMount: the ITelescope interface, shared by ASCOM and Alpaca
     ascom.py              AscomMount (COM, its own thread), Chooser, installed drivers, Platform installer
@@ -321,7 +322,7 @@ tools/
 | Update check | one request to GitHub, at most once a day | GUI (`Bridge.call`) |
 | Mount connect | connecting a real mount (seconds: INDI starts a server, serial speeds are tried) | GUI (`Bridge.call`) |
 | Mount position | the Mount tab's RA/Dec and tracking state, every half second | the panel reads the last answer |
-| Mount drivers | ASCOM: one thread owns the COM object; Sky-Watcher: GoTo legs, timed pulse ends; INDI: the reader | the driver |
+| Mount drivers | ASCOM: one thread owns the COM object; Sky-Watcher: GoTo legs, timed pulse ends, and for alt-az ones the steering twice a second; INDI: the reader | the driver |
 | Find my mount | one probe per serial port and address, at once (only when asked) | Mount setup, or the toolbar's ⟳ (signal) |
 | Great Red Spot | one request to IMCCE (or Sky & Telescope), at most once a day | GUI (`Bridge.call`) |
 
@@ -427,7 +428,7 @@ maker's driver, which the user installs (the connection window helps).
 | **ZWO AM** (LX200 dialect) | AM3, AM5, AM7 | USB (9600) or WiFi (TCP 4030, 192.168.4.1) | ✅ | `lx200.py ZwoAmMount`. As OnStep, with ZWO's rates (`:R0#`–`:R9#`), status (`:GU#`), park state (`:Gps#`), guide rate (`:Ggr#`) and error codes (`e<n>#`); guide pulses only while tracking. |
 | **Meade LX200** (classic / Autostar) | Meade LX200, LX90, Autostar handsets, LX200-compatible controllers | serial (9600), or a serial-to-network adapter | ✅ | `lx200.py MeadeMount`. Classic commands only: ACK for the alignment mode, `:U#` to high precision, guide pulses as timed `:Mn#`/`:Qn#` moves at the guide rate. No pier side. |
 | **Celestron NexStar** hand-controller protocol | NexStar / NexStar+ / StarSense hand controllers: AVX, CGEM, CGX, CPC, SE, Evolution … | the hand controller's USB or serial port (9600) | ✅ | `nexstar.py`. Binary replies (read by length). Timed guide pulses in the motor controllers (firmware ≥ 6.12), else slow fixed-rate moves. Celestron's WiFi (SkyPortal: an internal protocol) and CPWI go through ASCOM. |
-| **Sky-Watcher motor controller** (EQMOD's protocol) | Sky-Watcher / Orion equatorial mounts: EQ3–EQ8, HEQ5, EQ6-R, AZ-EQ5/6, Star Adventurer GTi | the mount's USB port (115200) or EQDIR cable (9600), PC-direct hand controller, WiFi (UDP 11880) | ✅ | `synscan.py`. The driver keeps EQMOD's pointing model, times pulses itself and runs GoTos in legs. Alt-az models refused (ASCOM / INDI). [Below](#sky-watcher-driver). |
+| **Sky-Watcher motor controller** (EQMOD's protocol) | Sky-Watcher / Orion equatorial mounts: EQ3–EQ8, HEQ5, EQ6-R, AZ-EQ5/6, Star Adventurer GTi; alt-az: AZ-GTi, Virtuoso, GoTo Dobsons | the mount's USB port (115200) or EQDIR cable (9600), PC-direct hand controller, WiFi (UDP 11880) | ✅ | `synscan.py`. The driver keeps EQMOD's pointing model, times pulses itself and runs GoTos in legs. Alt-az models refused (ASCOM / INDI). [Below](#sky-watcher-driver). |
 | **iOptron** command language v3 | CEM26, GEM28, CEM40, GEM45, CEM70, CEM120 (and EC versions) | USB (115200) or WiFi (TCP 8899, 10.10.100.254) | ✅ | `ioptron.py`. Older iOptron mounts (v2 language) are recognised and sent to ASCOM / INDI. |
 | **ASCOM** Telescope (ITelescope) | every mount with an ASCOM driver (Windows) | COM through `pywin32` | ✅ | `ascom.py`. `RightAscension`/`Declination`, `SlewToCoordinatesAsync`, `PulseGuide`, `MoveAxis`, `TrackingRate`, `Tracking`, `SideOfPier`, `SiderealTime`, `Site*`, `AlignmentMode`, `AxisRates`. |
 | **ASCOM Alpaca** | OnStepX and WiFi mounts with Alpaca, ASCOM Remote, OpenAstro AlpacaBridge … | HTTP (any system); UDP 32227 discovery | ✅ | `alpaca.py`. The same interface as ASCOM, over the network. |
@@ -638,6 +639,25 @@ CR; reply `=` + data + CR or `!` + error code. Numbers are hex, **least signific
   background thread runs the legs; `is_slewing()` is true while it runs.
 * **Links**: serial tries 9600 then 115200 (EQDIR cables and hand controllers use the first, built-in USB
   ports the second); WiFi is UDP, one command per datagram, with one retry.
+
+**Alt-az mounts** (`synscan_altaz.py`): the motor controller is the same one and only turns its axes, so the driver has to do
+what the SynScan app does. An AZ-GTi can be both and cannot tell which: `make_mount` takes the class by the *Type* on the
+Mount tab (`Mount.driven_as_type`), and a mount that does not fit is refused with the type to choose.
+
+* **Axes**: azimuth from 0x800000 (north), counting up to the east; altitude from 0x800000 (level), counting up. A
+  controller that was just switched on is set to both. RA and Dec come from there with the Mount tab's site and the
+  computer's clock (no refraction, no model of a tilted tripod).
+* **Following the sky** (`_steer`, twice a second in a thread): both axes get the speed of the sky at that place
+  (`sky_rates`), and what they are off the aim is made up for in about 2 s. The aim is a place on the sky: after a pulse, a
+  button or a stop it is where the telescope points then. A position more than 0.25° off means that somebody turned the
+  telescope by hand (an AZ-GTi has encoders and notices that): it stays there. Below 0.02× an axis stands still.
+* **Pulses and buttons turn the axes** (`pulses_turn_axes`): their speed comes on top of the sky's, and the other axis goes
+  on. N is up, E is down in azimuth, as on an OnStep, so the calibration treats both alike.
+* **The object in the picture** (`points_at`) replaces the position from 0.5° on (20° for the equatorial ones, which are
+  only off when turned by hand): the speeds depend on it, 1° wrong is up to 16″ a minute. What the pulses do in the picture
+  was measured and does not change with that, how the sky lies in it does (`MountPanel.tell_position`).
+* **Disconnecting stops both axes**, which would otherwise go on at their last speed. When the mount does not answer, that
+  is what they do; the thread goes on trying and catches up.
 
 ### iOptron driver
 
@@ -2494,6 +2514,7 @@ keeps them away from the real `config/settings.json`):
 | `test_object_memory.py` | each object's own settings: per camera and telescope, kept only from recordings, back after picking the object, connecting, restarting or changing the Barlow, not during a recording; each camera's own gain and offset |
 | `test_onstep.py`, `test_lx200.py` | OnStep, ZWO AM and Meade drivers ↔ the fake LX200 server in each dialect (parsing, low precision, GoTo, pulses in pieces or as timed moves, tracking, site, pier side, errors) |
 | `test_nexstar.py`, `test_ioptron.py`, `test_synscan.py` | Celestron, iOptron, Sky-Watcher ↔ their fake devices: identify, coordinates, GoTo, pulses in each sky direction (and the fallbacks for old firmware), tracking, moves; Sky-Watcher's model (round trip, home, south), a fresh controller, an AZ-GTi on a wedge, tracking the right way after a fast move, only alt-az refused |
+| `test_synscan_altaz.py` | the Sky-Watcher alt-az driver ↔ the fake controller as an AZ-GTi: azimuth and altitude there and back, following the sky north and south of the equator, a rough set-up, buttons, pulses, GoTo (the short way round), stops, encoders, no answer for a while, standing still after a disconnect, the type that does not fit |
 | `test_cameras.py`, `camera_contract.py` | the same contract on every camera driver (simulator; ZWO, Player One, QHY, SVBONY and ToupTek against fake SDKs; ASCOM, Alpaca and INDI against fake devices): controls, gain in dB, ROI rules, 8/16 bit, Bayer phase after moves; 16-bit alignment, disconnects, the registry and scan, settings migration, the library search order, the SDK store (hash check, unsafe paths), FITS and ImageBytes |
 | `test_camera_live.py` | a stand-in ZWO camera whose frames take as long as their exposure: the window is not held up by a long exposure, no call stops or closes the camera during a read, and frames from before a change of the ROI or exposure are not measured or saved as taken after it |
 | `test_sim_sky.py` | the simulator's quick drawing, one Bayer site at a time, against the full one (planets, moons, a collimation error, 8 and 16 bit, an empty frame); a mono picture is blurred once and stays the same |

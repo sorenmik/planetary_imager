@@ -291,7 +291,7 @@ def test_an_az_gti_on_a_wedge(monkeypatch):
     m, sim, srv = _make(initialised=False, **AZ_GTI)
     try:
         assert m.product == "Sky-Watcher AZ-GTi (motor controller 3.16)" and m.get_alignment() == "eq"
-        assert len(said) == 1 and "driven as an equatorial mount" in said[0]
+        assert len(said) == 1 and "driven as standing on a wedge" in said[0]
         assert m.get_radec()[1] == pytest.approx(90.0, abs=0.01)
         rate = srv.cpr / 86164.1
         for d, axis, sign in (("W", 1, 1), ("E", 1, -1), ("N", 2, None), ("S", 2, None)):

@@ -1211,7 +1211,7 @@ class MainWindow(QMainWindow):
         kind, p = self._mount_selection()
         try:
             m, srv = connections.make_mount(kind, p, guide_rate=s.guide_rate, latitude=s.latitude_deg,
-                                            longitude=s.longitude_deg, sky=ctx.sky)
+                                            longitude=s.longitude_deg, sky=ctx.sky, mount_type=s.mount_type)
         except Exception as e:  # noqa: BLE001
             self._mount_failed(e)
             return
@@ -1286,6 +1286,9 @@ class MainWindow(QMainWindow):
             self.log(f"The mount says it is set up {MOUNT_TYPES[said].lower()}, but the Mount tab says "
                      f"{MOUNT_TYPES[s.mount_type].lower()}: check the Type on the Mount tab (field rotation and "
                      "lock-on depend on it)")
+        if m.driven_as_type and said == "altaz" and not s.site_set and ctx.sky is None:
+            self.log("⚠ This mount is steered along the sky from here, for the place on the Mount tab: enter its latitude "
+                     "and longitude there")
         if m.aligned() is False:
             self.log("⚠ The mount is not aligned yet. Do the alignment on its hand controller first: until then it "
                      "refuses every GoTo, also a mosaic's")
@@ -1573,6 +1576,8 @@ class MainWindow(QMainWindow):
             ctx.sky_angle.invalidate()
         if ctx.sky is not None:
             ctx.sky.mount_type, ctx.sky.latitude, ctx.sky.longitude = s.mount_type, s.latitude_deg, s.longitude_deg
+        if ctx.mount is not None:
+            ctx.mount.set_site(s.latitude_deg, s.longitude_deg)
         if getattr(self, "setup", None) is not None:
             self.setup.show_jet_site()
 

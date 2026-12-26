@@ -57,9 +57,9 @@ KINDS: dict[str, Kind] = {k.name: k for k in [
          "Celestron's WiFi and CPWI are not supported here: use ASCOM for those."),
     Kind("Sky-Watcher", ("serial", "udp"),
          {"link": "serial", "port": "", "baud": 0, "host": "192.168.4.1", "udp_port": 11880},
-         "Sky-Watcher equatorial mounts (EQ3 to EQ8, HEQ5, AZ-EQ5/6, Star Adventurer GTi, AZ-GTi on a wedge): the "
-         "mount's USB port or an EQDIR cable, a hand controller in PC-direct mode, or WiFi (192.168.4.1; the SynScan app "
-         "on this PC: 127.0.0.1)."),
+         "Sky-Watcher equatorial mounts (EQ3 to EQ8, HEQ5, AZ-EQ5/6, Star Adventurer GTi) and alt-az mounts (AZ-GTi, "
+         "Virtuoso, the GoTo Dobsons), as the Type on the Mount tab says: the mount's USB port or an EQDIR cable, a hand "
+         "controller in PC-direct mode, or WiFi (192.168.4.1; the SynScan app on this PC: 127.0.0.1)."),
     Kind("iOptron", ("serial", "tcp"),
          {"link": "serial", "port": "", "baud": 115200, "host": "10.10.100.254", "tcp_port": 8899},
          "iOptron CEM26, GEM28, CEM40, GEM45, CEM70, CEM120: USB, or WiFi (10.10.100.254, port 8899)."),
@@ -180,8 +180,9 @@ def short_label(kind: str, p: dict) -> str:
 
 
 def make_mount(kind: str, p: dict, *, guide_rate: float = 0.5, latitude: float = 56.0, longitude: float = 10.0,
-               sky=None):
-    """(mount, fake_server or None), not yet connected. Raises MountError when the settings are incomplete."""
+               sky=None, mount_type: str = "eq"):
+    """(mount, fake_server or None), not yet connected. Raises MountError when the settings are incomplete.
+    mount_type: the Mount tab's Type, for the mounts that cannot tell how they are set up (Mount.driven_as_type)."""
     if kind == "None":
         raise MountError("choose a mount")
     if kind == "Simulator":
@@ -197,12 +198,11 @@ def make_mount(kind: str, p: dict, *, guide_rate: float = 0.5, latitude: float =
             return cls.serial(p["port"], int(p["baud"]) or None, guide_rate=guide_rate), None
         return cls.tcp(p["host"], int(p["tcp_port"]), guide_rate=guide_rate), None
     if kind == "Sky-Watcher":
-        from .synscan import SkyWatcherMount
-
+        cls = _skywatcher_class(mount_type)
         kw = dict(guide_rate=guide_rate, latitude=latitude, longitude=longitude)
         if link == "serial":
-            return SkyWatcherMount.serial(p["port"], int(p["baud"]) or None, **kw), None
-        return SkyWatcherMount.udp(p["host"], int(p["udp_port"]), **kw), None
+            return cls.serial(p["port"], int(p["baud"]) or None, **kw), None
+        return cls.udp(p["host"], int(p["udp_port"]), **kw), None
     if kind == "ASCOM":
         from .ascom import AscomMount
 
@@ -217,6 +217,16 @@ def make_mount(kind: str, p: dict, *, guide_rate: float = 0.5, latitude: float =
         return IndiMount(p["host"], int(p["port"]), p["device"], p["driver"], p["device_port"],
                          guide_rate=guide_rate), None
     raise MountError(f"unknown mount kind {kind!r}")
+
+
+def _skywatcher_class(mount_type: str):
+    if mount_type == "altaz":
+        from .synscan_altaz import SkyWatcherAltAzMount
+
+        return SkyWatcherAltAzMount
+    from .synscan import SkyWatcherMount
+
+    return SkyWatcherMount
 
 
 def _lx200_class(kind: str):
@@ -267,12 +277,11 @@ def _make_simulated(protocol: str, sky, guide_rate: float):
         srv = FakeIoptronServer(sim)
         return IoptronMount.tcp(srv.host, srv.port, guide_rate=guide_rate), srv.start()
     if protocol == "Sky-Watcher":
-        from .sim.synscan_server import FakeSynScanServer
-        from .synscan import SkyWatcherMount
+        from .sim.synscan_server import AZ_GTI, FakeSynScanServer
 
-        srv = FakeSynScanServer(sim)
-        m = SkyWatcherMount.udp(srv.host, srv.port, guide_rate=guide_rate, latitude=sky.latitude,
-                                longitude=sky.longitude, lst=sky.sidereal_time)
+        srv = FakeSynScanServer(sim, altaz=True, **AZ_GTI) if sky.mount_type == "altaz" else FakeSynScanServer(sim)
+        m = _skywatcher_class(sky.mount_type).udp(srv.host, srv.port, guide_rate=guide_rate, latitude=sky.latitude,
+                                                  longitude=sky.longitude, lst=sky.sidereal_time)
         return m, srv.start()
     if protocol == "Alpaca":
         from .alpaca import AlpacaMount

@@ -20,7 +20,9 @@ from planetary_imager.hardware.onstep import OnStepMount
 from planetary_imager.hardware.sim.camera import SimCamera
 from planetary_imager.hardware.sim.mount import SimMount
 from planetary_imager.hardware.sim.onstep_server import FakeLx200Server, FakeOnStepServer
+from planetary_imager.hardware.sim.synscan_server import AZ_GTI, FakeSynScanServer
 from planetary_imager.hardware.sim.sky import SimSky
+from planetary_imager.hardware.synscan_altaz import SkyWatcherAltAzMount
 from planetary_imager.imaging.moon import SkyOrientation
 
 
@@ -281,10 +283,11 @@ def test_the_simulated_onstep_turns_its_axes_as_the_real_one(direction, ra, dec)
     assert (ra1 - ra0) * 54000 == pytest.approx(ra, abs=4) and (dec1 - dec0) * 3600 == pytest.approx(dec, abs=4)
 
 
-@pytest.mark.parametrize("kind", ["altaz", "eq", "onstep"])
+@pytest.mark.parametrize("kind", ["altaz", "eq", "onstep", "azgti"])
 def test_calibration_follows_the_sky(kind):
     """After field rotation (alt-az) or a meridian flip (eq) the turned calibration matches a new one, and
-    lock-on still brings the planet to the target. onstep: alt-az, and its guide pulses turn the axes."""
+    lock-on still brings the planet to the target. onstep, azgti: alt-az, and their guide pulses turn the axes (the driver
+    of an AZ-GTi also makes it follow the sky)."""
     sky, mount, cam, eng = _rig()
     sky.mount_type = "eq" if kind == "eq" else "altaz"
     srv = None
@@ -293,6 +296,11 @@ def test_calibration_follows_the_sky(kind):
         mount = OnStepMount.tcp(srv.host, srv.port)
         mount.connect()
     _at_hour_angle(sky, -2.5)
+    if kind == "azgti":
+        srv = FakeSynScanServer(mount, altaz=True, **AZ_GTI).start()
+        mount = SkyWatcherAltAzMount.udp(srv.host, srv.port, latitude=sky.latitude, longitude=sky.longitude,
+                                         lst=sky.sidereal_time)
+        mount.connect()
     tap = eng.add_tap(32)
 
     def off_the_sky(c: Calibration) -> np.ndarray:  # degrees, for east and north
@@ -306,6 +314,10 @@ def test_calibration_follows_the_sky(kind):
         assert (off_the_sky(cal) < 3).all()
         if kind != "eq":
             _at_hour_angle(sky, 1.0)  # the field turns by tens of degrees
+            if kind == "azgti":  # (the clock was put on: its axes stand somewhere else now)
+                srv.turned_by_hand()
+                assert mount.points_at(*srv.mount.true_radec())[0] > 20
+                time.sleep(0.6)
         else:
             sky.flip()
         assert abs(cal.turned_by(sa.read())) > 30

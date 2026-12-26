@@ -899,6 +899,7 @@ list's *Other camera…* / *Other mount…*) opens it.
   |---|---|---|
   | OnStep / OnStepX | USB, or WiFi (192.168.0.1, port 9999) | nothing |
   | ZWO AM3 / AM5 / AM7 | USB, or the mount's WiFi (192.168.4.1, port 4030) | nothing |
+  | Sky-Watcher alt-az (AZ-GTi, Virtuoso, the GoTo Dobsons) | the same, with **Type** *Alt-az* on the Mount tab | nothing |
   | Sky-Watcher equatorial (EQ3 to EQ8, HEQ5, AZ-EQ5/6, Star Adventurer GTi, AZ-GTi on a wedge) | the mount's USB port or an EQDIR cable, a SynScan hand controller in PC-direct mode, or WiFi (192.168.4.1; the SynScan app on this computer: 127.0.0.1) | nothing |
   | Celestron | USB or serial at the hand controller (NexStar, NexStar+, StarSense) | nothing |
   | iOptron CEM26, GEM28, CEM40, GEM45, CEM70, CEM120 | USB, or WiFi (10.10.100.254, port 8899) | nothing |
@@ -908,11 +909,17 @@ list's *Other camera…* / *Other mount…*) opens it.
   | any mount with an INDI driver | INDI (Linux; or an INDI server on another computer, also from Windows) | INDI |
 
   * **Sky-Watcher**: connecting a mount that was just switched on sets it up as EQMOD does (the
-    *home* position: counterweight down, pointing at the pole) and starts sidereal tracking. An AZ-GTi is driven as an
-    equatorial mount too: put it on a wedge first. Level on a tripod it needs ASCOM or INDI, and so do the mounts that
-    are only made as alt-az ones (Virtuoso, the GoTo Dobsons).
-    Through the SynScan hand controller: choose *Utility Function → PC Direct Mode* on it first. It then only passes
-    the commands on to the motors, and shows no position of its own.
+    *home* position: counterweight down, pointing at the pole) and starts sidereal tracking.
+  * **Sky-Watcher alt-az** (AZ-GTi, Virtuoso, the GoTo Dobsons): choose **Type** *Alt-az* on the Mount tab, and enter
+    your latitude and longitude there, *before* you connect. Set the mount up level, with the telescope level and pointing
+    north, and switch it on. It need not be exact: choose the planet, bring it into the picture with the arrow buttons and
+    press **Calibrate**, and the mount counts from there. These mounts cannot follow the sky by themselves. The program
+    steers them twice a second, and **stops them when you disconnect** or close it.
+    An **AZ-GTi** can also stand on a wedge as an equatorial mount, and does not say which it is: the *Type* decides.
+    After you change it, disconnect the mount and connect it again. Close the SynScan app first: two programs that steer
+    the same mount get in each other's way.
+  * **SynScan hand controller** (Sky-Watcher): choose *Utility Function → PC Direct Mode* on it first. It then only
+    passes the commands on to the motors, and shows no position of its own.
   * **Celestron**: align the mount with the hand controller first (GoTo needs it). Celestron's WiFi
     (SkyPortal, the Evolution's) and CPWI are reached through ASCOM.
   * **iOptron**: mounts with iOptron's newer command language (the models in the table). Older ones

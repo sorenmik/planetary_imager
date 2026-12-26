@@ -97,7 +97,7 @@ The first release. For Windows (x64), Linux (x64) and Linux on ARM64 (Raspberry 
 - **Moon mosaics** fitted to the sunlit Moon, with automatic slews and tiles placed by matching lunar
   features. Tiles taken behind clouds are found, and taken again with one button.
 - **Mounts without extra software**: OnStep / OnStepX, ZWO AM3/AM5/AM7, Meade LX200 and compatibles,
-  Celestron NexStar hand controllers, Sky-Watcher equatorial mounts (USB, EQDIR cable or WiFi) and
+  Celestron NexStar hand controllers, Sky-Watcher equatorial and alt-az mounts (USB, EQDIR cable or WiFi) and
   iOptron (CEM / GEM), over USB or WiFi, on Windows and Linux.
 - **Every other mount** through **ASCOM** (Windows), **ASCOM Alpaca** (network) or **INDI** (Linux). The
   app downloads and starts the ASCOM Platform installer when asked, opens ASCOM's driver list and its

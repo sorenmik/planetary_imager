@@ -14,8 +14,8 @@ open, or when other software counts from another start. So the app's moves, all 
 Dec motor turns for north changes with the pier side, and that comes from the model too (``_north``). The pier side is not
 reported (it is not known reliably): after a meridian flip done with another program, calibrate the lock-on again.
 
-An AZ-GTi can stand level or on a wedge, and does not say which: it is driven as an equatorial mount. The mounts that
-can only be alt-az (Virtuoso, the GoTo Dobsons) are refused, with a hint to use ASCOM or INDI.
+Alt-az mounts are driven by SkyWatcherAltAzMount (synscan_altaz.py). An AZ-GTi can stand level or on a wedge, and does not
+say which: the Type on the Mount tab decides (connections.make_mount).
 
 Framing: ':' + command + axis ('1' RA, '2' Dec; '3', both, is not understood by all mounts) + data + CR; reply '=' +
 data + CR, or '!' + error code + CR. Numbers are hex, least significant byte first (0x123456 is sent as "563412").
@@ -130,6 +130,10 @@ class _Status:
 class SkyWatcherMount(Mount):
     name = "Sky-Watcher"
     dec_follows_sky = True  # (_north)
+    driven_as_type = True
+
+    def set_site(self, latitude: float, longitude: float) -> None:
+        self._lat, self._lon = latitude, longitude
 
     def __init__(self, transport_factory, guide_rate: float = 0.5, latitude: float = 56.0,
                  longitude: float = 10.0, lst=None) -> None:
@@ -320,10 +324,11 @@ class SkyWatcherMount(Mount):
         if code < ALT_AZ:
             return
         if not self._features() & F_AZ_EQ:
-            raise MountError(f"this Sky-Watcher {model} is an alt-az mount: connect it through ASCOM (the SynScan app's "
-                             "driver) or INDI (skywatcherAltAzMount) instead")
-        tell(f"The {model} does not say how it is set up. It is driven as an equatorial mount: on a wedge, with its "
-             "first axis pointing at the pole", key="skywatcher type")
+            raise MountError(f"this Sky-Watcher {model} is an alt-az mount, but the Mount tab says Equatorial: choose "
+                             "Type: Alt-az there, and connect again")
+        tell(f"The {model} does not say how it is set up. The Mount tab says Equatorial, so it is driven as standing on a "
+             "wedge, with its first axis pointing at the pole. Does it stand level on a tripod? Then choose Type: Alt-az "
+             "there, and connect again", key="skywatcher type")
 
     def _identify(self) -> None:
         v = dec_le(self.command("e", 1))
@@ -342,19 +347,24 @@ class SkyWatcherMount(Mount):
             except MountError:
                 self.high_ratio[i] = 1
         self.product = f"Sky-Watcher {model} (motor controller {fw})"
-        s1, s2 = self._status(1), self._status(2)
-        if not (s1.init_done and s2.init_done):
-            # a fresh controller: the mount is at home (counterweight down, at the pole), as EQMOD sets it up
+        if not (self._status(1).init_done and self._status(2).init_done):  # a fresh controller: it stands at home
             for axis in (1, 2):
                 if self._status(axis).running:
                     self._stop_wait(axis)
-            self.command("E", 1, enc24(HOME))
-            self.command("E", 2, enc24(HOME + self.cpr[1] // 4))
+            for axis, at in enumerate(self._home(), 1):
+                self.command("E", axis, enc24(at))
             for axis in (1, 2):  # (one by one: an AZ-GTi refuses "both", '3')
                 self.command("F", axis)
-            log.info("%s: set up at the home position (counterweight down, pointing at the pole)", self.product)
-            s1 = self._status(1)
-        if not s1.running:
+            log.info("%s: set up at the home position", self.product)
+        self._begin()
+
+    def _home(self) -> tuple[int, int]:
+        """Where the axes are right after power-on: counterweight down, pointing at the pole (as EQMOD has it)."""
+        return HOME, HOME + self.cpr[1] // 4
+
+    def _begin(self) -> None:
+        """Connected: track the sky, unless it does so already."""
+        if not self._status(1).running:
             self._tracking = True
             self._track()
             log.info("%s: sidereal tracking started", self.product)
