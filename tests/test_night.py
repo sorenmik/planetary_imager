@@ -22,7 +22,8 @@ from planetary_imager.hardware.camera import Frame, Roi  # noqa: E402
 @pytest.fixture
 def app():
     app = QApplication.instance() or QApplication([])
-    theme.apply(app)
+    if app.styleSheet() != theme.stylesheet():  # (Qt restyles every window that earlier tests left: a minute each time)
+        theme.apply(app)
     return app
 
 
