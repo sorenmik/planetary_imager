@@ -113,11 +113,40 @@ def test_connect_in_the_background_and_tracking_switch(app, tmp_path):
         mp.track_on.click()
         assert sim.tracking is False
         w.mount_btn.setChecked(False)
-        assert w.ctx.mount is None and not srv.connected
-        assert not mp.track_on.isEnabled()
+        assert w.ctx.mount is None and not mp.track_on.isEnabled()
+        assert pump(app, 20, lambda: w.mount_btn.text() == "Connect mount") and not srv.connected
     finally:
         w.close()
         srv.close()
+
+
+def test_disconnecting_does_not_hold_up_the_window(app, tmp_path):
+    """A Sky-Watcher in the middle of a GoTo slows down, stands still and tracks again before the link is closed: the
+    window stood still for up to 5 s."""
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.main_window import MainWindow
+
+    s = Settings(out_dir=str(tmp_path))
+    s.mount_params = {"Simulator": {"protocol": "Sky-Watcher"}}
+    w = MainWindow(s)
+    try:
+        w.cam_combo.setCurrentText("Simulator ASI120MC")
+        w.cam_btn.setChecked(True)
+        w.choose_mount("Simulator")
+        w.mount_btn.setChecked(True)
+        m, srv = w.ctx.mount, w.ctx.fake_server
+        m.goto_offset(3 * 3600, 0)
+        assert pump(app, 10, lambda: srv.axes[1].fast)
+        disconnect, ended = m.disconnect, []
+        m.disconnect = lambda: (time.sleep(1.0), disconnect(), ended.append(1))
+        t = time.monotonic()
+        w.mount_btn.setChecked(False)
+        assert time.monotonic() - t < 0.8 and not ended and w.ctx.mount is None
+        assert w.mount_btn.text() == "Disconnecting…"
+        w.close()  # the program does not end before the mount is let go
+        assert ended and srv.axes[1].tracking_mode and not srv.axes[1].fast
+    finally:
+        w.close()
 
 
 def test_a_lost_lock_is_told_with_a_sound(app, tmp_path, monkeypatch):
@@ -252,7 +281,9 @@ def test_a_sky_watcher_is_driven_as_the_type_says(app, tmp_path):
         tab.mount_type.setCurrentIndex(tab.mount_type.findData("eq"))
         assert "is still driven as before: disconnect the mount and connect it again" in w.logbox.toPlainText()
         w.mount_btn.setChecked(False)
-        w.mount_btn.setChecked(True)
+        w.mount_btn.setChecked(True)  # (at once: it is connected as soon as the old link is closed)
+        assert w.mount_btn.text() == "Connecting…" and w.ctx.mount is None
+        assert pump(app, 30, lambda: w.ctx.mount is not None)
         assert type(w.ctx.mount) is SkyWatcherMount
         tab.latitude.setValue(40.0)
         assert w.ctx.mount.get_latitude() == 40.0

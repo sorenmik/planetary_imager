@@ -198,11 +198,14 @@ def test_plan_of_the_mosaic_only_while_it_shows(app, make_window, monkeypatch):
     monkeypatch.setattr(w.mosaic, "update_plan", lambda: plans.append(1))
     w.mosaic._last_estimate = -100.0
     w.mosaic.on_tick()
+    w.mosaic.plan_changed()  # (another focal length: it held up the window for every digit)
     assert not plans
     w.tabs.setCurrentWidget(w._scroll[w.mosaic])
+    assert len(plans) == 1
     w.mosaic._last_estimate = -100.0
     w.mosaic.on_tick()
-    assert plans
+    w.mosaic.plan_changed()
+    assert len(plans) == 3
 
 
 def test_minimised_window_draws_nothing_but_keeps_the_exposure(app, make_window, monkeypatch):

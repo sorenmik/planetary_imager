@@ -127,15 +127,18 @@ class SurfaceSource(PositionSource):
 
 def average_position(tap: FrameTap, src: PositionSource, seconds: float = 0.6, min_frames: int = 3,
                      timeout: float = 10.0,
-                     on_point: Callable[[Frame, tuple[float, float]], None] | None = None) -> tuple[float, float] | None:
+                     on_point: Callable[[Frame, tuple[float, float]], None] | None = None,
+                     stop: threading.Event | None = None) -> tuple[float, float] | None:
     """Median position of the object over the frames exposed in the next `seconds`. on_point: called with
-    every frame's own position (e.g. for a live error plot)."""
+    every frame's own position (e.g. for a live error plot). stop: give up at once (None)."""
     since = time.time()
     tap.clear()
     pts = []
     t0 = time.monotonic()
     while time.monotonic() - t0 < timeout:
-        f = tap.get(timeout=1.0)
+        f = tap.get(timeout=1.0 if stop is None else 0.1)
+        if stop is not None and stop.is_set():
+            return None
         if f is None or f.exposure_start < since or not f.roi_sure:  # skip frames exposed before/while moving
             continue
         p = src.position(f)
@@ -322,7 +325,7 @@ def calibrate(mount: Mount, tap: FrameTap, src: PositionSource, step_ms: int = 1
 
     def where(missing: str = "object lost during calibration") -> tuple[np.ndarray, float]:
         times: list[float] = []
-        p = average_position(tap, src, seconds=0.4, on_point=lambda f, _p: times.append(f.exposure_start))
+        p = average_position(tap, src, seconds=0.4, on_point=lambda f, _p: times.append(f.exposure_start), stop=stop)
         if p is None:
             raise CalibrationError("stopped" if stop.is_set() else missing)
         return np.array(p), float(np.median(times))
@@ -582,7 +585,9 @@ class LockOn:
             while not self._stop.is_set():
                 self._new_aim = False
                 p = average_position(tap, self.src, seconds=self.s.interval_s, timeout=self.s.interval_s * 3,
-                                     on_point=self._record)
+                                     on_point=self._record, stop=self._stop)
+                if self._stop.is_set():
+                    break
                 if self._new_aim:  # (another spot was clicked meanwhile)
                     continue
                 if p is None:

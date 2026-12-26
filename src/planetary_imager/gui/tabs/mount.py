@@ -294,9 +294,18 @@ class MountPanel(Panel):
 
     def stop_everything(self, wait: bool = False) -> None:
         """Stop the mount and everything in the program that moves it. `wait`: until all of it has ended."""
-        m = self.ctx.mount
-        if m is None:
+        if self.ctx.mount is None:
             return
+        finish = self.halt_all()
+        if wait:
+            finish()
+        else:  # (a mosaic in the middle of a plate solve needs seconds: not in the window's thread)
+            threading.Thread(target=finish, name="mount-stop", daemon=True).start()
+
+    def halt_all(self):
+        """Stop the connected mount now, and tell everything that moves it to stop. Returns a function that waits until all of
+        it has ended: it can take seconds, so it is not for the window's thread."""
+        m = self.ctx.mount
         lock, mosaic, movers = self.ctx.lock, self.ctx.mosaic, []
         # first nothing new may be sent, then the mount stops
         self._cal_stop.set()
@@ -324,11 +333,8 @@ class MountPanel(Panel):
                 self.win.log_threadsafe(f"⚠ The mount did not confirm the stop: {err}. If it still moves, switch off "
                                         "its power.")
 
-        if wait:
-            finish()
-        else:  # (a mosaic in the middle of a plate solve needs seconds: not in the window's thread)
-            threading.Thread(target=finish, name="mount-stop", daemon=True).start()
         self.win.log("Mount stopped")
+        return finish
 
     def _track(self, rate: str) -> bool:
         m = self.ctx.mount

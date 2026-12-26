@@ -322,6 +322,7 @@ tools/
 | Simulator scene | draws the planet again when it has turned (about every minute for Jupiter) | `SimSky` (lock) |
 | Update check | one request to GitHub, at most once a day | GUI (`Bridge.call`) |
 | Mount connect | connecting a real mount (seconds: INDI starts a server, serial speeds are tried) | GUI (`Bridge.call`) |
+| Mount disconnect | the mount has been told to stop: waits until it stands still and tracks, and closes the link. Closing the program waits for it | GUI (`Bridge.call`) |
 | Mount position | the Mount tab's RA/Dec and tracking state, every half second | the panel reads the last answer |
 | Mount drivers | ASCOM: one thread owns the COM object; Sky-Watcher: GoTo legs, timed pulse ends, and for alt-az ones the steering twice a second; INDI: the reader | the driver |
 | Find my mount | one probe per serial port and address, at once (only when asked) | Mount setup, or the toolbar's ⟳ (signal) |

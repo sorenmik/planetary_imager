@@ -1224,19 +1224,22 @@ class MainWindow(QMainWindow):
     def toggle_mount(self, on: bool) -> None:
         ctx, s = self.ctx, self.ctx.settings
         if not on:
+            if self._mount_leaving is not None:
+                self.mount_btn.setText("Disconnecting…")
             self._mount_connecting = None  # a connect still running is dropped when it finishes
-            if ctx.mount:
-                self.mount_panel.stop_everything(wait=True)  # (else a move goes on after the link is closed)
-                try:
-                    ctx.mount.disconnect()
-                except Exception:  # noqa: BLE001
-                    pass
-            if ctx.fake_server:
-                ctx.fake_server.close()
+            m, srv = ctx.mount, ctx.fake_server
+            ended = self.mount_panel.halt_all() if m else None  # (it stops now, whatever else takes its time)
             ctx.mount = ctx.fake_server = ctx.calibration = ctx.sky_angle = None
             self.mount_panel.forget_calibration_display()
             self.mount_panel.mount_connected(None)
-            self.mount_btn.setText("Connect mount")
+            if m:
+                self.mount_btn.setText("Connect mount")
+                self._let_go_of_mount(m, srv, ended)
+            elif self._mount_leaving is None:
+                self.mount_btn.setText("Connect mount")
+            return
+        if self._mount_leaving is not None:  # (it is connected as soon as it is free, see _let_go_of_mount)
+            self.mount_btn.setText("Connecting…")
             return
         from ..hardware import connections
 
@@ -1275,6 +1278,39 @@ class MainWindow(QMainWindow):
                     log.exception("closing")
 
         threading.Thread(target=run, daemon=True, name="mount-connect").start()
+
+    _mount_leaving: threading.Thread | None = None  # it waits until the mount stands still, and closes the link
+
+    def _let_go_of_mount(self, m: Mount, srv, ended) -> None:
+        """Close the link once everything that moved the mount has ended (else a move goes on without the program). A real
+        one takes its time: a Sky-Watcher slows down, stands still and is told to track again. Connecting waits for that."""
+        from ..hardware.sim.mount import SimMount
+
+        def run() -> None:
+            ended()
+            try:
+                m.disconnect()
+            except Exception:  # noqa: BLE001
+                log.exception("disconnecting the mount")
+            if srv:
+                srv.close()
+
+        def work() -> None:
+            run()
+            self.bridge.post(done)
+
+        def done() -> None:
+            self._mount_leaving = None
+            self.mount_btn.setText("Connect mount")
+            if self.mount_btn.isChecked():
+                self.toggle_mount(True)
+
+        if isinstance(m, SimMount):  # all on this computer: at once
+            run()
+            return
+        self.mount_btn.setText("Disconnecting…")
+        self._mount_leaving = threading.Thread(target=work, daemon=True, name="mount-disconnect")
+        self._mount_leaving.start()
 
     def _mount_connect_done(self, token, kind, p, m, srv, err) -> None:
         if token is not self._mount_connecting:  # given up meanwhile (Disconnect pressed)
@@ -1653,7 +1689,7 @@ class MainWindow(QMainWindow):
         if quiet or old is None or abs(new - old) < 1e-9 * old:
             return
         self.moon._stop_tracker()  # its last solve has the old scale; it starts again on the next tick
-        self.mosaic.update_plan()
+        self.mosaic.plan_changed()
         self.log(f"Image scale now {ctx.image_scale():.3f}\"/px ({s.effective_focal_mm:.0f} mm, "
                  f"{cam.info.pixel_um:g} µm)")
         if ctx.calibration is not None:
@@ -2018,6 +2054,8 @@ class MainWindow(QMainWindow):
         steps += [x.close for x in (ctx.camera,) if x]
         steps += [x.disconnect for x in (ctx.mount,) if x]
         steps += [x.close for x in (ctx.fake_server,) if x]
+        if self._mount_leaving is not None:  # (a mount that was disconnected a moment ago may still slow down)
+            steps.append(lambda t=self._mount_leaving: t.join(30.0))
         for step in steps + [self.save_settings]:
             try:
                 step()

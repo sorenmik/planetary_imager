@@ -224,6 +224,20 @@ def test_lock_on_lets_go_before_the_object_is_gone():
         eng.stop()
 
 
+def test_lock_on_stops_at_once():
+    """Unlock held up the window until the average of a second was full."""
+    sky, m, cam, eng = _rig("jupiter", Roi(1228, 800, 640, 480))
+    lock = LockOn(eng, m, Calibration(np.eye(2) * 0.05), DiskSource(), (1548, 1040), LockSettings(interval_s=5.0))
+    lock.start()
+    try:
+        time.sleep(0.5)
+        t = time.monotonic()
+        lock.stop()
+        assert time.monotonic() - t < 0.6 and not lock.active and not lock.history
+    finally:
+        eng.stop()
+
+
 def test_lock_on_waits_behind_clouds():
     """At a high gain it followed the noise: errors of 200 px, and the mount moved."""
     sky, m, cam, eng = _rig("jupiter", Roi(1228, 800, 640, 480))

@@ -285,7 +285,7 @@ class SimulatorPanel(Panel):
             sky.set_time(self._sim_when)
         if self.ctx.sky_angle is not None:
             self.ctx.sky_angle.invalidate()
-        self.win.mosaic.update_plan()
+        self.win.mosaic.plan_changed()
         self.win.object_view_changed()
 
     def _filter(self, _=None) -> None:

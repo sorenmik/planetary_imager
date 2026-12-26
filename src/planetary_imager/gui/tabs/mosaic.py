@@ -135,7 +135,6 @@ class MosaicPanel(Panel):
                       "the Moon (dashed: the last solved one, e.g. while the mount moves), and the path it "
                       "took since the start (circle).")
         tip(self.logbox, "Mosaic progress: each tile's position, match quality and file.")
-        self.update_plan()
 
     # ------------------------------------------------------------------ planning
     def _phase(self):
@@ -213,6 +212,20 @@ class MosaicPanel(Panel):
         i = int(np.argmax(peaks))
         return i, float(peaks[i] / np.median(peaks[peaks > 0]))
 
+    _plan_due = True  # the plan is of something else than what is set now
+
+    def plan_changed(self) -> None:
+        """The telescope, the camera or the time changed. A plan is up to half a second of work in the window's thread, so
+        it is made when the tab is seen."""
+        self._plan_due = True
+        if self.isVisible():
+            self.update_plan()
+
+    def showEvent(self, e) -> None:  # noqa: N802
+        super().showEvent(e)
+        if self._plan_due:
+            self.update_plan()
+
     def update_plan(self) -> None:
         from ...control.mosaic import estimate, plan_mosaic
         from ..moon_map import fmt_bytes, fmt_duration
@@ -225,6 +238,7 @@ class MosaicPanel(Panel):
         run = self.ctx.mosaic
         if run is not None and run.active:
             return  # the running mosaic owns the map and the stats
+        self._plan_due = False
         orient, source = self._orientation_guess()
         sky = self.ctx.sky
         now = sky.now().astimezone() if sky is not None else datetime.now().astimezone()
@@ -271,7 +285,7 @@ class MosaicPanel(Panel):
         self.map.set_live(None, None)
 
     def on_connected(self) -> None:
-        self.update_plan()
+        self.plan_changed()
 
     def _log(self, msg: str) -> None:
         def show() -> None:
