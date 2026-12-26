@@ -39,7 +39,7 @@ class FakeSynScanServer:
         self.cpr, self.tmr, self.high_ratio = cpr, tmr, high_ratio
         self.goto_deg_s = goto_deg_s
         self.south = (mount.get_latitude() or 0.0) < 0
-        self.init_done = initialised
+        self.init_done = [initialised, initialised]
         # encoder counts that point where the simulated mount points
         ra, dec = mount.get_radec()
         s_ra, s_dec = model_steps(ra, dec, mount.get_pier_side() or "W", cpr, cpr, self._lst(), self.south)
@@ -141,10 +141,9 @@ class FakeSynScanServer:
                 return "!3\r"
 
     def _handle(self, cmd: str, ch: str, data: str) -> str:
-        if ch not in "123":
-            return "!3\r"
-        axes = [self.axes[1], self.axes[2]] if ch == "3" else [self.axes[int(ch)]]
-        ax = axes[0]
+        if ch not in "12":  # (an AZ-GTi does not know '3', for both axes, though the protocol has it)
+            return "!0\r"
+        ax = self.axes[int(ch)]
         ok = "=\r"
         if cmd == "e":
             return f"={0x03:02X}{0x10:02X}{self.mount_code:02X}\r"  # firmware 3.16
@@ -159,50 +158,44 @@ class FakeSynScanServer:
         if cmd == "f":
             d1 = (1 if ax.tracking_mode else 0) | (2 if ax.ccw else 0) | (4 if ax.fast else 0)
             d2 = 1 if ax.running else 0
-            d3 = 1 if self.init_done else 0
+            d3 = 1 if self.init_done[int(ch) - 1] else 0
             return f"={d1:X}{d2:X}{d3:X}\r"
         if cmd == "F":
-            self.init_done = True
+            self.init_done[int(ch) - 1] = True
             return ok
         if cmd == "E":
-            if any(a.running for a in axes):
+            if ax.running:
                 return "!2\r"
-            for a in axes:  # (only the count changes, not the telescope)
-                new = float(dec_le(data))
-                self.by_hand[0 if a is self.axes[1] else 1] += a.pos - new
-                a.pos = new
+            new = float(dec_le(data))  # (only the count changes, not the telescope)
+            self.by_hand[int(ch) - 1] += ax.pos - new
+            ax.pos = new
             return ok
         if cmd == "G":
-            if any(a.running for a in axes):
+            if ax.running:
                 return "!2\r"
             if len(data) != 2:
                 return "!1\r"
             m, d = int(data[0], 16), int(data[1], 16)
-            for a in axes:
-                a.tracking_mode = bool(m & 1)
-                a.fast = bool(m & 2) if a.tracking_mode else not (m & 2)
-                a.ccw = bool(d & 1)
+            ax.tracking_mode = bool(m & 1)
+            ax.fast = bool(m & 2) if ax.tracking_mode else not (m & 2)
+            ax.ccw = bool(d & 1)
             return ok
         if cmd == "I":
-            if any(a.running and a.fast for a in axes):
+            if ax.running and ax.fast:
                 return "!2\r"
-            for a in axes:
-                a.period = dec_le(data)
+            ax.period = dec_le(data)
             return ok
         if cmd == "H":
-            for a in axes:
-                a.increment = dec_le(data)
+            ax.increment = dec_le(data)
             return ok
         if cmd in ("M", "P"):
             return ok
         if cmd == "J":
-            for a in axes:
-                if not a.tracking_mode:
-                    a.left = float(a.increment)
-                a.running = True
+            if not ax.tracking_mode:
+                ax.left = float(ax.increment)
+            ax.running = True
             return ok
         if cmd in ("K", "L"):
-            for a in axes:
-                a.running, a.tracking_mode = False, True
+            ax.running, ax.tracking_mode = False, True
             return ok
         return "!0\r"

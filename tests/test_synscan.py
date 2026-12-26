@@ -88,7 +88,7 @@ def test_connect_tracks_and_matches_the_sky(sw):
 def test_fresh_controller_is_set_up_at_home():
     m, sim, srv = _make(initialised=False)
     try:
-        assert srv.init_done
+        assert srv.init_done == [True, True]
         assert srv.axes[2].pos == pytest.approx(HOME + srv.cpr / 4, abs=2)
         assert m.get_radec()[1] == pytest.approx(90.0, abs=0.01)
     finally:

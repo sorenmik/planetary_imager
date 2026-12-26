@@ -17,8 +17,8 @@ reported (it is not known reliably): after a meridian flip done with another pro
 Equatorial mounts only: the alt-az ones (AZ-GTi in alt-az mode, Virtuoso, SynScan alt-az) are refused, with a
 hint to use ASCOM or INDI.
 
-Framing: ':' + command + axis ('1' RA, '2' Dec, '3' both) + data + CR; reply '=' + data + CR, or '!' + error
-code + CR. Numbers are hex, least significant byte first (0x123456 is sent as "563412").
+Framing: ':' + command + axis ('1' RA, '2' Dec; '3', both, is not understood by all mounts) + data + CR; reply '=' +
+data + CR, or '!' + error code + CR. Numbers are hex, least significant byte first (0x123456 is sent as "563412").
 """
 from __future__ import annotations
 
@@ -299,7 +299,8 @@ class SkyWatcherMount(Mount):
                     self._stop_wait(axis)
             self.command("E", 1, enc24(HOME))
             self.command("E", 2, enc24(HOME + self.cpr[1] // 4))
-            self.command("F", 3)
+            for axis in (1, 2):  # (one by one: an AZ-GTi refuses "both", '3')
+                self.command("F", axis)
             log.info("%s: set up at the home position (counterweight down, pointing at the pole)", self.product)
             s1 = self._status(1)
         if not s1.running:
