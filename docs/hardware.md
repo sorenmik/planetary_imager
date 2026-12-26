@@ -9,7 +9,7 @@ What the program supports, and what has been tried on real equipment so far.
 | Supported | How it connects | Tested inside the house | Tested under the stars |
 |---|---|---|---|
 | **Cameras** | | | |
-| ZWO ASI | USB | ✅ ASI178MC, on Windows ([details](#zwo-asi178mc-inside-the-house))<br>✅ ASI120MM Mini, on Windows ([details](#zwo-asi120mm-mini-inside-the-house))<br>✅ ASI533MC Pro, on Windows ([details](#zwo-asi533mc-pro-inside-the-house)) | – |
+| ZWO ASI | USB | ✅ ASI178MC, on Windows ([details](#zwo-asi178mc-inside-the-house))<br>✅ ASI120MM Mini, on Windows ([details](#zwo-asi120mm-mini-inside-the-house))<br>✅ ASI120MC, on Windows, best in 8 bit ([details](#zwo-asi120mc-inside-the-house))<br>✅ ASI533MC Pro, on Windows ([details](#zwo-asi533mc-pro-inside-the-house)) | – |
 | Player One | USB | – | – |
 | QHYCCD | USB | – | – |
 | SVBONY | USB | – | – |
@@ -69,6 +69,36 @@ and Linux.
 
 Not tried yet: a picture through a lens or telescope, dim light, pulling the cable, the window with this camera, and
 Linux.
+
+## ZWO ASI120MC, inside the house
+
+26 December 2026, the first ASI120 for colour, a USB 2 camera, on Windows 11 and with a lens. Tested in the same way as
+the ASI178MC.
+
+| Tested | Result |
+|---|---|
+| Pictures in 8 and 16 bit, and with binning 1 and 2 | ✅ In 16 bit not at every size, see below |
+| Colours, through the lens | ✅ |
+| Exposure, 5 to 80 ms | ✅ The brightness follows within 3 % |
+| Gain, over its whole range | ✅ 30.4 dB, less per step near the top. The program knows it |
+| Offset, white balance, USB bandwidth, high speed | ✅ |
+| Moving the region of interest while streaming | ✅ It lands where the program says, compared in the picture itself |
+| **Auto once**, from a burnt-out and from a black picture | ✅ Done in 1 to 3 s |
+| Keeping an object in the middle | ✅ It found a lit globe in the room and centred it |
+| Recording for 4 s | ✅ No frame lost: 14 a second with the full sensor (1280 × 960), 45 at 640 × 480 (23 in 16 bit) |
+| Quick changes of exposure and size, up to 50 ms | ✅ 76 rounds |
+
+* **Long exposures can lock the camera up**: with 0.5 s running, the exposure changed twice at once and then a new
+  size, and it sent no more pictures. Only unplugging it helped. Between 50 ms and 0.5 s is not measured.
+* **In 16 bit it loses many pictures** at 320 × 240, most of them at 12 to 40 ms, and with the full sensor from 100 ms.
+  At 640 × 480 and 400 × 320 it loses none, and in 8 bit none at any size tried.
+* At 320 × 240 and 16 ms (in 16 bit also 18 ms) ZWO's library hangs. The program starts the pictures again by itself
+  after about 2 s, with a slightly longer exposure, and says so.
+* High speed with the USB bandwidth at 80 % gives 91 frames a second at 640 × 480 and 27 with the full sensor. At 90 %
+  or more it loses frames.
+* With another cable in another USB port, Windows did not recognise this camera at all.
+
+Not tried yet: a telescope, pulling the cable, the window with this camera, and Linux.
 
 ## ZWO ASI533MC Pro, inside the house
 
