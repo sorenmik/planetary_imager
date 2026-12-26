@@ -9,7 +9,7 @@ What the program supports, and what has been tried on real equipment so far.
 | Supported | How it connects | Tested inside the house | Tested under the stars |
 |---|---|---|---|
 | **Cameras** | | | |
-| ZWO ASI | USB | ✅ On Windows: ASI178MC ([details](#zwo-asi178mc-inside-the-house)), ASI120MM Mini ([details](#zwo-asi120mm-mini-inside-the-house)) | – |
+| ZWO ASI | USB | ✅ ASI178MC, on Windows ([details](#zwo-asi178mc-inside-the-house))<br>✅ ASI120MM Mini, on Windows ([details](#zwo-asi120mm-mini-inside-the-house)) | – |
 | Player One | USB | – | – |
 | QHYCCD | USB | – | – |
 | SVBONY | USB | – | – |
