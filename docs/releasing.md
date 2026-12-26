@@ -33,7 +33,7 @@ If the draft is no good, delete it and its tag (`git push --delete origin v0.2.0
 the problem and run step 2 again. After publishing, fix it in a new version instead.
 
 To try the builds without a release: *Actions → Release → Run workflow*; the archives are at the bottom of
-the run's page for 7 days.
+the run's page for 7 days, the same files as in a release (not inside another zip).
 
 The build also makes the Moon maps (21 MB, from 115 MB downloaded from NASA; `scripts/make_moon_maps.py`), on GitHub
 in a job of their own. The tests there use them too. If NASA's server does not answer, run that job again.

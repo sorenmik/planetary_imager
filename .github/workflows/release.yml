@@ -122,12 +122,13 @@ jobs:
           mkdir "$RUNNER_TEMP/try"
           tar -xzf dist/planetary-imager-*.tar.gz -C "$RUNNER_TEMP/try"
           QT_QPA_PLATFORM=xcb xvfb-run -a "$RUNNER_TEMP"/try/*/planetary-imager --smoke-test
+      # as it is, under its own name: otherwise GitHub puts the archive in another zip
       - uses: actions/upload-artifact@v7
         with:
-          name: planetary-imager-${{ runner.os }}-${{ runner.arch }}
           path: |
             dist/planetary-imager-*.zip
             dist/planetary-imager-*.tar.gz
+          archive: false
           if-no-files-found: error
           retention-days: 7
 
@@ -145,6 +146,7 @@ jobs:
           path: built
           pattern: planetary-imager-*  # (not the Moon maps)
           merge-multiple: true
+          skip-decompress: true  # the Windows archive is a zip, and would be unpacked
       - name: Create the draft
         env:
           GH_TOKEN: ${{ github.token }}
