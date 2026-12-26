@@ -302,6 +302,10 @@ class SimulatorPanel(Panel):
         self.scene.blockSignals(False)
 
     def _scene(self, name: str) -> None:
+        if why := self.win.capture.object_locked():
+            self.win.log(f"Scene not changed: {why}")
+            self.show_scene(self.ctx.settings.sim_scene)
+            return
         sky = self.ctx.sky
         self.ctx.settings.sim_scene = name
         if sky is not None:

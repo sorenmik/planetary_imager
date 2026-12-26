@@ -1053,8 +1053,9 @@ telescope (effective focal length and aperture, the same up to a ratio of 1.10).
   that they were good; values used for finding or focusing never get in, nor those of a recording in which nothing
   was seen (clouds). A Moon mosaic's tiles count for the Moon.
 * *Read* by `CapturePanel._recall` when the object changes, a camera connects, or the Setup tab's telescope has
-  been left alone for a second and is another one. While something records or a sequence runs it waits for the end
-  (`_busy`); while a capture waits for good seeing it does not, because that capture follows the object picked.
+  been left alone for a second and is another one. While something records or a sequence runs, another telescope waits for
+  the end (`_busy`), and another object cannot be picked (`object_locked`; nor another scene of the simulator): the files
+  are named after one. While a capture waits for good seeing it can, because that capture follows the object picked.
 * Without a memory for this telescope, the newest one with this camera is the start when an object is picked. When
   only the telescope changed, the values set now stay. Both messages ask for *Auto once*.
 * Using a measured Barlow factor loads nothing (`same_telescope`): the picture has not changed.

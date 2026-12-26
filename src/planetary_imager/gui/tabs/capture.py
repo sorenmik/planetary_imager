@@ -432,9 +432,16 @@ class CapturePanel(Panel):
             return "not while the best exposure is being measured"
         return ""
 
+    def object_locked(self) -> str:
+        """Why another object cannot be picked now, "" when it can: a file, and all captures of a sequence, are named after
+        one object. (While a capture waits for good seeing it follows the object picked.)"""
+        return (self.locked() or "not between the captures of a sequence (they are all of one object)") if self._busy() else ""
+
     def show_locked(self) -> None:
         """Grey out what may not change now (see locked())."""
         free = not self.locked()
+        for w in (self.body, self.target, self.win.simulator.scene):
+            w.setEnabled(not self._busy())
         for w in (self.exp, self.gain, self.offset, self.wb_r, self.wb_b, self.bw, self.hs):
             w.setEnabled(free and w not in self._missing)
         for w in (self.bits, self.roi_combo, self.bin, self.middle_b, self.crop, self.margin, self.keeper,
@@ -553,7 +560,6 @@ class CapturePanel(Panel):
 
     # ------------------------------------------------------------------ each object's own settings
     _recordings = 0  # the engine's recordings seen by _note_recording()
-    _recall_due = False  # an object was picked while recording: its settings wait for the end
     _as_recorded = False  # exposure and gain are the picked object's, from its last recording with this telescope
     _optics = (0.0, 0.0)  # the telescope that _recall() was last asked for
 
@@ -594,13 +600,10 @@ class CapturePanel(Panel):
         """The object, the camera or the telescope changed: set what this object was last recorded with. Never recorded
         with this camera: nothing changes. Only with another telescope: a start for the new one, except when the
         telescope is what changed (other_telescope): then what is set now is the better start."""
-        self._as_recorded = self._recall_due = False
+        self._as_recorded = False
         s, optics = self.ctx.settings, self._optics_now()
         self._optics = optics
         if not self._camera_key or not s.target_body:
-            return
-        if self._busy():
-            self._recall_due = True
             return
         m = object_memory.recall(s.object_settings, self._camera_key, s.target_body, optics)
         if m is None:
@@ -749,6 +752,11 @@ class CapturePanel(Panel):
         Object view follow, and the camera gets what the object was last recorded with."""
         self._note_recording()  # (still the previous object's)
         was_body = self.ctx.settings.target_body
+        if key != was_body and (why := self.object_locked()):
+            self.win.log(f"Object not changed: {why}")
+            self.body.setCurrentIndex(max(0, self.body.findData(was_body or "")))
+            self.win.simulator.show_scene(self.ctx.settings.sim_scene)
+            return
         i = self.body.findData(key or "")
         self.body.setCurrentIndex(max(i, 0))
         key = self.body_key()
@@ -1114,9 +1122,6 @@ class CapturePanel(Panel):
         eng = self.ctx.engine
         self._advice_tick()
         self._note_recording()
-        if self._recall_due and not self._busy():
-            self._recall()
-            self.first_picture()
         self.show_locked()
         recording = eng is not None and eng.recording
         self.adv_b.setEnabled(not recording or self._advising is not None)

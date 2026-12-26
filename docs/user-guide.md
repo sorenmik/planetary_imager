@@ -321,7 +321,8 @@ when the picture is too dark or too bright.
 * They are remembered **when a recording starts**. What you set only to find the planet or to focus is not
   remembered, and neither is a change you did not record with, or a recording in which nothing was seen.
 * They are set when you pick the object, connect the camera, or change the telescope or the Barlow on the Setup tab.
-  Never during a recording or a running sequence: then they wait for its end.
+  Never during a recording or a running sequence: a change on the Setup tab waits for its end, and another object cannot be
+  picked until then.
 * **Another telescope or Barlow** has its own memory, so tell the Setup tab when you put a Barlow in. Focal lengths
   within 10 % count as the same. The first time, the message asks you to press *Auto once* and to check the image
   size.

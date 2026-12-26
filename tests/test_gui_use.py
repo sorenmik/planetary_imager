@@ -336,15 +336,16 @@ def test_a_capture_is_as_long_as_the_rotation_allows(app, window):
     seq.split.setCurrentIndex(seq.split.findData("off"))
     assert seq.seconds.value() == 60
     # not while it records
+    cp.set_body("jupiter")
+    was = seq.seconds.value()
     seq.start()
     assert pump(app, 10, lambda: window.ctx.engine.recording)
-    cp.target.setText("Jupiter")
-    cp._target_edited()
+    window.ctx.settings.aperture_mm *= 2
     seq.on_tick()
-    assert seq.seconds.value() == 60
+    assert seq.seconds.value() == was
     window.ctx.sequencer.stop()
     seq.on_tick()
-    assert seq.seconds.value() != 60
+    assert seq.seconds.value() < was
     # a length typed by hand stays
     seq.seconds.setValue(42)
     assert not seq.seconds_auto.isChecked()

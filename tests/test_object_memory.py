@@ -235,22 +235,39 @@ def test_a_measured_barlow_factor_changes_no_settings(app, make):
     assert "not recorded at" not in w.logbox.toPlainText() and camera_has(w) == (5, 300, "640x480")
 
 
-def test_picked_while_recording_it_waits_for_the_end(app, make):
+def test_the_object_cannot_change_while_recording(app, make):
+    """A file named Saturn also had Mars in it."""
     w = make()
-    cp = w.capture
-    use(cp, 5, 300, "640x480")
-    record(app, w)
+    cp, scene = w.capture, w.simulator.scene
     pick(app, w, "saturn")
     use(cp, 15, 380, "480x480")
+    lists = (cp.body, cp.target, scene)
 
-    def pick_jupiter():  # at once: what is recorded is still Saturn's
-        cp.set_body("jupiter")
-        assert camera_has(w) == (15, 380, "480x480")
+    def pick_another():
+        cp.body.setCurrentIndex(cp.body.findData("mars"))  # (at once, before the list is greyed out)
+        cp._body_picked()
+        scene.setCurrentText("jupiter")
+        assert (cp.body_key(), cp.target.text(), scene.currentText()) == ("saturn", "Saturn", "saturn")
+        assert w.ctx.sky.scene_name == "saturn" and camera_has(w) == (15, 380, "480x480")
+        text = w.logbox.toPlainText()
+        assert "Object not changed: not while recording" in text and "Scene not changed: not while recording" in text
+        assert pump(app, lambda: not any(x.isEnabled() for x in lists))
 
-    record(app, w, pick_jupiter)
-    assert pump(app, lambda: camera_has(w) == (5, 300, "640x480"))
-    found = {m["body"]: m["gain"] for m in w.ctx.settings.object_settings}
-    assert found == {"jupiter": 300, "saturn": 380}
+    record(app, w, pick_another)
+    assert pump(app, lambda: all(x.isEnabled() for x in lists))
+    # nor between two captures of a sequence: the next one is named after the same object
+    seq = w.sequence
+    seq.frames.setValue(3)
+    seq.repeat.setValue(2)
+    seq.interval.setValue(1)
+    seq.start()
+    assert pump(app, lambda: w.ctx.sequencer.state == "waiting")
+    assert cp.exp.isEnabled() or pump(app, cp.exp.isEnabled)
+    cp.set_body("mars")
+    assert cp.body_key() == "saturn" and "not between the captures" in w.logbox.toPlainText()
+    w.ctx.sequencer.stop()
+    pick(app, w, "mars")
+    assert cp.body_key() == "mars" and w.ctx.sky.scene_name == "mars"
 
 
 def test_each_camera_has_its_own_values(app, make):
