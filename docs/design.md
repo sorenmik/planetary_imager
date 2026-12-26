@@ -1937,6 +1937,12 @@ the top left means the limb, anything else the star methods. The picture decides
 the planet's diameter) or neither, and six equal answers in a row change the method. So a star before the planet is recognised
 with the planet already picked. Not while the screws are learned; picking a method by hand turns it off.
 
+**The donut's edges** (`analyze_donut`): with a large error the thin side of the ring is several times dimmer than the
+bright one, and one brightness level for the whole ring cut it away: 20 % read 11 %, 30 % read 8 %, and the screws were
+learned the wrong way round. The ring is found at a low level first (12 % of the brightest, above the sky's noise). A plane is
+laid through its brightness, and the edges are then taken at 40 % of what the ring has *there*. In the simulator the
+reading is 0.8–0.95 × the true error, from 2 % to 30 %.
+
 ### Planet-limb collimation hint
 
 ```mermaid
@@ -2176,7 +2182,8 @@ The donut and star analyses need a few percentiles of the whole image (backgroun
 sample brackets each rank, and only the pixels inside the bracket are sorted (the same arithmetic as
 NumPy's interpolation, so the same float). After the ring is found, everything else (contours, the
 shadow, moments, the brightness plane) works on the ring's bounding box only. On a full frame (the 900 px
-analysis image): donut 9–12 → 3–4 ms, star 6 → 2 ms (16-bit); identical results.
+analysis image): donut 9–12 → 3–4 ms, star 6 → 2 ms (16-bit); identical results. Taking the ring's edges at the local
+brightness costs about 1 ms more.
 
 #### Recording
 
@@ -2506,7 +2513,7 @@ keeps them away from the real `config/settings.json`):
 |---|---|
 | `test_ser.py`, `test_bayer.py` | SER round trip and header layout, a file read while it is written, a full disk; Bayer pattern for odd ROI positions, debayer channel order, preview conversion against a plain NumPy version |
 | `test_analysis.py`, `test_tracking.py`, `test_moon.py` | focus metric peaks at best focus, auto exposure converges (also on a star on the whole sensor, among hot pixels), ADC vector matches the injected dispersion; disk finding, small copies and their exact scales, every blurred frame of a surface followed, a reference from another exposure dropped; Moon phase |
-| `test_collimation.py` | donut offset, brightness cross-check, limb hint; learning the screws through the GUI and following the advice |
+| `test_collimation.py` | donut offset, also for errors up to 30 %, brightness cross-check, limb hint; learning the screws through the GUI and following the advice |
 | `test_exposure_bar.py` | the strip under the live view: the histogram's scale and every colour of a Bayer sensor; there on every tab; its boxes and the Capture tab's show and set the same; another camera's range; a number being typed; locked while recording; the wheel; the peak and the clipped pixels |
 | `test_snapshot.py` | a snapshot's pixels are the camera's (8 and 16 bits, mono, Bayer, colour), whatever the screen shows; name and folder; a full disk; while recording; closing waits for it |
 | `test_recording.py` | the pieces of a recording without a camera or an engine: limits, cuts and a full queue; one file's name, contents and clean-up; an error at any step |

@@ -77,12 +77,15 @@ class DonutResult:
         return math.degrees(math.atan2(self.offset[1], self.offset[0]))
 
 
-def analyze_donut(lum: np.ndarray) -> DonutResult | None:
-    img = cv2.GaussianBlur(lum.astype(np.float32), (0, 0), 1.0)
-    bg, pk = _percentiles(img, 10, 99.8)
-    if pk - bg <= 0:
-        return None
-    mask = cv2.compare(img, bg + 0.35 * (pk - bg), cv2.CMP_GT)
+# The ring is cut out twice. First at a low level, as the thin side of the ring can be several times dimmer than the
+# bright one (a large error): at one level for the whole ring the dim side would be cut away, and the error read too
+# small. Then at this part of the brightness the ring has *there*, so that both sides lose the same.
+_FIRST_LEVELS = (0.12, 0.2, 0.35)  # of the brightest; a higher one when light in the shadow closes the hole
+_EDGE_LEVEL = 0.4
+
+
+def _cut_ring(mask: np.ndarray):
+    """The largest thing in a mask, if it is a ring: its pixels (ys, xs), centre and radius, and its hole's centre and radius."""
     n, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
     if n <= 1:
         return None
@@ -102,8 +105,6 @@ def analyze_donut(lum: np.ndarray) -> DonutResult | None:
     mo = cv2.moments(filled, binaryImage=True)
     if mo["m00"] < 50:
         return None
-    ocx, ocy = mo["m10"] / mo["m00"] + x0, mo["m01"] / mo["m00"] + y0
-    orad = math.sqrt(mo["m00"] / math.pi)
     hole = filled & (1 - ring)
     hole = cv2.morphologyEx(hole, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     n2, l2, s2, _ = cv2.connectedComponentsWithStats(hole)
@@ -113,15 +114,48 @@ def analyze_donut(lum: np.ndarray) -> DonutResult | None:
     mh = cv2.moments((l2 == k2).astype(np.uint8), binaryImage=True)
     if mh["m00"] < 10:
         return None
-    # brightness plane over the ring (fit on the raw image: the blur would smear the edges)
     ys, xs = np.nonzero(ring)
-    ys, xs = ys + y0, xs + x0
-    vals = lum[ys, xs].astype(np.float64) - bg
-    A = np.column_stack([np.ones(len(xs)), (xs - ocx) / orad, (ys - ocy) / orad])
-    (a, b, c), *_ = np.linalg.lstsq(A, vals, rcond=None)
+    return ((ys + y0, xs + x0), (mo["m10"] / mo["m00"] + x0, mo["m01"] / mo["m00"] + y0), math.sqrt(mo["m00"] / math.pi),
+            (mh["m10"] / mh["m00"] + x0, mh["m01"] / mh["m00"] + y0), math.sqrt(mh["m00"] / math.pi))
+
+
+def _ring_slope(lum: np.ndarray, bg: float, ring) -> tuple[float, float, float]:
+    """The plane a + b x + c y through the ring's brightness, x and y from its centre in units of its radius. (Fitted on
+    the raw image: the blur would smear the edges.)"""
+    (ys, xs), (cx, cy), r = ring[:3]
+    A = np.column_stack([np.ones(len(xs)), (xs - cx) / r, (ys - cy) / r])
+    (a, b, c), *_ = np.linalg.lstsq(A, lum[ys, xs].astype(np.float64) - bg, rcond=None)
+    return float(a), float(b), float(c)
+
+
+def analyze_donut(lum: np.ndarray) -> DonutResult | None:
+    img = cv2.GaussianBlur(lum.astype(np.float32), (0, 0), 1.0)
+    bg, mid, pk = _percentiles(img, 10, 50, 99.8)
+    if pk - bg <= 0:
+        return None
+    floor = 6 * (mid - bg) / 1.28  # the sky's noise (its 10 % and 50 % levels are 1.28 sigma apart)
+    ring = None
+    for level in _FIRST_LEVELS:
+        ring = _cut_ring(cv2.compare(img, bg + max(level * (pk - bg), min(floor, 0.35 * (pk - bg))), cv2.CMP_GT))
+        if ring is not None and ring[4] > 0.1 * ring[2]:
+            break
+    if ring is None:
+        return None
+    a, b, c = _ring_slope(lum, bg, ring)
+    if a > 0:
+        # again, at a part of the brightness the ring has there
+        (cx, cy), r = ring[1], ring[2]
+        x0, y0 = max(0, int(cx - 1.4 * r) - 3), max(0, int(cy - 1.4 * r) - 3)
+        box = img[y0:int(cy + 1.4 * r) + 4, x0:int(cx + 1.4 * r) + 4]
+        yy, xx = np.ogrid[y0:y0 + box.shape[0], x0:x0 + box.shape[1]]
+        there = np.maximum(a + b * (xx - cx) / r + c * (yy - cy) / r, 0.1 * a)
+        again = _cut_ring((box - bg > np.maximum(_EDGE_LEVEL * there, min(floor, 0.35 * a))).astype(np.uint8))
+        if again is not None:
+            (ys, xs), (ox, oy), r, (ix, iy), ri = again
+            ring = (ys + y0, xs + x0), (ox + x0, oy + y0), r, (ix + x0, iy + y0), ri
+            a, b, c = _ring_slope(lum, bg, ring)
     tilt = (b / a, c / a) if a > 0 else (0.0, 0.0)
-    return DonutResult((ocx, ocy), orad, (mh["m10"] / mh["m00"] + x0, mh["m01"] / mh["m00"] + y0),
-                       math.sqrt(mh["m00"] / math.pi), (float(tilt[0]), float(tilt[1])))
+    return DonutResult(ring[1], ring[2], ring[3], ring[4], tilt)
 
 
 def star_kind(lum: np.ndarray, max_star_px: float) -> str | None:

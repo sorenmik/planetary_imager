@@ -39,6 +39,51 @@ def test_donut_brightness_slope_agrees_with_offset(sky, cam):
     assert tilt_agreement(tuple(ov), tuple(tv)) == "agrees"
 
 
+def donut_reading(sky, cam, frames: int = 8) -> np.ndarray:
+    """The measured shadow offset, a vector in units of the radius, averaged over some frames."""
+    rs = [analyze_donut(luma(cam.read_frame().data, 900)[0]) for _ in range(frames)]
+    return np.mean([r.offset_vec for r in rs], axis=0)
+
+
+@pytest.mark.parametrize("defocus, seeing", [(500, 1.5), (300, 1.5), (500, 3.0)])
+def test_a_large_error_reads_large(sky, cam, defocus, seeing):
+    """The dim side of the ring was cut away: 20 % read 11 %, and 30 % read 8 %."""
+    sky.set_scene("star")
+    o = sky.optics
+    o.focus_pos, o.seeing_fwhm = o.best_focus + defocus, seeing
+    cam.set_control("exposure", 30000)
+    cam.set_control("gain", 150)
+    o.collimation_error = 0.0
+    assert np.hypot(*donut_reading(sky, cam)) < 0.01
+    for err, ang in ((0.06, 200.0), (0.12, 20.0), (0.20, 290.0), (0.30, 110.0)):
+        o.collimation_error, o.collimation_angle_deg = err, ang
+        x, y = donut_reading(sky, cam)
+        assert 0.65 * err < math.hypot(x, y) < 1.05 * err, (err, math.hypot(x, y))  # (it read 0.55 × and less)
+        assert abs((math.degrees(math.atan2(y, x)) - ang + 180) % 360 - 180) < 5
+
+
+def test_the_screws_are_learned_at_a_large_error(sky, cam):
+    """At 20 % they were "learned" the wrong way round, and following the advice made the error worse."""
+    sky.set_scene("star")
+    o = sky.optics
+    o.focus_pos, o.seeing_fwhm = o.best_focus + 500, 1.5
+    o.collimation_error, o.collimation_angle_deg = 0.20, 200.0
+    cam.set_control("exposure", 30000)
+    cam.set_control("gain", 150)
+    before, learned = donut_reading(sky, cam), []
+    for i in range(3):
+        sky.turn_screw(i, 0.125)
+        after = donut_reading(sky, cam)
+        learned.append(tuple((after - before) / 0.125))
+        before = after
+    for (x, y), a in zip(learned, o.screw_angles_deg):
+        assert abs((math.degrees(math.atan2(y, x)) - a + 180) % 360 - 180) < 20, learned
+    for _ in range(2):
+        for i, t in ScrewModel(learned).recommend(tuple(donut_reading(sky, cam))):
+            sky.turn_screw(i, t)
+    assert o.collimation_error < 0.02
+
+
 @pytest.mark.parametrize("gain, clipped", [(200, True), (107, False)])
 def test_limb_hint_works_clipped_and_unclipped(gain, clipped):
     """The limb hint used to work only on overexposed planets (the inner 'shelf' fooled it otherwise)."""
@@ -156,7 +201,7 @@ def test_learn_screws_then_follow_the_advice(tmp_path):
         pump_until(lambda: col.learn is None)
         learned = w.ctx.settings.collimation_screw_response
         assert len(learned) == 3, col.learn_status.text()
-        # the measured donut offset reads ~0.75-0.85x the simulator's injected error (blur shrinks the shadow
+        # the measured donut offset reads ~0.85-0.95x the simulator's injected error (blur shrinks the shadow
         # offset). That scale is common to every reading, so it doesn't affect the advice: check directions
         # and that all screws see the same scale, not the absolute size.
         scales = []
