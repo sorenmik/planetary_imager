@@ -22,7 +22,7 @@ from ..hardware.camera import USB_SLOW, Camera, CameraError, sensor_text
 from ..hardware.mount import Mount
 from ..imaging.stack_meter import StackMeter
 from .. import clock, config, notices, report, update
-from . import theme
+from . import collector, theme
 from .doc_view import GUIDE
 from .exposure_bar import ExposureBar
 from .live_view import LiveView, Overlays
@@ -226,6 +226,7 @@ class MainWindow(QMainWindow):
         "hardware" (the first real camera auto-connected; a real mount kind preselected, OnStep if it was the
         simulator)."""
         super().__init__()
+        collector.only_on_this_thread()
         self.setWindowTitle(f"Planetary Imager {update.version_text()}" + (" — SIMULATION" if mode == "sim" else ""))
         if mode == "sim":
             settings.camera_choice = "sim:ASI178MC"

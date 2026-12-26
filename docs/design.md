@@ -298,6 +298,7 @@ src/planetary_imager/
     shortcuts.py          the keyboard shortcuts: the keys, what they do, and when they do not
     doc_view.py           a document of docs/ in the Help window: the user guide, and this one
     night.py              night mode: a layer on every window that makes it red, but for the live view
+    collector.py          Python's garbage collection, on the window's thread only
     tabs/                 the tabs beside the live view, one file each: capture.py, mount.py, moon.py ...
 tools/
   perf/                   result + speed check for optimisation work (section 17)
@@ -325,6 +326,11 @@ tools/
 | Mount drivers | ASCOM: one thread owns the COM object; Sky-Watcher: GoTo legs, timed pulse ends, and for alt-az ones the steering twice a second; INDI: the reader | the driver |
 | Find my mount | one probe per serial port and address, at once (only when asked) | Mount setup, or the toolbar's ⟳ (signal) |
 | Great Red Spot | one request to IMCCE (or Sky & Telescope), at most once a day | GUI (`Bridge.call`) |
+
+**Garbage is collected on the GUI thread only** (`gui/collector.py`). Python runs its collector in whatever thread needs
+it, and a Qt object deleted on another thread can end the program without a word. The camera drivers made that likely:
+each picture left some garbage, so the collector ran on the acquire thread. They no longer do (`common.pointer`), the
+collector is switched off, and a timer of the GUI thread runs it by Python's own limits.
 
 ---
 
@@ -2534,6 +2540,7 @@ keeps them away from the real `config/settings.json`):
 | `test_onstep.py`, `test_lx200.py` | OnStep, ZWO AM and Meade drivers ↔ the fake LX200 server in each dialect (parsing, low precision, GoTo, pulses in pieces or as timed moves, tracking, site, pier side, errors) |
 | `test_nexstar.py`, `test_ioptron.py`, `test_synscan.py` | Celestron, iOptron, Sky-Watcher ↔ their fake devices: identify, coordinates, GoTo, pulses in each sky direction (and the fallbacks for old firmware), tracking, moves; Sky-Watcher's model (round trip, home, south), a fresh controller, an AZ-GTi on a wedge, tracking the right way after a fast move, only alt-az refused |
 | `test_synscan_altaz.py` | the Sky-Watcher alt-az driver ↔ the fake controller as an AZ-GTi: azimuth and altitude there and back, following the sky north and south of the equator, a rough set-up, buttons, pulses, GoTo (the short way round), stops, encoders, no answer for a while, standing still after a disconnect, the type that does not fit |
+| `test_collector.py` | garbage is collected on the window's thread only, and reading a picture leaves none |
 | `test_cameras.py`, `camera_contract.py` | the same contract on every camera driver (simulator; ZWO, Player One, QHY, SVBONY and ToupTek against fake SDKs; ASCOM, Alpaca and INDI against fake devices): controls, gain in dB, ROI rules, 8/16 bit, Bayer phase after moves; 16-bit alignment, disconnects, the registry and scan, settings migration, the library search order, the SDK store (hash check, unsafe paths), FITS and ImageBytes |
 | `test_camera_live.py` | a stand-in ZWO camera whose frames take as long as their exposure: the window is not held up by a long exposure, no call stops or closes the camera during a read, and frames from before a change of the ROI or exposure are not measured or saved as taken after it |
 | `test_sim_sky.py` | the simulator's quick drawing, one Bayer site at a time, against the full one (planets, moons, a collimation error, 8 and 16 bit, an empty frame); a mono picture is blurred once and stays the same |

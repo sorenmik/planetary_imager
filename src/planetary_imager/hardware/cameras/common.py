@@ -459,8 +459,9 @@ class Align16:
 
 
 def pointer(buf: np.ndarray):
-    """buf's memory as the unsigned char * the SDKs take."""
-    return buf.ctypes.data_as(ctypes.POINTER(ctypes.c_ubyte))
+    """buf's memory as the unsigned char * the SDKs take. (Not buf.ctypes.data_as: its pointer points at itself in a circle,
+    so every picture stayed in memory until the next garbage collection, and made it run on the camera thread.)"""
+    return ctypes.byref(ctypes.c_ubyte.from_buffer(buf))
 
 
 def text(raw: bytes) -> str:

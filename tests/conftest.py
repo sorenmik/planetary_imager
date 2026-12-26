@@ -1,3 +1,4 @@
+import gc
 import time
 from datetime import datetime, timezone
 
@@ -54,6 +55,15 @@ def _no_old_notices():
     notices.forget()
     yield
     notices.forget()
+
+
+@pytest.fixture(autouse=True)
+def _garbage_of_a_window():
+    """Once there was a window, its timer collects the garbage (gui/collector.py), and that runs only while the test
+    handles Qt's events: so here too, on this thread, as the windows of one test are garbage in the next."""
+    yield
+    if not gc.isenabled():
+        gc.collect()
 
 
 @pytest.fixture(autouse=True)
