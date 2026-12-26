@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QCheckBox, QGroupBox, QHBoxLayout, QLabel, QPlainT
 from ...config import resolve_out_dir
 from ...hardware.mount import TRACK_RATES
 from ..widgets import Panel, _pair_grid, _spin, fmt_selen, style, tip
+from .sequence import fmt_duration_s
 
 MOSAIC_TAKES_H = 0.5  # hours: the Moon may come to the meridian while it runs
 
@@ -383,6 +384,7 @@ class MosaicPanel(Panel):
         self.win.log(f"Moon mosaic started: {len(run.plan.tiles)} tiles")
         run.start()
         self._begin()
+        self._show_buttons(run)
 
     def retake(self) -> None:
         """Take the tiles that are missing in the last mosaic."""
@@ -401,6 +403,7 @@ class MosaicPanel(Panel):
         self.win.log(f"Moon mosaic: taking {n} missing tile{'s' if n > 1 else ''}")
         run.retake()
         self._begin()
+        self._show_buttons(run)
 
     def _solve(self, img, px_to_sky, quiet: bool = False):
         """Lunar plate solve (runs in the mosaic thread, or quietly in the live solver's)."""
@@ -464,7 +467,7 @@ class MosaicPanel(Panel):
         from ..moon_map import fmt_duration, mosaic_rect
 
         run = self.ctx.mosaic
-        self._show_retake(run)
+        self._show_buttons(run)
         if run is None or run.state == "idle":
             # the frame rate (and the Moon) change slowly; a new plan is 0.25 s of work, so only while it shows
             if self.isVisible() and time.monotonic() - self._last_estimate > 5:
@@ -473,6 +476,7 @@ class MosaicPanel(Panel):
         if not run.active and self._restore is not None:
             if run.state != "stopped":
                 self.win.end_sound()
+            self._tell_end(run)
             self._restore_camera()
             self._dirty = True
             self._save_map_pending = True  # once the map shows the final state (below)
@@ -514,7 +518,21 @@ class MosaicPanel(Panel):
             self._save_map_pending = False
             self._save_map(run)
 
-    def _show_retake(self, run) -> None:
+    def _tell_end(self, run) -> None:
+        """In the window's messages: this tab may not be the one in view. (Missing tiles and errors are told by _log.)"""
+        took, n = fmt_duration_s(time.monotonic() - self._t_start), len(run.todo)
+        where = run.files_prefix.parent if run.files_prefix is not None else None
+        saved = f". It is in {where}" if where is not None and run.n_done else ""
+        if run.state == "done" and not run.missing():
+            self.win.log(f"Moon mosaic complete: {n} tiles in {took}{saved}")
+        elif run.state == "stopped":
+            self.win.log(f"Moon mosaic stopped after {run.n_done} of {n} tiles{saved}" if run.n_done else
+                         "Moon mosaic stopped before the first tile")
+
+    def _show_buttons(self, run) -> None:
+        active = run is not None and run.active
+        self.start_b.setEnabled(not active)
+        self.stop_b.setEnabled(active)
         there = (run is not None and run.state != "idle" and run.can_retake
                  and self._made_with[:2] == (self.ctx.engine, self.ctx.mount))
         if there:

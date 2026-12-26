@@ -1790,6 +1790,24 @@ def mosaic(app, window, with_mount):
     run.stop()
 
 
+def test_the_messages_tell_when_a_mosaic_has_ended(app, window, mosaic, tmp_path):
+    """Only its own tab did. And Stop could be pressed when nothing ran, Start while it ran."""
+    tab, said = window.mosaic, lambda: window.logbox.toPlainText()
+    tab.on_tick()
+    assert tab.start_b.isEnabled() and not tab.stop_b.isEnabled()
+    run = mosaic()
+    before = (window.ctx.camera.roi, 8, False, False, None)
+    tab._restore, tab._t_start, tab._made_with = before, time.monotonic() - 90, (window.ctx.engine, window.ctx.mount)
+    assert pump(app, 5, lambda: tab.stop_b.isEnabled()) and not tab.start_b.isEnabled()
+    run.stop()
+    assert pump(app, 5, lambda: "Moon mosaic stopped before the first tile" in said())
+    assert tab.start_b.isEnabled() and not tab.stop_b.isEnabled()
+    run.state, run.missing, run.n_done, run.todo = "done", lambda: [], 2, run.plan.tiles[:2]
+    run.files_prefix, tab._restore, tab._t_start = tmp_path / "Moon" / "mosaic-1", before, time.monotonic() - 90
+    assert pump(app, 5, lambda: "Moon mosaic complete: 2 tiles in 1 min 30 s. It is in " + str(tmp_path / "Moon") in said()), said()
+    run.files_prefix = None
+
+
 @pytest.mark.parametrize("what", ["Go to", "a click", "lock-on", "a calibration"])
 def test_nothing_else_moves_the_mount_during_a_mosaic(app, window, goto, mosaic, what):
     run, panel = mosaic(), goto.panel
@@ -1847,9 +1865,9 @@ def test_the_missing_tiles_of_a_mosaic(app, window, goto, with_mount, tmp_path, 
     clouds.clear()
     rois.clear()
     tab.retake_b.click()
-    assert pump(app, 20, lambda: not run.active and not tab.retake_b.isVisible() and "took" in tab.plan.text())
+    assert pump(app, 20, lambda: not run.active and "done: 2/2 tiles" in tab.plan.text()) and not tab.retake_b.isVisible()
     assert taken == [1, 3] and rois == [(run.plan.tile_w, run.plan.tile_h)] * 2
-    assert "done: 2/2 tiles" in tab.plan.text() and "missing" not in tab.plan.text()
+    assert "missing" not in tab.plan.text() and "Moon mosaic complete: 2 tiles in" in goto.log()
     assert (ctx.camera.roi.w, ctx.camera.roi.h) == (before.w, before.h)
 
 
