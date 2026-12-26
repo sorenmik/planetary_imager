@@ -421,7 +421,7 @@ class SimSky:
         east, north = self._drifted(t)
         if self.scene_name == "moon":
             east += self.MOON_RATE * (t - self.t0)
-        return self.TARGET_RA0 + east / cosd / 54000.0, self.TARGET_DEC0 + north / 3600.0
+        return float(self.TARGET_RA0 + east / cosd / 54000.0), float(self.TARGET_DEC0 + north / 3600.0)
 
     def _drifted(self, t: float) -> np.ndarray:
         """How far the simulated tracking error has moved the object, arcsec. Another speed counts from when it is set: the

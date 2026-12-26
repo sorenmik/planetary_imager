@@ -87,6 +87,7 @@ def test_the_drift_sliders_do_not_make_the_object_jump():
     assert np.allclose(sky.pointing(), (-10, 5), atol=0.01)
     now[0] += 10
     assert np.allclose(sky.pointing(), (-10, 10), atol=0.01)
+    assert [type(v) for v in sky.target_radec()] == [float, float]  # (as every mount gives it)
     sky.set_scene("mars")  # another object: centred again
     assert np.allclose(sky.pointing(), 0, atol=1e-6)
 

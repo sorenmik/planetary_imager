@@ -302,7 +302,7 @@ def _went_north(decs: list[float | None]) -> bool | None:
     out, back = (decs[1] - decs[0]) * 3600, (decs[2] - decs[1]) * 3600
     if min(abs(out), abs(back)) < MIN_DEC_CHANGE or out * back > 0:
         return None
-    return out > 0
+    return bool(out > 0)  # (asked with "is False": NumPy's own False would not do)
 
 
 def calibrate(mount: Mount, tap: FrameTap, src: PositionSource, step_ms: int = 1000, min_px: float = 40.0,
