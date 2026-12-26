@@ -474,7 +474,7 @@ def test_go_to_takes_the_name_as_typed(app, window):
     moon.find.setText("Plato")  # no Enter
     moon.goto_target()
     assert moon.target is not None and moon.target.name == "Plato"
-    assert "Moon mosaic: connect a mount first" in window.logbox.toPlainText()
+    assert "needs a connected mount" in window.logbox.toPlainText()
     moon.find.setText("Nowhere at all")
     moon.goto_target()
     assert moon.target is None and "no feature called “Nowhere at all”" in window.logbox.toPlainText()
