@@ -57,8 +57,8 @@ KINDS: dict[str, Kind] = {k.name: k for k in [
          "Celestron's WiFi and CPWI are not supported here: use ASCOM for those."),
     Kind("Sky-Watcher", ("serial", "udp"),
          {"link": "serial", "port": "", "baud": 0, "host": "192.168.4.1", "udp_port": 11880},
-         "Sky-Watcher equatorial mounts (EQ3 to EQ8, HEQ5, AZ-EQ5/6, Star Adventurer GTi): the mount's USB "
-         "port or an EQDIR cable, a hand controller in PC-direct mode, or WiFi (192.168.4.1; the SynScan app "
+         "Sky-Watcher equatorial mounts (EQ3 to EQ8, HEQ5, AZ-EQ5/6, Star Adventurer GTi, AZ-GTi on a wedge): the "
+         "mount's USB port or an EQDIR cable, a hand controller in PC-direct mode, or WiFi (192.168.4.1; the SynScan app "
          "on this PC: 127.0.0.1)."),
     Kind("iOptron", ("serial", "tcp"),
          {"link": "serial", "port": "", "baud": 115200, "host": "10.10.100.254", "tcp_port": 8899},

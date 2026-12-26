@@ -31,17 +31,21 @@ BRAKE_X_S = 480.0  # so much slower each second (x sidereal)
 BRAKE_MAX_S = 0.5
 
 
+#: a real AZ-GTi (motor controller 3.40)
+AZ_GTI = dict(mount_code=0xA5, features=0x8009, cpr=2073600, tmr=16000000, high_ratio=1, tells_fast=False)
+
+
 class FakeSynScanServer:
     """cpr/tmr/high_ratio like an EQ6-R. `initialised=False`: as after power-on (both axes at 0x800000), with the
     telescope turned to the target by hand: the controller does not notice that."""
 
     def __init__(self, mount: SimMount, host: str = "127.0.0.1", port: int = 0, *, initialised: bool = True,
                  mount_code: int = 0x23, cpr: int = 0x0BB800 * 4, tmr: int = 64935, high_ratio: int = 32,
-                 goto_deg_s: float | None = None, tells_fast: bool = True) -> None:
+                 goto_deg_s: float | None = None, tells_fast: bool = True, features: int = 0) -> None:
         self.mount = mount
         mount.connect()
         mount.set_tracking(False)  # the axes below do all the moving (and the tracking)
-        self.mount_code = mount_code
+        self.mount_code, self.features = mount_code, features
         self.cpr, self.tmr, self.high_ratio = cpr, tmr, high_ratio
         self.goto_deg_s = goto_deg_s
         self.tells_fast = tells_fast  # (an AZ-GTi does not say that it runs in its high-speed mode)
@@ -162,6 +166,8 @@ class FakeSynScanServer:
         ok = "=\r"
         if cmd == "e":
             return f"={0x03:02X}{0x10:02X}{self.mount_code:02X}\r"  # firmware 3.16
+        if cmd == "q":  # its features, for the newer ones
+            return f"={enc24(self.features)}\r" if self.features and data == "010000" else "!0\r"
         if cmd == "a":
             return f"={enc24(self.cpr)}\r"
         if cmd == "b":

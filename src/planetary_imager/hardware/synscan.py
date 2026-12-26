@@ -14,8 +14,8 @@ open, or when other software counts from another start. So the app's moves, all 
 Dec motor turns for north changes with the pier side, and that comes from the model too (``_north``). The pier side is not
 reported (it is not known reliably): after a meridian flip done with another program, calibrate the lock-on again.
 
-Equatorial mounts only: the alt-az ones (AZ-GTi in alt-az mode, Virtuoso, SynScan alt-az) are refused, with a
-hint to use ASCOM or INDI.
+An AZ-GTi can stand level or on a wedge, and does not say which: it is driven as an equatorial mount. The mounts that
+can only be alt-az (Virtuoso, the GoTo Dobsons) are refused, with a hint to use ASCOM or INDI.
 
 Framing: ':' + command + axis ('1' RA, '2' Dec; '3', both, is not understood by all mounts) + data + CR; reply '=' +
 data + CR, or '!' + error code + CR. Numbers are hex, least significant byte first (0x123456 is sent as "563412").
@@ -40,7 +40,11 @@ TRACK_X = {"sidereal": 1.0, "lunar": 14.511415 / 15.041067179, "solar": 15.0 / 1
 ERRORS = {0: "unknown command", 1: "command length error", 2: "motor not stopped", 3: "invalid character",
           4: "not initialised", 5: "driver sleeping", 7: "PEC training running", 8: "no valid PEC data"}
 MODELS = {0x00: "EQ6", 0x01: "HEQ5", 0x02: "EQ5", 0x03: "EQ3", 0x04: "EQ8", 0x05: "AZ-EQ6", 0x06: "AZ-EQ5",
-          0x0A: "Star Adventurer", 0x0C: "Star Adventurer GTi", 0x20: "EQ8-R", 0x22: "AZ-EQ6", 0x23: "EQ6-R"}
+          0x0A: "Star Adventurer", 0x0C: "Star Adventurer GTi", 0x20: "EQ8-R", 0x22: "AZ-EQ6", 0x23: "EQ6-R",
+          0x31: "EQ5 Pro", 0x44: "Wave 100i", 0x45: "Wave 150i", 0x80: "GT", 0x81: "MF", 0x82: "114GT", 0x90: "Dobson",
+          0xA2: "AZ-GTe", 0xA5: "AZ-GTi"}
+ALT_AZ = 0x80  # the codes from here on are made as alt-az mounts
+F_AZ_EQ = 0x08  # a feature: it can also stand on a wedge, as an equatorial mount (INDI's isAZEQ)
 BAUDS = (9600, 115200)
 NEAR_POLE_DEG = 80.0  # beyond this Dec the side of the pier is not taken from the model (see _north)
 TURNED_BY_HAND_DEG = 20.0  # so far from the object in the picture, the position is not just a rough alignment
@@ -305,14 +309,29 @@ class SkyWatcherMount(Mount):
                 raise
         log.info("connected to %s", self.product)
 
+    def _features(self) -> int:
+        try:
+            return dec_le(self.command("q", 1, "010000"))
+        except MountError:  # (older ones do not know the question)
+            return 0
+
+    def _check_kind(self, code: int, model: str) -> None:
+        """Refuse a mount that cannot be driven like this."""
+        if code < ALT_AZ:
+            return
+        if not self._features() & F_AZ_EQ:
+            raise MountError(f"this Sky-Watcher {model} is an alt-az mount: connect it through ASCOM (the SynScan app's "
+                             "driver) or INDI (skywatcherAltAzMount) instead")
+        tell(f"The {model} does not say how it is set up. It is driven as an equatorial mount: on a wedge, with its "
+             "first axis pointing at the pole", key="skywatcher type")
+
     def _identify(self) -> None:
         v = dec_le(self.command("e", 1))
         version = ((v & 0xFF) << 16) | (v & 0xFF00) | ((v >> 16) & 0xFF)
         code = version & 0xFF
         fw = f"{(version >> 16) & 0xFF}.{(version >> 8) & 0xFF:02d}"
-        if code >= 0x80:
-            raise MountError("this Sky-Watcher mount is an alt-az mount: connect it through ASCOM (the SynScan "
-                             "app's driver) or INDI (skywatcherAltAzMount) instead")
+        model = MODELS.get(code, f"mount code 0x{code:02X}")
+        self._check_kind(code, model)
         self.cpr = [dec_le(self.command("a", 1)), dec_le(self.command("a", 2))]
         self.tmr = dec_le(self.command("b", 1))
         if not all(self.cpr) or not self.tmr:
@@ -322,7 +341,7 @@ class SkyWatcherMount(Mount):
                 self.high_ratio[i] = max(1, dec_le(self.command("g", axis)))
             except MountError:
                 self.high_ratio[i] = 1
-        self.product = f"Sky-Watcher {MODELS.get(code, f'mount code 0x{code:02X}')} (motor controller {fw})"
+        self.product = f"Sky-Watcher {model} (motor controller {fw})"
         s1, s2 = self._status(1), self._status(2)
         if not (s1.init_done and s2.init_done):
             # a fresh controller: the mount is at home (counterweight down, at the pole), as EQMOD sets it up

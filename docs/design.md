@@ -596,16 +596,17 @@ running under. GoTo needs the hand controller's alignment; the message list says
 
 ### Sky-Watcher driver
 
-Sky-Watcher's motor controller protocol: `:` + command + axis (`1` RA, `2` Dec, `3` both) + hex data +
+Sky-Watcher's motor controller protocol: `:` + command + axis (`1` RA, `2` Dec; an AZ-GTi refuses `3`, both) + hex data +
 CR; reply `=` + data + CR or `!` + error code. Numbers are hex, **least significant byte first**
 (0x123456 is sent as `563412`); axis positions are offset by 0x800000.
 
 | Purpose | Command | |
 |---|---|---|
-| Firmware, mount code | `e1` | `AABBCC`: version AA.BB, mount code CC (≥ 0x80: alt-az, refused) |
+| Firmware, mount code | `e1` | `AABBCC`: version AA.BB, mount code CC (≥ 0x80: made as an alt-az mount) |
+| Features | `q1 010000` | 0x08: can be alt-az and equatorial (an AZ-GTi; without it, codes ≥ 0x80 are refused) |
 | Gear | `a` counts per turn, `b1` timer frequency, `g` high-speed ratio | |
 | Position, status | `j`, `f` (3 nibbles: tracking/GoTo, direction, fast; running; set up) | |
-| Set up | `E` position, `F3` done | |
+| Set up | `E` position, `F` done, each axis by itself | |
 | Motion | `G` mode+direction, `I` step period, `H` GoTo steps, `M` brake steps, `J` start, `K` stop | |
 
 * **Pointing model**: EQMOD's. At power-on the mount is at home (counterweight down, at the pole); a
@@ -626,6 +627,10 @@ CR; reply `=` + data + CR or `!` + error code. Numbers are hex, **least signific
   10° of the pole the last answer holds: the side changes there, and a mount just switched on stands on the border.
 * **Speeds**: step period = sidereal day × timer frequency / counts per turn / rate; above 128× sidereal
   the high-speed mode, × the high-speed ratio.
+* **Stopping** takes half a second after a fast move (240×: 900″ further). The status is wrong meanwhile: it says
+  "tracking" and has lost the direction, and an axis that gets a new speed (`I`) then does not stop, but goes on the way it
+  was going. Seen on an AZ-GTi, which tracked the wrong way after a fast move east. So the driver remembers which axes it
+  told to stop, and waits until they stand still before anything else.
 * **Pulses**: RA by changing the tracking period on the fly (1 ± guide rate), Dec by a slow move stopped
   after the pulse; the southern hemisphere turns RA round.
 * **GoTo**: in axis steps from the model's slopes, low-speed below 640 s of sidereal motion (INDI's rule),
@@ -2488,7 +2493,7 @@ keeps them away from the real `config/settings.json`):
 | `test_engine.py`, `test_settings_persist.py` | capture engine, recording, sequencer, a capture cut into files (none lost between them, until stopped); each capture of a sequence waiting for good seeing, stopped or let go while it waits; settings saved and restored, and taken over from an older version; the downloaded program keeps nothing in its own folder |
 | `test_object_memory.py` | each object's own settings: per camera and telescope, kept only from recordings, back after picking the object, connecting, restarting or changing the Barlow, not during a recording; each camera's own gain and offset |
 | `test_onstep.py`, `test_lx200.py` | OnStep, ZWO AM and Meade drivers ↔ the fake LX200 server in each dialect (parsing, low precision, GoTo, pulses in pieces or as timed moves, tracking, site, pier side, errors) |
-| `test_nexstar.py`, `test_ioptron.py`, `test_synscan.py` | Celestron, iOptron, Sky-Watcher ↔ their fake devices: identify, coordinates, GoTo, pulses in each sky direction (and the fallbacks for old firmware), tracking, moves; Sky-Watcher's model (round trip, home, south), a fresh controller, alt-az refused |
+| `test_nexstar.py`, `test_ioptron.py`, `test_synscan.py` | Celestron, iOptron, Sky-Watcher ↔ their fake devices: identify, coordinates, GoTo, pulses in each sky direction (and the fallbacks for old firmware), tracking, moves; Sky-Watcher's model (round trip, home, south), a fresh controller, an AZ-GTi on a wedge, tracking the right way after a fast move, only alt-az refused |
 | `test_cameras.py`, `camera_contract.py` | the same contract on every camera driver (simulator; ZWO, Player One, QHY, SVBONY and ToupTek against fake SDKs; ASCOM, Alpaca and INDI against fake devices): controls, gain in dB, ROI rules, 8/16 bit, Bayer phase after moves; 16-bit alignment, disconnects, the registry and scan, settings migration, the library search order, the SDK store (hash check, unsafe paths), FITS and ImageBytes |
 | `test_camera_live.py` | a stand-in ZWO camera whose frames take as long as their exposure: the window is not held up by a long exposure, no call stops or closes the camera during a read, and frames from before a change of the ROI or exposure are not measured or saved as taken after it |
 | `test_sim_sky.py` | the simulator's quick drawing, one Bayer site at a time, against the full one (planets, moons, a collimation error, 8 and 16 bit, an empty frame); a mono picture is blurred once and stays the same |

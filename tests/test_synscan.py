@@ -9,7 +9,7 @@ import pytest
 from planetary_imager.hardware.mount import MountError
 from planetary_imager.hardware.sim.mount import SimMount
 from planetary_imager.hardware.sim.sky import SimSky
-from planetary_imager.hardware.sim.synscan_server import FakeSynScanServer
+from planetary_imager.hardware.sim.synscan_server import AZ_GTI, FakeSynScanServer
 from planetary_imager.hardware.synscan import (HOME, SkyWatcherMount, dec_le, enc24, model_radec,
                                                model_steps)
 
@@ -284,13 +284,37 @@ def test_a_move_right_after_a_stop_is_not_stopped(sw):
     assert srv.axes[1].running and srv.axes[1].fast and srv.axes[1].ccw
 
 
-def test_alt_az_refused():
+def test_an_az_gti_on_a_wedge(monkeypatch):
+    """It is made as an alt-az mount and says that it can be an equatorial one too; not how it is set up."""
+    said = []
+    monkeypatch.setattr("planetary_imager.hardware.synscan.tell", lambda text, **kw: said.append(text))
+    m, sim, srv = _make(initialised=False, **AZ_GTI)
+    try:
+        assert m.product == "Sky-Watcher AZ-GTi (motor controller 3.16)" and m.get_alignment() == "eq"
+        assert len(said) == 1 and "driven as an equatorial mount" in said[0]
+        assert m.get_radec()[1] == pytest.approx(90.0, abs=0.01)
+        rate = srv.cpr / 86164.1
+        for d, axis, sign in (("W", 1, 1), ("E", 1, -1), ("N", 2, None), ("S", 2, None)):
+            at = srv.axes[axis].pos
+            m.move(d, "slew")
+            time.sleep(0.3)
+            m.stop(d)
+            by = (srv.axes[axis].pos - at) / rate
+            assert abs(by) > 50 and (sign is None or by * sign > 0), (d, by)
+            time.sleep(0.7)
+            assert srv.axes[1].running and not srv.axes[1].ccw and not srv.axes[2].running
+    finally:
+        m.disconnect()
+        srv.close()
+
+
+def test_a_mount_that_is_only_alt_az_is_refused():
     sky = SimSky("jupiter")
     sim = SimMount(sky)
-    srv = FakeSynScanServer(sim, mount_code=0xA5).start()
+    srv = FakeSynScanServer(sim, mount_code=0x90).start()
     m = SkyWatcherMount.udp(srv.host, srv.port)
     try:
-        with pytest.raises(MountError, match="alt-az"):
+        with pytest.raises(MountError, match="Dobson is an alt-az"):
             m.connect()
     finally:
         srv.close()

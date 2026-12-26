@@ -70,8 +70,6 @@ def ask_skywatcher(t: Transport) -> str | None:
     code = int(r[5:7], 16)
     from .synscan import MODELS
 
-    if code >= 0x80:
-        return f"Sky-Watcher alt-az mount (code 0x{code:02X}): use ASCOM or INDI"
     return f"Sky-Watcher {MODELS.get(code, f'mount code 0x{code:02X}')}"
 
 
