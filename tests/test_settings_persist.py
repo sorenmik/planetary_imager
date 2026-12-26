@@ -142,3 +142,24 @@ def qapp_or_skip():
     from PySide6.QtWidgets import QApplication
 
     return QApplication.instance() or QApplication([])
+
+
+def test_what_is_wrong_with_an_output_folder(tmp_path, monkeypatch):
+    import planetary_imager.config as config
+
+    assert config.out_dir_problem(tmp_path) == "" and config.out_dir_problem(tmp_path / "to" / "be" / "made") == ""
+    (tmp_path / "file").write_text("x")
+    assert "is a file" in config.out_dir_problem(tmp_path / "file" / "sub")
+    monkeypatch.setattr(config, "_temp_dir", lambda: tmp_path)
+    assert "temporary files" in config.out_dir_problem(tmp_path / "sub")
+    monkeypatch.setattr(config, "_temp_dir", lambda: tmp_path / "none")
+
+    def refuse(**k):
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr(config.tempfile, "TemporaryFile", refuse)
+    assert config.out_dir_problem(tmp_path) == "it may not be written to (Access is denied)"
+    monkeypatch.undo()
+    if os.name == "nt":
+        gone = next(f"{c}:\\" for c in "QRSTUVWXYZ" if not os.path.exists(f"{c}:\\"))
+        assert "Is the drive connected?" in config.out_dir_problem(config.Path(gone) / "Moon")

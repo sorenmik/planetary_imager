@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 from ...capture import object_memory
 from ...capture.engine import RecordSpec
 from ...bodies.catalog import BODIES, ORDER, by_name
-from ...config import resolve_out_dir
+from ...config import out_dir_problem, resolve_out_dir
 from ...hardware.camera import Frame
 from ...imaging.autoexpose import AutoExposure, AutoExposureSettings, measure_level
 from .. import theme
@@ -389,6 +389,7 @@ class CapturePanel(Panel):
         tip(self.object_view, "Show the Object view in the top right corner of the preview (when a planet, the "
                               "Moon or the Sun is picked as the object, at the top left).")
         tip(self.out_dir, "Folder where the SER files and their capture logs are saved.")
+        self.out_dir.editingFinished.connect(self.check_out_dir)
         tip(self.planet_b, "Planet: software stabilising, ROI following and lock-on follow the centre of the "
                            "planet's disk (the green +).")
         tip(self.surface_b, "Surface (Moon, Sun): the frame is full of surface, there is no disk to find. "
@@ -799,6 +800,24 @@ class CapturePanel(Panel):
         d = QFileDialog.getExistingDirectory(self, "Output folder", str(resolve_out_dir(self.out_dir.text())))
         if d:
             self.out_dir.setText(d)
+            self.check_out_dir()
+
+    _checked_dir = ""  # the output folder looked at last
+
+    def check_out_dir(self) -> None:
+        """Can recordings go there? Told now, and not when the planet is in view and Record is pressed."""
+        text = self.out_dir.text()
+        if text == self._checked_dir:
+            return
+        self._checked_dir = text
+        folder = resolve_out_dir(text)
+
+        def look() -> None:
+            if problem := out_dir_problem(folder):
+                self.win.log_threadsafe(f"⚠ Recordings cannot safely go to the output folder {folder}: {problem}. Choose another "
+                                        "one on the Capture tab")
+
+        threading.Thread(target=look, name="output-folder", daemon=True).start()
 
     def _open_out_dir(self) -> None:
         d = resolve_out_dir(self.out_dir.text())

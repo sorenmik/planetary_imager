@@ -501,6 +501,7 @@ class MainWindow(QMainWindow):
         self.slow.timeout.connect(self._slow_tick)
         self.slow.start(500)
         self.log("Ready. Start with one of the two buttons, or choose a camera at the top and press Connect camera.")
+        self.capture.check_out_dir()
         report.on_error = lambda what: self.bridge.post(lambda: self._internal_error(what))
         notices.show_with(self.log_threadsafe)
         config.check_saving()

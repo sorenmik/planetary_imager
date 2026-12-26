@@ -533,6 +533,24 @@ def test_the_focus_graphs_time(app, window, monkeypatch):
     assert not joined[n - 1] and joined[:n - 1].all() and joined[n:-1].all()
 
 
+def test_the_output_folder_is_looked_at_before_it_is_needed(app, tmp_path):
+    """Only Record said that nothing could be saved, with the planet in view."""
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.main_window import MainWindow
+
+    (tmp_path / "file").write_text("not a folder")
+    w = MainWindow(Settings(out_dir=str(tmp_path / "file" / "sub")))
+    said = lambda: w.logbox.toPlainText()  # noqa: E731
+    try:
+        assert pump(app, 10, lambda: "is a file, not a folder. Choose another one on the Capture tab" in said())
+        w.capture.out_dir.setText(str(tmp_path / "new" / "folder"))
+        w.capture.out_dir.editingFinished.emit()
+        pump(app, 0.5)
+        assert said().count("Choose another one") == 1 and not (tmp_path / "new").exists()  # fine, and not made yet
+    finally:
+        w.close()
+
+
 def test_recording_to_a_bad_folder_is_reported_and_ends(app, window, tmp_path):
     (tmp_path / "file").write_text("not a folder")
     window.capture.out_dir.setText(str(tmp_path / "file" / "sub"))

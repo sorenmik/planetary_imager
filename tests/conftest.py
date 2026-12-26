@@ -21,6 +21,7 @@ def _isolated_settings(tmp_path, _guard):
     """Never read or write the real config/settings.json (the main window saves settings on close)."""
     import planetary_imager.config as config
 
+    _guard.setattr(config, "_temp_dir", lambda: tmp_path / "none")  # (tests do record into the folder for temporary files)
     _guard.setattr(config, "CONFIG_DIR", tmp_path / "config")
     _guard.setattr(config, "SETTINGS_FILE", tmp_path / "config" / "settings.json")
     _guard.setattr(config, "LEGACY_SETTINGS_FILES", [tmp_path / "old" / "settings.json",

@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import sys
+import tempfile
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
@@ -77,6 +78,31 @@ def resolve_out_dir(text: str) -> Path:
     """Output folder as an absolute path; a relative one is taken next to the default folder."""
     p = Path(text.strip() or DEFAULT_OUT_DIR).expanduser()
     return p if p.is_absolute() else recordings_dir().parent / p
+
+
+def _temp_dir() -> Path:
+    return Path(tempfile.gettempdir()).resolve()
+
+
+def out_dir_problem(folder: Path) -> str:
+    """What is wrong with the output folder, "" when recordings can go there. (It asks the disk: a network drive that is gone
+    takes its time, so not in the window's thread.) The folder is not made: only the first recording does that."""
+    there = folder
+    while not there.exists():
+        if there.parent == there:
+            return f"{there} is not there. Is the drive connected?"
+        there = there.parent
+    if not there.is_dir():
+        return f"{there} is a file, not a folder"
+    try:
+        with tempfile.TemporaryFile(dir=there):
+            pass
+    except OSError as e:
+        return f"it may not be written to ({e.strerror or e})"
+    temp = _temp_dir()
+    if folder.resolve() == temp or temp in folder.resolve().parents:
+        return "it is in the computer's folder for temporary files, which are deleted now and then"
+    return ""
 
 
 @dataclass
