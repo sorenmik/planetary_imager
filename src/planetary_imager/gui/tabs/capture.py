@@ -29,7 +29,8 @@ log = logging.getLogger(__name__)
 
 SURFACE_WORDS = ("moon", "lunar", "luna", "måne", "sun", "solar", "solen")  # target names -> Surface
 GONE_AFTER_S, GONE_AGAIN_S = 3.0, 60.0  # Continuous sees nothing any more: told after so long, and at most so often
-ADVICE_INTRO = "Measures which exposure keeps the most detail in tonight's air. Takes a few seconds."
+ADVICE_INTRO = ("Measures which exposure keeps the most detail in tonight's air. Takes about 5 seconds, longer on a slow "
+                "computer.")
 ROI_PRESETS = ["320x240", "480x480", "640x480", "800x600", "1024x768", "1280x960", "Full"]
 
 # the exposure advice graph's ticks (ms, on its log axis)

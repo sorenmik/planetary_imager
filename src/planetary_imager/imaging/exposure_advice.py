@@ -22,9 +22,12 @@ The analysis is Qt-free; the Capture tab takes the frames and shows the result.
 from __future__ import annotations
 
 import math
+import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
+import cv2
 import numpy as np
 
 from .detail import Detail, measure
@@ -98,17 +101,25 @@ def fmt_ms(ms: float) -> str:
     return f"{ms:.2g} ms" if ms < 10 else f"{ms:.0f} ms"
 
 
-def _sums(frames: list[np.ndarray], k: int) -> list[tuple[int, np.ndarray]]:
-    """(start index, sum of k frames from there), starting every k/2 frames (overlapping sums: more of them,
-    a smoother curve)."""
-    step = max(1, k // 2)
-    out = []
-    for i in range(0, len(frames) - k + 1, step):
+def _measure_sums(frames: list[np.ndarray], k: int, bayer: str | None, band: tuple[float, float]) -> tuple[list[int], list[Detail]]:
+    """measure() of the sums of k frames, starting every k/2 frames (overlapping sums: more of them, a smoother curve):
+    where they start, and their detail. On several cores (OpenCV and NumPy let the others work meanwhile), and each sum only
+    lives as long as it is measured: all together they took 700 MB for the Moon."""
+    starts = list(range(0, len(frames) - k + 1, max(1, k // 2)))
+
+    def one(i: int) -> Detail:
+        if k == 1:
+            return measure(frames[i], bayer, band)
         acc = frames[i].astype(np.float32)
-        for j in range(i + 1, i + k):
-            acc += frames[j]
-        out.append((i, acc))
-    return out
+        for f in frames[i + 1:i + k]:
+            if f.dtype in (np.uint8, np.uint16):
+                cv2.accumulate(f, acc)
+            else:
+                acc += f
+        return measure(acc, bayer, band)
+
+    with ThreadPoolExecutor(max(1, min(4, (os.cpu_count() or 2) - 1))) as pool:
+        return starts, list(pool.map(one, starts))
 
 
 def _best(ds: list[Detail], keep: float, overlap: bool) -> tuple[float, float]:
@@ -122,7 +133,7 @@ def _best(ds: list[Detail], keep: float, overlap: bool) -> tuple[float, float]:
 
 def blur_curve(frames: list[np.ndarray], times: list[float], exposure_s: float, bayer: str | None,
                band: tuple[float, float], box: tuple[int, int, int, int] | None = None,
-               keep: float = KEEP) -> list[BlurPoint]:
+               keep: float = KEEP, single: list[Detail] | None = None) -> list[BlurPoint]:
     """The blur curve of a burst: raw frames (same size, exposure and gain) and their timestamps. Every point,
     reliable or not (BlurPoint.reliable). Raises ValueError when the burst cannot give one (too few frames,
     too slow, no detail at all)."""
@@ -136,15 +147,15 @@ def blur_curve(frames: list[np.ndarray], times: list[float], exposure_s: float, 
     if box is not None:
         x, y, w, h = box
         frames = [f[y:y + h, x:x + w] for f in frames]
-    p1, se1 = _best([measure(f, bayer, band) for f in frames], keep, False)
+    p1, se1 = _best(single or _measure_sums(frames, 1, bayer, band)[1], keep, False)
     base = p1 if p1 > SIGNIFICANT * se1 else math.nan
     curve = [BlurPoint(exposure_s, 1, p1, se1, len(frames), 1.0 if base == base else math.nan)]
     for k in SUMS[1:]:
-        sums = _sums(frames, k)
-        if len(sums) < MIN_SUMS:
+        if len(range(0, len(frames) - k + 1, max(1, k // 2))) < MIN_SUMS:
             break
-        pk, sek = _best([measure(a, bayer, band) for _, a in sums], keep, True)
-        span = float(np.median([t[i + k - 1] - t[i] for i, _ in sums])) + exposure_s
+        starts, sums = _measure_sums(frames, k, bayer, band)
+        pk, sek = _best(sums, keep, True)
+        span = float(np.median([t[i + k - 1] - t[i] for i in starts])) + exposure_s
         curve.append(BlurPoint(span, k, pk, sek, len(sums), pk / (k * k * base)))
     if not any(p.reliable for p in curve):
         raise ValueError("no fine detail found in the burst (focus, clouds, or the object too faint?)")
@@ -303,7 +314,7 @@ def run_burst(engine, camera, band: tuple[float, float], current_s: float = 1.0,
         if np.mean([count_clipped(f, bit_depth) / f.size for f in cur[:10]]) > MAX_CLIPPED:
             raise BurstError("the object is over-exposed at the set exposure: lower the exposure or the gain until "
                              "nothing is clipped, then measure (clipped detail cannot be measured)")
-        n_cur = float(np.mean([measure(f, bayer, band).noise for f in cur]))
+        n_cur = float(np.mean([d.noise for d in _measure_sums(cur, 1, bayer, band)[1]]))
         why = ""
         for t0_us in burst_exposures_us(cur_us, ctr.min if ctr else 32):
             say(f"burst at {fmt_ms(t0_us / 1000)}")
@@ -311,14 +322,15 @@ def run_burst(engine, camera, band: tuple[float, float], current_s: float = 1.0,
             frames, times = take(t0_us, burst_s, max_frames, time.time())
             camera.set_control("exposure", cur_us)
             say("measuring")
+            single = _measure_sums(frames, 1, bayer, band)[1]
             try:
-                curve = blur_curve(frames, times, t0_us * 1e-6, bayer, band)
+                curve = blur_curve(frames, times, t0_us * 1e-6, bayer, band, single=single)
             except ValueError as e:
                 why = str(e)
                 if "no fine detail" in why:
                     continue  # too faint for this exposure: a longer burst
                 raise BurstError(why) from None
-            n_burst = float(np.mean([measure(f, bayer, band).noise for f in frames]))
+            n_burst = float(np.mean([d.noise for d in single]))
             fps = (len(times) - 1) / max(1e-6, times[-1] - times[0])
             try:
                 return advise(curve, cur_us * 1e-6, fps,

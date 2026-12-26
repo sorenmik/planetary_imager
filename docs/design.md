@@ -1116,6 +1116,10 @@ better until the smear takes more than the light gives. Below T = 1 / fps it ris
 It is worked out for every reliable point and for Tc (log-log between the points; beyond the last, the
 last slope carried on, never rising). The highest is the advice, with its gain over Tc.
 
+**Time.** Two and a half seconds of pictures, and up to 800 frames with 11 sums of them to measure. That took 8 s for Jupiter
+and 14 s for the Moon. Now 2.5 and 4.5 s: OpenCV's Fourier transform instead of NumPy's (the same to 1e-7), boxes of a size it
+is fast at (`detail._fast`), nothing measured twice, and up to four cores, each adding up its own frames.
+
 **Ties.** The advice is the highest of a dozen noisy points, so the highest alone says too much. Each
 point's signal-to-noise has the relative error se / (2 × power) (half the detail's: a square root). The
 points around the best whose signal-to-noise is within one standard error of the difference

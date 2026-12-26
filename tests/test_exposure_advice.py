@@ -60,6 +60,32 @@ def test_box_follows_the_planet():
     assert detail.planet_box(data, None, None) == (80, 0, 480, 480)
 
 
+def test_the_spectrum_is_numpys_and_the_boxes_are_fast():
+    """OpenCV's transform is quicker, and gives the same. A box of 113 pixels took 9 times as long as one of 120."""
+    import cv2
+
+    rng = np.random.default_rng(2)
+    a = rng.normal(40, 8, (60, 81)).astype(np.float32)
+    win, m, *_ = detail._grids(60, 81, 0.1, 0.3, 0.5, 0.5)
+    want = np.fft.rfft2((a - a.mean()) * win)[m]
+    assert np.allclose(detail._band(a, win, m), want, atol=2e-5 * np.abs(want).max())
+    data = np.zeros((700, 900), np.uint8)
+    for radius in (30.0, 84.0, 131.0, 300.0, None):
+        centre = None if radius is None else (450.0, 350.0)
+        for box in (detail.planet_box, detail.disk_box):
+            _, _, w, h = box(data, centre, radius)
+            assert cv2.getOptimalDFTSize(w // 2) == w // 2 and cv2.getOptimalDFTSize(h // 2) == h // 2
+
+
+def test_sums_measured_by_the_workers():
+    frames, _ = burst(tau_s=0.05)
+    starts, got = ea._measure_sums(frames[:20], 6, None, (0.05, 0.3))
+    assert starts == [0, 3, 6, 9, 12]
+    for i, d in zip(starts, got):
+        want = detail.measure(np.sum(np.asarray(frames[i:i + 6], np.float32), axis=0), None, (0.05, 0.3))
+        assert d.signal == pytest.approx(want.signal, rel=1e-4) and d.rank == pytest.approx(want.rank, rel=1e-4)
+
+
 def test_fast_seeing_blurs_sums_faster():
     slow = ea.blur_curve(*burst(tau_s=0.05), exposure_s=0.001, bayer=None, band=(0.05, 0.3))
     fast = ea.blur_curve(*burst(tau_s=0.005), exposure_s=0.001, bayer=None, band=(0.05, 0.3))
