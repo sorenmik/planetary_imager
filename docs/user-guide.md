@@ -628,7 +628,7 @@ rather than continuous Auto.
    latitude and longitude (the mount's own site is used when it reports one). If the mount says it is
    set up differently from the type chosen here, the messages tell you.
 2. With the target in view, press **Calibrate**. A few guide pulses measure how the mount moves the
-   image. Backlash in the gears and a slow drift are allowed for, and the messages tell when they are large. A
+   image, in about half a minute; the messages say when it is done. Backlash in the gears and a slow drift are allowed for, and the messages tell when they are large. A
    measurement that cannot be right (the mount does not track, wind or clouds) is refused, with the reason. The calibration is kept for later sessions; calibrate again only after turning the camera in
    the focuser or changing the Barlow.
 3. Press **Lock** (it turns solid orange while on, with its state beside it). *Hold at* chooses the

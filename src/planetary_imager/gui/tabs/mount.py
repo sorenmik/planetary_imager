@@ -714,6 +714,8 @@ class MountPanel(Panel):
             return
         self.cal_b.setEnabled(False)
         self.cal_info.setText("calibrating…")
+        self.win.log(f"Calibrating: the mount moves {'the field' if surface else 'the planet'} a little east and west, then north "
+                     "and south. This takes about half a minute")
         before = self.ctx.calibration
         stop = self._cal_stop = threading.Event()
 
@@ -741,6 +743,7 @@ class MountPanel(Panel):
         self._show_cal(cal)
         self._learn_dec(before, cal)
         self._store_cal(cal)
+        self.win.log("Calibrated. Now press Lock to hold " + ("the field" if self._surface() else "the planet") + " in place")
 
     def tell_position(self) -> None:
         """The picked object is in the picture, so the telescope points at it: a mount that does not know that it was

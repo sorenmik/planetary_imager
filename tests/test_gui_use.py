@@ -554,6 +554,17 @@ def test_after_a_goto_the_new_field_is_being_solved(app, window):
     assert solved(SimpleNamespace(t_solved=time.time() - 12.0)) == "solved 12 s ago"
 
 
+def test_a_calibration_says_what_to_do_next(app, window, with_mount):
+    """Its messages were technical ("E: 52.5px in 1500ms"), and nothing said that it had worked."""
+    p, said = window.mount_panel, lambda: window.logbox.toPlainText()
+    assert pump(app, 30, lambda: not window.capture._ae_once and "object" in window.ctx.engine.latest().meta)
+    p.cal_b.click()
+    assert "Calibrating: the mount moves the planet a little" in said()
+    assert pump(app, 60, lambda: "Calibrated. Now press Lock to hold the planet in place" in said()), said()
+    assert "East–west is measured: the mount moves the picture by" in said() and "North–south is measured" in said()
+    assert "px in" not in said() and "orthogonality" not in said()
+
+
 def _north_pulses_go_south(window, m):
     """What some ASCOM and INDI mounts do on one side of the pier. The calibration shows it as it is."""
     from dataclasses import replace

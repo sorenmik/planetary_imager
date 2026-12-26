@@ -109,8 +109,8 @@ def test_calibration_and_lock():
         eng.stop()
 
 
-@pytest.mark.parametrize("fault, says", [("backlash", r"from N to S takes (1\.[3-9]|2\.[0-7])s of pulses"),
-                                         ("drift", "drifts .*px/s by itself")], ids=["backlash", "drift"])
+@pytest.mark.parametrize("fault, says", [("backlash", r"from N to S takes (1\.[3-9]|2\.[0-7]) s of pulses"),
+                                         ("drift", "drifts by .* pixels a second by itself")], ids=["backlash", "drift"])
 def test_calibration_allows_for_backlash_and_drift(fault, says):
     """Both went into the speeds without a word: with 15" of backlash (2 s of pulses) the Dec speed was half of the
     real one, and lock-on then corrected twice too much."""

@@ -275,6 +275,7 @@ MAX_DRIFT = 0.5  # of the speed of the pulses: more than this is no drift, the m
 TELL_DRIFT = 0.15
 MAX_NOT_SQUARE_DEG = 25.0  # RA and Dec are at right angles on the sky
 TELL_BACKLASH_MS = 700
+AXES = {"E": "East–west", "N": "North–south"}
 MIN_DEC_CHANGE = 2.0  # arcsec: less in the mount's own Dec tells nothing (some give it in whole arcminutes)
 
 
@@ -392,10 +393,12 @@ def calibrate(mount: Mount, tap: FrameTap, src: PositionSource, step_ms: int = 1
                 f"the object moves by itself ({drifts:.0f}px/s, and {speed:.0f}px/s with the {plus} and {minus} pulses). Is "
                 "the mount tracking, and nothing else moving it? Or clouds or wind disturbed it: try again")
         lost = max(0.0, sum(x.ms for x in back) - float(-u @ sum(x.d - drift * x.s for x in back)) / speed * 1000)
-        say(f"{plus}: {far:.1f}px in {sum(x.ms for x in out)}ms -> {speed:.1f}px/s"
-            + (f". The object drifts {drifts:.1f}px/s by itself (allowed for): is the tracking rate right for it?"
+        log.info("calibration: %s: %.1f px in %d ms, %.1f px/s, drift %.1f px/s, %.0f ms lost turning round", plus, far,
+                 sum(x.ms for x in out), speed, drifts, lost)
+        say(f"{AXES[plus]} is measured: the mount moves the picture by {speed:.0f} pixels a second"
+            + (f". The object drifts by {drifts:.1f} pixels a second by itself (allowed for): is the tracking rate right for it?"
                if drifts > TELL_DRIFT * speed else "")
-            + (f". Turning round from {plus} to {minus} takes {lost / 1000:.1f}s of pulses (backlash, allowed for): lock-on "
+            + (f". Turning round from {plus} to {minus} takes {lost / 1000:.1f} s of pulses (backlash, allowed for): lock-on "
                "is slower there" if lost > TELL_BACKLASH_MS else ""))
         cols.append(v)
     decs.append(own_dec())
@@ -404,9 +407,10 @@ def calibrate(mount: Mount, tap: FrameTap, src: PositionSource, step_ms: int = 1
         raise CalibrationError(f"RA and Dec should be at right angles, but these are {cal.orthogonality_error_deg:.0f}° off. "
                                "Wind, clouds or a cable that pulls? Try again")
     cal = cal.in_sky_directions(sky)
-    say(f"camera angle {cal.angle_deg:.1f}°, orthogonality error {cal.orthogonality_error_deg:.1f}°"
-        + ("" if cal.north is not False else ". This mount's north pulses go south"
-           + (" on this side of the pier" if sky is None or sky.mount_type == "eq" else "") + " (allowed for)"))
+    log.info("calibration: camera angle %.1f°, orthogonality error %.1f°", cal.angle_deg, cal.orthogonality_error_deg)
+    if cal.north is False:
+        say("This mount's north pulses go south" + (" on this side of the pier" if sky is None or sky.mount_type == "eq" else "")
+            + " (allowed for)")
     return cal
 
 
