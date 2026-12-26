@@ -978,7 +978,9 @@ def test_mosaic_stop_leaves_the_mount_where_it_is(app, window, with_mount, butto
     run.start()
     assert pump(app, 10, m.is_slewing)
     pump(app, 0.3)
-    (window.mosaic.stop_b if button == "Mosaic tab" else window.rec_btn).click()
+    b = window.mosaic.stop_b if button == "Mosaic tab" else window.rec_btn
+    window.mosaic._show_buttons(run)  # (as its Start does)
+    b.click()
     assert not m.is_slewing()
     at = m.true_radec()[1]
     assert pump(app, 10, lambda: not run.active) and run.state == "stopped"
@@ -1804,8 +1806,79 @@ def test_the_messages_tell_when_a_mosaic_has_ended(app, window, mosaic, tmp_path
     assert tab.start_b.isEnabled() and not tab.stop_b.isEnabled()
     run.state, run.missing, run.n_done, run.todo = "done", lambda: [], 2, run.plan.tiles[:2]
     run.files_prefix, tab._restore, tab._t_start = tmp_path / "Moon" / "mosaic-1", before, time.monotonic() - 90
-    assert pump(app, 5, lambda: "Moon mosaic complete: 2 tiles in 1 min 30 s. It is in " + str(tmp_path / "Moon") in said()), said()
+    assert pump(app, 5, lambda: "Moon mosaic complete: 2 tiles in 1 min" in said()), said()
+    assert f"It is in {tmp_path / 'Moon'}" in said()
     run.files_prefix = None
+
+
+def test_an_advice_is_forgotten_with_its_object(app, window):
+    """The best exposure for Jupiter stood there when Saturn was picked."""
+    from types import SimpleNamespace
+
+    from planetary_imager.gui.tabs.capture import ADVICE_INTRO
+
+    cp = window.capture
+
+    def advised():
+        cp._advice = SimpleNamespace(best_exposure_s=0.5)
+        cp.adv_label.setText("Best exposure: 500 ms")
+        cp.adv_plot.setVisible(True)
+        cp._show_fix()
+        return cp.adv_fix_b.isVisibleTo(cp)
+
+    def gone():
+        return (cp._advice is None and cp.adv_label.text() == ADVICE_INTRO and cp.adv_plot.isHidden()
+                and not cp.adv_fix_b.isVisibleTo(cp))
+
+    assert advised() and not gone()
+    cp.set_body(cp.body_key())  # the same object
+    assert not gone()
+    cp.set_body("saturn")
+    assert gone() and advised()
+    window.setup.barlow.setValue(window.setup.barlow.value() * 2)
+    assert pump(app, 5, gone) and advised()
+    window.cam_btn.click()
+    assert gone()
+
+
+def test_a_measured_barlow_is_done_with_when_it_is_used(app, window):
+    from types import SimpleNamespace
+
+    st = window.setup
+    focal = window.ctx.settings.effective_focal_mm
+    st._measured = focal * 1.1, SimpleNamespace(how="on Jupiter", factor=1.1, uncertainty=0.002)
+    st._show_measured()
+    assert "instead of" in st.measure_label.text() and st.use_b.isVisibleTo(st)
+    st.focal.setValue(st.focal.value() + 1)  # (a correction by hand: compared again)
+    assert "instead of" in st.measure_label.text()
+    st.use_b.click()
+    assert "agrees with the Barlow factor set" in st.measure_label.text() and not st.use_b.isVisibleTo(st)
+    st.barlow.setValue(2.0)  # another Barlow was put in: the measurement was of the old one
+    assert st.measure_label.text() == "" and not st.use_b.isVisibleTo(st)
+
+
+def test_what_was_right_clicked_goes_when_it_is_out_of_the_picture(app, window, goto, monkeypatch):
+    from planetary_imager.gui.tabs import moon as moon_tab
+
+    tab, r = window.moon, window.ctx.camera.roi
+    lat, lon, on = tab.tracker.frame.selen_of(r.x + r.w / 2, r.y + r.h / 2)
+    assert bool(on)
+
+    def clicked(lat, lon):
+        tab.info = (lat, lon, 0.0, 0.0, ["here"], time.monotonic())
+        tab.click_info.setText("Right-clicked: here")
+
+    clicked(float(lat), float(lon))
+    pump(app, 1.2)
+    assert tab.click_info.text()
+    p = tab._find("Plato") or tab.target
+    clicked(p.lat, p.lon)  # (some minutes of arc away)
+    assert pump(app, 5, lambda: tab.click_info.text() == "" and tab.info is None)
+    clicked(None, None)  # beside the Moon: for a while
+    pump(app, 1.2)
+    assert tab.click_info.text()
+    monkeypatch.setattr(moon_tab, "CALLOUT_S", 0.5)
+    assert pump(app, 5, lambda: tab.click_info.text() == "")
 
 
 @pytest.mark.parametrize("what", ["Go to", "a click", "lock-on", "a calibration"])

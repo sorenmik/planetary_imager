@@ -585,6 +585,7 @@ class SetupPanel(Panel):
             self.win.simulator.show_optics()
         self.win.log(f"Barlow factor {old:.3f}× → {barlow:.3f}×, from the measured image scale")
         self._show_measured()
+        self._measured = None  # (it has done its work: what is changed from here on is another telescope or Barlow)
 
     # ------------------------------------------------------------------ changes
     def _name_changed(self) -> None:
@@ -596,7 +597,10 @@ class SetupPanel(Panel):
         self.win.apply_optics()
         self.win.capture.optics_changed()
         self._show()
-        self._show_measured()
+        if self._measured is not None:
+            self._show_measured()
+        elif self._measuring is None:
+            self.measure_label.setText("")
 
     def _pixel_changed(self, *_) -> None:
         self.ctx.settings.pixel_um_override = self.px_size.value() if self.px_override.isChecked() else 0.0

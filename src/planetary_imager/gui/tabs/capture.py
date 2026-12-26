@@ -29,6 +29,7 @@ log = logging.getLogger(__name__)
 
 SURFACE_WORDS = ("moon", "lunar", "luna", "måne", "sun", "solar", "solen")  # target names -> Surface
 GONE_AFTER_S, GONE_AGAIN_S = 3.0, 60.0  # Continuous sees nothing any more: told after so long, and at most so often
+ADVICE_INTRO = "Measures which exposure keeps the most detail in tonight's air. Takes a few seconds."
 ROI_PRESETS = ["320x240", "480x480", "640x480", "800x600", "1024x768", "1280x960", "Full"]
 
 # the exposure advice graph's ticks (ms, on its log axis)
@@ -182,8 +183,7 @@ class CapturePanel(Panel):
         arow.addWidget(self.adv_b)
         arow.addWidget(self.adv_fix_b)
         arow.addStretch(1)
-        self.adv_label = QLabel("Measures which exposure keeps the most detail in tonight's air. Takes a few "
-                                "seconds.")
+        self.adv_label = QLabel(ADVICE_INTRO)
         self.adv_label.setWordWrap(True)
         self.adv_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.adv_plot = pg.PlotWidget()
@@ -489,6 +489,7 @@ class CapturePanel(Panel):
     def on_connected(self) -> None:
         cam = self.ctx.camera
         self.show_sensor()
+        self.forget_advice()
         if cam is None:
             self._keep_camera_values(self.ctx.settings)
             self._camera_key = ""
@@ -648,6 +649,7 @@ class CapturePanel(Panel):
         if self._busy():
             self._optics_timer.start()
             return
+        self.forget_advice()
         self._recall(other_telescope=True)
 
     def same_telescope(self) -> None:
@@ -786,6 +788,7 @@ class CapturePanel(Panel):
         self.win.body_changed(key, sync_sim=follow_sim)
         if key != was_body:
             self._ae = None  # (Continuous: this one may be much dimmer, and not seen yet)
+            self.forget_advice()
             self._recall()
         self.first_picture()
         if self.ctx.engine is not None and not self.ctx.engine.recording:
@@ -912,6 +915,15 @@ class CapturePanel(Panel):
     # ------------------------------------------------------------------ exposure advice
     def measuring(self) -> bool:
         return self._advising is not None
+
+    def forget_advice(self) -> None:
+        """Another object, camera or telescope: the last advice was not for it."""
+        if self._advising is not None:
+            return  # (it is on its way, and says itself when it fails)
+        self._advice = None
+        self.adv_label.setText(ADVICE_INTRO)
+        self.adv_plot.setVisible(False)
+        self._show_fix()
 
     def _advise_clicked(self) -> None:
         if self._advising is not None:

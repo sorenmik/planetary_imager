@@ -34,6 +34,8 @@ MOON_DENSITY = [(4, 80), (6, 60), (9, 46), (13, 36), (18, 28), (25, 22), (35, 17
 GRID_COLOUR = QColor(150, 210, 230, 120)
 GRID_MAIN = QColor(170, 235, 255, 210)  # the equator and the 0° meridian
 
+CALLOUT_S = 20.0  # how long the box with what was right-clicked stays on the picture
+
 
 class MoonPanel(Panel):
     title = "Moon"
@@ -234,6 +236,18 @@ class MoonPanel(Panel):
         self._stop_tracker()  # a new camera: solve afresh
         self.on_tick()
 
+    def _clicked_in_view(self) -> bool:
+        """Is what was right-clicked still in the picture? (Else the text would be about some other place.)"""
+        tr, cam = self.tracker, self.ctx.camera
+        lat, lon, *_, t0 = self.info
+        if tr is None or cam is None or lat is None:  # (None: beside the Moon)
+            return tr is not None and time.monotonic() - t0 < CALLOUT_S
+        if tr.frame is None:
+            return True  # (being solved again)
+        x, y, front = tr.frame.px_of_selen(lat, lon)
+        r = cam.roi
+        return bool(front) and r.x <= float(x) < r.x + r.w and r.y <= float(y) < r.y + r.h
+
     @staticmethod
     def _solved(tr) -> str:
         """When the last solve was. (t_solved 0: a Go to has ended, and the new field is not solved yet.)"""
@@ -251,6 +265,9 @@ class MoonPanel(Panel):
         elif not want and self.tracker is not None:
             self._stop_tracker()
         tr = self.tracker
+        if self.info is not None and not self._clicked_in_view():
+            self.info = None
+            self.click_info.setText("")
         if tr is None:
             self.status.setText("Labels off." if not self.on.isChecked()
                                 else "Labels pause in Planet mode (Capture → Follow)." if not surface
@@ -375,7 +392,7 @@ class MoonPanel(Panel):
                 sx, sy = float(x), float(y)
                 if not bool(front):
                     sx = None
-            if sx is not None and time.monotonic() - t0 < 20 and r.x <= sx < r.x + r.w and r.y <= sy < r.y + r.h:
+            if sx is not None and time.monotonic() - t0 < CALLOUT_S and r.x <= sx < r.x + r.w and r.y <= sy < r.y + r.h:
                 ov.callout = (sx, sy, lines)
 
     def _grid_overlay(self, ov, local, r, s: float) -> None:
