@@ -231,12 +231,14 @@ def test_how_long_a_pulse_is(sw, direction):
     rate = srv.cpr / 86164.1  # steps per second at 1x sidereal
     d = {"N": -d_dec, "S": d_dec, "W": d_ra - rate * s, "E": rate * s - d_ra}[direction]  # (in RA minus the tracking)
     assert 0.5 * rate * 0.4 * 0.97 < d < 0.5 * rate * s * 1.03
+    time.sleep(0.05)
     assert srv.axes[1].running and srv.axes[1].tracking_mode and not srv.axes[2].running
 
 
 def test_tracking_off_and_moves(sw):
     m, sim, srv = sw
     m.set_tracking(False)
+    time.sleep(0.05)
     assert not srv.axes[1].running
     m.set_tracking(True)
     assert srv.axes[1].running
@@ -245,8 +247,41 @@ def test_tracking_off_and_moves(sw):
     time.sleep(0.1)
     assert srv.axes[1].fast and srv.axes[1].ccw
     m.stop("E")
-    time.sleep(0.3)
+    time.sleep(0.8)
     assert srv.axes[1].running and srv.axes[1].tracking_mode and not srv.axes[1].fast
+
+
+@pytest.mark.parametrize("tells_fast", [True, False])
+@pytest.mark.parametrize("direction", ["E", "W"])
+def test_it_tracks_the_right_way_after_a_fast_move(direction, tells_fast):
+    """While an axis slows down, the mount says that it tracks, and no longer in which direction. Taken for the truth, it
+    was only told a new speed: it did not stop, and went on the wrong way (seen on an AZ-GTi after a fast move east)."""
+    m, sim, srv = _make(tells_fast=tells_fast)
+    try:
+        for end in (lambda: m.stop(direction), m.halt, lambda: m.pulse_guide(direction, 50)):
+            m.move(direction, "slew")
+            time.sleep(0.2)
+            end()
+            time.sleep(1.0)  # (half a second to stand still)
+            ax = srv.axes[1]
+            assert ax.running and ax.tracking_mode and not ax.ccw and not ax.fast
+            ra, _ = sim.true_radec()
+            time.sleep(0.3)
+            assert abs((sim.true_radec()[0] - ra + 12) % 24 - 12) * 54000 < 0.5
+    finally:
+        m.disconnect()
+        srv.close()
+
+
+def test_a_move_right_after_a_stop_is_not_stopped(sw):
+    """The stop before it still waits for the axis to stand still, to track again then."""
+    m, sim, srv = sw
+    m.move("E", "slew")
+    time.sleep(0.2)
+    m.halt()
+    m.move("E", "slew")
+    time.sleep(0.8)
+    assert srv.axes[1].running and srv.axes[1].fast and srv.axes[1].ccw
 
 
 def test_alt_az_refused():

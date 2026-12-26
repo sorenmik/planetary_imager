@@ -23,6 +23,12 @@ class _Axis:
         self.period = 0
         self.increment = 0
         self.left = 0.0
+        self.brake: list[float] | None = None  # stopping: [speed now, how much slower each second] (steps/s)
+
+
+#: stopping, as measured on an AZ-GTi: from 240x sidereal it takes half a second, and the axis runs on for 900"
+BRAKE_X_S = 480.0  # so much slower each second (x sidereal)
+BRAKE_MAX_S = 0.5
 
 
 class FakeSynScanServer:
@@ -31,13 +37,14 @@ class FakeSynScanServer:
 
     def __init__(self, mount: SimMount, host: str = "127.0.0.1", port: int = 0, *, initialised: bool = True,
                  mount_code: int = 0x23, cpr: int = 0x0BB800 * 4, tmr: int = 64935, high_ratio: int = 32,
-                 goto_deg_s: float | None = None) -> None:
+                 goto_deg_s: float | None = None, tells_fast: bool = True) -> None:
         self.mount = mount
         mount.connect()
         mount.set_tracking(False)  # the axes below do all the moving (and the tracking)
         self.mount_code = mount_code
         self.cpr, self.tmr, self.high_ratio = cpr, tmr, high_ratio
         self.goto_deg_s = goto_deg_s
+        self.tells_fast = tells_fast  # (an AZ-GTi does not say that it runs in its high-speed mode)
         self.south = (mount.get_latitude() or 0.0) < 0
         self.init_done = [initialised, initialised]
         # encoder counts that point where the simulated mount points
@@ -110,6 +117,14 @@ class FakeSynScanServer:
                 if not ax.running:
                     continue
                 sign = -1.0 if ax.ccw else 1.0
+                if ax.brake is not None:
+                    v, a = ax.brake
+                    s = min(dt, v / a)
+                    ax.pos += sign * (v - a * s / 2) * s
+                    ax.brake[0] = v - a * s
+                    if s < dt:
+                        ax.running, ax.tracking_mode, ax.ccw, ax.fast, ax.brake = False, True, False, False, None
+                    continue
                 step = self._speed(ax) * dt
                 if not ax.tracking_mode:
                     step = min(step, ax.left)
@@ -156,7 +171,10 @@ class FakeSynScanServer:
         if cmd == "j":
             return f"={enc24(int(round(ax.pos)))}\r"
         if cmd == "f":
-            d1 = (1 if ax.tracking_mode else 0) | (2 if ax.ccw else 0) | (4 if ax.fast else 0)
+            if ax.brake is not None:  # it looks like tracking then: the direction is gone before the axis stands still
+                d1 = 1
+            else:
+                d1 = (1 if ax.tracking_mode else 0) | (2 if ax.ccw else 0) | (4 if ax.fast and self.tells_fast else 0)
             d2 = 1 if ax.running else 0
             d3 = 1 if self.init_done[int(ch) - 1] else 0
             return f"={d1:X}{d2:X}{d3:X}\r"
@@ -181,9 +199,11 @@ class FakeSynScanServer:
             ax.ccw = bool(d & 1)
             return ok
         if cmd == "I":
-            if ax.running and ax.fast:
+            if ax.running and ax.fast and ax.brake is None:
                 return "!2\r"
             ax.period = dec_le(data)
+            if ax.brake is not None:  # it does not stop then: it goes on at this speed, the way it was going
+                ax.brake, ax.tracking_mode, ax.fast = None, True, False
             return ok
         if cmd == "H":
             ax.increment = dec_le(data)
@@ -196,6 +216,8 @@ class FakeSynScanServer:
             ax.running = True
             return ok
         if cmd in ("K", "L"):
-            ax.running, ax.tracking_mode = False, True
+            if ax.running and ax.brake is None:
+                v = self._speed(ax)
+                ax.brake = [v, max(v / BRAKE_MAX_S, BRAKE_X_S * self.cpr / STELLAR_DAY)]
             return ok
         return "!0\r"

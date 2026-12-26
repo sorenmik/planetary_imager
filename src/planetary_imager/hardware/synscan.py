@@ -148,6 +148,12 @@ class SkyWatcherMount(Mount):
         self._by_hand = [0.0, 0.0]  # steps the axes were turned without the motors: see points_at
         self._goto_thread: threading.Thread | None = None
         self._abort = threading.Event()
+        #: axes that were told to stop, and were not seen standing still since. Their status is not to be trusted: it
+        #: says "tracking" and no longer in which direction, while a fast move still slows down for half a second. Given
+        #: a new speed then, the axis does not stop: it goes on the way it was going (seen on an AZ-GTi)
+        self._braking: set[int] = set()
+        self._fast = [False, False]  # what the axes were last started with (not every mount tells: _Status.fast)
+        self._started = 0  # how often the RA axis was given something else to do (_resume_tracking)
 
     @property
     def south(self) -> bool:
@@ -228,32 +234,58 @@ class SkyWatcherMount(Mount):
             self._dec_up = 1 if pier == "W" else -1
         return self._dec_up
 
-    def _stop_wait(self, axis: int, timeout: float = 20.0) -> None:
-        self.command("K", axis)
+    def _brake(self, axis: int) -> None:
+        """Stop `axis`. It stands still a moment later (_standstill)."""
+        with self._lock:
+            self._braking.add(axis)
+            self.command("K", axis)
+
+    def _standstill(self, axis: int, timeout: float = 20.0) -> None:
+        """Wait until `axis`, told to stop, does not move any more."""
         t0 = time.monotonic()
-        while self._status(axis).running:
+        while True:
+            with self._lock:
+                if not self._status(axis).running:
+                    self._braking.discard(axis)
+                    return
             if time.monotonic() - t0 > timeout:
                 raise MountError(f"axis {axis} does not stop")
             time.sleep(0.05)
 
+    def _stop_wait(self, axis: int, timeout: float = 20.0) -> None:
+        self._brake(axis)
+        self._standstill(axis, timeout)
+
+    def _start(self, axis: int, *, fast: bool) -> None:
+        """Start `axis`, which stands still and was told how fast or how far."""
+        self.command("J", axis)
+        self._braking.discard(axis)
+        self._fast[axis - 1] = fast
+
     def _run(self, axis: int, rate_x: float) -> None:
         """Run `axis` at a signed rate (x sidereal), or stop it at 0. RA: + is west. Dec: + counts up (see _north)."""
         with self._lock:
+            if axis == 1:
+                self._started += 1
             if abs(rate_x) < 1e-6:
-                self.command("K", axis)
+                self._brake(axis)
                 return
             fast = abs(rate_x) > LOWSPEED_MAX
             d = "0" if (rate_x > 0) != (axis == 1 and self.south) else "1"  # '0' counts up; west counts down in the south
             st = self._status(axis)
             if st.running:
-                same = st.tracking_mode and not st.fast and not fast and st.ccw == (d == "1")
+                same = (axis not in self._braking and st.tracking_mode and not self._runs_fast(axis, st) and not fast
+                        and st.ccw == (d == "1"))
                 if same:  # a slow move in the same direction: change the speed on the fly
                     self.command("I", axis, enc24(self._period(axis, abs(rate_x))))
                     return
                 self._stop_wait(axis)
             self.command("G", axis, ("3" if fast else "1") + d)
             self.command("I", axis, enc24(self._period(axis, abs(rate_x))))
-            self.command("J", axis)
+            self._start(axis, fast=fast)
+
+    def _runs_fast(self, axis: int, st: _Status) -> bool:
+        return st.fast or self._fast[axis - 1]
 
     def _track(self) -> None:
         """Back to tracking (or stand still with tracking off)."""
@@ -370,7 +402,7 @@ class SkyWatcherMount(Mount):
             self._pulses.start("ra", ms, self._track)
         else:
             self._run(2, (g if d == "N" else -g) * self._north())
-            self._pulses.start("dec", ms, lambda: self.command("K", 2))
+            self._pulses.start("dec", ms, lambda: self._brake(2))
 
     def is_pulse_guiding(self) -> bool:
         return self._pulses.active()
@@ -413,6 +445,10 @@ class SkyWatcherMount(Mount):
         margin = 640.0 * self.cpr[axis - 1] / STELLAR_DAY  # INDI's rule: short moves at low speed
         slow = n < margin
         with self._lock:
+            if self._abort.is_set():  # (stopped between the two axes)
+                return
+            if axis == 1:
+                self._started += 1
             if self._status(axis).running:
                 self._stop_wait(axis)
             self.command("G", axis, ("2" if slow else "0") + ("0" if steps > 0 else "1"))  # '0': counting up
@@ -420,26 +456,27 @@ class SkyWatcherMount(Mount):
             self.command("M", axis, enc24(min(n, 200 if slow else 3200)))
             if slow:
                 self.command("I", axis, enc24(self._period(axis, 64.0)))
-            self.command("J", axis)
+            self._start(axis, fast=not slow)
 
     def _ra_axis(self) -> float:
         """The RA axis as hours of RA, wherever the Dec axis is (at the pole RA jumps by 12 h)."""
         return model_radec(self._position(1), HOME, self.cpr[0], self.cpr[1], self._lst(), self.south)[0]
 
-    def _start_goto_axes(self, ra_axis_h: float, s_dec: float) -> float:
-        """Start both axes towards the target (_ra_axis, Dec count); returns how far it was (arcsec)."""
+    def _start_goto_axes(self, ra_axis_h: float, s_dec: float) -> bool:
+        """Start both axes towards the target (_ra_axis, Dec count). False: they are there already (within 1")."""
         d_ra = (ra_axis_h - self._ra_axis() + 12.0) % 24.0 - 12.0
         d_dec = s_dec - self._position(2)
+        if math.hypot(d_ra * 54000.0, d_dec / self.cpr[1] * 1296000.0) < 1.0:
+            return False
         self._goto_axis(1, d_ra * (1.0 if self.south else -1.0) * self.cpr[0] / 24.0)
         self._goto_axis(2, d_dec)
-        return math.hypot(d_ra * 54000.0, d_dec / self.cpr[1] * 1296000.0)
+        return True
 
     def _goto_run(self, ra_axis_h: float, s_dec: float) -> None:
         try:
             for leg in range(3):  # the sky moves on while the RA axis slews: two short legs fix that
-                if leg:
-                    if self._start_goto_axes(ra_axis_h, s_dec) < 1.0:
-                        break
+                if leg and not self._start_goto_axes(ra_axis_h, s_dec):
+                    break
                 while not self._abort.is_set():  # until neither axis runs a GoTo (RA may still track)
                     if not any(st.running and not st.tracking_mode for st in (self._status(1), self._status(2))):
                         break
@@ -466,20 +503,25 @@ class SkyWatcherMount(Mount):
     def abort(self) -> None:
         self._abort.set()
         self._pulses.cancel()
-        self.command("K", 1)
-        self.command("K", 2)
-
+        self._brake(1)
+        self._brake(2)
         self._resume_tracking()
 
     def _resume_tracking(self) -> None:
-        """Track again once the RA axis stands still (slowing down from a fast move takes a moment)."""
+        """Track again once the RA axis, told to stop, stands still (slowing down from a fast move takes a moment)."""
+        self._started += 1
+        n = self._started
 
         def resume() -> None:
             try:
                 self._join_goto()
-                self._stop_wait(1)
-                self._track()
+                self._standstill(1)
+                with self._lock:
+                    if self._started == n:  # (else it has something else to do by now, or another one waits here)
+                        self._track()
             except MountError as e:
+                if self._started != n:  # (that one tells it, if it does not work either)
+                    return
                 log.exception("Sky-Watcher: tracking after a stop")
                 tell(f"{self.describe()} does not track again after the stop ({e}). Switch Tracking on, on the Mount "
                      "tab")
@@ -513,11 +555,11 @@ class SkyWatcherMount(Mount):
     def stop(self, direction: str | None = None) -> None:
         axes = (1, 2) if direction is None else ((1,) if check_direction(direction) in "EW" else (2,))
         if 2 in axes:
-            self.command("K", 2)
+            self._brake(2)
         if 1 in axes:
             st = self._status(1)
-            if st.running and (st.fast or not st.tracking_mode):
-                self.command("K", 1)
+            if st.running and (1 in self._braking or self._runs_fast(1, st) or not st.tracking_mode):
+                self._brake(1)
                 self._resume_tracking()
             else:
                 self._track()
