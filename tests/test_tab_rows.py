@@ -1,6 +1,7 @@
 """The tabs beside the live view: two rows, used as Qt's own tabs are, and a side pane that is no wider than it must."""
 import os
 import time
+import weakref
 
 import pytest
 
@@ -101,6 +102,20 @@ def test_taking_a_tab_out_and_putting_it_back(tabs):
     while tabs.count():
         tabs.removeTab(0)
     assert tabs.currentIndex() == -1 and tabs.tabText(-1) == "" and tabs.widget(-1) is None
+
+
+def test_a_tab_taken_out_does_not_hold_the_others(app):
+    """Its button did until it was deleted, and that then deleted its own parent: the program ended without a word, in
+    whatever test came next."""
+    t = TabRows(1, QToolButton())
+    for name in "ab":
+        t.addTab(QLineEdit(name), name, 0)
+    while t.count():
+        t.removeTab(0)
+    left = weakref.ref(t)
+    del t
+    assert left() is None
+    pump(0.05)
 
 
 def test_double_click_and_right_click_tell_which_tab(tabs):

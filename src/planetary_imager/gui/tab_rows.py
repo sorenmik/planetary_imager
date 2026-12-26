@@ -84,6 +84,8 @@ class TabRows(QWidget):
         self._group.removeButton(b)
         self._rows[row].removeWidget(b)
         b.hide()
+        for signal in (b.clicked, b.double_clicked, b.customContextMenuRequested):
+            signal.disconnect()  # (what they call holds this widget: the last one deleted would take its parent with it)
         b.deleteLater()
         self._stack.removeWidget(page)
         if was_current and self._tabs:
