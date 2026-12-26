@@ -34,6 +34,9 @@ class FakeLx200Server:
         self._target = [0.0, 0.0]
         self._rate = "center"
         self._high_precision = dialect != "meade"  # a classic LX200 starts in low precision (:U# toggles)
+        #: OnStep's standby after power-on: it moves only after it has tracked once, or on a GoTo
+        self.standby = dialect == "onstep" and not mount.tracking
+        self._error = 0  # of the last command, for OnStep's ':GE#'
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._serve, daemon=True, name=f"fake-{dialect}")
         self.log: list[str] = []
@@ -94,11 +97,19 @@ class FakeLx200Server:
     def _syncing(self) -> bool:
         return self.dialect == "onstep" and self.mount.sky.clock() - self.mount.slew_ended < self.sync_s
 
+    def _refuses(self) -> bool:
+        """OnStep refuses a move without an answer: only ':GE#', sent next, tells why."""
+        self._error = 17 if self.standby else 22 if self._syncing() else 0
+        return self._error != 0
+
     def handle(self, cmd: str) -> str | None:
         m = self.mount
         z, meade = self.dialect == "zwo", self.dialect == "meade"
         self.log.append(cmd)
+        last, self._error = self._error, 0
         try:
+            if cmd == "GE" and self.dialect == "onstep":
+                return f"{last:02d}#"
             if cmd == "\x06":
                 return ("A" if m.sky.mount_type == "altaz" else "P") if meade else None
             if cmd == "GVP":
@@ -137,20 +148,21 @@ class FakeLx200Server:
             if cmd == "MS":
                 if meade and self._target[1] < -60:
                     return "1Object Below Horizon#"
-                if self._syncing():
-                    return "8"  # already in motion
+                self.standby = False
+                if self._refuses():
+                    return str(self._error - 14)
                 m.goto(*self._target)
                 return "0"
             if cmd == "D":  # (a classic LX200: a bar of 0xFF characters, and spaces when it has arrived)
                 bar, none = ("\xff" * 8, " " * 8) if meade else ("\x7f", "")
                 return (bar if m.is_slewing() else none) + "#"
             if cmd.startswith("Mg") and len(cmd) > 3 and not meade:
-                if z and not m.tracking or self._syncing():  # ZWO: guide commands only while tracking
+                if z and not m.tracking or self._refuses():  # ZWO: guide commands only while tracking
                     return None
                 m.pulse_guide(cmd[2].upper(), int(cmd[3:]))
                 return None
             if cmd in ("Mn", "Ms", "Me", "Mw"):
-                if self._syncing():
+                if self._refuses():
                     return None
                 if z:
                     m.move_x(cmd[1].upper(), self._rate)
@@ -175,6 +187,7 @@ class FakeLx200Server:
             if cmd in ("Te", "Td") and not meade:
                 if self._syncing():
                     return "0"
+                self.standby = self.standby and cmd == "Td"
                 m.set_tracking(cmd == "Te")
                 return "1"
             if cmd.startswith("SX93,") and self.dialect == "onstep":  # GoTo rate preset 1..5 = 200 .. 50 %

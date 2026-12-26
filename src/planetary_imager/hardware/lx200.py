@@ -226,7 +226,7 @@ class Lx200Mount(Mount):
         self._set_target(ra_h, dec_deg)
         r = self.command(":MS#", "char")
         if r != "0":
-            raise MountError(f"goto refused (code {r})")
+            raise MountError(f"goto refused{self._why(r) or f' (code {r})'}")
 
     def is_slewing(self) -> bool:
         return self.command(":D#", "hash").strip() != ""
@@ -289,12 +289,6 @@ class ZwoAmMount(Lx200Mount):
             return f": {self.ERRORS.get(int(code), 'error ' + code)}"
         except ValueError:
             return f" (e{code})"
-
-    def goto(self, ra_h: float, dec_deg: float) -> None:
-        self._set_target(ra_h, dec_deg)
-        r = self.command(":MS#", "char")
-        if r != "0":
-            raise MountError(f"goto refused{self._why(r)}")
 
     def is_slewing(self) -> bool:
         if "N" in self._status():  # 'N': no GoTo running

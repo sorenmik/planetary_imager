@@ -90,6 +90,39 @@ def test_tracking_and_move(onstep):
     assert {"TL", "RC", "Me", "Q"} <= set(srv.log)
 
 
+def test_a_refused_move_says_why(onstep):
+    """After power-on a real OnStep does not move, and does not say so either, until it has tracked once."""
+    m, sim, srv = onstep
+    sim.set_tracking(False)
+    srv.standby = True
+    with pytest.raises(MountError, match="standby since it was switched on. Switch Tracking on"):
+        m.move("N", "center")
+    assert not any(sim._vel)
+    m.set_tracking(True)
+    m.move("N", "center")
+    assert any(sim._vel)
+    m.halt()
+    srv.sync_s = 5.0
+    m.goto(*m.get_radec())
+    m.halt()
+    with pytest.raises(MountError, match="the mount refused: it is still moving"):
+        m.move("N", "center")
+    with pytest.raises(MountError, match="goto refused: it is still moving"):
+        m.goto(*m.get_radec())
+
+
+def test_a_version_that_does_not_tell_errors_is_asked_once(onstep, monkeypatch):
+    """The wait for its answer would hold back the Stop of a short press on an arrow button."""
+    m, sim, srv = onstep
+    handle, asked = srv.handle, []
+    monkeypatch.setattr(srv, "handle", lambda cmd: asked.append(cmd) if cmd == "GE" else handle(cmd))
+    for _ in range(3):
+        m.move("N", "center")
+        assert m.get_radec() and any(sim._vel)
+        m.stop("N")
+    assert asked == ["GE"]
+
+
 def test_goto_speed(onstep):
     """The GoTo speed preset (:SX93,n#) reaches the mount; a small move speeds up and slows down, so it takes
     about a second, and longer at a slower preset."""

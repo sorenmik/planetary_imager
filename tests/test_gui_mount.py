@@ -191,3 +191,38 @@ def test_simulator_protocols_from_the_toolbar(app, tmp_path, protocol):
         assert w.ctx.fake_server is None
     finally:
         w.close()
+
+
+def test_an_arrow_button_says_why_the_mount_does_not_move(app, tmp_path):
+    """OnStep does nothing after power-on until it has tracked once, and nobody told the user."""
+    from PySide6.QtWidgets import QPushButton
+
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.main_window import MainWindow
+    from planetary_imager.hardware.onstep import OnStepMount
+    from planetary_imager.hardware.sim.mount import SimMount
+    from planetary_imager.hardware.sim.onstep_server import FakeOnStepServer
+    from planetary_imager.hardware.sim.sky import SimSky
+
+    sim = SimMount(SimSky("jupiter"))
+    sim.set_tracking(False)
+    srv = FakeOnStepServer(sim).start()
+    m = OnStepMount.tcp(srv.host, srv.port)
+    m.connect()
+    w = MainWindow(Settings(out_dir=str(tmp_path)))
+    try:
+        w._mount_ready("LX200 (OnStep, Meade)", {}, m, None)
+        assert pump(app, 5, lambda: w.mount_panel.track_on.isEnabled() and not w.mount_panel.track_on.isChecked())
+        north = next(b for b in w.mount_panel.findChildren(QPushButton) if b.text() == "N")
+        north.pressed.emit()
+        assert not any(sim._vel)
+        assert "Switch Tracking on once (Mount tab)" in w.logbox.toPlainText()
+        w.mount_panel.track_on.click()
+        assert sim.tracking
+        north.pressed.emit()
+        assert any(sim._vel)
+        north.released.emit()
+        assert pump(app, 2, lambda: not any(sim._vel))  # (a stop has no answer to wait for)
+    finally:
+        w.close()
+        srv.close()

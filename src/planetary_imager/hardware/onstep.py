@@ -9,6 +9,13 @@ from .mount import MountError
 from .transport import SerialTransport, TcpTransport, Transport  # noqa: F401  (re-exported)
 
 
+#: why OnStep does not move (its CommandErrors): the number ':GE#' gives; ':MS#' answers with the same, less 14
+REFUSED = {15: "the target is below the horizon limit", 16: "the target is above the overhead limit",
+           17: "it is in standby since it was switched on. Switch Tracking on once (Mount tab)", 18: "it is parked",
+           19: "a GoTo is running", 20: "a limit of the mount is reached", 21: "a motor driver reports a fault",
+           22: "it is still moving", 23: "it gives no reason"}
+
+
 class OnStepMount(Lx200Mount):
     name = "OnStep"
     default_tcp_port = 9999
@@ -18,10 +25,31 @@ class OnStepMount(Lx200Mount):
     # OnStep's GoTo rate presets (:SX93,n#): 1 = 200 % ... 5 = 50 % of the configured rate
     _SLEW_PRESET = {200: 1, 150: 2, 100: 3, 75: 4, 50: 5}
 
+    _tells_errors = True
+
     def is_slewing(self) -> bool:
         """After a GoTo OnStep first catches up with the sky (4-5 s on an alt-az mount). ':D#' says "arrived" before
         that, but guide pulses, moves and another GoTo are still refused. ':GU#' has 'N' only when all of it is over."""
         return "N" not in self._status()
+
+    def _why(self, first: str) -> str:
+        why = REFUSED.get(14 + int(first)) if first.isdigit() else None
+        return f": {why}" if why else ""
+
+    def move(self, direction: str, rate: str = "center") -> None:
+        """OnStep gives no answer to a move, also when it refuses it. After power-on it refuses all of them, until it has
+        tracked once."""
+        with self._lock:  # (':GE#' tells about the last command: nothing may come in between)
+            super().move(direction, rate)
+            if not self._tells_errors:
+                return
+            try:
+                error = int(self.command(":GE#", "hash", timeout=0.5))
+            except (MountError, ValueError):
+                self._tells_errors = False  # an older version: do not wait again, the Stop comes after this
+                return
+        if error in REFUSED:
+            raise MountError(f"the mount refused: {REFUSED[error]}")
 
     def set_slew_speed(self, percent: int) -> bool:
         n = self._SLEW_PRESET.get(int(percent))

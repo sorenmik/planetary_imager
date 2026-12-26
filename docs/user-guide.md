@@ -982,6 +982,7 @@ the complete log, `app.log`.
 | "Calibrate first" / click does nothing | Calibrate on the Mount tab; a click centres only in Surface mode and not while recording. |
 | "No pictures from the camera" | Its cable or USB port: disconnect and connect it again. A running recording ends after 10 s and keeps the frames it has. |
 | "The mount does not answer" | Its cable, its power or the network: disconnect and connect it again. "The mount answers again" means it came back by itself. |
+| "The mount refused: it is in standby" | OnStep moves only after it has tracked once since it was switched on: switch **Tracking on** (Mount tab). You can switch it off again. |
 | "Calibration failed: the object moves by itself" | Switch **Tracking on** (Mount tab) and choose the right rate (Lunar for the Moon). Wind or clouds can cause it too: try again. |
 | "Calibration failed: … did not bring the object back" / "should be at right angles" | Very large backlash, a clutch that slips, a cable that pulls, wind or clouds. Tighten the clutches and try again. |
 | "The mount is not aligned yet" | Do the alignment on the hand controller. Until then a Celestron mount refuses every GoTo. |
