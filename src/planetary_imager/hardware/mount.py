@@ -57,6 +57,9 @@ class Mount(ABC):
     #: round after a meridian flip. False: it does not, so north is south on one of the sides. None: that depends on the
     #: mount's firmware or driver, and is learned from two calibrations (Calibration.dec_follows)
     dec_follows_sky: bool | None = None
+    #: in alt-az mode, do guide pulses turn the axes (N: up, E: down in azimuth)? False: they go north and east on the
+    #: sky, as far as is known
+    pulses_turn_axes: bool = False
 
     @abstractmethod
     def connect(self) -> None: ...

@@ -14,9 +14,9 @@ the sensor. It stays valid as long as the sky keeps its angle against the camera
 
 ``SkyAngle.read()`` gives that angle (degrees) from the mount's state. Matrices whose columns are sky
 directions (east, north) on the sensor are brought up to date with ``rotate_sky(X, now - then)``.
-GoTos are in sky directions on both mount types, and so are guide pulses on most (OnStep converts them for alt-az, and
-reverses Dec on the other side of the pier). After a flip some mounts and drivers go on turning the Dec motor the same
-way for "north": ``SkyAngle.dec_follows`` says which kind this one is, and Calibration.for_pulses follows it.
+GoTos are in sky directions on both mount types, guide pulses are not always. After a flip some mounts and drivers go on
+turning the Dec motor the same way for "north" (``SkyAngle.dec_follows`` says which kind this one is), and an OnStep in
+alt-az mode turns its axes: N is up and E is down in azimuth (``SkyAngle.axis_pulses``). Calibration.for_pulses follows both.
 """
 from __future__ import annotations
 
@@ -34,6 +34,12 @@ def parallactic_angle(ha_h: float, dec_deg: float, lat_deg: float) -> float:
     0 on the meridian, positive west of it (hour angle > 0)."""
     h, d, p = math.radians(ha_h * 15.0), math.radians(dec_deg), math.radians(lat_deg)
     return math.degrees(math.atan2(math.sin(h), math.tan(p) * math.cos(d) - math.sin(d) * math.cos(h)))
+
+
+def altitude(ha_h: float, dec_deg: float, lat_deg: float) -> float:
+    """How high the object stands, degrees."""
+    h, d, p = math.radians(ha_h * 15.0), math.radians(dec_deg), math.radians(lat_deg)
+    return math.degrees(math.asin(max(-1.0, min(1.0, math.sin(p) * math.sin(d) + math.cos(p) * math.cos(d) * math.cos(h)))))
 
 
 def field_rotation_rate(ha_h: float, dec_deg: float, lat_deg: float) -> float:
@@ -92,6 +98,13 @@ class SkyAngle:
         self.hour_angle_h: float | None = None
         self.dec_deg: float | None = None
         self.latitude_used: float | None = None
+        #: turning in azimuth moves the telescope this much less on the sky (alt-az; the last known)
+        self.cos_alt = 1.0
+
+    @property
+    def axis_pulses(self) -> bool:
+        """Guide pulses turn the axes of this alt-az mount (Mount.pulses_turn_axes)."""
+        return self.mount_type == "altaz" and getattr(self.mount, "pulses_turn_axes", False)
 
     def invalidate(self) -> None:
         self._cache = None
@@ -136,6 +149,8 @@ class SkyAngle:
         lat = self.latitude_deg if lat is None else lat
         self.latitude_used = lat
         self.hour_angle_h = (lst - ra + 12.0) % 24.0 - 12.0
+        # (never 0: in the zenith no turn in azimuth moves the object)
+        self.cos_alt = max(0.1, math.cos(math.radians(altitude(self.hour_angle_h, dec, lat))))
         return parallactic_angle(self.hour_angle_h, dec, lat)
 
     def _meridian(self) -> str | None:

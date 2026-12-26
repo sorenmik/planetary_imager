@@ -37,6 +37,7 @@ class FakeLx200Server:
         #: OnStep's standby after power-on: it moves only after it has tracked once, or on a GoTo
         self.standby = dialect == "onstep" and not mount.tracking
         self._error = 0  # of the last command, for OnStep's ':GE#'
+        mount.pulses_turn_axes = dialect == "onstep"
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._serve, daemon=True, name=f"fake-{dialect}")
         self.log: list[str] = []

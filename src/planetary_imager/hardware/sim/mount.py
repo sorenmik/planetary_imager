@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 import threading
 
+from ...control.field import altitude, parallactic_angle
 from ..mount import MOVE_RATE_X, SIDEREAL_ARCSEC_PER_S, Mount, MountError
 from .sky import SimSky
 
@@ -49,18 +50,20 @@ class SimMount(Mount):
         dt = t - self._t
         if dt <= 0:
             return
+        by = [v * dt for v in self._vel]  # manual moves
         # pulses (may end inside dt)
         for axis in (0, 1):
             v = self._pulse_vel[axis]
             if v:
                 end = self._pulses.get("ra" if axis == 0 else "dec", t)
                 d = max(0.0, min(t, end) - self._t)
-                self._apply(axis, v * d)
+                by[axis] += v * d
                 if end <= t:
                     self._pulse_vel[axis] = 0.0
-        # manual moves
-        self._apply(0, self._vel[0] * dt)
-        self._apply(1, self._vel[1] * dt)
+        if self.pulses_turn_axes and self.sky.mount_type == "altaz" and any(by):
+            by = self._by_axes(*by)
+        self._apply(0, by[0])
+        self._apply(1, by[1])
         if not self.tracking:  # the telescope stands still: its RA grows with the sidereal time
             self._apply(0, SIDEREAL_ARCSEC_PER_S * dt)
         # tracking rate offset: lunar tracking follows the moon eastward motion
@@ -92,6 +95,14 @@ class SimMount(Mount):
                     self._apply(0, dra / dist * step)
                     self._apply(1, ddec / dist * step)
         self._t = t
+
+    def _by_axes(self, down_az: float, up: float) -> tuple[float, float]:
+        """What a turn of the alt-az axes (arcsec) does in RA and Dec."""
+        ha, lat = (self.sky.sidereal_time() - self._ra + 12.0) % 24.0 - 12.0, self.sky.latitude
+        q = math.radians(parallactic_angle(ha, self._dec, lat))
+        left = down_az * math.cos(math.radians(altitude(ha, self._dec, lat)))
+        east, north = left * math.cos(q) + up * math.sin(q), up * math.cos(q) - left * math.sin(q)
+        return east / math.cos(math.radians(self._dec)), north
 
     def _apply(self, axis: int, coord_arcsec: float) -> None:
         if axis == 0:

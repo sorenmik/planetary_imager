@@ -264,18 +264,47 @@ def _rig():
     return sky, mount, cam, eng
 
 
-@pytest.mark.parametrize("kind", ["altaz", "eq"])
+@pytest.mark.parametrize("direction, ra, dec", [("N", 90, 94), ("S", -90, -94), ("E", 90, -62), ("W", -90, 63)])
+def test_the_simulated_onstep_turns_its_axes_as_the_real_one(direction, ra, dec):
+    """What 8 s of guide pulses did (arcsec) on an alt-az OnStep with firmware 5.1, at azimuth 270.6° and altitude 34.4°."""
+    sky = SimSky("jupiter", seed=1)
+    sky.mount_type, now = "altaz", [100.0]
+    sky.clock = lambda: now[0]
+    sim = SimMount(sky, guide_rate=1.0)
+    sim.connect()
+    FakeOnStepServer(sim)  # (what makes it an OnStep; not needed any further)
+    sim.reset_to((sky.sidereal_time() - 4.64) % 24, 28.3)
+    ra0, dec0 = sim.get_radec()
+    sim.pulse_guide(direction, 8000)
+    now[0] += 9.0
+    ra1, dec1 = sim.get_radec()
+    assert (ra1 - ra0) * 54000 == pytest.approx(ra, abs=4) and (dec1 - dec0) * 3600 == pytest.approx(dec, abs=4)
+
+
+@pytest.mark.parametrize("kind", ["altaz", "eq", "onstep"])
 def test_calibration_follows_the_sky(kind):
     """After field rotation (alt-az) or a meridian flip (eq) the turned calibration matches a new one, and
-    lock-on still brings the planet to the target."""
+    lock-on still brings the planet to the target. onstep: alt-az, and its guide pulses turn the axes."""
     sky, mount, cam, eng = _rig()
-    sky.mount_type = kind
+    sky.mount_type = "eq" if kind == "eq" else "altaz"
+    srv = None
+    if kind == "onstep":
+        srv = FakeOnStepServer(mount).start()
+        mount = OnStepMount.tcp(srv.host, srv.port)
+        mount.connect()
     _at_hour_angle(sky, -2.5)
     tap = eng.add_tap(32)
+
+    def off_the_sky(c: Calibration) -> np.ndarray:  # degrees, for east and north
+        truth = -np.linalg.inv(sky.sensor_to_sky_matrix(cam.info))  # (the object goes the other way than the telescope)
+        j = c.on_sky()
+        return np.degrees(np.arccos(np.sum(j / np.hypot(*j) * truth / np.hypot(*truth), axis=0)))
+
     try:
-        sa = SkyAngle(mount, kind, max_age_s=0.0)
+        sa = SkyAngle(mount, sky.mount_type, max_age_s=0.0)
         cal = calibrate(mount, tap, DiskSource(), step_ms=1000, sky=sa)
-        if kind == "altaz":
+        assert (off_the_sky(cal) < 3).all()
+        if kind != "eq":
             _at_hour_angle(sky, 1.0)  # the field turns by tens of degrees
         else:
             sky.flip()
@@ -283,6 +312,9 @@ def test_calibration_follows_the_sky(kind):
         fresh = calibrate(mount, tap, DiskSource(), step_ms=1000, sky=sa)
         turned = cal.at(sa.read())
         assert abs(wrap180(turned.angle_deg - fresh.angle_deg)) < 3
+        assert (off_the_sky(turned) < 3).all() and (off_the_sky(fresh) < 3).all()
+        old, new = cal.for_pulses(sa).J, fresh.for_pulses(sa).J
+        assert np.abs(old - new).max() < 0.07 * np.abs(new).max()
         # the old calibration, turned, holds the planet 120 px off the centre
         target = (cam.info.max_width / 2 + 120, cam.info.max_height / 2 - 80)
         lock = LockOn(eng, mount, cal, DiskSource(), target, LockSettings(interval_s=0.5), sky=sa)
@@ -294,6 +326,25 @@ def test_calibration_follows_the_sky(kind):
         assert math.dist(average_position(tap, DiskSource()), target) < 10
     finally:
         eng.stop()
+        if srv is not None:
+            mount.disconnect()
+            srv.close()
+
+
+def test_pulses_that_turn_the_axes():
+    """Such pulses move the object the same way at any time, only in azimuth less the higher it stands."""
+    sky = SimpleNamespace(mount_type="altaz", axis_pulses=True, dec_follows=True, cos_alt=0.8, angle=40.0,
+                          read=lambda: sky.angle)
+    axes = np.array([[0.02, 0.01], [-0.01, 0.025]]) * (0.8, 1.0)
+    cal = Calibration(axes, 40.0, north=False).in_sky_directions(sky)
+    assert cal.north is True and np.allclose(cal.for_pulses(sky).J, axes)
+    for angle in (-70.0, None):  # None: the mount did not answer just now
+        sky.angle, sky.cos_alt = angle, 0.4
+        assert np.allclose(cal.for_pulses(sky).J, axes * (0.5, 1.0))
+    # the sky's angle was not told at the calibration: it is good for the pulses all the same
+    assert np.allclose(Calibration(axes).in_sky_directions(sky).for_pulses(sky).J, axes)
+    sky.axis_pulses = False
+    assert Calibration(axes, 40.0).in_sky_directions(sky).J is axes
 
 
 def test_mosaic_turns_tiles_back():

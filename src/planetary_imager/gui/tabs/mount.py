@@ -641,10 +641,10 @@ class MountPanel(Panel):
         from ...control.guiding import LockSettings
 
         cal, sa = self.ctx.calibration, self.ctx.sky_angle
-        cal = cal.at(sa.read()) if sa is not None else cal
         sky = self._px_to_sky()
-        if sky is None or max(np.abs(cal.pulses_for(d_px))) <= LockSettings().max_pulse_ms:
+        if sky is None or max(np.abs(cal.for_pulses(sa).pulses_for(d_px))) <= LockSettings().max_pulse_ms:
             return None, ""
+        cal = cal.at(sa.read()) if sa is not None else cal
         if self.goto_may_flip():
             return None, (". Slowly, with small corrections: a GoTo this close to the meridian could turn the telescope "
                           "over to the other side of the pier")

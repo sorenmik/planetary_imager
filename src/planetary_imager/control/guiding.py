@@ -156,7 +156,7 @@ TURNED_ROUND = math.cos(math.radians(30))  # an axis has turned round when it is
 
 @dataclass
 class Calibration:
-    J: np.ndarray  # 2x2, columns: object px per ms of +E pulse, per ms of +N pulse
+    J: np.ndarray  # 2x2, columns: object px per ms of +E pulse, per ms of +N pulse (see in_sky_directions, for_pulses)
     sky_angle: float | None = None  # the sky's angle against the camera when measured (see field.SkyAngle)
     meridian: str | None = None  # where the object was then, if the mount does not tell its pier side (SkyAngle)
     north: bool | None = None  # did the mount's own Dec go up with the +N pulses? None: it did not tell
@@ -181,12 +181,22 @@ class Calibration:
         return (sky is not None and None not in (self.meridian, sky.meridian) and self.meridian != sky.meridian
                 or self.flip_unknown(sky))
 
+    def in_sky_directions(self, sky: SkyAngle | None) -> "Calibration":
+        """Just measured, and the pulses turned the axes of an alt-az mount: what pulses to the east and north of the sky
+        would do. That turns with the sky, and tells the Moon labels, the mosaic and GoTos how the picture lies."""
+        if sky is None or not sky.axis_pulses or self.sky_angle is None:
+            return self
+        return replace(self, J=rotate_sky(self.J / (sky.cos_alt, 1.0), self.sky_angle), north=True)
+
     def for_pulses(self, sky: SkyAngle | None) -> "Calibration":
         """What guide pulses do now. `at` turns both axes with the picture. But when the mount goes on turning its Dec
-        motor the same way after a flip, north is south now: the picture is turned too, so Dec stays as it was."""
+        motor the same way after a flip, north is south now: the picture is turned too, so Dec stays as it was. And the
+        camera of an alt-az mount turns with the axes: pulses that turn these always move the object the same way."""
         if sky is None:
             return self
         now = self.at(sky.read())
+        if sky.axis_pulses and self.sky_angle is not None:  # (in_sky_directions, back)
+            return replace(self, J=rotate_sky(self.J, -self.sky_angle) * (sky.cos_alt, 1.0), sky_angle=None)
         if sky.dec_follows is False and self.flipped(sky):
             now.J[:, 1] = self.J[:, 1]
         return now
@@ -390,6 +400,7 @@ def calibrate(mount: Mount, tap: FrameTap, src: PositionSource, step_ms: int = 1
     if cal.orthogonality_error_deg > MAX_NOT_SQUARE_DEG:
         raise CalibrationError(f"RA and Dec should be at right angles, but these are {cal.orthogonality_error_deg:.0f}° off. "
                                "Wind, clouds or a cable that pulls? Try again")
+    cal = cal.in_sky_directions(sky)
     say(f"camera angle {cal.angle_deg:.1f}°, orthogonality error {cal.orthogonality_error_deg:.1f}°"
         + ("" if cal.north is not False else ". This mount's north pulses go south"
            + (" on this side of the pier" if sky is None or sky.mount_type == "eq" else "") + " (allowed for)"))

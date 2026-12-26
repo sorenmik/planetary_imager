@@ -546,7 +546,7 @@ Rules every driver keeps:
 | Set target | `:SrHH:MM:SS#`, `:SdsDD*MM:SS#` | `1` / `0` (ZWO: `e<n>#`) | |
 | GoTo | `:MS#` | `0` = OK; else a code (OnStep), `e<n>#` (ZWO), `1<message>#` (Meade) | |
 | Slewing? | `:D#` (`:GU#` on OnStep and ZWO: no `N` while slewing; ZWO: `:Gps#` 2 = parked) | `#` when idle | OnStep answers `:D#` with "arrived" while it still catches up with the sky (4–5 s, measured on an alt-az mount with firmware 5.1), and refuses pulses, moves and GoTos until then |
-| Pulse guide | `:Mg[nsew]DDDD#` | (none) | OnStep up to 16 s a command, ZWO 9999 ms; Meade: `:RG#`, `:M[nsew]#`, wait, `:Q[nsew]#` |
+| Pulse guide | `:Mg[nsew]DDDD#` | (none) | OnStep up to 16 s a command (in alt-az mode it turns the axes: see [Mount type](#mount-type-field-rotation-and-meridian-flips)), ZWO 9999 ms; Meade: `:RG#`, `:M[nsew]#`, wait, `:Q[nsew]#` |
 | Move / stop | `:Mn# :Ms# :Me# :Mw#` / `:Qn#`… / `:Q#` | (none) | |
 | Why not? | `:GE#`, right after a move | two digits, `00` = it moves | OnStep only. It does not say that it refuses a move, and it refuses all of them from power-on until it has tracked once (17, standby). A refused GoTo gives the same number, less 14 |
 | Rate | `:RG# :RC# :RM# :RS#` | (none) | ZWO: `:R1#`, `:R4#`, `:R7#`, `:R9#` |
@@ -1381,6 +1381,16 @@ north do on the sensor is brought up to date with `X · T(now − then)`, where 
 on the sky side. This works whatever the camera's angle and mirroring, and it covers the lock-on axes
 (J), the Mount tab orientation used by the mosaic plan and the Moon labels, and the saved calibration in
 later sessions. GoTos are in sky directions on both mount types. Changing the mount type clears the calibration.
+
+**An OnStep in alt-az mode turns its axes on a guide pulse**, not RA and Dec: N is up, E is down in azimuth (to the left).
+Its source adds the guide rates to those of the axes, and it was measured with firmware 5.1: at q = 40°, N pulses of 8 s moved
+it +90″ in RA and +94″ in Dec. The camera turns with the axes, so such a pulse moves the object the same way on the sensor at
+any time; only in azimuth it does less the higher the object stands (cos h). For such a mount (`Mount.pulses_turn_axes`)
+`Calibration.in_sky_directions` turns what the calibration measured by q and divides the azimuth by cos h. So J is in sky
+directions, as with every other mount, for the Moon labels, the mosaic and GoTos, and `Calibration.for_pulses` goes back.
+The program used to take the pulses for RA and Dec. Then the orientation of the picture was q off, and the corrections of
+lock-on as far as the field had turned since the calibration. Of other alt-az mounts, and of an OnStep through ASCOM,
+Alpaca or INDI, it is not known what their pulses do: they are taken for RA and Dec.
 
 **North pulses after a flip** are north on some mounts and south on others. OnStep turns its Dec motor round on the west
 side (its source, `Guide.ino`), and the Celestron driver does it itself. INDI's Celestron driver sends the same motor
