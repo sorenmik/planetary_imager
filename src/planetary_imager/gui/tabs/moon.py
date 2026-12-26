@@ -310,7 +310,7 @@ class MoonPanel(Panel):
         r = cam.roi
         if bool(front) and r.x <= float(tx) < r.x + r.w and r.y <= float(ty) < r.y + r.h \
                 and self.win.capture.object_type() == "surface":
-            self.win.mount_panel.picked(float(tx), float(ty))
+            self.win.mount_panel.picked(float(tx), float(ty), t.name)
 
     def _field_centre(self, fr) -> str:
         cam = self.ctx.camera

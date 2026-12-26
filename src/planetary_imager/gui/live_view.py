@@ -147,6 +147,7 @@ def _percentiles(img: np.ndarray, qs: tuple[float, ...]) -> list[float]:
 class Overlays:
     crosshair: bool = True
     marker: tuple[float, float] | None = None  # sensor px
+    marker_text: str = "Detected planet centre"  # in the legend
     target: tuple[float, float] | None = None  # sensor px (lock target)
     arrows: list = field(default_factory=list)  # (sx, sy, vx, vy, QColor, label) in sensor px
     circles: list = field(default_factory=list)  # (sx, sy, r, QColor)
@@ -522,7 +523,7 @@ class LiveView(QWidget):
             p.setPen(QPen(COL_OBJECT, 2))
             p.drawLine(q + QPointF(-8, 0), q + QPointF(8, 0))
             p.drawLine(q + QPointF(0, -8), q + QPointF(0, 8))
-            legend.append(("plus", COL_OBJECT, "Detected planet centre"))
+            legend.append(("plus", COL_OBJECT, o.marker_text))
         if self.has_clipped:
             legend.append(("zebra", COL_CLIPPED, "Clipped (over-exposed): no detail left here"))
         legend += o.legend

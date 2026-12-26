@@ -297,6 +297,7 @@ class MountPanel(Panel):
         if self.ctx.mount is None:
             return
         finish = self.halt_all()
+        self.win.log("Mount stopped")
         if wait:
             finish()
         else:  # (a mosaic in the middle of a plate solve needs seconds: not in the window's thread)
@@ -333,7 +334,6 @@ class MountPanel(Panel):
                 self.win.log_threadsafe(f"⚠ The mount did not confirm the stop: {err}. If it still moves, switch off "
                                         "its power.")
 
-        self.win.log("Mount stopped")
         return finish
 
     def _track(self, rate: str) -> bool:
@@ -570,7 +570,9 @@ class MountPanel(Panel):
                      "the telescope is; if it has changed sides, lock-on would push the wrong way")
         return False
 
-    def picked(self, x: float, y: float) -> None:
+    _spot_name = "the clicked spot"  # what is being centred, for the messages
+
+    def picked(self, x: float, y: float, what: str = "the clicked spot") -> None:
         """Click in the live view (Surface): bring that spot to the centre of the field. With lock-on
         running it is held there afterwards; otherwise the mount stops once it is centred."""
         from ...bodies.info import fmt_angle_size
@@ -612,11 +614,12 @@ class MountPanel(Panel):
         eng.stabilizer.pause(True)
         self._reaiming = True
         self._spot = (place, time.monotonic())
+        self._spot_name = what
         lk = self.ctx.lock
         if lk is not None and isinstance(lk.src, SurfaceSource):
             lk.target = np.array(centre)
             lk.aim(x, y, way)
-            self.win.log("Lock-on: centring the clicked spot" + note)
+            self.win.log(f"Lock-on: centring {what}" + note)
             return
         if self._centring is not None:
             self._centring.stop()
@@ -628,7 +631,11 @@ class MountPanel(Panel):
                                                                        once=True), sky=self.ctx.sky_angle)
         self._centring.aim(x, y, way)
         self._centring.start()
-        self.win.log("Centring the clicked spot" + note)
+        self.win.log(f"Centring {what}" + note)
+
+    def _spot_title(self) -> str:
+        name = self._spot_name.removeprefix("the ")
+        return name[0].upper() + name[1:]
 
     def _arrived(self) -> str:
         """For the messages: the clicked spot, how long it took, and where the mount says it points now."""
@@ -921,7 +928,7 @@ class MountPanel(Panel):
         self._update_field()
         c = self._centring
         if c is not None and not c.active:
-            self.win.log("Clicked spot centred" + self._arrived() if c.state == "centred" else
+            self.win.log(f"{self._spot_title()} centred" + self._arrived() if c.state == "centred" else
                          f"⚠ Centring stopped: {c.why}" if c.why else f"Centring stopped ({c.state})")
             self._centring = None
         lk = self.ctx.lock
@@ -934,7 +941,7 @@ class MountPanel(Panel):
             lock = self.ctx.lock
             if self._centring is None and (lock is None or lock.state == "locked"):  # the spot has arrived
                 if lock is not None:
-                    self.win.log("Lock-on: clicked spot centred" + self._arrived())
+                    self.win.log(f"Lock-on: {self._spot_name.removeprefix('the ')} centred" + self._arrived())
                 self._resume_stabiliser()
         self._tell_lost()
         lk = self.ctx.lock or self._centring
@@ -1002,4 +1009,4 @@ class MountPanel(Panel):
             col = QColor(255, 180, 0)
             ov.circles.append((*pos, 14, col))
             ov.add_legend("circle", col, "Lock-on: the spot being held (moves to the blue ○)"
-                          if lk is self.ctx.lock else "Clicked spot, on its way to the centre (blue ○)")
+                          if lk is self.ctx.lock else f"{self._spot_title()}, on its way to the centre (blue ○)")

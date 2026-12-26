@@ -622,6 +622,8 @@ class MainWindow(QMainWindow):
                 self._update_dismissed = False
                 if s.update_skip == rel.version:
                     s.update_skip = ""  # asked for it: show it again
+            elif rel is None:
+                self.log(f"No version has been released yet. You have {update.version_text()}.")
             else:
                 self.log(f"You have the newest version ({update.version_text()}).")
         self.setup.show_update_state()
@@ -1235,6 +1237,8 @@ class MainWindow(QMainWindow):
             self._mount_connecting = None  # a connect still running is dropped when it finishes
             m, srv = ctx.mount, ctx.fake_server
             ended = self.mount_panel.halt_all() if m else None  # (it stops now, whatever else takes its time)
+            if m:
+                self.log("Mount disconnected")
             ctx.mount = ctx.fake_server = ctx.calibration = ctx.sky_angle = None
             self.mount_panel.forget_calibration_display()
             self.mount_panel.mount_connected(None)
@@ -1904,6 +1908,8 @@ class MainWindow(QMainWindow):
         ov = Overlays()
         if "object" in f.meta:
             ov.marker = f.meta["object"]
+            if not self.capture.body_key():  # (Generic: a star, for one)
+                ov.marker_text = "Detected centre of the object"
         if "surface_match" in f.meta:
             self._surface_legend(ov, f.meta["surface_match"])
         for p in (self.adc, self.collimation):

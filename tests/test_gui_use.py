@@ -204,6 +204,25 @@ def test_disconnecting_the_camera_while_it_records_asks(app, window, monkeypatch
     assert window.ctx.camera is None and len(asked) == 2
 
 
+def test_the_legend_calls_a_star_no_planet(app, window):
+    """"Detected planet centre" stood beside a star too."""
+    shown = lambda: window.view.overlays.marker_text  # noqa: E731
+    window.capture.set_body("jupiter")
+    assert pump(app, 20, lambda: window.view.overlays.marker is not None) and shown() == "Detected planet centre"
+    window.capture.set_body("")
+    assert pump(app, 20, lambda: shown() == "Detected centre of the object")
+
+
+def test_asked_for_a_new_version_before_there_is_any(app, window):
+    """"You have the newest version" stood next to "no release published yet"."""
+    from planetary_imager.update import Release, version_text
+
+    window._update_answer(None, None, True)
+    assert f"No version has been released yet. You have {version_text()}." in window.logbox.toPlainText()
+    window._update_answer(Release("0.0.1", "https://example.org"), None, True)
+    assert "You have the newest version" in window.logbox.toPlainText()
+
+
 def test_without_a_camera_everything_asks_for_one(app, window):
     """They said "Start the preview first", even the Preview button."""
     said = lambda: window.logbox.toPlainText().splitlines()[-1]  # noqa: E731
@@ -584,6 +603,13 @@ def test_a_calibration_says_what_to_do_next(app, window, with_mount):
     assert pump(app, 60, lambda: "Calibrated. Now press Lock to hold the planet in place" in said()), said()
     assert "East–west is measured: the mount moves the picture by" in said() and "North–south is measured" in said()
     assert "px in" not in said() and "orthogonality" not in said()
+
+
+def test_a_go_to_centres_its_feature_and_no_clicked_spot(app, window, goto):
+    """Nothing had been clicked."""
+    window.moon.goto_target()
+    assert pump(app, 40, lambda: "Plato centred" in goto.log()), goto.log()[-400:]
+    assert "Centring Plato" in goto.log() and "licked spot" not in goto.log()
 
 
 def _north_pulses_go_south(window, m):
@@ -1231,6 +1257,8 @@ def test_mount_is_stopped_before_the_link_closes(app, window, with_mount, how):
     else:
         window.mount_btn.setChecked(False)
     assert calls[-1] == "disconnect" and {"abort", "stop"} <= set(calls[:-1])
+    if how == "disconnect":
+        assert "Mount disconnected" in window.logbox.toPlainText() and "Mount stopped" not in window.logbox.toPlainText()
     a = m.true_radec()[0]
     time.sleep(0.2)
     assert abs(m.true_radec()[0] - a) * 54000 < 1
