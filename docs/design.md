@@ -545,7 +545,7 @@ Rules every driver keeps:
 | Read RA / Dec | `:GR#`, `:GD#` | `HH:MM:SS#`, `sDD*MM:SS#` (low precision `HH:MM.T#`, `sDD*MM#` before `:U#`) | Meade's handsets send the byte `0xDF` for `*` (their display's degree sign) and `'` before the seconds, so replies are read as Latin-1 |
 | Set target | `:SrHH:MM:SS#`, `:SdsDD*MM:SS#` | `1` / `0` (ZWO: `e<n>#`) | |
 | GoTo | `:MS#` | `0` = OK; else a code (OnStep), `e<n>#` (ZWO), `1<message>#` (Meade) | |
-| Slewing? | `:D#` (`:GU#` on ZWO: no `N` while slewing; `:Gps#` 2 = parked) | `#` when idle | |
+| Slewing? | `:D#` (`:GU#` on OnStep and ZWO: no `N` while slewing; ZWO: `:Gps#` 2 = parked) | `#` when idle | OnStep answers `:D#` with "arrived" while it still catches up with the sky (4–5 s, measured on an alt-az mount with firmware 5.1), and refuses pulses, moves and GoTos until then |
 | Pulse guide | `:Mg[nsew]DDDD#` | (none) | OnStep up to 16 s a command, ZWO 9999 ms; Meade: `:RG#`, `:M[nsew]#`, wait, `:Q[nsew]#` |
 | Move / stop | `:Mn# :Ms# :Me# :Mw#` / `:Qn#`… / `:Q#` | (none) | |
 | Rate | `:RG# :RC# :RM# :RS#` | (none) | ZWO: `:R1#`, `:R4#`, `:R7#`, `:R9#` |

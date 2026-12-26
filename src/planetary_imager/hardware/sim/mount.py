@@ -29,6 +29,7 @@ class SimMount(Mount):
         self._pulse_vel = [0.0, 0.0]
         self._slew: tuple[float, float] | None = None
         self._slew_v = 0.0  # current GoTo speed, arcsec/s
+        self.slew_ended = -math.inf  # when the last GoTo arrived, or was stopped (sky.clock)
         self.slew_percent = 100
         self._track_rate = "sidereal"
         self.dec_backlash_arcsec = 0.0  # Dec stands still for this long a way after it turned round
@@ -86,6 +87,7 @@ class SimMount(Mount):
                 if dist <= max(step, 0.05):
                     self._ra, self._dec = tra, tdec
                     self._slew, self._slew_v = None, 0.0
+                    self.slew_ended = t - left
                 else:
                     self._apply(0, dra / dist * step)
                     self._apply(1, ddec / dist * step)
@@ -177,6 +179,8 @@ class SimMount(Mount):
     def abort(self) -> None:
         with self._lock:
             self._advance(self.sky.clock())
+            if self._slew is not None:
+                self.slew_ended = self._t
             self._slew, self._slew_v = None, 0.0
             self._vel = [0.0, 0.0]
 

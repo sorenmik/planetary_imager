@@ -16,6 +16,10 @@ DIALECTS = ("onstep", "zwo", "meade")
 
 
 class FakeLx200Server:
+    #: OnStep: how long it catches up with the sky after a GoTo (a real alt-az one: 4-5 s). It says "arrived" (':D#')
+    #: before that, but refuses to move
+    sync_s = 0.5
+
     def __init__(self, mount: SimMount, host: str = "127.0.0.1", port: int = 0, dialect: str = "onstep") -> None:
         if dialect not in DIALECTS:
             raise ValueError(dialect)
@@ -87,6 +91,9 @@ class FakeLx200Server:
         """A real Meade handset sends its display's degree sign, the byte 0xDF, and ' before the seconds."""
         return text.replace("*", "\xdf").replace(":", "'") if self.dialect == "meade" else text
 
+    def _syncing(self) -> bool:
+        return self.dialect == "onstep" and self.mount.sky.clock() - self.mount.slew_ended < self.sync_s
+
     def handle(self, cmd: str) -> str | None:
         m = self.mount
         z, meade = self.dialect == "zwo", self.dialect == "meade"
@@ -130,17 +137,21 @@ class FakeLx200Server:
             if cmd == "MS":
                 if meade and self._target[1] < -60:
                     return "1Object Below Horizon#"
+                if self._syncing():
+                    return "8"  # already in motion
                 m.goto(*self._target)
                 return "0"
             if cmd == "D":  # (a classic LX200: a bar of 0xFF characters, and spaces when it has arrived)
                 bar, none = ("\xff" * 8, " " * 8) if meade else ("\x7f", "")
                 return (bar if m.is_slewing() else none) + "#"
             if cmd.startswith("Mg") and len(cmd) > 3 and not meade:
-                if z and not m.tracking:  # ZWO: guide commands only while tracking
+                if z and not m.tracking or self._syncing():  # ZWO: guide commands only while tracking
                     return None
                 m.pulse_guide(cmd[2].upper(), int(cmd[3:]))
                 return None
             if cmd in ("Mn", "Ms", "Me", "Mw"):
+                if self._syncing():
+                    return None
                 if z:
                     m.move_x(cmd[1].upper(), self._rate)
                 else:
@@ -162,13 +173,15 @@ class FakeLx200Server:
                 m.set_tracking_rate({"TQ": "sidereal", "TL": "lunar", "TS": "solar"}[cmd])
                 return None
             if cmd in ("Te", "Td") and not meade:
+                if self._syncing():
+                    return "0"
                 m.set_tracking(cmd == "Te")
                 return "1"
             if cmd.startswith("SX93,") and self.dialect == "onstep":  # GoTo rate preset 1..5 = 200 .. 50 %
                 pct = {"1": 200, "2": 150, "3": 100, "4": 75, "5": 50}.get(cmd[5:])
                 return "1" if pct is not None and m.set_slew_speed(pct) else "0"
             if cmd == "GU" and not meade:
-                st = ("" if m.is_slewing() else "N") + ("" if m.tracking else "n") + "p"
+                st = ("" if m.tracking else "n") + ("" if m.is_slewing() or self._syncing() else "N") + "p"
                 if z:
                     st += "Z" if m.sky.mount_type == "altaz" else "G"
                 else:

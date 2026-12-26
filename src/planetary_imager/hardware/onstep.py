@@ -18,6 +18,11 @@ class OnStepMount(Lx200Mount):
     # OnStep's GoTo rate presets (:SX93,n#): 1 = 200 % ... 5 = 50 % of the configured rate
     _SLEW_PRESET = {200: 1, 150: 2, 100: 3, 75: 4, 50: 5}
 
+    def is_slewing(self) -> bool:
+        """After a GoTo OnStep first catches up with the sky (4-5 s on an alt-az mount). ':D#' says "arrived" before
+        that, but guide pulses, moves and another GoTo are still refused. ':GU#' has 'N' only when all of it is over."""
+        return "N" not in self._status()
+
     def set_slew_speed(self, percent: int) -> bool:
         n = self._SLEW_PRESET.get(int(percent))
         if n is None:
