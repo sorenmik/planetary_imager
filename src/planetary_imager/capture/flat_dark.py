@@ -125,9 +125,11 @@ class FlatDarkRun:
     """One flat or dark, in a thread of its own."""
 
     def __init__(self, engine: CaptureEngine, spec: RecordSpec, like: Taken,
-                 on_exposure: Callable[[int, int], None] | None = None, on_end: Callable[[], None] | None = None) -> None:
+                 on_exposure: Callable[[int, int], None] | None = None, on_end: Callable[[], None] | None = None,
+                 uneven_ok: bool = False) -> None:
         """spec: the recording to make (its kind says which); like: how the pictures it is for were taken. on_exposure: told
-        the exposure (µs) and gain set; on_end: called when it has ended, and the camera is as it was."""
+        the exposure (µs) and gain set; on_end: called when it has ended, and the camera is as it was. uneven_ok: record a
+        flat also when the picture has detail in it (else it ends with `uneven`): the user says it is dust and rings."""
         self.engine, self.spec, self.like = engine, spec, like
         self.on_exposure, self.on_end = on_exposure, on_end
         self.phase = "preparing"  # preparing | exposure | covering | recording | done
@@ -136,6 +138,7 @@ class FlatDarkRun:
         self.result: RecordResult | None = None
         self.error: str | None = None
         self.stopped = False
+        self.uneven_ok, self.uneven = uneven_ok, False
         self._stop, self._go = threading.Event(), threading.Event()
         self._thread = threading.Thread(target=self._run, name=f"record-{spec.kind}", daemon=True)
 
@@ -263,6 +266,11 @@ class FlatDarkRun:
         if f < 1 and (light.clipped > 0.005 or light.peak > 0.95):
             raise FlatDarkError(f"too bright for a flat, even at {shown}: less light, or another layer of cloth")
         if light.structure > FLAT_STRUCTURE:
+            if not self.uneven_ok:  # (gigabytes of the bare Moon were recorded, and only then it was said)
+                self.uneven = True
+                raise FlatDarkError("the picture is uneven in detail. Craters or sunspots do not belong in a flat: spread the "
+                                    "light (a white cloth or clear film over the front of the telescope). If it is only dust "
+                                    "and rings, press Record flat once more")
             self.notes.append("The picture is uneven in detail. Dust and rings belong in a flat; craters or sunspots do "
                               "not: look at the preview, and spread the light more if you see any")
         n = max(3, min(12, int(2e6 / max(1, now))))

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import html
 import logging
+import math
+import time
 from dataclasses import replace
 
 from PySide6.QtWidgets import QCheckBox, QComboBox, QGroupBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
@@ -16,6 +18,7 @@ from ..widgets import Panel, _pair_grid, _spin, style, tip
 
 log = logging.getLogger(__name__)
 
+UNEVEN_OK_S = 180.0  # so long after a flat was refused because of its detail, pressing again records it
 STACKING = ("<p><b>Afterwards:</b> your stacking program makes one master frame of each, and corrects the recording with them. "
             "In AutoStakkert that is the menu <i>Image Calibration</i>: create a master frame from the flat (and the dark), "
             "then load them as master flat and master dark before you stack.</p>")
@@ -214,6 +217,8 @@ class FlatsPanel(Panel):
         else:
             run.go()
 
+    _uneven_at = -math.inf  # when a flat was refused because of its detail: pressed again soon, it is recorded
+
     def start(self, kind: str) -> None:
         ctx, win = self.ctx, self.win
         if ctx.flat_dark is not None:
@@ -237,7 +242,8 @@ class FlatsPanel(Panel):
         win.mount_panel.let_go()
         run = FlatDarkRun(ctx.engine, spec, like,
                           on_exposure=lambda e, g: win.bridge.post(lambda: win.capture.show_exposure(e, g)),
-                          on_end=lambda: win.bridge.post(lambda: self._ended(run)))
+                          on_end=lambda: win.bridge.post(lambda: self._ended(run)),
+                          uneven_ok=time.monotonic() - self._uneven_at < UNEVEN_OK_S)
         self._said = "", False
         ctx.flat_dark = run
         run.start()
@@ -272,6 +278,7 @@ class FlatsPanel(Panel):
             return
         self.ctx.flat_dark = None
         kind, r = run.spec.kind, run.result
+        self._uneven_at = time.monotonic() if run.uneven else -math.inf
         if r is not None and r.path is not None and not r.error:
             self._saved(run, r)
         elif run.error:

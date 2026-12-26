@@ -774,6 +774,8 @@ are rarely worth it.
 
 * A **flat** is a short recording of an evenly lit surface. It shows what the telescope and the camera add to every picture:
   the shadows of dust, dark corners, and in H-alpha rings and uneven light.
+  The program looks at the light first. When the picture is uneven in detail it does not record: craters and sunspots do not
+  belong in a flat. If you see only dust and rings, press **Record flat** once more.
 * A **dark** is a short recording with the telescope covered. It shows hot pixels and the sensor's glow.
 
 The program only records them. Your stacking program uses them to correct the recording. The recording itself is never changed.

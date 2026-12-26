@@ -154,6 +154,24 @@ def test_no_flat_of_the_object_itself(setup):
     assert wait(lambda: run.phase == "done", 60) and "no evenly lit surface" in run.error
 
 
+def test_the_bare_moon_is_no_flat(setup, sky, tmp_path):
+    """It recorded 3.2 GB of it, and warned afterwards."""
+    eng, _ = setup
+    sky.set_moon_lit(1.0, 90.0)
+    sky.set_scene("moon")
+    spec = RecordSpec(out_dir=str(tmp_path), target="Moon", tag="flat", kind="flat", max_frames=20, frame_log=False)
+    n = eng.frames
+    assert wait(lambda: eng.frames > n + 5, 60)
+    for sure in (False, True):  # (the second time the user has said that it is one)
+        run = FlatDarkRun(eng, spec, taken_now(eng), uneven_ok=sure)
+        run.start()
+        assert wait(lambda: run.phase == "done", 60)
+        if not sure:
+            assert "uneven in detail" in run.error and run.uneven and run.result is None and not list(tmp_path.rglob("*.ser"))
+        else:
+            assert run.error is None and run.result.frames == 20 and any("uneven" in x for x in run.notes)
+
+
 def test_a_flickering_lamp_is_told(setup, sky, monkeypatch):
     eng, start = setup
     sky.optics.front = "cloth"
@@ -314,6 +332,21 @@ def test_a_flat_for_the_last_recording(app, window, tmp_path):
     assert shown(w) == before and w.rec_btn.text() == "● Record" and w.capture.exp.isEnabled()
     assert [dict(m) for m in w.ctx.settings.object_settings] == remembered  # (its exposure is not Jupiter's)
     assert w.ctx.engine.last_light[1] is light  # a dark can follow
+
+
+def test_an_uneven_flat_wants_a_second_press(app, window, monkeypatch):
+    from planetary_imager.capture import flat_dark
+
+    w, p = window, window.flats
+    record(app, w)
+    w.simulator.front.setCurrentIndex(w.simulator.front.findData("cloth"))
+    pump(app, 0.3)
+    monkeypatch.setattr(flat_dark, "FLAT_STRUCTURE", -1.0)
+    p.flat_b.click()
+    assert pump(app, 40, lambda: w.ctx.flat_dark is None)
+    assert "press Record flat once more" in p.status.text() and "Saved" not in p.status.text()
+    p.flat_b.click()
+    assert pump(app, 40, lambda: w.ctx.flat_dark is None) and "-flat.ser" in p.status.text()
 
 
 def test_a_dark_in_the_window(app, window, tmp_path):
