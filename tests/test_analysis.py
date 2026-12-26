@@ -8,7 +8,7 @@ from planetary_imager.hardware.camera import Roi
 from planetary_imager.hardware.sim.camera import SimCamera
 from planetary_imager.hardware.sim.sky import SimSky
 from planetary_imager.imaging.adc import AdcAssistant, dispersion_vector, outline_shift
-from planetary_imager.imaging.autoexpose import AutoExposure, measure_level
+from planetary_imager.imaging.autoexpose import AutoExposure, AutoExposureSettings, measure_level
 from planetary_imager.imaging.collimation import LimbAnalyzer, analyze_donut, analyze_star
 from planetary_imager.imaging.debayer import bin2_luma
 from planetary_imager.imaging.metrics import GOOD_FOCUS_PCT, FocusAssistant, sharpness
@@ -174,6 +174,43 @@ def test_level_is_the_objects(dtype, full, bits):
     moon[100:104, 100:104] = full
     lv = measure_level(moon.astype(dtype), bits)
     assert 0.5 < lv.level < 0.6 and lv.clipped < 0.002
+
+
+def test_an_empty_picture_does_not_raise_the_gain(sky, cam):
+    """Continuous went to the highest gain when the planet was gone."""
+    cam.set_control("exposure", 5000)
+    cam.set_control("gain", 100)
+    ae = AutoExposure(AutoExposureSettings())
+
+    def run(steps, hold=True):
+        for _ in range(steps):
+            f = cam.read_frame(1000)
+            ch = ae.step(f.data, f.bit_depth, f.exposure_us, f.gain, hold=hold)
+            if ch:
+                cam.set_control("exposure", ch[0])
+                cam.set_control("gain", ch[1])
+        return cam.get_control("exposure"), cam.get_control("gain")
+
+    clear = run(12)
+    assert ae.converged and not ae.gone and ae.last.found
+    sky.optics.clouds_pct = 100.0
+    assert run(6) == clear and ae.gone and not ae.converged
+    sky.optics.clouds_pct = 60.0  # back, behind thin clouds: it follows again
+    assert run(12) != clear and ae.converged and not ae.gone
+    # asked for once, it does search: the object may only be too dark
+    sky.optics.clouds_pct = 100.0
+    assert run(20, hold=False)[1] == 450 and ae.limited == "top" and not ae.last.found
+
+
+@pytest.mark.parametrize("gain", [0, 300, 510])
+@pytest.mark.parametrize("scene, clouds", [("jupiter", 0), ("neptune", 0), ("star", 0), ("jupiter", 100), ("moon", 100)])
+def test_whether_there_is_anything_in_the_picture(sky, cam, scene, clouds, gain):
+    sky.set_scene(scene)
+    sky.optics.clouds_pct = clouds
+    cam.set_control("exposure", 30000)
+    cam.set_control("gain", gain)
+    f = cam.read_frame(3000)
+    assert measure_level(f.data, f.bit_depth).found == (clouds == 0)
 
 
 def test_donut_recovers_collimation(sky, cam):

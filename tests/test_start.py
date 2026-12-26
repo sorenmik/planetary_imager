@@ -234,7 +234,7 @@ def test_auto_exposure_after_a_camera_error(app, make_window, monkeypatch):
     monkeypatch.setattr(cam, "set_control", refuse)
     cap._ae_start_once()
     cap._ae_skip = 0
-    cap._ae.step = lambda *a: (f.exposure_us * 2, f.gain)
+    cap._ae.step = lambda *a, **k: (f.exposure_us * 2, f.gain)
     with pytest.raises(RuntimeError):
         cap.run_auto_exposure(f)
     assert not cap._loading

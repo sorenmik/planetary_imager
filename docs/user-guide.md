@@ -282,7 +282,8 @@ of its own and start it: it finds your settings by itself. The old folder can th
     nothing is clipped. **Max exposure**: the longest exposure Auto may choose; beyond it, it raises the gain. Keep it
     short for planets.
   * **Exposure: Auto** — **Auto once** sets the shortest exposure that reaches the target level and adds
-    gain only when needed. *Continuous* keeps adjusting during the preview (never while recording).
+    gain only when needed. *Continuous* keeps adjusting during the preview (never while recording). When nothing is seen
+    any more (clouds, or the planet has left the picture) it leaves the exposure and gain as they are, and says so.
   * **Exposure: Fixed** — the exposure stays as set; **Auto gain once** and *Continuous* change only the
     gain. *Max exposure* is not used. Picking another object goes back to Auto (the message log says so),
     because the best exposure depends on the object's brightness.
@@ -318,7 +319,7 @@ size of the region of interest, binning and bit depth. The messages say what was
 when the picture is too dark or too bright.
 
 * They are remembered **when a recording starts**. What you set only to find the planet or to focus is not
-  remembered, and neither is a change you did not record with.
+  remembered, and neither is a change you did not record with, or a recording in which nothing was seen.
 * They are set when you pick the object, connect the camera, or change the telescope or the Barlow on the Setup tab.
   Never during a recording or a running sequence: then they wait for its end.
 * **Another telescope or Barlow** has its own memory, so tell the Setup tab when you put a Barlow in. Focal lengths

@@ -45,6 +45,7 @@ class AutoExposureSettings:
 class ExposureLevel:
     level: float  # bright-pixel percentile / full scale
     clipped: float  # fraction of object pixels saturated
+    found: bool = True  # False: a dark picture in which nothing stands out from the noise
 
 
 MIN_BRIGHT_SHARE = 2.5e-4  # of the frame: fewer bright pixels than this are not "the object" of a full frame
@@ -84,10 +85,11 @@ def measure_level(data: np.ndarray, bit_depth: int) -> ExposureLevel:
             return ExposureLevel(float(np.percentile(obj, 99.5)) / maxv,
                                  int(np.count_nonzero(obj >= CLIP_LEVEL * maxv)) / obj.size)
         count = 0  # (hot pixels only)
+    found = not dark_sky or count > 0
     if count < max(50.0, MIN_BRIGHT_SHARE * n):
         first, count = 0, n
     clip = math.ceil(CLIP_LEVEL * maxv / width)
-    return ExposureLevel(rank(0.995, first) / maxv, float(n - total[clip - 1]) / count)
+    return ExposureLevel(rank(0.995, first) / maxv, float(n - total[clip - 1]) / count, found)
 
 
 def _compact(img: np.ndarray, thr: float, channels: int) -> np.ndarray:
@@ -112,15 +114,24 @@ class AutoExposure:
         #: "top" / "bottom" when the level is off but the gain (and, unless the exposure is fixed, the
         #: exposure) can go no further that way; None otherwise
         self.limited: str | None = None
+        self.gone = False  # nothing is seen any more, and hold keeps the setting (see step)
+        self._seen = False  # there was something in the picture
         self._asked: tuple[int, int, bool] | None = None  # the setting it was called with, and "brighter?"
         self._refused = 0  # calls in a row that found the camera where it was, although a change was asked for
 
-    def step(self, data: np.ndarray, bit_depth: int, exposure_us: int, gain: int) -> tuple[int, int] | None:
-        """Returns new (exposure_us, gain) or None if no change is needed."""
+    def step(self, data: np.ndarray, bit_depth: int, exposure_us: int, gain: int,
+             hold: bool = False) -> tuple[int, int] | None:
+        """Returns new (exposure_us, gain) or None if no change is needed. hold: when what was in the picture is gone
+        (clouds, or it drifted out), leave everything as it is; an empty picture would end at the highest gain."""
         s = self.s
         lv = measure_level(data, bit_depth)
         self.last = lv
         self.limited = None
+        self.gone = hold and self._seen and not lv.found
+        self._seen |= lv.found
+        if self.gone:
+            self.converged = False
+            return None
         if lv.clipped > s.clip_limit:
             f = 0.6
         else:

@@ -168,6 +168,34 @@ def test_an_object_comes_back_as_it_was_recorded(app, make):
     assert w.capture.body_key() == "saturn" and camera_has(w) == (15, 380, "480x480")
 
 
+def test_an_empty_picture_changes_and_leaves_nothing(app, make):
+    """With the planet behind clouds Continuous went to the highest gain, and a recording made that Jupiter's own."""
+    w = make()
+    cp, sky = w.capture, w.ctx.sky
+    use(cp, 5, 120, "640x480")
+    cp.ae_cont.setChecked(True)
+    assert pump(app, lambda: cp._ae is not None and cp._ae.converged)
+    clear = camera_has(w)
+    sky.optics.clouds_pct = 100.0
+    assert pump(app, lambda: "nothing is seen in the picture any more" in w.logbox.toPlainText())
+    assert camera_has(w) == clear and "nothing is seen any more" in cp.ae_status.text()
+    n = w.ctx.engine.frames
+    record(app, w, lambda: pump(app, lambda: w.ctx.engine.frames > n + 20))
+    pump(app, lambda: False, 0.5)
+    assert w.ctx.settings.object_settings == []
+    sky.optics.clouds_pct = 0.0
+    assert pump(app, lambda: cp._ae is not None and cp._ae.converged)
+    cp.ae_cont.setChecked(False)
+    record(app, w)
+    assert [m["gain"] for m in w.ctx.settings.object_settings] == [cp.gain.value()]
+    # asked for once it searches, up to the highest gain, and says that there is nothing
+    sky.optics.clouds_pct = 100.0
+    assert pump(app, lambda: "object" not in w.ctx.engine.latest().meta)
+    cp._ae_start_once()
+    assert pump(app, lambda: not cp._ae_once)
+    assert cp.gain.value() == cp.gain.maximum() and "nothing is seen in the picture" in cp.ae_status.text()
+
+
 def test_with_a_barlow_it_is_another_memory(app, make):
     w = make()
     cp, barlow = w.capture, w.setup.barlow

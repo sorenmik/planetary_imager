@@ -1020,6 +1020,11 @@ object fills the frame (the Moon, the Sun) it is the brighter part of it. 2–7 
 stays where it was although a change was asked for twice in a row, Auto has converged there too: in daylight
 it ends, and says that the picture stays too bright.
 
+**Nothing in the picture** (`ExposureLevel.found`): a dark picture in which nothing but lone pixels stands out. Continuous
+leaves the exposure and gain as they are when what it saw is gone (`AutoExposure.step(hold=True)`), and says so; it went
+to the highest gain before. It looks again when it is back, another object is picked, or a value is set by hand. Once does
+go up, as the object may only be too dark, and says so when it ends at the highest gain with nothing to see.
+
 Modes: **Once** (converges, then stops; an exposure or gain set by hand stops it too) and **Continuous**
 (preview only, never while recording). The Moon mosaic sets one exposure for all tiles itself (section 14).
 
@@ -1039,7 +1044,8 @@ ROI size, binning and bit depth of its last recording, one memory per object, ca
 telescope (effective focal length and aperture, the same up to a ratio of 1.10).
 * *Written* by `CapturePanel._note_recording` when `CaptureEngine.recordings` has gone up (the slow tick, and before
   the object changes). The values are locked during the recording, so they are the file's. A recording is the sign
-  that they were good; values used for finding or focusing never get in. A Moon mosaic's tiles count for the Moon.
+  that they were good; values used for finding or focusing never get in, nor those of a recording in which nothing
+  was seen (clouds). A Moon mosaic's tiles count for the Moon.
 * *Read* by `CapturePanel._recall` when the object changes, a camera connects, or the Setup tab's telescope has
   been left alone for a second and is another one. While something records or a sequence runs it waits for the end
   (`_busy`); while a capture waits for good seeing it does not, because that capture follows the object picked.

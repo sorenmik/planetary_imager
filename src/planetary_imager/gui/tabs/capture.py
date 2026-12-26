@@ -6,6 +6,7 @@ import datetime as dt
 import logging
 import math
 import threading
+import time
 
 import pyqtgraph as pg
 from PySide6.QtCore import Qt, QTimer, QUrl
@@ -20,13 +21,14 @@ from ...capture.engine import RecordSpec
 from ...bodies.catalog import BODIES, ORDER, by_name
 from ...config import resolve_out_dir
 from ...hardware.camera import Frame
-from ...imaging.autoexpose import AutoExposure, AutoExposureSettings
+from ...imaging.autoexpose import AutoExposure, AutoExposureSettings, measure_level
 from .. import theme
 from ..widgets import Panel, _pair_grid, _spin, box_plot, tip
 
 log = logging.getLogger(__name__)
 
 SURFACE_WORDS = ("moon", "lunar", "luna", "måne", "sun", "solar", "solen")  # target names -> Surface
+GONE_AFTER_S, GONE_AGAIN_S = 3.0, 60.0  # Continuous sees nothing any more: told after so long, and at most so often
 ROI_PRESETS = ["320x240", "480x480", "640x480", "800x600", "1024x768", "1280x960", "Full"]
 
 # the exposure advice graph's ticks (ms, on its log axis)
@@ -468,6 +470,7 @@ class CapturePanel(Panel):
             return
         if name in ("exposure", "gain"):
             self._ae_once = False  # (set by hand: Auto once must not change it again)
+            self._ae = None  # (Continuous looks again: at this setting there may be nothing to see)
         try:
             cam.set_control(name, int(v))
         except Exception as e:  # noqa: BLE001
@@ -563,6 +566,11 @@ class CapturePanel(Panel):
         ctx, s = self.ctx, self.ctx.settings
         eng, cam = ctx.engine, ctx.camera
         if eng is None or cam is None or eng.recordings == self._recordings:
+            return
+        f = eng.latest()
+        if f is None or not ("object" in f.meta or measure_level(f.data, f.bit_depth).found):
+            if not eng.recording:  # (nothing was seen till the end: these are no good settings for it)
+                self._recordings = eng.recordings
             return
         self._recordings = eng.recordings
         body = "moon" if ctx.mosaic is not None and ctx.mosaic.active else s.target_body
@@ -767,6 +775,7 @@ class CapturePanel(Panel):
                              "(and the finder covered). Never look through the eyepiece without one.")
         self.win.body_changed(key, sync_sim=follow_sim)
         if key != was_body:
+            self._ae = None  # (Continuous: this one may be much dimmer, and not seen yet)
             self._recall()
         self.first_picture()
         if self.ctx.engine is not None and not self.ctx.engine.recording:
@@ -1052,7 +1061,7 @@ class CapturePanel(Panel):
         if (not f.exposure_sure or f.exposure_us != cam.get_control("exposure")
                 or f.gain != cam.get_control("gain")):
             return  # frame from before the last change
-        ch = self._ae.step(f.data, f.bit_depth, f.exposure_us, f.gain)
+        ch = self._ae.step(f.data, f.bit_depth, f.exposure_us, f.gain, hold=not self._ae_once)
         if ch:
             self._loading = True
             try:
@@ -1065,7 +1074,14 @@ class CapturePanel(Panel):
             self._ae_skip = 2
         lv, lim = self._ae.last, self._ae.limited
         txt = f"level {lv.level * 100:.0f}%  clipped {lv.clipped * 100:.2f}%"
-        if lim is not None:
+        self._tell_gone(self._ae.gone)
+        if self._ae.gone:
+            txt = (f"<span style='color:{theme.ORANGE}'>nothing is seen any more: the exposure and gain stay as they are. "
+                   "Auto once searches again</span>")
+        elif not lv.found and lim == "top":
+            txt = (f"<span style='color:{theme.ORANGE}'>nothing is seen in the picture, also at the highest gain. Is the "
+                   "object in it, and the cap off?</span>")
+        elif lim is not None:
             fixed = self._ae.s.fixed_exposure
             why = ("the gain is at its top: " + ("a longer exposure (or Auto) would make it brighter" if fixed
                                                  else "allow a longer Max exposure")
@@ -1078,6 +1094,21 @@ class CapturePanel(Panel):
         self.ae_status.setText(txt)
         if self._ae_once and self._ae.converged:
             self._ae_once = False
+
+    _gone_since: float | None = None  # when Continuous saw nothing any more
+    _gone_told = -GONE_AGAIN_S
+
+    def _tell_gone(self, gone: bool) -> None:
+        """Continuous sees nothing any more: said once it is no passing wisp of cloud, and not for every cloud."""
+        now = time.monotonic()
+        if not gone:
+            self._gone_since = None
+        elif self._gone_since is None:
+            self._gone_since = now
+        elif now - self._gone_since >= GONE_AFTER_S and now - self._gone_told >= GONE_AGAIN_S:
+            self._gone_told = now
+            self.win.log("Auto (Continuous): nothing is seen in the picture any more. The exposure and gain stay as they "
+                         "are until it is back")
 
     def on_tick(self) -> None:
         eng = self.ctx.engine
