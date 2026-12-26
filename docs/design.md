@@ -1193,7 +1193,8 @@ scanner, a sync folder) is renamed again after `RENAME_WAITS_S`; if that never w
 recording goes on.
 
 **Cutting a capture into files** (`RecordSpec.segment_s`, the Sequence tab's *Files*). The acquisition
-thread marks the first frame at or past `segment_s` after the current file's first frame; the marker
+thread marks the first frame at or past `segment_s` after the current file's first frame (not the capture's last one,
+which would be alone in a file); the marker
 travels with that frame through the write queue (a frame dropped because the queue is full passes it on
 to the next one), and the writer closes the file just before it. So the cut happens in the order the
 frames were taken and none is lost or repeated. Each file gets its own name (its mid time), its own

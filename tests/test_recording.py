@@ -78,6 +78,13 @@ def test_ends_once_and_keeps_the_first_reason(tmp_path):
 def test_a_cut_is_marked_on_the_next_frame_that_gets_in(tmp_path):
     rec = _recording(_spec(tmp_path, segment_s=1.0), times=(0, 0.5, 1.1, 1.9, 2.1))
     assert _queued(rec) == [(0, False), (0.5, False), (1.1, True), (1.9, False), (2.1, True)]
+    # the last frame gets no file of its own: 2 s cut every second are two files
+    rec = _recording(_spec(tmp_path, segment_s=1.0, max_seconds=2.0), times=(0, 0.5, 1.0, 1.5, 2.0, 2.5))
+    assert _queued(rec) == [(0, False), (0.5, False), (1.0, True), (1.5, False), (2.0, False), None]
+    rec = _recording(_spec(tmp_path, segment_s=1.0, max_frames=3), times=(0, 0.5, 1.0, 1.5))
+    assert _queued(rec) == [(0, False), (0.5, False), (1.0, False), None]
+    rec = _recording(_spec(tmp_path, max_frames=9), times=[i / 10 for i in range(10)], frame_bytes=BIG)
+    assert rec.dropped == 2 and not rec.stopping  # (the queue was full: it still wants one more)
     rec = _recording(_spec(tmp_path, segment_s=1.0), times=[i / 10 for i in range(11)], frame_bytes=BIG)
     assert rec.dropped == 3 and len(_queued(rec)) == 8  # (the cut at 1.0 was one of them)
     rec.take(frame(1.1))

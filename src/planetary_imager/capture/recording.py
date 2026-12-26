@@ -129,7 +129,9 @@ class Recording:
         s = self.spec
         if self.first_t is None:
             self.first_t = self.cut_t = f.timestamp
-        elif s.segment_s and f.timestamp - self.cut_t >= s.segment_s:
+        over = bool(s.max_seconds) and f.timestamp - self.first_t >= s.max_seconds
+        last = over or bool(s.max_frames) and self.enqueued + 1 >= s.max_frames
+        if s.segment_s and f.timestamp - self.cut_t >= s.segment_s and not last:  # (no file for one last frame)
             self.cut_t = f.timestamp
             self._cut = True
         self.last_t = f.timestamp
@@ -139,8 +141,7 @@ class Recording:
             self._cut = False
         except queue.Full:
             self.dropped += 1  # (a pending cut waits for the next frame that gets in)
-        if (s.max_frames and self.enqueued >= s.max_frames) or (
-                s.max_seconds and f.timestamp - self.first_t >= s.max_seconds):
+        if over or (s.max_frames and self.enqueued >= s.max_frames):
             self.end()
 
     def end(self, why: str | None = None) -> None:

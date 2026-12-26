@@ -177,7 +177,7 @@ def test_capture_cut_into_segments_loses_no_frame(cam, tmp_path):
     for i, p in enumerate(res.segments, 1):
         with SerReader(p) as r:
             ts = list(r.timestamps)
-        assert len(ts) >= 2 or i == len(res.segments)  # (the capture may end just after a cut)
+        assert len(ts) >= 2
         if i < len(res.segments):
             assert ts[-1] - ts[0] < 0.3 + 0.1
         times.extend(ts)
