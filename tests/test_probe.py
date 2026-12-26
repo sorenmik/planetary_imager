@@ -2,6 +2,8 @@
 are there for, an ROI start in the wrong units and right-aligned 16-bit data."""
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -174,6 +176,33 @@ def test_probe_judges_the_place_with_a_colour_cast_and_out_of_focus(wrong):
     assert res["ROI bin 1"][0].status == OK, res["ROI bin 1"][0].detail
     c = res["ROI bin 2"][0]
     assert c.status == (FAIL if wrong else OK) and ("not where" in c.detail) == wrong, c
+
+
+def test_probe_finds_a_sensor_read_in_coarser_steps_than_the_driver_knows():
+    """The ASI533MC: up to 12 pixels off, and ZWO's library does not tell. The probe took that for the scene's own
+    movement."""
+    asi = FakeAsiSdk([FakeSensor(fake_info("ZWO ASI533MC"), StillScene())])
+    asi.sensor_step = 16
+    cam = ZwoCamera(0, asi=asi)
+    assert _run(cam, only="roi_moves")["ROI bin 1"][0].status == OK  # (the driver knows the 16)
+    cam.info = replace(cam.info, x_align=4)
+    c = _run(cam, only="roi_moves")["ROI bin 1"][0]
+    assert c.status == WARN and "in the same way each time: by (-12, 0)" in c.detail, c
+
+
+def test_probe_leaves_the_scenes_own_movement_out():
+    """Wind and shimmer: a few pixels, another way each time."""
+    class Wind(StillScene):
+        rng = np.random.default_rng(11)
+
+        def render(self, info, roi: Roi, *settings) -> np.ndarray:
+            if roi.x or roi.y:  # (the full sensor stays: there is no more of the scene)
+                dx, dy = self.rng.integers(-4, 5, 2)
+                roi = roi.moved(roi.x + int(dx), roi.y + int(dy))
+            return super().render(info, roi, *settings)
+
+    for c in (v[0] for k, v in _run(_zwo(Wind()), only="roi_moves").items() if k.startswith("ROI")):
+        assert c.status == OK, c
 
 
 def test_probe_finds_right_aligned_16_bit():

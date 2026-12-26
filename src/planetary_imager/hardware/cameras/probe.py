@@ -342,17 +342,66 @@ class Probe:
         for b in self.cam.info.bins:
             self._roi_moves(b)
 
-    def _roi_moves(self, b: int) -> None:
+    def _find(self, ref: np.ndarray, x: float, y: float, waits: list[float]) -> tuple[Roi, int, int, float] | None:
+        """Move the ROI there and find its frame again in `ref`: the ROI that the driver says, how far from it the
+        frame really comes from (binned pixels), and how well it matches. None: it could not be judged."""
         import cv2
 
+        t0 = time.monotonic()
+        moved = self.cam.move_roi(int(x), int(y))
+        self._frames(1, moved, timeout_s=self.move_timeout_s, unsure=True)
+        waits.append(time.monotonic() - t0)
+        # the first ones may still show the old place: read before the move, and labelled with the new ROI
+        got = self._frames(STALE_FRAMES, moved, timeout_s=self.move_timeout_s)
+        if not got:
+            raise RuntimeError(f"no frame with the moved ROI ({moved.x}, {moved.y}) within {self.move_timeout_s:g} s")
+        tpl = self._without_mosaic(got[-1].data)
+        if tpl.std() < 1.5:  # a flat patch (sky, a wall): nothing to find it by
+            return None
+        res = cv2.matchTemplate(ref, tpl, cv2.TM_CCOEFF_NORMED)
+        _, score, _, (fx, fy) = cv2.minMaxLoc(res)
+        if score < 0.6:
+            return None
+        dx, dy = fx - moved.x, fy - moved.y
+        if max(abs(dx), abs(dy)) > self.move_tolerance:
+            n = self.clear_of
+            res[max(0, fy - n):fy + n + 1, max(0, fx - n):fx + n + 1] = -1
+            if res.max() > score - self.clear_by:
+                return None
+        return moved, dx, dy, score
+
+    def _full_picture(self, b: int) -> np.ndarray | None:
+        """The whole sensor, to find the ROIs' frames in."""
+        full = self._stream(self.cam.full_roi(b), 8, self.exposure)
+        frames = self._frames(2, full, self.exposure, timeout_s=20)
+        return self._without_mosaic(np.mean([f.data.astype(np.float32) for f in frames], axis=0)) if frames else None
+
+    def _always_off(self, b: int, moves: list[tuple[Roi, int, int, float]]) -> tuple[Roi, int, int] | None:
+        """A move that ends a little beside its place in the same way every time: the sensor is read in coarser steps
+        than the driver knows. (What the scene does by itself, wind and shimmer, is another shift each time.)"""
+        beside = sorted((m for m in moves if max(abs(m[1]), abs(m[2])) >= 2), key=lambda m: -max(abs(m[1]), abs(m[2])))
+        ref = self._full_picture(b) if beside else None  # (a new one: a gust during the first would be in all of them)
+        if ref is None:
+            return None
+        self._stream(self.cam.centered_roi(320, 240, bin=b), 8, self.exposure)
+        for at, dx, dy, _ in beside[:2]:
+            for _ in range(3):
+                self._frames(1, self.cam.move_roi(0, 0), timeout_s=self.move_timeout_s)
+                again = self._find(ref, at.x, at.y, [])
+                if (again is None or again[0] != at or max(abs(again[1]), abs(again[2])) < 2
+                        or max(abs(again[1] - dx), abs(again[2] - dy)) > 1):  # (binned, it is not a whole pixel)
+                    break
+            else:
+                return at, dx, dy
+        return None
+
+    def _roi_moves(self, b: int) -> None:
         cam = self.cam
         name = f"ROI bin {b}"
-        full = self._stream(cam.full_roi(b), 8, self.exposure)
-        ref_frames = self._frames(2, full, self.exposure, timeout_s=20)
-        if not ref_frames:
+        ref = self._full_picture(b)
+        if ref is None:
             self.add(name, FAIL, "no full frame")
             return
-        ref = self._without_mosaic(np.mean([f.data.astype(np.float32) for f in ref_frames], axis=0))
         roi = self._stream(cam.centered_roi(320, 240, bin=b), 8, self.exposure)
         if not self._frames(1, roi, timeout_s=10):
             self.add(name, FAIL, "no frames at 320 x 240")
@@ -361,45 +410,29 @@ class Probe:
         targets = [(maxw * fx - roi.w / 2, maxh * fy - roi.h / 2) for fx, fy in
                    ((0.25, 0.25), (0.75, 0.25), (0.75, 0.75), (0.25, 0.75), (0.5, 0.5))]
         targets.append((targets[-1][0] + 41, targets[-1][1] + 31))  # odd: the start is aligned again
-        waits, off, unjudged, lines = [], [], 0, []
-        for x, y in targets:
-            t0 = time.monotonic()
-            moved = cam.move_roi(int(x), int(y))
-            self._frames(1, moved, timeout_s=self.move_timeout_s, unsure=True)
-            waits.append(time.monotonic() - t0)
-            # the first ones may still show the old place: read before the move, and labelled with the new ROI
-            got = self._frames(STALE_FRAMES, moved, timeout_s=self.move_timeout_s)
-            if not got:
-                self.add(name, FAIL, f"no frame with the moved ROI ({moved.x}, {moved.y}) within "
-                                     f"{self.move_timeout_s:g} s")
-                cam.stop()
-                return
-            tpl = self._without_mosaic(got[-1].data)
-            if tpl.std() < 1.5:  # a flat patch (sky, a wall): nothing to find it by
-                unjudged += 1
-                continue
-            res = cv2.matchTemplate(ref, tpl, cv2.TM_CCOEFF_NORMED)
-            _, score, _, (fx, fy) = cv2.minMaxLoc(res)
-            if score < 0.6:
-                unjudged += 1
-                continue
-            dx, dy = fx - moved.x, fy - moved.y
-            wrong = max(abs(dx), abs(dy)) > self.move_tolerance
-            if wrong:
-                n = self.clear_of
-                res[max(0, fy - n):fy + n + 1, max(0, fx - n):fx + n + 1] = -1
-                if res.max() > score - self.clear_by:
-                    unjudged += 1
-                    continue
-                off.append((moved, dx, dy))
-            lines.append(f"asked ({moved.x}, {moved.y}), found at ({fx}, {fy}), match {score:.2f}")
-        cam.stop()
+        waits: list[float] = []
+        try:
+            moves = [m for x, y in targets if (m := self._find(ref, x, y, waits)) is not None]
+            off = [m for m in moves if max(abs(m[1]), abs(m[2])) > self.move_tolerance]
+            beside = None if off else self._always_off(b, moves)
+        except RuntimeError as e:
+            self.add(name, FAIL, str(e))
+            return
+        finally:
+            cam.stop()
+        unjudged = len(targets) - len(moves)
+        lines = [f"asked ({m.x}, {m.y}), found at ({m.x + dx}, {m.y + dy}), match {score:.2f}"
+                 for m, dx, dy, score in moves]
         timing = f"a move takes {np.mean(waits) * 1000:.0f} ms on average, {max(waits) * 1000:.0f} ms at most"
         where = "\n".join(lines)
         if off:
-            m, dx, dy = off[0]
+            m, dx, dy, _ = off[0]
             self.add(name, FAIL, f"the read-out area is not where the app asked: off by ({dx}, {dy}) binned pixels "
                                  f"at ({m.x}, {m.y}); {len(off)} of {len(lines)} moves\n{where}\n{timing}")
+        elif beside:
+            m, dx, dy = beside
+            self.add(name, WARN, f"the read-out area is a little beside the place that the driver says, in the same way "
+                                 f"each time: by ({dx}, {dy}) binned pixels at ({m.x}, {m.y})\n{where}\n{timing}")
         elif not lines:
             self.add(name, SKIP, f"{timing}; where the frames came from could not be judged: aim at a still "
                                  "scene with detail across the whole field, with a lens or telescope and in focus")
