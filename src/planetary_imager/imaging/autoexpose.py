@@ -120,14 +120,15 @@ class AutoExposure:
         self._refused = 0  # calls in a row that found the camera where it was, although a change was asked for
 
     def step(self, data: np.ndarray, bit_depth: int, exposure_us: int, gain: int,
-             hold: bool = False) -> tuple[int, int] | None:
+             hold: bool = False, there: bool = True) -> tuple[int, int] | None:
         """Returns new (exposure_us, gain) or None if no change is needed. hold: when what was in the picture is gone
-        (clouds, or it drifted out), leave everything as it is; an empty picture would end at the highest gain."""
+        (clouds, or it drifted out), leave everything as it is; an empty picture would end at the highest gain. there:
+        False when what is seen is known not to be the object, only a moon of the planet."""
         s = self.s
         lv = measure_level(data, bit_depth)
         self.last = lv
         self.limited = None
-        self.gone = hold and self._seen and not lv.found
+        self.gone = hold and self._seen and not (lv.found and there)
         self._seen |= lv.found
         if self.gone:
             self.converged = False

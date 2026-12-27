@@ -36,7 +36,8 @@ The first release. For Windows (x64), Linux (x64) and Linux on ARM64 (Raspberry 
 - **Report a problem** (status bar and Setup tab) opens a GitHub issue with the version, system and equipment
   filled in, or copies the text for those without an account; *Open log folder* is next to it.
 - **It tells when the planet is leaving**: cut off at the edge of the picture, gone, or behind clouds. That stands on the live
-  view for as long as it is so, and there is a sound during a recording and when lock-on no longer sees it.
+  view for as long as it is so, and there is a sound during a recording and when lock-on no longer sees it. A moon left in
+  the picture is not taken for the planet.
 - **Messages say what failed and what to do**: a mount that no longer answers or refuses a move, settings or files
   that cannot be saved, a full disk in the middle of a mosaic.
 - **Nothing of yours is in the program's folder**: recordings go to *Planetary Imager* in your Videos folder,

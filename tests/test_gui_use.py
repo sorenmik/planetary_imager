@@ -280,6 +280,35 @@ def test_a_planet_that_leaves_the_picture_is_told(app, window, monkeypatch):
     assert window.view.alert == ""
 
 
+def test_a_moon_left_in_the_picture_is_not_the_planet(app, window):
+    """Jupiter had left, the cross jumped to one of its moons, and the warning went away."""
+    from datetime import datetime, timezone
+
+    sky, cap = window.ctx.sky, window.capture
+    sky.set_time(datetime(2026, 12, 27, 7, 22, tzinfo=timezone.utc))
+    cap.set_body("jupiter")
+    cap.roi_combo.setCurrentText("640x480")
+    cap.apply_roi()
+    cap.keeper.setChecked(False)
+    sky.optics.drift_ra = sky.optics.drift_dec = sky.optics.pe_amplitude = 0.0
+    assert pump(app, 20, lambda: not cap._ae_once and window._planet_watch._armed and window.view.overlays.marker is not None)
+    cap.ae_cont.setChecked(True)
+    info, engine = window.ctx.camera.info, window.ctx.engine
+    to_sky = sky.sensor_to_sky_matrix(info)
+    moon = np.linalg.solve(to_sky, sky.scene.points[0][:2])  # px from the planet
+    f = engine.latest()
+    middle = np.array([f.roi.x + f.roi.w / 2 - 100, f.roi.y + f.roi.h / 2 + 50])  # (so far out that its glow is gone too)
+    exposure, gain = f.exposure_us, f.gain
+    sky.manual_offset = sky.manual_offset + to_sky @ (sky.object_sensor_pos(info) + moon - middle)
+    assert pump(app, 10, lambda: "Jupiter" in window.view.alert), window.view.alert
+    pump(app, 4)
+    assert "has left the picture" in window.view.alert or "is not seen any more" in window.view.alert
+    assert window.view.overlays.marker is None
+    f = engine.latest()
+    assert (f.exposure_us, f.gain) == (exposure, gain) and cap._ae.last.found  # (it sees the moon, and leaves it alone)
+    assert "the object is not seen any more" in cap.ae_status.text()
+
+
 def test_the_legend_calls_a_star_no_planet(app, window):
     """"Detected planet centre" stood beside a star too."""
     shown = lambda: window.view.overlays.marker_text  # noqa: E731

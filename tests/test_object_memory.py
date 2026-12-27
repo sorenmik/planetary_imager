@@ -177,8 +177,8 @@ def test_an_empty_picture_changes_and_leaves_nothing(app, make):
     assert pump(app, lambda: cp._ae is not None and cp._ae.converged)
     clear = camera_has(w)
     sky.optics.clouds_pct = 100.0
-    assert pump(app, lambda: "nothing is seen in the picture any more" in w.logbox.toPlainText())
-    assert camera_has(w) == clear and "nothing is seen any more" in cp.ae_status.text()
+    assert pump(app, lambda: "the object is not seen in the picture any more" in w.logbox.toPlainText())
+    assert camera_has(w) == clear and "the object is not seen any more" in cp.ae_status.text()
     n = w.ctx.engine.frames
     record(app, w, lambda: pump(app, lambda: w.ctx.engine.frames > n + 20))
     pump(app, lambda: False, 0.5)

@@ -111,7 +111,9 @@ For the Moon, see [Moon](#10-moon-feature-names) and [Moon mosaic](#11-moon-mosa
   Decimals can be typed with a point or a comma.
 * **Is the planet still there?** When it is cut off at the edge of the picture, or has left it, that stands on the live view for
   as long as it is so (⚠), and in the messages. During a recording there is a sound too. The recording goes on. *Move ROI to follow
-  planet* on the Capture tab, or lock-on, keeps the planet in the picture.
+  planet* on the Capture tab, or lock-on, keeps the planet in the picture. One of its moons that is still in the picture is not
+  taken for the planet: lock-on and the ROI wait until the planet is back. (Pick the planet under *Object* for this. With
+  *Generic* the largest bright thing is followed, whatever it is.)
 * **Exposure and brightness** (just under the live view), the same on every tab, so that you also see them while you focus
   or set the ADC:
   * The **histogram** shows how many pixels are how bright, from black (left) to full scale (right), with dotted lines at 25,

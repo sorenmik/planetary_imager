@@ -20,6 +20,7 @@ from ...capture import object_memory
 from ...capture.engine import RecordSpec
 from ...bodies.catalog import BODIES, ORDER, by_name
 from ...config import out_dir_problem, resolve_out_dir
+from ...control.guiding import planet_missing
 from ...hardware.camera import Frame
 from ...imaging.autoexpose import AutoExposure, AutoExposureSettings, measure_level
 from .. import theme
@@ -1079,8 +1080,12 @@ class CapturePanel(Panel):
         self._ae_once = True
         self._ae_skip = 0
 
+    _planet_with: tuple[int, int] | None = None  # the exposure and gain the planet was last seen with
+
     def run_auto_exposure(self, f: Frame) -> None:
         """Called on every preview frame (from the main window)."""
+        if "object" in f.meta:
+            self._planet_with = f.exposure_us, f.gain
         if self.ctx.camera is None or self._advising is not None or self.ctx.flat_dark is not None:
             return  # (nor during the exposure advice's burst, a flat and a dark: they set the exposure themselves)
         if self.ctx.engine.recording:
@@ -1103,7 +1108,9 @@ class CapturePanel(Panel):
         if (not f.exposure_sure or f.exposure_us != cam.get_control("exposure")
                 or f.gain != cam.get_control("gain")):
             return  # frame from before the last change
-        ch = self._ae.step(f.data, f.bit_depth, f.exposure_us, f.gain, hold=not self._ae_once)
+        hold = not self._ae_once
+        there = not (hold and planet_missing(f, self._planet_with))
+        ch = self._ae.step(f.data, f.bit_depth, f.exposure_us, f.gain, hold=hold, there=there)
         if ch:
             self._loading = True
             try:
@@ -1118,7 +1125,7 @@ class CapturePanel(Panel):
         txt = f"level {lv.level * 100:.0f}%  clipped {lv.clipped * 100:.2f}%"
         self._tell_gone(self._ae.gone)
         if self._ae.gone:
-            txt = (f"<span style='color:{theme.ORANGE}'>nothing is seen any more: the exposure and gain stay as they are. "
+            txt = (f"<span style='color:{theme.ORANGE}'>the object is not seen any more: the exposure and gain stay as they are. "
                    "Auto once searches again</span>")
         elif not lv.found and lim == "top":
             txt = (f"<span style='color:{theme.ORANGE}'>nothing is seen in the picture, also at the highest gain. Is the "
@@ -1149,7 +1156,7 @@ class CapturePanel(Panel):
             self._gone_since = now
         elif now - self._gone_since >= GONE_AFTER_S and now - self._gone_told >= GONE_AGAIN_S:
             self._gone_told = now
-            self.win.log("Auto (Continuous): nothing is seen in the picture any more. The exposure and gain stay as they "
+            self.win.log("Auto (Continuous): the object is not seen in the picture any more. The exposure and gain stay as they "
                          "are until it is back")
 
     def on_tick(self) -> None:

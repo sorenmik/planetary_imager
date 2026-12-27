@@ -14,7 +14,7 @@ from ..capture.engine import CaptureEngine, FrameTap
 from ..hardware.camera import Frame
 from ..hardware.mount import Mount, MountError
 from ..imaging.debayer import luma
-from ..imaging.tracking import FOLLOW_MIN_RESPONSE, alike, find_disk, follow_shift, frame_small_luma
+from ..imaging.tracking import FOLLOW_MIN_RESPONSE, Disk, alike, find_disk, follow_shift, frame_small_luma
 from ..notices import OutsideError, tell
 from .field import SkyAngle, rotate_sky, wrap180
 
@@ -26,6 +26,32 @@ MIN_ALIKE = 0.45  # and how much those parts must be alike (tracking.alike)
 
 
 # --------------------------------------------------------------------------- position sources
+def closer_look(f: Frame) -> Disk | None:
+    """The bright object in a frame (px of the frame), looked for on a larger copy than the stabiliser's, which every frame
+    gets. It takes a few times as long, and finds smaller ones."""
+    lum, (sx, sy) = luma(f.data, max_side=800)
+    d = find_disk(lum)
+    if d is None:
+        return None
+    x, y, w, h = d.bbox
+    return replace(d, cx=(d.cx + 0.5) / sx - 0.5, cy=(d.cy + 0.5) / sy - 0.5, radius=d.radius / sx,
+                   bbox=(int(x / sx), int(y / sy), math.ceil(w / sx), math.ceil(h / sy)))
+
+
+def _too_small(d: Disk, f: Frame) -> bool:
+    """For the planet that was seen before (capture.planet_watch.PlanetSize)."""
+    return max(d.bbox[2:]) < f.meta.get("least_size", 0.0)
+
+
+def planet_missing(f: Frame, seen_with: tuple[int, int] | None) -> bool:
+    """The planet was seen before, and is not in this picture: nothing is, or only something too small, one of its moons.
+    seen_with: the exposure and gain it was last seen with. With others it may only be too dark."""
+    if "object" in f.meta or not f.meta.get("least_size"):
+        return False
+    d = closer_look(f)
+    return (f.exposure_us, f.gain) == seen_with if d is None else _too_small(d, f)
+
+
 class PositionSource:
     """Turns frames into an object position in binned sensor pixels."""
 
@@ -37,11 +63,8 @@ class DiskSource(PositionSource):
     def position(self, f: Frame) -> tuple[float, float] | None:
         if "object" in f.meta:
             return f.meta["object"]
-        lum, sc = luma(f.data, max_side=800)
-        d = find_disk(lum)
-        if d is None or d.fill > 0.5:
-            return None
-        return f.roi.x + (d.cx + 0.5) / sc[0] - 0.5, f.roi.y + (d.cy + 0.5) / sc[1] - 0.5
+        d = closer_look(f)
+        return None if d is None or d.fill > 0.5 or _too_small(d, f) else (f.roi.x + d.cx, f.roi.y + d.cy)
 
 
 class SurfaceSource(PositionSource):

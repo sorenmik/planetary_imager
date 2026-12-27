@@ -259,7 +259,7 @@ src/planetary_imager/
     recording.py          Recording: its queue, limits and writer thread; RecordingFile: one SER file with .csv and .txt
     flat_dark.py          a flat or a dark that matches a recording: the camera set for it, the exposure found, the cover awaited
     snapshot.py           one frame as a PNG file
-    planet_watch.py       is the planet cut off at the edge of the picture, or gone?
+    planet_watch.py       is the planet cut off at the edge of the picture, or gone? Is it the planet, or only a moon?
     stabilizer.py         software crop + hardware ROI recentring (planet / surface)
     sequencer.py          N frames / T seconds, repeats
     object_memory.py      what each object was last recorded with, per camera and telescope
@@ -2164,6 +2164,13 @@ frame the copy covers. Every user converts positions with the copy's **own scale
    darker half of the picture is all 0, so the older test took a patch of noise for the planet, and lock-on moved the
    mount after it. Noise reaches 2 to 3, a planet with 0.3 % of its light left 17 and more.
 2. Refine the centre with moments on the full-resolution 2×2 means of the disk's box only.
+3. Is it the planet (`capture/planet_watch.py`, `PlanetSize`)? When Jupiter has left the picture, one of its moons is often
+   the brightest thing there, and the ROI and lock-on went after it. What is less than half as large as the planet was is
+   not taken for it. A moon looks at most 0.17 as large; a limit on the brightness would refuse the planet behind clouds.
+   The size is learned while the planet is whole in the picture. The size it should have at this image scale (`expect`) keeps
+   a wrong one, from a lit cloud, from shutting the planet out for good. The limit goes along with the frame
+   (`meta["least_size"]`), for lock-on, which looks closer than the stabiliser, and for auto exposure, which does not make
+   the picture brighter for a moon. There is no limit for the Generic object, nor before the planet was seen.
 
 Full frame: 7.3 → 1.6 ms; with the stabiliser around it, 6.9 → 1.3 ms (benchmarks below).
 
@@ -2576,7 +2583,7 @@ keeps them away from the real `config/settings.json`):
 | `test_lunar.py` | ephemeris against Meeus, places on the Moon against JPL Horizons, round trips, feature names and outlines, grid, names following a small noisy image; solver (known, turned, blind, refused, near), on simulated cameras, the tracker; the mosaic finding its start |
 | `test_exposure_advice.py` | the detail measure free of noise bias (mono and Bayer), the pixel pairs and band, the planet's box; blur curves of synthetic bursts in slow and fast seeing; shorter advice for a bright target, longer for a faint one; the exposures named as equally good; a camera too slow, no detail; the noise model |
 | `test_stack_meter.py` | the frame log's values (sharpness, position) and rows, a recording writing it; the stack's S/N from all samples of a recording, 0 from noise alone |
-| `test_planet_watch.py` | the planet cut off at an edge, gone, back: told once it has lasted, and not for a wobble, before it was seen or after a new exposure |
+| `test_planet_watch.py` | the planet cut off at an edge, gone, back: told once it has lasted, and not for a wobble, before it was seen or after a shorter exposure; a moon left behind is not taken for the planet by the stabiliser, the ROI and lock-on, but a planet that is focused is |
 | `test_seeing.py` | motion and seeing as inverses (r0 for 1.5″ on 254 mm), a reading through mount drift with its time scale, none without data, scale or after a jump; long exposures corrected or flagged; the simulator's seeing read back through the engine; no reading behind clouds or without pictures; the trigger's count of good seconds; the look-back buffer starting a file before Record without a gap or a repeated frame, or after the last change of exposure or gain, and its memory cap |
 | `test_weather.py` | Open-Meteo's answer (the fastest level, missing values, refused answers), the hour now and the calmest, the rule of thumb, the position rounded in the request, the Object view's row; the main window asking only when turned on, once, and dropping the forecast when turned off |
 | `test_clock.py` | SNTP against a local fake server: a clock slow, fast and right; refused answers (not synchronised, wrong mode, another request's reply, short); the corrected times in a recording; the main window's warning and correction |

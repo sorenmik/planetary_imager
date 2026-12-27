@@ -17,6 +17,7 @@ import numpy as np
 from ..hardware.camera import Camera, Frame, Roi, shift_bayer
 from ..imaging.tracking import FOLLOW_MIN_RESPONSE, follow_shift, frame_small_luma, locate_disk
 from ..notices import tell
+from .planet_watch import PlanetSize, sides_cut
 
 log = logging.getLogger(__name__)
 
@@ -24,6 +25,7 @@ SURFACE_WIDTH = 320  # width of the small copy used for surface matching (px)
 SURFACE_MIN_RESPONSE = FOLLOW_MIN_RESPONSE  # phase-correlation peak below this: no reliable match (cloud, blur)
 SURFACE_GOOD_RESPONSE = 0.3  # above this the match is solid (shown as "good")
 SURFACE_RESET_S = 3.0  # no reliable match for this long: start again from a new reference
+COARSE = 128  # long side of the small copy the planet is looked for in (px): one for every frame, so it must be quick
 KEEPER_MATCH_S = 0.12  # only the ROI keeper needs the match (at most 2 moves a second): no need for every frame
 
 
@@ -51,6 +53,7 @@ class Stabilizer:
         self._ref_setting: tuple | None = None  # the (exposure, gain) the reference was taken with
         self._last_good = 0.0
         self.surface_response = 0.0  # last phase-correlation peak (match quality, for display/tests)
+        self.size = PlanetSize()  # planet mode: a moon is not taken for the planet
         self.paused = False  # surface mode: while the mount moves the field on purpose (centring, calibration)
 
     def pause(self, on: bool) -> None:
@@ -119,14 +122,15 @@ class Stabilizer:
                     px, py = pos
                     self._maybe_move_roi(frame, px, py, camera)
         else:
-            disk = locate_disk(data, coarse=128)  # runs for every frame in the acquisition thread: keep it cheap
-            if disk is not None and disk.fill < 0.5:
+            disk = locate_disk(data, coarse=COARSE)  # runs for every frame in the acquisition thread: keep it cheap
+            if disk is not None and disk.fill < 0.5 and self._is_planet(disk.bbox, roi):
                 px, py = disk.cx, disk.cy  # frame px
                 frame.meta["object"] = (roi.x + px, roi.y + py)  # binned sensor px
                 frame.meta["disk_r"] = disk.radius
                 x, y, bw, bh = disk.bbox
                 frame.meta["disk_box"] = (roi.x + x, roi.y + y, bw, bh)
                 self._maybe_move_roi(frame, px, py, camera)
+            frame.meta["least_size"] = self.size.least / roi.bin  # for those who look closer (guiding.DiskSource)
         if not self.s.crop_enabled:
             return frame
         w, h = self.output_size(roi)
@@ -145,6 +149,10 @@ class Stabilizer:
         cropped = data[y0:y0 + h, x0:x0 + w].copy()
         return replace(frame, data=cropped, roi=Roi(roi.x + x0, roi.y + y0, w, h, roi.bin),
                        bayer=shift_bayer(frame.bayer, x0, y0), meta=frame.meta)
+
+    def _is_planet(self, box: tuple[int, int, int, int], roi: Roi) -> bool:
+        whole = not sides_cut(box, (0, 0, roi.w, roi.h), near=0.5 * max(roi.w, roi.h) / COARSE)
+        return self.size.is_planet(max(box[2:]) * roi.bin, whole, time.monotonic())
 
     def _maybe_move_roi(self, frame: Frame, px: float, py: float, camera: Camera | None) -> None:
         if not self.s.roi_keeper or camera is None or not frame.roi_sure:

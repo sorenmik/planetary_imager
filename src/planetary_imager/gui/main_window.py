@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QPushButton, QScrollArea, QSizePolicy, QSplitter, QToolBar, QToolButton, QVBoxLayout, QWidget,
 )
 
+from ..bodies.catalog import BODIES
 from ..capture.engine import CaptureEngine
 from ..capture.planet_watch import PlanetWatch, sides_cut
 from ..capture.sequencer import Sequencer
@@ -1897,6 +1898,18 @@ class MainWindow(QMainWindow):
     _gone_told = False
     planet_warned_at = -math.inf  # (with a sound)
 
+    _size_told: tuple | None = None
+
+    def _tell_planet_size(self) -> None:
+        """How large the picked planet should be in the picture: the stabiliser does not take one of its moons for it then.
+        Not for the Generic object: that can be anything, and another one the next minute."""
+        ctx, key = self.ctx, self.capture.body_key()
+        size, scale = ctx.engine.stabilizer.size, ctx.image_scale() if key and not BODIES[key].surface else None
+        now = size, key, scale and scale / ctx.camera.roi.bin, self.body_now().date()  # (Mars can be five times as large)
+        if now != self._size_told:
+            self._size_told = now
+            size.expect(key, self.body_view().diameter_arcsec / now[2] if scale else None)
+
     def _watch_planet(self, f, raw, now: float) -> None:
         """Say when the planet is cut off at the edge of the picture, or has left it: on the live view as long as it is so,
         in the messages, and with a sound while it is recorded. (A mosaic, a flat and the exposure advice are no pictures of
@@ -1960,6 +1973,7 @@ class MainWindow(QMainWindow):
             log.exception("stack S/N")
         self.capture.run_auto_exposure(f)
         try:
+            self._tell_planet_size()
             self._watch_planet(f, raw, now)
         except Exception:  # noqa: BLE001
             log.exception("planet watch")
