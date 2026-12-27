@@ -23,10 +23,12 @@ from __future__ import annotations
 import math
 import threading
 import time
+from dataclasses import dataclass
 
 import numpy as np
 
 MOUNT_TYPES = {"eq": "Equatorial", "altaz": "Alt-az"}
+SIDEREAL = 1.0027379  # sidereal seconds in a second
 
 
 def parallactic_angle(ha_h: float, dec_deg: float, lat_deg: float) -> float:
@@ -47,7 +49,7 @@ def field_rotation_rate(ha_h: float, dec_deg: float, lat_deg: float) -> float:
     dh = 1 / 60
     a = parallactic_angle(ha_h - dh, dec_deg, lat_deg)
     b = parallactic_angle(ha_h + dh, dec_deg, lat_deg)
-    return wrap180(b - a) / (2 * dh) * 1.0027379
+    return wrap180(b - a) / (2 * dh) * SIDEREAL
 
 
 def wrap180(a: float) -> float:
@@ -76,6 +78,54 @@ def sensor_turn(east: np.ndarray, north: np.ndarray, delta_deg: float) -> np.nda
     return e @ sky_turn(delta_deg) @ np.linalg.inv(e)
 
 
+def manual_px_to_sky(north_angle_deg: float, mirrored: bool) -> np.ndarray:
+    """Unit-scale image px -> sky (east, north) when the camera's orientation is set by hand: north at
+    `north_angle_deg` clockwise from up on the image, east 90° counter-clockwise from it (as on the sky seen
+    directly), or clockwise when a diagonal or another mirror flips the image."""
+    th = math.radians(north_angle_deg)
+    north = np.array([math.sin(th), -math.cos(th)])  # image x right, y down
+    east = np.array([-north[1], north[0]]) if mirrored else np.array([north[1], -north[0]])
+    return np.linalg.inv(np.column_stack([east, north]))
+
+
+def north_angle_of(px_to_sky: np.ndarray) -> float:
+    """North's angle on the image, degrees clockwise from up (the inverse of manual_px_to_sky)."""
+    north = np.linalg.inv(px_to_sky)[:, 1]
+    return math.degrees(math.atan2(north[0], -north[1])) % 360.0
+
+
+def is_mirrored(px_to_sky: np.ndarray) -> bool:
+    """The image is mirrored against the sky seen directly (north up, east left has det > 0)."""
+    return float(np.linalg.det(px_to_sky)) < 0
+
+
+@dataclass(frozen=True)
+class Orientation:
+    """How the sky lay on the picture at one moment."""
+
+    px_to_sky: np.ndarray  # image px -> sky (east, north); its scale does not matter
+    source: str  # "plate solve" (the Moon's) | "calibration" (lock-on) | "by hand" | "assumed" (nobody told)
+    t: float  # when (UTC seconds, the computer's clock)
+
+
+def north_lines(o: Orientation, sky: SkyAngle | None, first: float, last: float) -> dict[str, str]:
+    """Where north was in a recorded file, for its .txt; first, last: the times of its first and last frame (the
+    computer's clock). NorthAtEnd_deg is left out when nobody knows whether the sky turned meanwhile."""
+    lines = {} if sky is None else {"MountType": sky.mount_type}
+    lines |= {"NorthFrom": o.source, "Mirrored": str(is_mirrored(o.px_to_sky))}
+    then, at_first, at_last = (sky.at(t) if sky is not None else None for t in (o.t, first, last))
+    known = None not in (then, at_first, at_last)
+    on_sensor = np.linalg.inv(o.px_to_sky)
+
+    def north(turned_deg: float) -> str:
+        return f"{round(north_angle_of(np.linalg.inv(rotate_sky(on_sensor, turned_deg))), 2) % 360:.2f}"
+
+    lines["NorthAtStart_deg"] = north(at_first - then if known else 0.0)
+    if known or sky is not None and sky.mount_type == "eq":  # (its camera turns with the sky, whatever it answers)
+        lines["NorthAtEnd_deg"] = north(at_last - then if known else 0.0)
+    return lines
+
+
 class SkyAngle:
     """Reads the sky's angle against the camera from the mount (degrees; only differences matter).
 
@@ -98,6 +148,7 @@ class SkyAngle:
         self.hour_angle_h: float | None = None
         self.dec_deg: float | None = None
         self.latitude_used: float | None = None
+        self._read_t = 0.0  # when these were read (time.time())
         #: turning in azimuth moves the telescope this much less on the sky (alt-az; the last known)
         self.cos_alt = 1.0
 
@@ -111,6 +162,13 @@ class SkyAngle:
 
     def read(self) -> float | None:
         return self._within(self.max_age_s)
+
+    def at(self, t: float) -> float | None:
+        """The angle at another time (UTC seconds, the computer's clock), the telescope following the object it is on now."""
+        now = self.read()
+        if now is None or self.mount_type == "eq":
+            return now
+        return parallactic_angle(self.hour_angle_h + (t - self._read_t) * SIDEREAL / 3600, self.dec_deg, self.latitude_used)
 
     def refresh(self) -> None:
         """Ask again if the answers are getting old (for a background thread)."""
@@ -148,7 +206,7 @@ class SkyAngle:
         lat = m.get_latitude()
         lat = self.latitude_deg if lat is None else lat
         self.latitude_used = lat
-        self.hour_angle_h = (lst - ra + 12.0) % 24.0 - 12.0
+        self.hour_angle_h, self._read_t = (lst - ra + 12.0) % 24.0 - 12.0, time.time()
         # (never 0: in the zenith no turn in azimuth moves the object)
         self.cos_alt = max(0.1, math.cos(math.radians(altitude(self.hour_angle_h, dec, lat))))
         return parallactic_angle(self.hour_angle_h, dec, lat)

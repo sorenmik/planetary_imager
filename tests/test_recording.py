@@ -1,5 +1,6 @@
 """The pieces of a recording (capture.recording) by themselves: which frames it takes, and what one file leaves behind.
 No camera, engine or waiting is needed; test_engine.py and test_recording_ends.py test the whole."""
+import csv
 import threading
 from types import SimpleNamespace
 
@@ -20,17 +21,20 @@ class Camera:
     lost = 0
 
     def __init__(self, bayer="RGGB"):
-        self.info = SimpleNamespace(name="Test camera", bayer=bayer)
+        self.info = SimpleNamespace(name="Test camera", bayer=bayer, pixel_um=2.9)
 
     def dropped_frames(self):
         return self.lost
 
+    def controls(self):
+        return {"offset": None, "wb_r": None, "temperature": None}
+
     def get_control(self, name):
-        return {"offset": 8, "wb_r": 52}[name]
+        return {"offset": 8, "wb_r": 52, "temperature": -53}[name]
 
 
-def frame(t, bayer="RGGB", dtype=np.uint8):
-    return Frame(np.full((40, 60), 90, dtype), Roi(8, 4, 60, 40, 1), bayer, T0 + t, 0, 5000, 120)
+def frame(t, bayer="RGGB", dtype=np.uint8, roi=Roi(8, 4, 60, 40, 1)):
+    return Frame(np.full((40, 60), 90, dtype), roi, bayer, T0 + t, 0, 5000, 120)
 
 
 def _spec(tmp_path, **kw):
@@ -119,6 +123,29 @@ def test_a_finished_file(tmp_path):
     assert txt["Telescope"] == "C8" and txt["Aperture_mm"] == "203.2"
     assert txt["Seeing"] == "good" and txt["FrameLog"] == r.path.with_suffix(".csv").name
     assert txt["offset"] == "8" and "bandwidth" not in txt  # (this camera has none)
+    assert txt["Temperature_C"] == "-5.3" and txt["PixelSize_um"] == "2.9" and txt["Binning"] == "1"
+    assert not {"Object", "FocalLength_mm", "ImageScale_arcsec_px"} & set(txt)  # (nobody told)
+
+
+def test_the_image_scale_counts_the_binning(tmp_path):
+    spec, f = _spec(tmp_path, focal_mm=6250.0, body="jupiter"), frame(0, roi=Roi(8, 4, 60, 40, 2))
+    file = RecordingFile(spec, Camera(), f, f.data, f.timestamp, f.timestamp)
+    file.write(f, f.data, f.timestamp)
+    txt = _txt(file.finish().path)
+    assert txt["Object"] == "jupiter" and txt["FocalLength_mm"] == "6250" and txt["Binning"] == "2"
+    assert float(txt["ImageScale_arcsec_px"]) == pytest.approx(2 * 206.265 * 2.9 / 6250, rel=1e-4)
+
+
+def test_the_frame_log_tells_where_the_image_area_was(tmp_path):
+    rec = Recording(_spec(tmp_path), Camera(), 1)
+    rec.begin()
+    for i, x in enumerate((8, 8, 24)):
+        rec.take(frame(i, roi=Roi(x, 4, 60, 40, 1)))
+    rec.end()
+    res = rec.write()
+    with open(res.path.with_suffix(".csv"), encoding="utf-8", newline="") as f:
+        assert [(r["frame"], r["roi_x"], r["roi_y"]) for r in csv.DictReader(f)] == [("1", "8", "4"), ("2", "8", "4"), ("3", "24", "4")]
+    assert _txt(res.path)["ROIMoves"] == "1"
 
 
 def test_a_mono_file_of_16_bits_without_frame_log(tmp_path):
@@ -163,6 +190,20 @@ def test_what_was_measured_goes_into_the_txt_of_each_file(tmp_path):
     rec.end()
     res = rec.write()
     assert res.error is None and res.frames == 2 and "StackSNR" not in _txt(res.path)
+
+
+def test_each_file_is_asked_about_with_its_own_times(tmp_path):
+    """By the computer's clock, as the mount and the window keep them, also when the times written are corrected."""
+    asked = []
+
+    def setup(first, last):
+        asked.append((round(first - T0, 3), round(last - T0, 3)))
+        return {"NorthAtStart_deg": len(asked)}
+
+    rec = _recording(_spec(tmp_path, segment_s=1.0, setup=setup, time_correction_s=-30.0), times=(0, 0.4, 0.8, 1.2, 1.6))
+    rec.end()
+    res = rec.write()
+    assert asked == [(0, 0.8), (1.2, 1.6)] and [_txt(p)["NorthAtStart_deg"] for p in res.segments] == ["1", "2"]
 
 
 def test_a_recording_cut_into_files(tmp_path):

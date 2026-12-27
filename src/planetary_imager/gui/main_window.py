@@ -7,6 +7,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from statistics import median
 
 from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices
@@ -21,6 +22,7 @@ from ..capture.planet_watch import PlanetWatch, sides_cut
 from ..capture.sequencer import Sequencer
 from ..capture.snapshot import save_snapshot
 from ..config import Settings
+from ..control.field import Orientation, manual_px_to_sky, north_lines
 from ..hardware.camera import USB_SLOW, Camera, CameraError, sensor_text
 from ..hardware.mount import Mount
 from ..imaging.stack_meter import StackMeter
@@ -30,7 +32,7 @@ from .doc_view import GUIDE
 from .exposure_bar import ExposureBar
 from .live_view import LiveView, Overlays
 from .night import Dimmer, Night
-from .object_view import ObjectView, manual_px_to_sky
+from .object_view import ObjectView
 from .record_bar import RecordBar
 from .shortcuts import Shortcuts
 from .tab_rows import TabRows
@@ -498,6 +500,7 @@ class MainWindow(QMainWindow):
         # the stack's S/N (imaging.stack_meter), for the bar under the live view: fed from the preview of a recording
         self.stack_meter = StackMeter()
         self._meter_key: float | None = None  # the recording it measures (its start)
+        self._orientation: Orientation | None = None  # how the sky lies on the picture (note_orientation)
         self._meter_t = 0.0
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._frame_tick)
@@ -1607,27 +1610,44 @@ class MainWindow(QMainWindow):
                      f"{val.drift:+.2f}°/month ({val.source}).")
             self.object_view_changed()
 
-    def sky_orientation(self):
-        """(unit-scale image px -> sky (east, north), where that comes from, set by hand?): the Moon's plate
-        solve, else the lock-on calibration turned with the sky since, else the Setup tab's angle and mirror."""
+    def orientation(self) -> Orientation:
+        """How the sky lies on the picture (px_to_sky: unit scale): the Moon's plate solve, else the lock-on calibration
+        turned with the sky since, else the Setup tab's angle and mirror."""
         from ..lunar.tracker import conformal
 
         if self.capture.body_key() == "moon":
             tr = self.moon.tracker
             fr = tr.frame if tr is not None else None
             if fr is not None:
-                return conformal(fr.px_to_sky, 1.0), "Turned as the image: from the Moon's plate solve.", False
+                return Orientation(conformal(fr.px_to_sky, 1.0), "plate solve", tr.t_solved)
         try:
             m = self.moon._orientation()
         except Exception:  # noqa: BLE001
             m = None
         if m is not None:
-            return conformal(m, 1.0), "Turned as the image: from the lock-on calibration (Mount tab).", False
+            return Orientation(conformal(m, 1.0), "calibration", time.time())
         s = self.ctx.settings
-        return (manual_px_to_sky(s.view_north_angle, s.view_mirrored),
+        return Orientation(manual_px_to_sky(s.view_north_angle, s.view_mirrored),
+                           "by hand" if s.view_north_angle or s.view_mirrored else "assumed", time.time())
+
+    def sky_orientation(self):
+        """(unit-scale image px -> sky (east, north), where that comes from, set by hand?), see orientation."""
+        o, s = self.orientation(), self.ctx.settings
+        if o.source == "plate solve":
+            return o.px_to_sky, "Turned as the image: from the Moon's plate solve.", False
+        if o.source == "calibration":
+            return o.px_to_sky, "Turned as the image: from the lock-on calibration (Mount tab).", False
+        return (o.px_to_sky,
                 f"Not calibrated: north set to {s.view_north_angle:.0f}° on the image"
                 + (", mirrored" if s.view_mirrored else "") + ". Calibrate lock-on (Mount tab) to turn it "
                 "automatically, or drag the picture to match the image.", True)
+
+    def note_orientation(self) -> None:
+        """Keep how the sky lies on the picture for setup_lines, which may not ask the window's controls."""
+        o, cal = self.orientation(), self.ctx.calibration
+        if o.source == "calibration" and cal.other_side(self.ctx.sky_angle):
+            o = replace(o, source="assumed")  # (the telescope may have turned over since: then it is upside down)
+        self._orientation = o
 
     def info_context(self, bv, events=None):
         """What bodies.info needs about this setup."""
@@ -2064,6 +2084,14 @@ class MainWindow(QMainWindow):
         snr = self.stack_snr(start, frames)
         return {} if snr is None else {"StackSNR": f"{snr:.1f}"}
 
+    def setup_lines(self, first: float, last: float) -> dict[str, str]:
+        """For the .txt of a recorded file (RecordSpec.setup; in the writer's thread): where north was, and the seeing."""
+        lines = north_lines(self._orientation, self.ctx.sky_angle, first, last) if self._orientation is not None else {}
+        seeing = self.sequence.seeing_during(first, last)
+        if seeing:
+            lines |= {"Seeing_arcsec": f"{median(seeing):.2f}", "SeeingBest_arcsec": f"{min(seeing):.2f}"}
+        return lines
+
     @staticmethod
     def _surface_legend(ov, r: float) -> None:
         """What the surface stabiliser is locked on to, and how well the current frame matches."""
@@ -2086,6 +2114,8 @@ class MainWindow(QMainWindow):
             self.view.arcsec_per_px = ctx.image_scale()  # (the zoom label's sky per screen pixel)
         except Exception:  # noqa: BLE001
             self.view.arcsec_per_px = None
+        if ctx.engine is not None and ctx.engine.recording:
+            self.note_orientation()
         self._show_update_bar()
         self._maybe_update_grs()
         self._maybe_check_clock()

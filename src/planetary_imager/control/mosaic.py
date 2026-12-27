@@ -1231,7 +1231,7 @@ class MosaicRunner:
         done = threading.Event()
         res = {}
         base = self.s.record_template or RecordSpec()
-        spec = replace(base, out_dir=self.s.out_dir, target="Moon", tag=f"mosaic-r{tile.row:02d}c{tile.col:02d}",
+        spec = replace(base, out_dir=self.s.out_dir, target="Moon", body="moon", tag=f"mosaic-r{tile.row:02d}c{tile.col:02d}",
                        max_frames=self.s.frames_per_tile, max_seconds=self.s.seconds_per_tile,
                        debayer=self.s.debayer,
                        extra={**base.extra, "MosaicTile": f"{tile.index + 1}/{len(self.plan.tiles)}"})
@@ -1269,9 +1269,12 @@ class MosaicRunner:
             ok, png = cv2.imencode(".png", self.canvas_all.to_uint8())
             if ok:
                 (d / f"mosaic-{stamp}-preview.png").write_bytes(png.tobytes())
+            settings = self.s
+            if settings.record_template is not None:  # (whom to ask for more lines of the .txt is no setting)
+                settings = replace(settings, record_template=replace(settings.record_template, measured=None, setup=None))
             meta = {
                 "started_utc": t_start, "arcsec_per_px": self.scale, "tile_w": self.plan.tile_w,
-                "tile_h": self.plan.tile_h, "settings": asdict(self.s),
+                "tile_h": self.plan.tile_h, "settings": asdict(settings),
                 "exposure_us": self.exposure[0] if self.exposure else None,
                 "gain": self.exposure[1] if self.exposure else None, "brightest_tile": self.brightest,
                 "tiles": [asdict(t) for t in self.plan.tiles],

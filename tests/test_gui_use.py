@@ -797,6 +797,48 @@ def test_the_picture_is_not_mirrored_when_north_pulses_go_south(app, window, wit
     assert np.allclose(orient.north, north / np.hypot(*north), atol=0.01)
 
 
+def _lines(path):
+    return dict(line.split("=", 1) for line in path.with_suffix(".txt").read_text(encoding="utf-8").splitlines())
+
+
+def test_a_recording_tells_scale_and_north(app, window, with_mount, tmp_path):
+    """What a program that derotates needs, from the calibration of an alt-az mount, against the simulator's own truth."""
+    from planetary_imager.control.field import is_mirrored, north_angle_of, wrap180
+    from planetary_imager.control.guiding import Calibration
+
+    cam, sky, s = window.ctx.camera, window.ctx.sky, window.ctx.settings
+    window.capture.set_body("jupiter")
+    p = window.mount_panel
+    p.mount_type.setCurrentIndex(p.mount_type.findData("altaz"))
+    assert pump(app, 5, lambda: sky.mount_type == "altaz" and window.ctx.sky_angle.mount_type == "altaz")
+    window.sequence.frames.setValue(20)
+
+    def record():
+        before = set((tmp_path / "out").rglob("*.txt"))
+        window.sequence.start()
+        assert pump(app, 20, lambda: set((tmp_path / "out").rglob("*.txt")) - before and not window.ctx.sequencer.active)
+        return _lines((set((tmp_path / "out").rglob("*.txt")) - before).pop())
+
+    txt = record()
+    assert txt["Object"] == "jupiter" and txt["MountType"] == "altaz" and txt["NorthFrom"] == "assumed"
+    assert float(txt["ImageScale_arcsec_px"]) == pytest.approx(cam.pixel_scale(s.effective_focal_mm), rel=1e-3)
+    true = sky.sensor_to_sky_matrix(cam.info)
+    window.ctx.calibration = Calibration(-np.linalg.inv(true) * 0.007, window.ctx.sky_angle.read())
+    txt = record()
+    assert txt["NorthFrom"] == "calibration" and txt["Mirrored"] == str(is_mirrored(true))
+    for name in ("NorthAtStart_deg", "NorthAtEnd_deg"):
+        assert abs(wrap180(float(txt[name]) - north_angle_of(true))) < 0.5
+
+
+def test_the_seeing_of_a_file(window):
+    """A reading is the mean of the 5 s before it: one from just after the start is about the time before."""
+    window.sequence._seeing_hist = [(1000.0 + 2 * i, v) for i, v in enumerate((9.0, 9.0, 1.4, 1.1, 1.2, 8.0, 8.0))]
+    assert window.sequence.seeing_during(1001.0, 1006.0) == [1.4, 1.1, 1.2]
+    txt = window.setup_lines(1001.0, 1006.0)
+    assert txt["Seeing_arcsec"] == "1.20" and txt["SeeingBest_arcsec"] == "1.10"
+    assert "Seeing_arcsec" not in window.setup_lines(2000.0, 2010.0)  # (the Moon, or clouds)
+
+
 def _status(**kw):
     from planetary_imager.capture.recording import RecordSpec
 
@@ -2153,6 +2195,7 @@ def test_the_missing_tiles_of_a_mosaic(app, window, goto, with_mount, tmp_path, 
     assert f"done: {n}/{n} tiles · 2 missing (clouds?)" in tab.plan.text()
     assert "mosaic finished, but 2 tiles are missing (clouds?): 2, 4" in goto.log() and beeps == [1]
     [listed] = tmp_path.rglob("mosaic-*-tiles.json")  # (with the Capture tab's own recording settings in it)
+    assert run.s.record_template.setup is not None  # (the tiles tell where north is)
     saved = json.loads(listed.read_text())
     assert [t["status"] for t in saved["tiles"]].count("missing") == 2 and len(saved["tiles"]) == n
     assert saved["settings"]["record_template"]["target"]

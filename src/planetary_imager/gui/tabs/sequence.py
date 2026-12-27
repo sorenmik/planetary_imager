@@ -751,6 +751,11 @@ class SequencePanel(Panel):
             self.win.st_seeing.setText(bar)
         self._draw_seeing(now, r.fwhm_arcsec if r is not None else None)
 
+    def seeing_during(self, first: float, last: float) -> list[float]:
+        """The readings (arcsec FWHM) of what was recorded from first to last (the computer's clock), as far back as they are
+        kept. A reading is the mean of the WINDOW_S seconds before it. (From any thread.)"""
+        return [v for t, v in list(self._seeing_hist) if first <= t - WINDOW_S / 2 <= last]
+
     def _seeing_axes(self, minutes: float, top: float) -> None:
         self._seeing_view = minutes, top
         self.seeing_plot.setXRange(-0.01 * minutes, minutes, padding=0)

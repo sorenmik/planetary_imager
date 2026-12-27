@@ -1175,15 +1175,17 @@ class CapturePanel(Panel):
 
     def record_spec(self, max_frames: int | None, max_seconds: float | None, tag: str = "") -> RecordSpec:
         s = self.ctx.settings
+        self.win.note_orientation()
         return RecordSpec(out_dir=str(resolve_out_dir(self.out_dir.text())), target=self.target.text() or "Target", tag=tag,
                           max_frames=max_frames or None, max_seconds=max_seconds or None,
                           debayer=self.debayer_on(), observer=s.observer,
-                          telescope=telescope_text(s), aperture_mm=s.aperture_mm, extra=self.win.clock_record_info(),
+                          telescope=telescope_text(s), aperture_mm=s.aperture_mm, focal_mm=s.effective_focal_mm,
+                          body=self.body_key(), extra=self.win.clock_record_info(),
                           time_correction_s=self.win.time_correction(),
                           frame_log=self.win.sequence.frame_log.isChecked() if hasattr(self.win, "sequence")
                           else s.frame_log,
                           lookback_s=self.win.sequence.lookback.value() if hasattr(self.win, "sequence")
-                          else s.lookback_s, measured=self.win.measured_lines)
+                          else s.lookback_s, measured=self.win.measured_lines, setup=self.win.setup_lines)
 
     def debayer_on(self) -> bool:
         """Record debayered RGB: chosen, and the camera is a colour one (a mono camera has nothing to debayer)."""

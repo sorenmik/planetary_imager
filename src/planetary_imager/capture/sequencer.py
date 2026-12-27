@@ -7,6 +7,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 
 from ..imaging.seeing import WINDOW_S
 from .engine import CaptureEngine, RecordResult, RecordSpec
@@ -114,6 +115,10 @@ class Sequencer:
             "SeeingAtStart_arcsec": f"{trigger.value:.2f}"})
 
     def _run(self, spec: SequenceSpec) -> None:
+        # (the same in every file of this sequence, so they can be found together again)
+        began = datetime.fromtimestamp(time.time() + spec.record.time_correction_s, timezone.utc)
+        about = {"SequenceStart_UTC": began.isoformat(timespec="milliseconds"),
+                 **({"SequenceInterval_s": f"{spec.interval_s:g}"} if spec.interval_s else {})}
         try:
             while not self._stop.is_set():
                 self.index += 1
@@ -123,7 +128,7 @@ class Sequencer:
                 t_start = time.monotonic()
                 done = threading.Event()
                 total = spec.repeat_count or "∞"
-                rs = replace(rec, extra={**rec.extra, "Sequence": f"{self.index}/{total}"})
+                rs = replace(rec, extra={**rec.extra, "Sequence": f"{self.index}/{total}", **about})
                 self.state = "recording"
                 self.engine.start_recording(rs, on_done=lambda r: (self.results.append(r), done.set()))
                 while not done.wait(0.1):

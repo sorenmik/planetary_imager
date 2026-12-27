@@ -42,6 +42,8 @@ class RecordSpec:
     observer: str = ""
     telescope: str = ""
     aperture_mm: float = 0.0  # for the .txt; 0: not known
+    focal_mm: float = 0.0  # at the sensor, for the .txt and its image scale; 0: not known
+    body: str = ""  # the object as bodies.catalog calls it, for the .txt ("target" is free text); "": none of these
     extra: dict = field(default_factory=dict)
     # added to every time written (SER timestamps, file name, .txt): the computer clock's measured error with
     # the sign turned (clock.ClockCheck), when the user asked for the times to be corrected
@@ -58,6 +60,9 @@ class RecordSpec:
     # asked for more lines of the .txt when a file is finished, in the writer thread: (the time of the recording's first
     # frame as in CaptureEngine.record_status, the file's frames) -> {name: value}
     measured: Callable[[float, int], dict] | None = None
+    # asked for lines about the file's own time, in the same way: (its first frame's time, its last one's; both by the
+    # computer's clock, not corrected) -> {name: value}
+    setup: Callable[[float, float], dict] | None = None
     kind: str = "light"  # "light": pictures of the object; "flat" | "dark": frames to correct those with (flat_dark)
 
 
@@ -234,12 +239,15 @@ class Recording:
         self._dropped_told, self._camera_count, self._camera_lost = dropped, count, self._camera_lost + lost
 
     def _add_measured(self, file: RecordingFile) -> None:
-        if self.spec.measured is None:
-            return
-        try:
-            file.settings |= self.spec.measured(self.first_t, file.frames)
-        except Exception:  # noqa: BLE001 (a line in the .txt is never worth losing the recording)
-            log.exception("measured")
+        spec, by_clock = self.spec, self.spec.time_correction_s
+        for ask, args in ((spec.setup, (file.first - by_clock, file.last - by_clock)),
+                          (spec.measured, (self.first_t, file.frames))):
+            if ask is None:
+                continue
+            try:
+                file.settings |= ask(*args)
+            except Exception:  # noqa: BLE001 (a line in the .txt is never worth losing the recording)
+                log.exception("lines for the .txt")
 
     def _summary(self, last: RecordResult | None, err: str | None) -> RecordResult:
         """The whole recording; last: its last file, if it could be finished."""
@@ -268,7 +276,11 @@ class RecordingFile:
         self._at, self._moves = (f.roi.x, f.roi.y), 0
         self.settings = {"Exposure_ms": f.exposure_us / 1000, "Gain": f.gain,
                          "ROI": f"{f.roi.x},{f.roi.y},{f.roi.w}x{f.roi.h} bin{f.roi.bin}",
-                         "Sensor": "colour" if f.bayer else "mono", "Bayer": f.bayer or "-", "Debayered": data.ndim == 3}
+                         "Sensor": "colour" if f.bayer else "mono", "Bayer": f.bayer or "-", "Debayered": data.ndim == 3,
+                         "PixelSize_um": f"{camera.info.pixel_um:g}", "Binning": f.roi.bin}
+        if spec.focal_mm:
+            self.settings |= {"FocalLength_mm": f"{spec.focal_mm:g}", "ImageScale_arcsec_px":
+                              f"{206.265 * camera.info.pixel_um * f.roi.bin / spec.focal_mm:.5g}"}
         self.path = unique(capture_dir(spec.out_dir, spec.target, start) / f".recording-{int(ts)}.ser.part")
         self._ser = SerWriter(self.path, data.shape[1], data.shape[0], "BGR" if data.ndim == 3 else (f.bayer or "MONO"),
                               16 if data.dtype == np.uint16 else 8, observer=spec.observer,
@@ -292,7 +304,7 @@ class RecordingFile:
                     values = frame_values(f.data, f.meta, f.roi)
                 except Exception:  # noqa: BLE001 (a log row is never worth losing the recording)
                     log.debug("frame values", exc_info=True)
-            self._log.add(ts, values)
+            self._log.add(ts, values, f.roi)
         self.last = ts
         self.frames += 1
         if (f.roi.x, f.roi.y) != self._at:
@@ -348,7 +360,8 @@ class RecordingFile:
     def _info(self, segment: int | None) -> dict:
         """The .txt file's lines."""
         spec, dur = self.spec, max(1e-6, self.last - self.first)
-        info = {"Camera": self.camera.info.name, "Target": spec.target, "Frames": self.frames, "Dropped": self.lost,
+        info = {"Camera": self.camera.info.name, "Target": spec.target,
+                **({"Object": spec.body} if spec.body else {}), "Frames": self.frames, "Dropped": self.lost,
                 "Duration_s": f"{dur:.2f}", "FPS": f"{_fps(self.frames, dur):.2f}" if self.frames > 1 else "0",
                 "Start_UTC": _iso(self.first), "Mid_UTC": _iso((self.first + self.last) / 2), "End_UTC": _iso(self.last),
                 **self.settings, "ROIMoves": self._moves, "BitDepth": self._ser.bit_depth, "Telescope": spec.telescope,
@@ -365,6 +378,9 @@ class RecordingFile:
         for k in ("offset", "wb_r", "wb_b", "bandwidth", "high_speed"):
             with contextlib.suppress(Exception):
                 info[k] = self.camera.get_control(k)
+        with contextlib.suppress(Exception):
+            if "temperature" in self.camera.controls():
+                info["Temperature_C"] = f"{self.camera.get_control('temperature') / 10:.1f}"
         self.controls = {k: info[k] for k in ("offset", "wb_r", "wb_b") if k in info}
         return info
 

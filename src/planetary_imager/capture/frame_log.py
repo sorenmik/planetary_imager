@@ -2,7 +2,7 @@
 
 ``2026-12-21-2112_4-Jupiter.csv`` beside ``2026-12-21-2112_4-Jupiter.ser``, one row per frame in the same order:
 
-    frame,utc,t_s,sharpness,x,y,level
+    frame,utc,t_s,sharpness,x,y,level,roi_x,roi_y
 
 * ``frame``: 1-based, as stacking programs number them;
 * ``utc``: the frame's time as written into the SER file; ``t_s``: seconds since the first frame;
@@ -10,11 +10,13 @@
   box (of the whole frame for the Moon and the Sun): high when the seeing was steady. Only comparable
   within one file;
 * ``x``, ``y``: the planet's centre in the frame, pixels (empty when no disk was found);
-* ``level``: mean brightness of the box (ADU): drops when cloud passes.
+* ``level``: mean brightness of the box (ADU): drops when cloud passes;
+* ``roi_x``, ``roi_y``: where the frame's top left corner was on the sensor (binned pixels). It moves when the
+  image area follows the planet: hot pixels and dust stay on the sensor, so this tells where they are in each frame.
 
 It shows how the seeing went through the capture without opening the video, and lets a later tool pick its
 best part. The values are worked out in the writer thread; when it falls behind (the write buffer more than
-half full) a row keeps its time and leaves the measurements empty rather than slow the recording down.
+half full) a row keeps its time and place and leaves the measurements empty rather than slow the recording down.
 """
 from __future__ import annotations
 
@@ -25,7 +27,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-HEADER = ("frame", "utc", "t_s", "sharpness", "x", "y", "level")
+HEADER = ("frame", "utc", "t_s", "sharpness", "x", "y", "level", "roi_x", "roi_y")
 
 
 def frame_values(data: np.ndarray, meta: dict, roi) -> tuple[float, float | None, float | None, float]:
@@ -63,7 +65,7 @@ class FrameLog:
         self._t0: float | None = None
         self.n = 0
 
-    def add(self, ts: float, values: tuple | None) -> None:
+    def add(self, ts: float, values: tuple | None, roi) -> None:
         if self._t0 is None:
             self._t0 = ts
         self.n += 1
@@ -74,7 +76,7 @@ class FrameLog:
         else:
             sh, x, y, lv = values
             row += [f"{sh:.6g}", "" if x is None else f"{x:.1f}", "" if y is None else f"{y:.1f}", f"{lv:.1f}"]
-        self._w.writerow(row)
+        self._w.writerow([*row, roi.x, roi.y])
 
     def abort(self) -> None:
         """Close and delete the file. One that cannot be deleted stays: that is no reason to call a recording failed."""

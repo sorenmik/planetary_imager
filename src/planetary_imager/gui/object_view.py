@@ -24,6 +24,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QToolButton, QVBoxLayout, QWidget
 
+from ..control.field import is_mirrored, manual_px_to_sky, north_angle_of
 from . import theme
 from .widgets import style, tip
 
@@ -40,27 +41,6 @@ EVENTS_EVERY = timedelta(minutes=10)  # ... and how often, in the time shown (th
 # the rows shown without the details (the ⓘ button shows all)
 KEY_ROWS = ("Size", "Phase", "Altitude", "Central meridian", "Great Red Spot", "Libration",
             "Sunspot groups", "Longest capture", "Jet stream")
-
-
-def manual_px_to_sky(north_angle_deg: float, mirrored: bool) -> np.ndarray:
-    """Unit-scale image px -> sky (east, north) when the camera's orientation is set by hand: north at
-    `north_angle_deg` clockwise from up on the image, east 90° counter-clockwise from it (as on the sky seen
-    directly), or clockwise when a diagonal or another mirror flips the image."""
-    th = math.radians(north_angle_deg)
-    north = np.array([math.sin(th), -math.cos(th)])  # image x right, y down
-    east = np.array([-north[1], north[0]]) if mirrored else np.array([north[1], -north[0]])
-    return np.linalg.inv(np.column_stack([east, north]))
-
-
-def north_angle_of(px_to_sky: np.ndarray) -> float:
-    """North's angle on the image, degrees clockwise from up (the inverse of manual_px_to_sky)."""
-    north = np.linalg.inv(px_to_sky)[:, 1]
-    return math.degrees(math.atan2(north[0], -north[1])) % 360.0
-
-
-def is_mirrored(px_to_sky: np.ndarray) -> bool:
-    """The image is mirrored against the sky seen directly (north up, east left has det > 0)."""
-    return float(np.linalg.det(px_to_sky)) < 0
 
 
 class _Canvas(QWidget):

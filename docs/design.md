@@ -913,7 +913,18 @@ flowchart LR
 **midpoint** of the capture (in UTC, T = tenths of a minute). Files are written under a temporary name
 and renamed when they are closed. A `.txt` sidecar records the camera, ROI, exposure, gain, offset,
 white balance, bit depth, frame count, frames per second, dropped frames and telescope, and how often the ROI moved on
-the sensor (`ROIMoves`).
+the sensor (`ROIMoves`). The [user guide](user-guide.md#what-the-txt-file-tells-a-stacking-program) lists the lines for
+stacking programs.
+
+**Scale and north.** `RecordSpec.focal_mm` with the camera's pixel size and the ROI's binning gives `ImageScale_arcsec_px`.
+The rest is asked for in the writer thread when a file is finished, with the times of its first and last frame by the computer's clock
+(`RecordSpec.setup`, `MainWindow.setup_lines`). The window's controls may not be read there, so the window keeps how the sky
+lies on the picture (`note_orientation`: when a recording is set up, and twice a second while it records).
+`control/field.py` (`north_lines`) turns that to both times with `SkyAngle.at`, the parallactic angle at another time, with the hour angle
+the object had then. So neither the look-back seconds before Record nor a Moon solve from before the recording matters. On an
+equatorial mount the camera turns with the sky and both are the same. A calibration from the other side of the meridian, on
+a mount that does not tell its pier side, counts as `assumed`: the picture may be upside down. Tiles of a mosaic have these
+lines too; flats and darks do not. The camera's serial number is left out, as recordings are passed on.
 
 **Times.** Every time written (SER timestamps, the name, the `.txt`) is the frame's UTC time from the
 computer's clock, plus `RecordSpec.time_correction_s`. `clock.py` measures the clock's error with SNTP
@@ -1224,8 +1235,8 @@ ended at once, with nothing from after Record. `RecordResult.before_s` and the `
 **Frame log** (`capture/frame_log.py`, `RecordSpec.frame_log`). The writer thread writes a `.csv.part` beside
 each `.ser.part` and renames it with the SER file: per frame its number, time (as written to the SER file),
 seconds from the first frame, sharpness (variance of the Laplacian over the mean squared, on a half-size copy
-of the planet's box, or of the whole frame without a disk), the disk's centre and the box's mean level. When
-the write queue is more than half full the row keeps its time and leaves the measurements empty, so the log
+of the planet's box, or of the whole frame without a disk), the disk's centre, the box's mean level and the
+ROI's corner on the sensor. When the write queue is more than half full the row keeps its time and place and leaves the measurements empty, so the log
 never slows the recording. The `.txt` names it (`FrameLog`).
 
 **Stack S/N** (`imaging/stack_meter.py`). While recording, the main window measures the preview frame (at most 10 a

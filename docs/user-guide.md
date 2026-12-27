@@ -528,9 +528,9 @@ waiting. The Moon mosaic does not wait. The `.txt` file has the limit and the se
 
 **Frame log (.csv) beside each file** (on by default): one row per frame, in the order of the SER file,
 with its time (`utc`, and `t_s` from the first frame), its `sharpness` (high when the seeing was steady;
-compare it within one file only), the planet's position `x`, `y` in the frame and the brightness
-`level`. Open it in a spreadsheet to see how the seeing went through the capture, or to find its best
-stretch, without opening the video. If the computer falls behind while recording, a row keeps its time and
+compare it within one file only), the planet's position `x`, `y` in the frame, the brightness
+`level`, and where the image area was on the sensor (`roi_x`, `roi_y`: its top left corner). Open it in a spreadsheet to see how the seeing went through the capture, or to find its best
+stretch, without opening the video. If the computer falls behind while recording, a row keeps its time and place and
 leaves the measurements empty rather than slow the recording down.
 
 ### Seeing
@@ -984,6 +984,23 @@ that folder.
   computer clock's error at the last check (`ClockError_s`), and a [frame log](#5-sequence-recording)
   (`.csv`) with every frame's time, sharpness, position and brightness. [Flats and darks](#12-flats-and-darks) and
   snapshots go into the same folder; the `.txt` file of a flat or a dark names the recording it was made for (`MadeFor`).
+
+### What the `.txt` file tells a stacking program
+
+Besides the camera's settings it has what is needed to derotate and combine recordings, and what nobody can find out
+afterwards:
+
+| Line | What it is |
+|---|---|
+| `Object` | the object picked in the toolbar (`jupiter`), beside the name you gave it (`Target`). Not for *Generic* |
+| `ImageScale_arcsec_px` | arcseconds per pixel of the file, from `PixelSize_um`, `Binning` and `FocalLength_mm`. It is as good as the focal length on the Setup tab: measure that once |
+| `NorthAtStart_deg`, `NorthAtEnd_deg` | where celestial north is on the picture in the first and the last frame, in degrees clockwise from up. On an alt-az mount the picture turns meanwhile. The second one is missing when the program cannot know how far: no mount connected, or an alt-az mount that does not tell its time |
+| `Mirrored` | `True`: the picture is mirrored, as with a star diagonal |
+| `NorthFrom` | how that is known: `plate solve` (the Moon's labels), `calibration` (lock-on, Mount tab), `by hand` (Setup tab), or `assumed`: nobody told, so do not rely on it. Calibrate lock-on once to have it right |
+| `MountType` | `eq` or `altaz`, when a mount is connected |
+| `Seeing_arcsec`, `SeeingBest_arcsec` | the median and the best of the [seeing](#seeing) readings during the file. None for the Moon and the Sun, and for files of a few seconds |
+| `SequenceStart_UTC`, `Sequence`, `SequenceInterval_s` | the recordings of one sequence have the same start here; which one of how many it is; the time from one to the next |
+| `Temperature_C` | the camera's temperature at the end, if it has a sensor for it |
 
 
 ## 16. When something does not work

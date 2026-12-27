@@ -9,8 +9,8 @@ import numpy as np
 import pytest
 
 from planetary_imager.capture.engine import CaptureEngine
-from planetary_imager.control.field import (SkyAngle, field_rotation_rate, parallactic_angle, rotate_sky,
-                                            sensor_turn, wrap180)
+from planetary_imager.control.field import (Orientation, SkyAngle, field_rotation_rate, north_angle_of, north_lines,
+                                            parallactic_angle, rotate_sky, sensor_turn, wrap180)
 from planetary_imager.control.guiding import (Calibration, DiskSource, LockOn, LockSettings, average_position,
                                               calibrate)
 from planetary_imager.control.mosaic import MosaicRunner, highpass
@@ -63,6 +63,47 @@ def test_sim_sky_turns_as_the_compensation_assumes(cam_angle):
     assert np.allclose(np.linalg.inv(sky.sensor_to_sky_matrix(cam.info)), m0)
     sky.flip()
     assert np.allclose(np.linalg.inv(sky.sensor_to_sky_matrix(cam.info)), rotate_sky(m0, 180.0), atol=1e-9)
+
+
+def test_where_north_was_in_a_file():
+    """The lines of the .txt against the simulated camera's real orientation at the file's first and last frame."""
+    sky = SimSky("jupiter", seed=1)
+    sky.optics.camera_angle_deg = 140.0
+    cam, m = SimCamera(sky, realtime=False), SimMount(sky)
+    m.connect()
+    sky.mount_type = "altaz"
+    _at_hour_angle(sky, 0.5)  # (near the meridian the sky turns fast)
+    m.reset_to(*sky.target_radec())
+
+    def real(ago_s=0.0):
+        sky.set_time(sky.now() - timedelta(seconds=ago_s))
+        try:
+            return sky.sensor_to_sky_matrix(cam.info)
+        finally:
+            sky.set_time(sky.now() + timedelta(seconds=ago_s))
+
+    now = time.time()
+    first, last = north_angle_of(real(600)), north_angle_of(real(120))
+    assert abs(wrap180(last - first)) > 1.5
+    for known_since in (0, 300):  # (the Moon's last plate solve can be older than the recording's end)
+        o = Orientation(real(known_since), "plate solve", now - known_since)
+        lines = north_lines(o, SkyAngle(m, "altaz"), now - 600, now - 120)
+        assert lines["MountType"] == "altaz" and lines["NorthFrom"] == "plate solve"
+        assert lines["Mirrored"] == "True"  # (east is to the right of north in the simulated camera)
+        assert abs(wrap180(float(lines["NorthAtStart_deg"]) - first)) < 0.05
+        assert abs(wrap180(float(lines["NorthAtEnd_deg"]) - last)) < 0.05
+    # an equatorial mount's camera turns with the sky, also when the mount does not tell its pier side
+    for silent in (False, True):
+        if silent:
+            m.get_pier_side = lambda: None
+        lines = north_lines(o, SkyAngle(m, "eq"), now - 600, now - 120)
+        assert lines["MountType"] == "eq" and lines["NorthAtStart_deg"] == lines["NorthAtEnd_deg"]
+    # nobody knows whether the sky turned: an alt-az mount that does not tell the time, or no mount
+    m.get_sidereal_time = lambda: None
+    lines = north_lines(o, SkyAngle(m, "altaz"), now - 600, now - 120)
+    assert "NorthAtStart_deg" in lines and "NorthAtEnd_deg" not in lines
+    lines = north_lines(o, None, now - 600, now - 120)
+    assert "NorthAtStart_deg" in lines and not {"NorthAtEnd_deg", "MountType"} & set(lines)
 
 
 def test_onstep_reports_time_site_and_pier_side():

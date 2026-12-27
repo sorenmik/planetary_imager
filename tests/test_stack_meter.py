@@ -31,13 +31,13 @@ def test_frame_values_follow_sharpness_and_position():
 def test_frame_log_rows(tmp_path):
     log = FrameLog(tmp_path / ".x.csv.part")
     t0 = 1797000000.0
-    log.add(t0, (1.5, 10.0, 20.0, 99.0))
-    log.add(t0 + 0.004, None)  # (the writer fell behind: time only)
+    log.add(t0, (1.5, 10.0, 20.0, 99.0), Roi(16, 8, 640, 480))
+    log.add(t0 + 0.004, None, Roi(18, 8, 640, 480))  # (the writer fell behind: time and place only)
     p = log.close(tmp_path / "a.csv")
     rows = list(csv.reader(p.open(encoding="utf-8")))
     assert tuple(rows[0]) == HEADER and len(rows) == 3
     assert rows[1][0] == "1" and rows[1][1].endswith("+00:00") and rows[1][3] == "1.5"
-    assert rows[2][:3] == ["2", rows[2][1], "0.0040"] and rows[2][3:] == ["", "", "", ""]
+    assert rows[2][:3] == ["2", rows[2][1], "0.0040"] and rows[2][3:] == ["", "", "", "", "18", "8"]
     assert not (tmp_path / ".x.csv.part").exists()
 
 

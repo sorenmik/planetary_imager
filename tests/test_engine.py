@@ -72,6 +72,9 @@ def test_sequencer_repeats(cam, tmp_path):
     with SerReader(files[0]) as a, SerReader(files[1]) as b:
         # it waited (5 frames take 0.1 s). Not exactly 1 s: on a busy computer the first one begins a little late
         assert b.timestamps[0] - a.timestamps[0] >= 0.5
+    txt = [dict(line.split("=", 1) for line in f.with_suffix(".txt").read_text(encoding="utf-8").splitlines()) for f in files]
+    assert [t["Sequence"] for t in txt] == ["1/2", "2/2"] and {t["SequenceInterval_s"] for t in txt} == {"1"}
+    assert len({t["SequenceStart_UTC"] for t in txt}) == 1 and txt[0]["SequenceStart_UTC"] <= txt[0]["Start_UTC"]
 
 
 def _moon_drift_run(crop: bool, keeper: bool, margin: int, seconds: float, drift=(1.5, -1.0)):

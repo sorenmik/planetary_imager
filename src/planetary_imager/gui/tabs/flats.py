@@ -233,9 +233,10 @@ class FlatsPanel(Panel):
             self._say(why, warn=True)
             return
         spec = replace(win.capture.record_spec(int(self.frames.value()), None, kind), kind=kind, debayer=like.debayered,
-                       lookback_s=0.0, frame_log=False, measured=None)
+                       lookback_s=0.0, frame_log=False, measured=None, setup=None)
         if for_spec is not None:  # (beside the recording, whatever is picked now)
-            spec = replace(spec, target=for_spec.target, out_dir=for_spec.out_dir, extra={**spec.extra, "MadeFor": name})
+            spec = replace(spec, target=for_spec.target, body=for_spec.body, out_dir=for_spec.out_dir,
+                           extra={**spec.extra, "MadeFor": name})
         if win.mount_panel.lock_b.isChecked():
             win.log("Lock-on is off now: there is nothing to follow while the telescope is covered. Lock again afterwards "
                     "(Mount tab)")

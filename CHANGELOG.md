@@ -46,6 +46,9 @@ The first release. For Windows (x64), Linux (x64) and Linux on ARM64 (Raspberry 
   with a search; the keyboard shortcuts; the version, licence and author, and credits
   for the camera makers whose libraries come with the app (with each library's version), the data sources and the
   software it is built with; the licence texts, also of every library in the download.
+- **The `.txt` file has what stacking programs need**: image scale, where north is on the picture at the start and at the end
+  (it turns on an alt-az mount) and how that is known, the object, the seeing, the camera's temperature, and which recordings
+  belong to one sequence. The frame log also tells where the image area was on the sensor.
 - **Capture**: SER recording (raw Bayer or debayered), WinJUPOS file names, region of
   interest and binning, sequences (N frames or T seconds, repeated every X minutes).
 - **Captures as long as the planet allows**: the length is set from the planet's rotation limit, unless you
