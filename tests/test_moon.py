@@ -145,3 +145,82 @@ def test_plan_covers_the_sunlit_part_with_lit_tiles(lit_frac, limb_pa, sensor_de
         assert not all(any(abs(x - u.x) <= tw / 2 and abs(y - u.y) <= th / 2 for u in others)
                        for x, y in pts[mine]), ("redundant", t.row, t.col)
     assert len(p.tiles) <= len(plan_mosaic(1890, 0.198, tw, th, 0.2, limb_margin=0.1).tiles)
+
+
+def _loose(p, lit, least, n=200):
+    """Where neighbouring tiles are not joined: [(row, col, side, what they share)]. A tile ends there on sunlit Moon that
+    goes on past its edge, and none of the tiles in which it goes on shares `least` of its width and height with this
+    one, nor with a third tile that lies there too and is joined to this one."""
+    x, y = np.array([(t.x, t.y) for t in p.tiles]).T
+    shared = np.minimum(1 - np.abs(x[:, None] - x) / p.tile_w, 1 - np.abs(y[:, None] - y) / p.tile_h)
+    joined, along, out = shared >= least - 1e-6, (np.arange(n) + 0.5) / n - 0.5, []
+
+    def tiles_at(px, py):
+        return (np.abs(px[:, None] - x) <= p.tile_w / 2 + 1e-3) & (np.abs(py[:, None] - y) <= p.tile_h / 2 + 1e-3)
+
+    for i, t in enumerate(p.tiles):
+        for side, (dx, dy) in {"right": (1, 0), "left": (-1, 0), "down": (0, 1), "up": (0, -1)}.items():
+            ex = t.x + p.tile_w * (dx / 2 + along * abs(dy))
+            ey = t.y + p.tile_h * (dy / 2 + along * abs(dx))
+            px, py = ex + 0.01 * dx * p.tile_w, ey + 0.01 * dy * p.tile_h
+            here, past = tiles_at(ex, ey), tiles_at(px, py)
+            ok = (past & joined[i]).any(axis=1) | (here & joined[i] & (past @ joined.astype(int) > 0)).any(axis=1)
+            bad = lit(ex, ey) & lit(px, py) & past.any(axis=1) & ~ok
+            if bad.any():
+                out.append((t.row, t.col, side, round(float(shared[i][past[bad][0]].max()), 3)))
+    return out
+
+
+def _turned(deg, mirror=False):
+    """A sensor turned by deg against the sky"""
+    a = math.radians(deg)
+    if mirror:
+        return SkyOrientation((math.cos(a), math.sin(a)), (math.sin(a), -math.cos(a)))
+    return SkyOrientation((-math.cos(a), -math.sin(a)), (-math.sin(a), math.cos(a)))
+
+
+@pytest.mark.parametrize("lit_frac, sensor_deg, mirror", [
+    (None, 0.0, False), (0.5, 0.0, False), (0.5, 35.0, False), (0.25, -60.0, True), (0.35, 80.0, False), (0.85, 20.0, True)])
+def test_tiles_beside_each_other_can_be_joined(lit_frac, sensor_deg, mirror):
+    """Wherever the Moon goes on past the edge of a tile, it goes on in one that shares at least the overlap asked for
+    with it: whatever the telescope, the camera, the phase and the sensor's angle. (Tiles left out as redundant took
+    theirs with them: neighbours were left with 5 px.) And the plan tells the smallest and the largest overlap."""
+    o = _turned(sensor_deg, mirror)
+    ph = lit_frac and MoonPhase(lit_frac, math.degrees(math.acos(2 * lit_frac - 1)), 270.0, 1890.0, True)
+    for scale, w, h in ((0.33, 3096, 2080), (0.198, 3096, 2080), (0.31, 1280, 960), (0.24, 1936, 1096)):
+        for ask in (0.1, 0.2, 0.3):
+            p = plan_mosaic(1890, scale, w, h, ask, phase=ph or None, orientation=o, limb_margin=0.1)
+            R = p.radius_px
+
+            def lit(x, y):
+                return lit_mask(x, y, R, ph, o) if ph else x * x + y * y <= R * R
+
+            case = (scale, w, h, ask, len(p.tiles))
+            assert not _loose(p, lit, ask), case
+            assert ask - 1e-6 <= p.overlap_range[0] <= p.overlap_range[1] < 1, case
+            g = np.linspace(-R, R, 150)
+            gx, gy = np.meshgrid(g, g)
+            on = lit(gx, gy)
+            held = [(np.abs(gx - t.x) <= w / 2) & (np.abs(gy - t.y) <= h / 2) for t in p.tiles]
+            assert np.any(held, axis=0)[on].mean() > 0.9995, case  # (the last px of a horn may end past a tile)
+
+
+def test_the_least_overlap_is_a_tenth_and_a_wish_for_more_is_kept():
+    def disk(x, y):
+        return x * x + y * y <= (1890 / 0.33 / 2) ** 2
+
+    small = plan_mosaic(1890, 0.33, 3096, 2080, 0.02, limb_margin=0.1)  # fewer craters than any join needs
+    assert small.min_overlap == 0.10 and not _loose(small, disk, 0.10)
+    a, b, c = (plan_mosaic(1890, 0.33, 3096, 2080, ask, limb_margin=0.1) for ask in (0.1, 0.3, 0.5))
+    assert [p.min_overlap for p in (a, b, c)] == [0.1, 0.3, 0.5]
+    assert not _loose(b, disk, 0.3) and not _loose(c, disk, 0.5)
+    assert len(small.tiles) == len(a.tiles) <= len(b.tiles) < len(c.tiles)
+
+
+def test_enough_overlap_costs_few_tiles():
+    """What the usual mosaics take: (telescope and camera, the whole Moon, a half Moon)"""
+    half = MoonPhase(0.5, 90.0, 270.0, 1890.0, True)
+    for scale, w, h, whole, lit in ((0.33, 3096, 2080, 10, 7), (0.198, 3096, 2080, 22, 15), (0.24, 1936, 1096, 41, 26)):
+        full = plan_mosaic(1890, scale, w, h, 0.2, limb_margin=0.1)
+        part = plan_mosaic(1890, scale, w, h, 0.2, phase=half, orientation=SkyOrientation(), limb_margin=0.1)
+        assert len(full.tiles) <= whole and len(part.tiles) <= lit, (scale, len(full.tiles), len(part.tiles))

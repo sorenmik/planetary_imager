@@ -731,7 +731,9 @@ The map shows tonight's Moon (phase and size are calculated) with the planned ti
 and the plan line says how many frames, files, gigabytes and minutes the mosaic will take.
 
 * The tiles are fitted row by row to the Moon's **sunlit part**: the fewest tiles that keep the
-  **Minimum overlap** (default 20 %; the plan shows the overlap it gave). With **Skip the night side**
+  **Minimum overlap** (default 20 %; the plan shows the overlap it gave). Wherever the Moon goes on past the edge of a
+  tile, it goes on in one that shares at least that much with it, so the tiles can be joined. 10 % is the least you can
+  choose; more is safer with a mount that misses, and takes more tiles. With **Skip the night side**
   the rows span only the sunlit height, the top and bottom rows are pulled in toward the light, and a
   tile whose sunlit Moon the others already cover is dropped.
 * **The time** it says is an estimate. After a mosaic it knows how long your mount needs from tile to tile, and is closer.

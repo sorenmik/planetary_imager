@@ -1688,10 +1688,10 @@ needs the site several times a second, and must not wait for a slow mount.
 
 ```mermaid
 flowchart TB
-    A["rows over the Moon's height<br/>(with Skip the night side: the sunlit height only)"] --> B["each row: the sunlit stretches in its band<br/>that the row above does not cover yet"]
+    A["rows over the Moon's height<br/>(with Skip the night side: the sunlit height only)"] --> B["each row, from the middle outwards: the sunlit stretches in its band<br/>that the rows nearer the middle do not cover yet"]
     B --> C["fit the fewest tiles that keep the minimum overlap (20 %)<br/>+ 'past the limb' margin (10 % of a tile's shorter side)"]
     C --> D["pull the top and bottom rows in toward the light<br/>(as far as their own sunlit part allows)"]
-    D --> E["drop tiles whose sunlit Moon the others cover<br/>(least sunlit first)"]
+    D --> E["drop tiles whose sunlit Moon the others cover (least sunlit first),<br/>unless the ones around it would no longer be joined"]
     E --> F["order: start nearest the centre, then always the nearest<br/>tile that overlaps one already taken"]
 ```
 
@@ -1699,6 +1699,15 @@ flowchart TB
   with the tiles in capture order, where they overlap, the predicted brightest tile (☀), and an estimate:
   tiles, frames, SER files, disk space and duration at the frame rate expected for the full sensor.
 * **Exposure**: one exposure and gain for every tile. With *Set the exposure on the brightest tile
+* **Neighbours are joined** (`_seams`): wherever the lit Moon goes on past the edge of a tile, it goes on in a tile that
+  shares at least the minimum overlap with it, of its width *and* of its height, directly or through a third tile that lies
+  at the same place. The tab offers 10–50 %, and `plan_mosaic` takes nothing below `MIN_OVERLAP` (10 %): over a narrower
+  strip there are too few craters to join two tiles by, and a GoTo that misses by a few % leaves a gap. So a tile that
+  holds no ground of its own can still be needed, between two that would else only touch (a dropped one used to leave as
+  little as 5 px). Two tiles that merely meet at a corner, or that are next but one in a row, may share less: what is in that
+  strip is in a tile that is joined to both. Where separate stretches of a row (the horns of a crescent) come close, they
+  are moved apart, or a tile between them joins them (`_part`, `_bridge`). The plan line shows the smallest and the largest
+  overlap of the plan as it is, after all of this.
   first*, each tile's peak brightness is predicted from the rendered Moon lit by tonight's Sun (the
   outer 3 % of the radius left out: the model is brighter at the limb than the real Moon), the mosaic
   goes to the brightest tile, runs auto exposure there and keeps that setting.
@@ -2568,7 +2577,7 @@ keeps them away from the real `config/settings.json`):
 | File | Covers |
 |---|---|
 | `test_ser.py`, `test_bayer.py` | SER round trip and header layout, a file read while it is written, a full disk; Bayer pattern for odd ROI positions, debayer channel order, preview conversion against a plain NumPy version |
-| `test_analysis.py`, `test_tracking.py`, `test_moon.py` | focus metric peaks at best focus, auto exposure converges (also on a star on the whole sensor, among hot pixels), ADC vector matches the injected dispersion; disk finding, small copies and their exact scales, every blurred frame of a surface followed, a reference from another exposure dropped; Moon phase |
+| `test_analysis.py`, `test_tracking.py`, `test_moon.py` | focus metric peaks at best focus, auto exposure converges (also on a star on the whole sensor, among hot pixels), ADC vector matches the injected dispersion; disk finding, small copies and their exact scales, every blurred frame of a surface followed, a reference from another exposure dropped; Moon phase; mosaic plans of the sunlit part, and that all neighbours overlap enough |
 | `test_collimation.py` | donut offset, also for errors up to 30 %, brightness cross-check, limb hint; learning the screws through the GUI and following the advice |
 | `test_exposure_bar.py` | the strip under the live view: the histogram's scale and every colour of a Bayer sensor; there on every tab; its boxes and the Capture tab's show and set the same; another camera's range; a number being typed; locked while recording; the wheel; the peak and the clipped pixels |
 | `test_snapshot.py` | a snapshot's pixels are the camera's (8 and 16 bits, mono, Bayer, colour), whatever the screen shows; name and folder; a full disk; while recording; closing waits for it |

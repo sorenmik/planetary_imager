@@ -460,10 +460,10 @@ def test_predict_tile_peaks_finds_the_brightest_tile():
 
     peaks = predict_tile_peaks(plan, render_moon, np.eye(2))  # map px = arcsec, x = east
     best = plan.tiles[int(np.argmax(peaks))]
-    assert best.x == max(t.x for t in plan.tiles)
+    assert best.x == pytest.approx(max(t.x for t in plan.tiles), abs=5)  # (the two middle rows end 2 px apart)
     assert (peaks > 0).all()
     mirrored = predict_tile_peaks(plan, render_moon, np.diag([-1.0, 1.0]))  # east is -x on this sensor
-    assert plan.tiles[int(np.argmax(mirrored))].x == min(t.x for t in plan.tiles)
+    assert plan.tiles[int(np.argmax(mirrored))].x == pytest.approx(min(t.x for t in plan.tiles), abs=5)
 
 
 @pytest.mark.parametrize("half", [False, True])

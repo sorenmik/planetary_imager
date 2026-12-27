@@ -278,7 +278,7 @@ class MosaicPanel(Panel):
                 bright = f"\nBrightest tile: {br[0] + 1} (predicted {br[1]:.2f}× the median tile)"
             self.plan.setText(
                 f"{e.tiles} tiles{night} of {full.w}×{full.h} px = {full.w * scale / 60:.1f}′×{full.h * scale / 60:.1f}′"
-                f" in {p.rows} rows{ov if e.tiles > 1 else ''}\n"
+                f" in {p.rows} rows{ov if hi else ''}\n"
                 f"{e.frames:,} frames in {e.files} SER files · {fmt_bytes(e.bytes)} · "
                 f"≈ {fmt_duration(e.seconds)} at ~{e.fps:.0f} fps" + bright)
             self.map.brightest = br[0] if br is not None else None
