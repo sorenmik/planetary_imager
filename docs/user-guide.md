@@ -63,7 +63,7 @@ Practise it once with the simulator: the steps are the same.
    picture (**A**). No red stripes should show on the planet: they mark over-exposed areas.
 6. **Mount** tab, if you like: **Calibrate**, then **Lock** keeps the planet in the middle.
 7. Press **● Record** (**R**). The recording ends by itself, before the planet's rotation smears the detail. The messages
-   say where the file is: open it in your stacking program.
+   say where the file is: open it in your stacking program, for example with **Open in Planetary Stacker** (Capture tab).
 
 For the Moon, see [Moon](#10-moon-feature-names) and [Moon mosaic](#11-moon-mosaic). For the Moon and the Sun there are also
 [flats and darks](#12-flats-and-darks), if you want them.
@@ -309,6 +309,11 @@ of its own and start it: it finds your settings by itself. The old folder can th
   Typing a body's name as the target (*Jupiter*, *jup IR*, *Moon*) also picks it as the object.
   Raw Bayer (the default) is the best input for stacking programs. A mono camera's frames are always saved
   as they are (there is nothing to debayer), so the choice is greyed out.
+* **Next step**: **Open in Planetary Stacker** opens the folder of your last recording in
+  [Planetary Stacker](https://github.com/sorenmik/planetary_stacker), the program that goes with this one: it aligns, stacks,
+  derotates and sharpens your recordings. It is a free download of its own. Unpack it beside this program's folder and it
+  is found by itself; otherwise you are asked once where it is, and **…** chooses another copy. It goes on when you close
+  this program. It does not open while something records: reading the recordings could cost frames.
 * **Every object remembers its settings**, by itself (see [below](#each-objects-own-settings)).
 * **Display**: stretch, gamma, the legend, **Object view** on or off, and **Clipping**: clipped
   (over-exposed) areas get moving red stripes in the live view, so you see at once where detail is lost.
@@ -1033,6 +1038,7 @@ the complete log, `app.log`.
 | "Calibration failed: the planet is cut off at the … edge" | Only the visible part could be followed, and the lock-on would be wrong. Bring the planet to the middle, or choose a larger **Size** (Capture tab), and calibrate again. |
 | "The mount is not aligned yet" | Do the alignment on the hand controller. Until then a Celestron mount refuses every GoTo. |
 | "Your settings cannot be saved" | The folder it names is full or may not be written to (see [Files and settings](#15-files-and-settings)). |
+| "Planetary Stacker ended at once" / "could not be started" | The program file is not (or no longer) the right one: choose it with **…** beside *Open in Planetary Stacker* (Capture tab). |
 | The mosaic stops: "tile … could not be recorded" | The Output folder (Capture tab) cannot be written to, or its disk is full. |
 | "Refused a relative GoTo" / "the picture moved … of what the mount was told" | The mount's clutches are tight, and focal length, Barlow and pixel size are right (Setup tab); then calibrate again. |
 | A file named `.recording-….ser.part` | A recording that was cut short (the program or the computer stopped), or that another program held open. Rename it to end in `.ser`: the frames can be read, but may lack their times. |

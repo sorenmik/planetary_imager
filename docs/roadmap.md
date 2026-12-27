@@ -4,7 +4,8 @@ What is done and what comes next, roughly in order. This is a plan, not a promis
 as the program is used at the telescope. For what the program does today, see the
 [README](../README.md) and the [user guide](user-guide.md); for how it works, [design.md](design.md).
 
-The program stays a capture tool for the Sun, the Moon and the planets. Long-exposure deep-sky imaging
+The program stays a capture tool for the Sun, the Moon and the planets. The next step, stacking and sharpening, is a
+program of its own: [Planetary Stacker](https://github.com/sorenmik/planetary_stacker). Long-exposure deep-sky imaging
 is [not planned](#not-planned).
 
 ## Contents
@@ -51,6 +52,7 @@ Version 0.1.0:
 * Each object's own settings: exposure, gain, ROI, binning and bit depth of its last recording, per camera and telescope
 * Exposure, gain, the peak and the histogram in view on every tab; keyboard shortcuts; snapshots as PNG files; night mode; the user guide in the program
 * Flats and darks recorded for the stacking program, matched to the last recording
+* A button that opens the last recording's folder in Planetary Stacker
 
 ## 2. Next: more equipment
 
@@ -108,7 +110,7 @@ These need more thought before they go on the list above.
 
 * **A quick stacked preview**: align the best frames of the last few seconds and sharpen them lightly, to
   judge focus and seeing at the telescope. The recording stays raw SER, and stacking and processing stay
-  with AutoStakkert!, WinJUPOS and similar programs.
+  with Planetary Stacker, AutoStakkert!, WinJUPOS and similar programs.
 * **Plugins or scripting**: a way for others to add tools (for example flare or lunar impact flash
   detection) without changing the program itself.
 
@@ -116,5 +118,5 @@ These need more thought before they go on the list above.
 
 * Long-exposure deep-sky imaging, live stacking of deep-sky objects, plate solving against star
   catalogues.
-* Full stacking, wavelet sharpening and derotation: AutoStakkert!, RegiStax, WinJUPOS and PIPP do this
-  well.
+* Full stacking, wavelet sharpening and derotation in this program: that is what Planetary Stacker is for, and
+  AutoStakkert!, RegiStax, WinJUPOS and PIPP do this well.

@@ -120,6 +120,7 @@ class Settings:
     sim_sensor_mono: bool = False
     observer: str = ""
     out_dir: str = DEFAULT_OUT_DIR
+    stacker_path: str = ""  # Planetary Stacker's program file, once the user chose one ("": looked for, see stacker.py)
     target: str = "Jupiter"
     object_type: str = "planet"  # "planet" (follow the disk) or "surface" (Moon, Sun: follow surface features)
     # the object imaged (bodies.catalog key, e.g. "jupiter"): its Object view and facts.

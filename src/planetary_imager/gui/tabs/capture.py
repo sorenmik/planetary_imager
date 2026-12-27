@@ -5,17 +5,20 @@ from __future__ import annotations
 import datetime as dt
 import logging
 import math
+import sys
 import threading
 import time
+from pathlib import Path
 
 import pyqtgraph as pg
 from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
+    QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
     QPushButton, QSlider, QStyle, QVBoxLayout, QWidget,
 )
 
+from ... import stacker
 from ...capture import object_memory
 from ...capture.engine import RecordSpec
 from ...bodies.catalog import BODIES, ORDER, by_name
@@ -32,6 +35,7 @@ SURFACE_WORDS = ("moon", "lunar", "luna", "måne", "sun", "solar", "solen")  # t
 GONE_AFTER_S, GONE_AGAIN_S = 3.0, 60.0  # Continuous sees nothing any more: told after so long, and at most so often
 ADVICE_INTRO = ("Measures which exposure keeps the most detail in tonight's air. Takes about 5 seconds, longer on a slow "
                 "computer.")
+STACKER_FAILED_S = 10.0  # Planetary Stacker ended with an error within so long: it did not start at all
 ROI_PRESETS = ["320x240", "480x480", "640x480", "800x600", "1024x768", "1280x960", "Full"]
 
 # the exposure advice graph's ticks (ms, on its log axis)
@@ -53,6 +57,24 @@ def telescope_text(s) -> str:
     if abs((s.barlow or 1.0) - 1.0) > 1e-6:
         txt += f" ({s.focal_mm:.0f}mm x{s.barlow:g})"
     return txt
+
+
+def ask_stacker(parent) -> bool:
+    """Planetary Stacker was not found: what it is and where to get it. True: the user has it, and will choose its file."""
+    box = QMessageBox(QMessageBox.Icon.Information, "Planetary Stacker", "Planetary Stacker was not found on this computer.",
+                      parent=parent)
+    box.setInformativeText(
+        "It is the program for the next step: it aligns, stacks, derotates and sharpens your recordings. It is free, and "
+        f"this is its page:\n{stacker.PAGE}\n\nYou have it already? Choose its program file, {stacker.file_name()}. That is "
+        "asked only once.")
+    choose = box.addButton("Choose the program file…", QMessageBox.ButtonRole.AcceptRole)
+    get = box.addButton("Open the web page", QMessageBox.ButtonRole.ActionRole)
+    box.setEscapeButton(box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole))
+    box.setDefaultButton(choose)
+    box.exec()
+    if box.clickedButton() is get:
+        QDesktopServices.openUrl(QUrl(stacker.PAGE))
+    return box.clickedButton() is choose
 
 
 class CapturePanel(Panel):
@@ -244,6 +266,15 @@ class CapturePanel(Panel):
         row.addWidget(self.out_dir)
         row.addWidget(b)
         row.addWidget(ob)
+        self.stacker_b = QPushButton("Open in Planetary Stacker")
+        self.stacker_file_b = QPushButton("…")
+        self.stacker_file_b.setFixedWidth(28)
+        self.stacker_file_b.setAccessibleName("Choose the program file of Planetary Stacker")
+        self.stacker_b.clicked.connect(self._open_in_stacker)
+        self.stacker_file_b.clicked.connect(self._choose_stacker)
+        nrow = QHBoxLayout()
+        nrow.addWidget(self.stacker_b, 1)
+        nrow.addWidget(self.stacker_file_b)
         self.debayer = QCheckBox("Save debayered RGB (default: raw Bayer, best for stacking)")
         self.debayer.setChecked(s.debayer_on_save)
         # what kind of object: decides how stabilising, ROI following and lock-on find it
@@ -267,6 +298,7 @@ class CapturePanel(Panel):
         f.addRow("Follow", orow)
         f.addRow("Target", self.target)
         f.addRow("Folder", row)
+        f.addRow("Next step", nrow)
         f.addRow(self.debayer)
         lay.addWidget(g)
 
@@ -390,6 +422,11 @@ class CapturePanel(Panel):
         tip(self.object_view, "Show the Object view in the top right corner of the preview (when a planet, the "
                               "Moon or the Sun is picked as the object, at the top left).")
         tip(self.out_dir, "Folder where the SER files and their capture logs are saved.")
+        tip(self.stacker_b, "Open the folder of the last recording in Planetary Stacker, the program for the next step: it "
+                            "aligns, stacks, derotates and sharpens your recordings. It is a program of its own and goes on "
+                            "when this one is closed.\nNot while something records: reading the recordings could cost frames.")
+        tip(self.stacker_file_b, "Choose the program file of Planetary Stacker. Only needed when it is not found by itself "
+                                 "(it looks beside this program), or to use another copy.")
         self.out_dir.editingFinished.connect(self.check_out_dir)
         tip(self.planet_b, "Planet: software stabilising, ROI following and lock-on follow the centre of the "
                            "planet's disk (the green +).")
@@ -824,6 +861,71 @@ class CapturePanel(Panel):
         d = resolve_out_dir(self.out_dir.text())
         d.mkdir(parents=True, exist_ok=True)  # nothing recorded yet: open the (empty) folder anyway
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(d.resolve())))
+
+    # -- the next step: Planetary Stacker (stacker.py)
+    def _open_in_stacker(self) -> None:
+        """Start it with the folder of the last recording. The disk is asked in a thread: a network drive that is gone takes
+        its time."""
+        if not self._stacker_may_start():
+            return
+        self.stacker_b.setEnabled(False)
+        chosen, out_dir = self.ctx.settings.stacker_path, resolve_out_dir(self.out_dir.text())
+
+        def work() -> None:
+            folder, program = stacker.last_night(out_dir), stacker.find(chosen)
+            self.win.bridge.post(lambda: self._stacker_found(program, folder, out_dir))
+
+        threading.Thread(target=work, name="stacker", daemon=True).start()
+
+    def _stacker_may_start(self) -> bool:
+        if self.win.busy():
+            self.win.log("Planetary Stacker: not while something records (reading the recordings could cost frames). Press the "
+                         "button again afterwards")
+        return not self.win.busy()
+
+    def _stacker_found(self, program: stacker.Program | None, folder: Path | None, out_dir: Path) -> None:
+        self.stacker_b.setEnabled(True)
+        if program is None:
+            if ask_stacker(self.win) and self._choose_stacker():
+                self._open_in_stacker()
+        elif folder is None:
+            self.win.log(f"Planetary Stacker: there are no recordings in {out_dir} yet")
+        elif self._stacker_may_start():  # (Record may have been pressed meanwhile)
+            self.stacker_b.setEnabled(False)  # (starting it can take a second: a virus scanner reads it first)
+            threading.Thread(target=self._start_stacker, args=(program, folder), name="stacker", daemon=True).start()
+
+    def _start_stacker(self, program: stacker.Program, folder: Path) -> None:
+        """(In a thread, which waits until it has ended.)"""
+        other = "Choose another program file with … beside the button (Capture tab)"
+        try:
+            running = stacker.start(program, folder)
+        except OSError as e:
+            self.win.log_threadsafe(f"⚠ Planetary Stacker could not be started: {e.strerror or e} ({program.command[0]}). "
+                                    f"{other}")
+            return
+        finally:
+            self.win.bridge.post(lambda: self.stacker_b.setEnabled(True))
+        self.win.log_threadsafe(f"Opened in Planetary Stacker: {folder}")
+        began = time.monotonic()
+        code = running.wait()
+        if code and time.monotonic() - began < STACKER_FAILED_S:
+            self.win.log_threadsafe(f"⚠ Planetary Stacker ended at once (code {code}): {program.command[0]}. {other}")
+
+    def _choose_stacker(self) -> bool:
+        """The user picks its program file, which is remembered. False: nothing (usable) was picked."""
+        known = self.ctx.settings.stacker_path
+        what = f"Planetary Stacker ({stacker.NAME}*.exe);;Programs (*.exe)" if sys.platform == "win32" else ""
+        path, _ = QFileDialog.getOpenFileName(self, "The program file of Planetary Stacker", known, what)
+        if not path:
+            return False
+        if why := stacker.problem(path):
+            QMessageBox.warning(self, "Planetary Stacker", f"Planetary Stacker cannot be started from {path}: {why}.\n\nIts "
+                                                           f"program file is called {stacker.file_name()}.")
+            return False
+        self.ctx.settings.stacker_path = str(Path(path))
+        self.win.save_settings()
+        self.win.log(f"Planetary Stacker: {Path(path)}")
+        return True
 
     def _show_size(self, size: str, binning: int) -> None:
         """The lists show this size and binning (when they have it)."""

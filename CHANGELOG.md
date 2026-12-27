@@ -130,4 +130,7 @@ The first release. For Windows (x64), Linux (x64) and Linux on ARM64 (Raspberry 
 - **Simulator** for everything: camera, mount (also behind each mount protocol, and as a fake mount
   device for other software: `--fake-mount`), seeing, focus, dispersion,
   collimation, and the Sun, the Moon and all the planets as they look at any date and time.
+- **Open in Planetary Stacker** (Capture tab): opens the folder of the last recording in
+  [Planetary Stacker](https://github.com/sorenmik/planetary_stacker), the program for the next step: align, stack, derotate,
+  sharpen. It is found by itself when it is unpacked beside this program.
 - **Update check**: once a day the program asks GitHub whether a newer version is out (can be turned off).

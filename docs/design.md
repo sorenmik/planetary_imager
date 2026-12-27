@@ -5,7 +5,8 @@ solver, the Moon mosaic and the work that makes it fast. For how to *use* it, se
 [user guide](user-guide.md); for a quick overview, the [README](../README.md).
 
 The program is a focused capture tool for lunar and planetary imaging with any telescope: it captures
-SER videos and leaves stacking and processing to AutoStakkert!, WinJUPOS and similar tools. Every
+SER videos and leaves stacking and processing to Planetary Stacker (its companion, a program of its own),
+AutoStakkert!, WinJUPOS and similar tools. Every
 hardware device has a simulator, so the whole program runs and is tested with no hardware attached.
 It runs on Windows (x64) and Linux (x64 and ARM64).
 
@@ -57,7 +58,7 @@ It runs on Windows (x64) and Linux (x64 and ARM64).
 | In scope | Not in scope |
 |---|---|
 | Video cameras for planetary work (ZWO ASI now; more [planned](#4-hardware-support)) | Long-exposure deep-sky imaging |
-| Live view, region of interest (ROI), exposure, gain, offset, white balance, 8/16-bit, binning | Stacking, wavelets, derotation |
+| Live view, region of interest (ROI), exposure, gain, offset, white balance, 8/16-bit, binning | Stacking, wavelets, derotation (a button opens the recordings in Planetary Stacker) |
 | Auto exposure designed for planetary work | GoTo by object name (outside the Moon) |
 | SER recording, raw Bayer (default) or debayered RGB | Plate solving against star catalogues |
 | Flats and darks, recorded to match a recording | Applying them: the stacking program does |
@@ -195,6 +196,8 @@ src/planetary_imager/
   report.py               the log file, uncaught errors, the text of a problem report
   config.py               settings dataclass + JSON persistence (config/settings.json), the folders written to
   clock.py                the computer clock's error against an internet time server (SNTP)
+  update.py               is there a newer version on GitHub? Its version numbers
+  stacker.py              Planetary Stacker, the next step: where it is, which folder to open, starting it
   weather.py              the jet stream forecast (Open-Meteo, opt-in: the request carries the site's position)
   credits.py              the About window's content: the included camera SDKs (maker, version, licence), the
                           data sources, the libraries it is built with, the licence texts
@@ -322,6 +325,7 @@ tools/
 | Sun data | NASA SDO image and NOAA regions, at most hourly, only while the Sun is picked | cache file |
 | Simulator scene | draws the planet again when it has turned (about every minute for Jupiter) | `SimSky` (lock) |
 | Update check | one request to GitHub, at most once a day | GUI (`Bridge.call`) |
+| Planetary Stacker | looks for it and for the last recording on the disk, starts it and waits for its end (to tell when it ended at once) | GUI (`Bridge.post`) |
 | Mount connect | connecting a real mount (seconds: INDI starts a server, serial speeds are tried) | GUI (`Bridge.call`) |
 | Mount disconnect | the mount has been told to stop: waits until it stands still and tracks, and closes the link. Closing the program waits for it | GUI (`Bridge.call`) |
 | Mount position | the Mount tab's RA/Dec and tracking state, every half second | the panel reads the last answer |
@@ -1695,10 +1699,6 @@ flowchart TB
     E --> F["order: start nearest the centre, then always the nearest<br/>tile that overlaps one already taken"]
 ```
 
-* The tab shows a map of the Moon at the current phase (the simulated date and time in the simulator)
-  with the tiles in capture order, where they overlap, the predicted brightest tile (☀), and an estimate:
-  tiles, frames, SER files, disk space and duration at the frame rate expected for the full sensor.
-* **Exposure**: one exposure and gain for every tile. With *Set the exposure on the brightest tile
 * **Neighbours are joined** (`_seams`): wherever the lit Moon goes on past the edge of a tile, it goes on in a tile that
   shares at least the minimum overlap with it, of its width *and* of its height, directly or through a third tile that lies
   at the same place. The tab offers 10–50 %, and `plan_mosaic` takes nothing below `MIN_OVERLAP` (10 %): over a narrower
@@ -1708,6 +1708,10 @@ flowchart TB
   strip is in a tile that is joined to both. Where separate stretches of a row (the horns of a crescent) come close, they
   are moved apart, or a tile between them joins them (`_part`, `_bridge`). The plan line shows the smallest and the largest
   overlap of the plan as it is, after all of this.
+* The tab shows a map of the Moon at the current phase (the simulated date and time in the simulator)
+  with the tiles in capture order, where they overlap, the predicted brightest tile (☀), and an estimate:
+  tiles, frames, SER files, disk space and duration at the frame rate expected for the full sensor.
+* **Exposure**: one exposure and gain for every tile. With *Set the exposure on the brightest tile
   first*, each tile's peak brightness is predicted from the rendered Moon lit by tonight's Sun (the
   outer 3 % of the radius left out: the model is brighter at the limb than the real Moon), the mosaic
   goes to the brightest tile, runs auto exposure there and keeps that setting.
@@ -2463,7 +2467,7 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
 
 | Tab | Panel | Holds |
 |---|---|---|
-| Capture | `CapturePanel` (`capture.py`) | display (stretch, gamma, legend, clipping, Object view); camera controls; ROI, binning, stabilise, crop margin, move ROI; auto exposure; Object (Generic, Sun, Moon, planets) with Planet/Surface, target, output folder, raw/debayered |
+| Capture | `CapturePanel` (`capture.py`) | display (stretch, gamma, legend, clipping, Object view); camera controls; ROI, binning, stabilise, crop margin, move ROI; auto exposure; Object (Generic, Sun, Moon, planets) with Planet/Surface, target, output folder, raw/debayered; Open in Planetary Stacker |
 | Sequence | `SequencePanel` (`sequence.py`) | frames, seconds, repeats, interval; the longest capture before rotation smears detail, with a quiet warning |
 | Mount | `MountPanel` (`mount.py`) | mount type, site, GoTo speed; manual N/S/E/W and rates; tracking rate and Tracking on; RA/Dec, sky angle and site read in the background; lock-on: calibrate, hold at, gain, deadband, Lock, error plot |
 | Moon | `MoonPanel` (`moon.py`) | labels on/off, density, outlines, lit side only, grid; what to label; find a feature, Go to; solve status |
@@ -2530,6 +2534,15 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
   downloaded data go to `user_dir()` (`%LOCALAPPDATA%\Planetary Imager`, `~/.local/share/planetary-imager`),
   recordings to `recordings_dir()`: the user's Videos folder, unless OneDrive synchronises it. Running from
   source, both are the repository. `PLANETARY_IMAGER_DIR` replaces `user_dir()` (the build's smoke test uses it).
+* **The next step** (`stacker.py`, Qt-free; the button is on the Capture tab): *Open in Planetary Stacker* starts it with the
+  folder of the last recording as its argument (`last_night`: the newest `<target>/<date>` that has a `.ser`). It is looked
+  for each time: the file the user chose (`stacker_path` in the settings), from source the `planetary_stacker` folder
+  beside this one, a download unpacked beside this program's folder (the newest version), then the `PATH`. It is started as
+  a list of arguments, never through a shell, in a session (Linux) or process group (Windows) of its own and with no open files of
+  this program, so it goes on when this one closes. The downloaded build puts its own folder into the search paths for
+  libraries (`LD_LIBRARY_PATH`, `PATH`, Qt's plugin path, Windows' DLL folder); `environment()` takes that out again, or
+  Planetary Stacker would load this program's Qt. While something records the button only says so: reading large files
+  from the same disk could cost frames.
 * **Settings** are saved to `config/settings.json` in `user_dir()`:
   on close, and at once after a lock-on calibration, screw learning or a new memory of an object's settings
   (section 8). On connect the camera gets its own gain, offset, white balance, bandwidth and high speed
@@ -2651,7 +2664,7 @@ Tools:
   off screen with the simulator (animated WebP; settings go to a temporary folder).
 
 No test goes online: fixtures replace the update check, the clock check (only a local fake time server
-answers) and the download of today's Sun.
+answers) and the download of today's Sun. No test starts Planetary Stacker either.
 
 ### Versions and releases
 

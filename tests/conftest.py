@@ -80,6 +80,17 @@ def _no_update_check(_guard):
 
 
 @pytest.fixture(autouse=True)
+def _no_stacker(_guard):
+    """Tests never start Planetary Stacker, which may well be on this computer."""
+    import planetary_imager.stacker as stacker
+
+    def not_here(*a, **k):
+        raise OSError("no other programs in tests")
+
+    _guard.setattr(stacker, "start", not_here)
+
+
+@pytest.fixture(autouse=True)
 def _no_sun_download(tmp_path, _guard):
     """Tests never download today's Sun (NASA SDO, NOAA): an empty cache in a temporary folder, offline."""
     import planetary_imager.bodies.sun_data as sun_data

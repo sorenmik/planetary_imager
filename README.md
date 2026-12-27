@@ -6,9 +6,9 @@ video, and automatic Moon mosaics. For Windows and Linux.
 
 ![Planetary Imager on the Moon around Copernicus: the live video with the names of the features in view](docs/media/hero.png)
 
-It records SER videos (raw Bayer or mono, WinJUPOS-style file names) for stacking in AutoStakkert!, PIPP and
-similar programs, and leaves processing to them. Every device has a simulator, so you can try all of it
-without a telescope.
+It records SER videos (raw Bayer or mono, WinJUPOS-style file names) and leaves processing to other programs:
+[Planetary Stacker](https://github.com/sorenmik/planetary_stacker), which goes with it, AutoStakkert!, PIPP and
+similar ones. Every device has a simulator, so you can try all of it without a telescope.
 
 **[Download](#download)** · **[User guide](docs/user-guide.md)** · **[How it works](docs/design.md)** ·
 **[Supported hardware](#supported-hardware)** · **[Releases](#releases)** · **[Roadmap](docs/roadmap.md)**
@@ -192,6 +192,9 @@ More: [user guide](docs/user-guide.md#13-simulator) · [how it works](docs/desig
 * **Snapshots:** one key (S) saves the picture as a PNG file with the camera's own 8 or 16 bits, also while recording.
 * **Flats and darks**, if you want them: for the Moon and the Sun, recorded with the settings of your last recording, with the flat's
   exposure found by itself. Your stacking program applies them. ([user guide](docs/user-guide.md#12-flats-and-darks), [how it works](docs/design.md#flats-and-darks))
+* **The next step:** a button opens the folder of your last recording in
+  [Planetary Stacker](https://github.com/sorenmik/planetary_stacker), which aligns, stacks, derotates and sharpens it.
+  ([user guide](docs/user-guide.md#4-capture-exposure-region-of-interest-stabilising))
 * **Your optics:** telescope, Barlow or reducer, and camera give the image scale that everything uses.
   **Measure** checks it on the live image (a planet's disk or a Moon plate solve) and corrects the
   Barlow factor ([user guide](docs/user-guide.md#3-setup-your-telescope-and-camera), [how it works](docs/design.md#measuring-the-image-scale)).
