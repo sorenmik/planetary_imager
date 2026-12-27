@@ -309,6 +309,24 @@ def test_a_moon_left_in_the_picture_is_not_the_planet(app, window):
     assert "the object is not seen any more" in cap.ae_status.text()
 
 
+@pytest.mark.parametrize("body, barlow, size", [("mars", 1.0, "Full"), ("jupiter", 2.0, "320x240")],
+                         ids=["small on the whole sensor", "larger than the picture"])
+def test_a_planet_of_another_size_in_the_picture_has_not_left(app, window, body, barlow, size):
+    """The stabiliser's quick look sees neither, and it was said that the planet had left."""
+    cap, sky, engine = window.capture, window.ctx.sky, window.ctx.engine
+    sky.optics.drift_ra = sky.optics.drift_dec = sky.optics.pe_amplitude = 0.0
+    window.setup.barlow.setValue(barlow)
+    cap.set_body(body)
+    cap.roi_combo.setCurrentText("640x480")
+    cap.apply_roi()
+    assert pump(app, 20, lambda: not cap._ae_once and window._planet_watch._armed)
+    cap.roi_combo.setCurrentText(size)
+    cap.apply_roi(on_object=True)
+    assert pump(app, 20, lambda: engine.latest().roi == window.ctx.camera.roi and "object" not in engine.latest().meta)
+    pump(app, 4)
+    assert window.view.alert == ""
+
+
 def test_the_legend_calls_a_star_no_planet(app, window):
     """"Detected planet centre" stood beside a star too."""
     shown = lambda: window.view.overlays.marker_text  # noqa: E731

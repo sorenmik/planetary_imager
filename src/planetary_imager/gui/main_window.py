@@ -1897,6 +1897,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ is the planet still there?
     _gone_told = False
     planet_warned_at = -math.inf  # (with a sound)
+    _watched_size: tuple[int, int] | None = None
 
     _size_told: tuple | None = None
 
@@ -1922,6 +1923,9 @@ class MainWindow(QMainWindow):
             return
         if not f.roi_sure:
             return
+        if f.data.shape[:2] != self._watched_size:  # (a small planet may not be found on a whole sensor, nor one that fills
+            self._watched_size = f.data.shape[:2]  # the picture: it is missed only after it was seen in this size)
+            watch.reset()
         box = f.meta.get("disk_box")
         # (found on a small copy, 128 px wide: half a pixel of that is the edge. The crop's edge is not one of the sensor's)
         near = 0.5 * max(f.roi.w, f.roi.h) / 128 if raw is None or raw.roi == f.roi else 0.0
