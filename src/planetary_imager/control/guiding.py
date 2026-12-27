@@ -11,6 +11,7 @@ from typing import Callable
 import numpy as np
 
 from ..capture.engine import CaptureEngine, FrameTap
+from ..capture.planet_watch import sides_cut
 from ..hardware.camera import Frame
 from ..hardware.mount import Mount, MountError
 from ..imaging.debayer import luma
@@ -22,6 +23,7 @@ log = logging.getLogger(__name__)
 
 
 MIN_COMMON_PX = 40  # (of the small copy, 320 px wide) that two pictures must share to be matched after a GoTo
+LOOK_PX = 800  # long side of the copy that closer_look() searches
 MIN_ALIKE = 0.45  # and how much those parts must be alike (tracking.alike)
 
 
@@ -29,7 +31,7 @@ MIN_ALIKE = 0.45  # and how much those parts must be alike (tracking.alike)
 def closer_look(f: Frame) -> Disk | None:
     """The bright object in a frame (px of the frame), looked for on a larger copy than the stabiliser's, which every frame
     gets. It takes a few times as long, and finds smaller ones."""
-    lum, (sx, sy) = luma(f.data, max_side=800)
+    lum, (sx, sy) = luma(f.data, max_side=LOOK_PX)
     d = find_disk(lum)
     if d is None:
         return None
@@ -54,6 +56,7 @@ def planet_missing(f: Frame, seen_with: tuple[int, int] | None) -> bool:
 
 class PositionSource:
     """Turns frames into an object position in binned sensor pixels."""
+    cut: list[str] = []  # the edges of the picture it was cut off at in the latest frame: then this is not its middle
 
     def position(self, f: Frame) -> tuple[float, float] | None:
         raise NotImplementedError
@@ -62,9 +65,13 @@ class PositionSource:
 class DiskSource(PositionSource):
     def position(self, f: Frame) -> tuple[float, float] | None:
         if "object" in f.meta:
+            self.cut = f.meta.get("disk_cut", [])
             return f.meta["object"]
         d = closer_look(f)
-        return None if d is None or d.fill > 0.5 or _too_small(d, f) else (f.roi.x + d.cx, f.roi.y + d.cy)
+        if d is None or d.fill > 0.5 or _too_small(d, f):
+            return None
+        self.cut = sides_cut(d.bbox, (0, 0, f.roi.w, f.roi.h), 0.5 * max(f.roi.w, f.roi.h) / LOOK_PX)
+        return f.roi.x + d.cx, f.roi.y + d.cy
 
 
 class SurfaceSource(PositionSource):
@@ -349,9 +356,20 @@ def calibrate(mount: Mount, tap: FrameTap, src: PositionSource, step_ms: int = 1
 
     def where(missing: str = "object lost during calibration") -> tuple[np.ndarray, float]:
         times: list[float] = []
-        p = average_position(tap, src, seconds=0.4, on_point=lambda f, _p: times.append(f.exposure_start), stop=stop)
+        cuts: list[list[str]] = []
+
+        def point(f: Frame, _p: tuple[float, float]) -> None:
+            times.append(f.exposure_start)
+            cuts.append(src.cut)
+
+        p = average_position(tap, src, seconds=0.4, on_point=point, stop=stop)
         if p is None:
             raise CalibrationError("stopped" if stop.is_set() else missing)
+        cut = [c for c in cuts if c]
+        if len(cut) > len(cuts) / 2:  # (now and then one: the ROI follows it)
+            raise CalibrationError(f"the planet is cut off at the {' and '.join(cut[-1])} edge of the picture, so how far it moves "
+                                   "cannot be measured. Bring it to the middle (or choose a larger Size on the Capture tab), "
+                                   "and calibrate again")
         return np.array(p), float(np.median(times))
 
     def own_dec() -> float | None:

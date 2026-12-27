@@ -168,6 +168,28 @@ def test_calibration_refuses_axes_that_are_not_square(monkeypatch):
         eng.stop()
 
 
+@pytest.mark.parametrize("out, closer", [(0.5, False), (0.5, True), (-0.25, False)],
+                         ids=["at the start", "lock-on's own look", "on the way"])
+def test_calibration_refuses_a_planet_that_is_cut_off(out, closer, monkeypatch):
+    """Half a radius over the edge it was taken, with 22 px/s instead of 35 and 18 degrees off."""
+    sky, mount, cam, eng = _rig(roi=Roi(1048, 640, 1000, 800))
+    sky.optics.drift_ra = sky.optics.drift_dec = sky.optics.pe_amplitude = 0.0
+    r = eng.latest().meta["disk_r"]
+    if closer:  # (when the stabiliser's quick look does not see it)
+        monkeypatch.setattr("planetary_imager.capture.stabilizer.locate_disk", lambda *a, **k: None)
+    # it stands `out` radii over the left edge, or so far inside of it, and E pulses move it to the left
+    to_sky, at = sky.sensor_to_sky_matrix(cam.info), sky.object_sensor_pos(cam.info)
+    sky.manual_offset = sky.manual_offset - to_sky @ (np.array([1048 + r * (1 - out), 1040.0]) - at)
+    pulses, pulse = [], mount.pulse_guide
+    monkeypatch.setattr(mount, "pulse_guide", lambda d, ms: (pulses.append(d), pulse(d, ms)))
+    try:
+        with pytest.raises(CalibrationError, match="the planet is cut off at the left edge"):
+            calibrate(mount, eng.add_tap(32), DiskSource(), step_ms=1000)
+        assert set(pulses) == (set() if out > 0 else {"E"})  # (told before the mount is moved, if it can be)
+    finally:
+        eng.stop()
+
+
 def test_surface_source_tracks_moon():
     sky, mount, cam, eng = _rig("moon", roi=Roi(1048, 640, 1000, 800))
     sky.optics.drift_ra = sky.optics.drift_dec = 0.0

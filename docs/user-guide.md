@@ -1011,6 +1011,7 @@ the complete log, `app.log`.
 | "… refused …: it is parked" | OnStep does not move or track while it is parked, and the program cannot unpark it. Do it on the hand controller or in OnStep's own app. |
 | "Calibration failed: the object moves by itself" | Switch **Tracking on** (Mount tab) and choose the right rate (Lunar for the Moon). Wind or clouds can cause it too: try again. |
 | "Calibration failed: … did not bring the object back" / "should be at right angles" | Very large backlash, a clutch that slips, a cable that pulls, wind or clouds. Tighten the clutches and try again. |
+| "Calibration failed: the planet is cut off at the … edge" | Only the visible part could be followed, and the lock-on would be wrong. Bring the planet to the middle, or choose a larger **Size** (Capture tab), and calibrate again. |
 | "The mount is not aligned yet" | Do the alignment on the hand controller. Until then a Celestron mount refuses every GoTo. |
 | "Your settings cannot be saved" | The folder it names is full or may not be written to (see [Files and settings](#15-files-and-settings)). |
 | The mosaic stops: "tile … could not be recorded" | The Output folder (Capture tab) cannot be written to, or its disk is full. |

@@ -123,12 +123,14 @@ class Stabilizer:
                     self._maybe_move_roi(frame, px, py, camera)
         else:
             disk = locate_disk(data, coarse=COARSE)  # runs for every frame in the acquisition thread: keep it cheap
-            if disk is not None and disk.fill < 0.5 and self._is_planet(disk.bbox, roi):
+            cut = [] if disk is None else sides_cut(disk.bbox, (0, 0, roi.w, roi.h), 0.5 * max(roi.w, roi.h) / COARSE)
+            if disk is not None and disk.fill < 0.5 and self._is_planet(disk.bbox, not cut, roi):
                 px, py = disk.cx, disk.cy  # frame px
                 frame.meta["object"] = (roi.x + px, roi.y + py)  # binned sensor px
                 frame.meta["disk_r"] = disk.radius
                 x, y, bw, bh = disk.bbox
                 frame.meta["disk_box"] = (roi.x + x, roi.y + y, bw, bh)
+                frame.meta["disk_cut"] = cut  # (at the edges of what is read, not of the crop)
                 self._maybe_move_roi(frame, px, py, camera)
             frame.meta["least_size"] = self.size.least / roi.bin  # for those who look closer (guiding.DiskSource)
         if not self.s.crop_enabled:
@@ -150,8 +152,7 @@ class Stabilizer:
         return replace(frame, data=cropped, roi=Roi(roi.x + x0, roi.y + y0, w, h, roi.bin),
                        bayer=shift_bayer(frame.bayer, x0, y0), meta=frame.meta)
 
-    def _is_planet(self, box: tuple[int, int, int, int], roi: Roi) -> bool:
-        whole = not sides_cut(box, (0, 0, roi.w, roi.h), near=0.5 * max(roi.w, roi.h) / COARSE)
+    def _is_planet(self, box: tuple[int, int, int, int], whole: bool, roi: Roi) -> bool:
         return self.size.is_planet(max(box[2:]) * roi.bin, whole, time.monotonic())
 
     def _maybe_move_roi(self, frame: Frame, px: float, py: float, camera: Camera | None) -> None:

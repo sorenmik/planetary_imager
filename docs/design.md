@@ -1371,6 +1371,10 @@ the object is back, also when backlash took some of it. It takes about 3 s longe
 **Refused**, with the reason: a drift of more than half the speed of the pulses (the mount does not track, or something
 disturbed it), an object that does not come back, and axes more than 25° from a right angle.
 
+**A planet that is cut off** at the edge of the picture is not measured (`PositionSource.cut`): the middle of the part that is
+seen moves less than the planet does. Half a radius over the edge, Jupiter gave 22 px/s instead of 35 and a direction 18° off,
+which is within what "not at right angles" allows.
+
 The calibration is saved (in bin-1 pixels, with the sky angle it was made at) and restored when the
 same camera and mount connect.
 
@@ -2579,7 +2583,7 @@ keeps them away from the real `config/settings.json`):
 | `test_check_windows_dlls.py` | the Windows build runs without Microsoft's runtime installed: a camera library gets the runtime file it needs next to it; a file that is neither in the build nor part of Windows is found, even if this computer has it |
 | `test_tab_rows.py` | the two rows of tabs: mouse, keys, taking a tab out and putting it back; which tab is in which row; no tab scrolls sideways at 1366 px, also with a camera connected; the side pane grows for a camera, but not after a drag |
 | `test_gui_layout.py` | every form on the main window's tabs and on each page of the setup windows: the labelled fields start at one x and each label is level with its field |
-| `test_control.py`, `test_field.py` | calibration recovers the camera angle, the loop holds a drifting target; surface lock and click to centre; mosaic planning, night side, past the limb, brightest tile, the GoTo calibration (every move measured, a row of tiles does not spoil it), a full simulated run, tiles behind clouds found and taken again; field rotation and flips, and a mount that does not tell its pier side |
+| `test_control.py`, `test_field.py` | calibration recovers the camera angle and refuses a planet that is cut off, the loop holds a drifting target; surface lock and click to centre; mosaic planning, night side, past the limb, brightest tile, the GoTo calibration (every move measured, a row of tiles does not spoil it), a full simulated run, tiles behind clouds found and taken again; field rotation and flips, and a mount that does not tell its pier side |
 | `test_lunar.py` | ephemeris against Meeus, places on the Moon against JPL Horizons, round trips, feature names and outlines, grid, names following a small noisy image; solver (known, turned, blind, refused, near), on simulated cameras, the tracker; the mosaic finding its start |
 | `test_exposure_advice.py` | the detail measure free of noise bias (mono and Bayer), the pixel pairs and band, the planet's box; blur curves of synthetic bursts in slow and fast seeing; shorter advice for a bright target, longer for a faint one; the exposures named as equally good; a camera too slow, no detail; the noise model |
 | `test_stack_meter.py` | the frame log's values (sharpness, position) and rows, a recording writing it; the stack's S/N from all samples of a recording, 0 from noise alone |
