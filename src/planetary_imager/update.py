@@ -16,6 +16,7 @@ from . import __version__
 REPO = "sorenmik/planetary_imager"
 RELEASES_URL = f"https://api.github.com/repos/{REPO}/releases?per_page=20"  # (newest first, no drafts)
 RELEASES_PAGE = f"https://github.com/{REPO}/releases"
+USER_AGENT = "planetary-imager"  # what the program calls itself: GitHub wants a name with every request
 CHECK_EVERY_S = 24 * 3600.0  # ask GitHub at most this often (the answer is remembered in the settings)
 
 
@@ -55,12 +56,15 @@ def is_newer(version: str, than: str = __version__) -> bool:
     return a is not None and b is not None and a > b
 
 
-def latest_release(timeout: float = 5.0, url: str = RELEASES_URL, running: str = __version__) -> Release | None:
+def latest_release(timeout: float = 5.0, url: str = RELEASES_URL, running: str = __version__,
+                   user_agent: str = USER_AGENT) -> Release | None:
     """The newest published release, or None if GitHub has none. One that GitHub marks as a pre-release counts only
     while `running` is a beta itself: testers get the next beta, everybody else waits for the finished version.
+    Another program that uses this one as a library gives its own url, version and user_agent: its name, and nothing
+    about the user or the computer.
     Raises OSError / ValueError when GitHub cannot be reached or answers nonsense."""
     req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json",
-                                               "User-Agent": "planetary-imager"})
+                                               "User-Agent": user_agent})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         data = json.loads(r.read().decode("utf-8"))
     if not isinstance(data, list):

@@ -2615,7 +2615,8 @@ keeps them away from the real `config/settings.json`):
 | `test_notices.py` | what fails in the background reaches the message list: before there is a window, once for what repeats, each time for what was asked for; settings, frame log, mosaic tiles, ASCOM and Sky-Watcher moves; nothing for a move the user stopped; a good recording is not called failed for its `.txt` or `.csv` file; a pulled cable is the mount's error |
 | `test_start_view.py` | the start screen: the simulator with one press; the camera plugged in, none, several |
 | `test_sun_safety.py` | the solar filter question: once each session, when the Sun is picked or typed with a real camera and before one is connected; never in the simulator; Enter and Escape mean no. The warnings when a real mount is near the Sun |
-| `test_update.py` | version order, GitHub's answers (release, pre-release, none, errors), the update bar (shown, skipped, hidden while recording, offline), the version in a recording's `.txt` |
+| `test_update.py` | version order, GitHub's answers (release, pre-release, none, errors), the name a program asks by, the update bar (shown, skipped, hidden while recording, offline), the version in a recording's `.txt` |
+| `test_stacker.py` | Planetary Stacker: found where the user chose it, beside this program and from source; the folder of the last recording; how it is started (a list, apart from this program, without the build's search paths); the button, not found, chosen and remembered, not while recording, ended at once |
 | `test_bodies.py` | planets and the Sun against JPL Horizons (position, size, central meridian, tilt, axis angle), when the Moon is highest, Galilean and Saturn's moons and the middle of the Galilean moons' transits against Horizons, moon events, the rotation limit against Tanga's rule, the Great Red Spot's transit and its online sources (saved answers), the Object view's orientation and rotation arrow, the simulator's planet and Sun scenes |
 | `test_scale.py` | the limb of rendered planets (full, gibbous, crescent, nearly full), the scale measured on the simulated camera with a wrong Barlow, what cannot be measured (Saturn, over-exposed, blurred, cut by the frame, no frames), the Moon close-up scale search |
 | `test_start.py` | the program on any computer: started on the Moon without its maps, folders with letters like ø (maps, today's Sun, mosaic files, the theme's icons), decimals typed with a point or a comma in any language; a minimised window and a hidden tab do no work |
@@ -2681,7 +2682,8 @@ flowchart LR
   "beta" to a 0.x version in the window title, the About window and the Setup tab; file names, tags and
   recordings keep the plain number. The next beta is simply the next number (0.1.1).
 * **Update check** (`update.py`, Qt-free): `GET https://api.github.com/repos/sorenmik/planetary_imager/
-  releases?per_page=20` with a plain `User-Agent`, 5 s timeout, no token (GitHub allows 60 such requests an
+  releases?per_page=20` with the program's name as `User-Agent` (`planetary-imager`; a program that uses this one as a
+  library gives its own to `latest_release`), 5 s timeout, no token (GitHub allows 60 such requests an
   hour per address). The highest version counts, not the newest date; drafts never do, and releases marked as
   pre-release only for somebody who runs a beta. (`releases/latest` leaves pre-releases out, so testers would
   not hear of the next one.) Pre-releases are ordered too: beta.1 < beta.2 < rc1 < the release. The answer is

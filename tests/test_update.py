@@ -70,6 +70,22 @@ def test_latest_release_from_github(monkeypatch):
         _answer(monkeypatch, status=403)()  # rate limited: an error, not "no release"
 
 
+def test_each_program_asks_by_its_own_name(monkeypatch):
+    """Planetary Stacker uses this check too, and called itself planetary-imager."""
+    asked = []
+
+    def fake_urlopen(req, timeout):
+        asked.append((req.full_url, req.get_header("User-agent")))
+        return io.BytesIO(b"[]")
+
+    monkeypatch.setattr(update.urllib.request, "urlopen", fake_urlopen)
+    REAL_LATEST_RELEASE()
+    REAL_LATEST_RELEASE(5.0, "https://api.github.com/repos/x/y/releases", "0.1.0", user_agent="another-program")
+    assert asked == [(update.RELEASES_URL, "planetary-imager"),
+                     ("https://api.github.com/repos/x/y/releases", "another-program")]
+    assert update.USER_AGENT == "planetary-imager"  # (its being there tells the stacker that this version takes a name)
+
+
 def test_update_bar(tmp_path, monkeypatch):
     """The bar shows a newer version (remembered or just found), hides while recording, and Skip / ✕ work."""
     from PySide6.QtWidgets import QApplication
