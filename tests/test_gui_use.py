@@ -34,6 +34,8 @@ def pump(app, seconds, until=None, patience=40):
 @pytest.fixture
 def window(app, tmp_path):
     """The main window with the simulated camera connected and showing pictures."""
+    from PySide6.QtCore import QCoreApplication, QEvent
+
     from planetary_imager.config import Settings
     from planetary_imager.gui.main_window import MainWindow
 
@@ -45,6 +47,9 @@ def window(app, tmp_path):
     yield w
     w.close()
     pump(app, 0.1)
+    # Closed is only hidden: a hundred windows of 70 MB would stay until the last test, each restyled with the others
+    w.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 def test_recording_says_where_it_was_saved(app, window, tmp_path):
