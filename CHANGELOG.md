@@ -7,7 +7,7 @@ features, a new patch version only fixes bugs. Before 1.0.0 settings and file fo
 between minor versions. The program shows its version in the window title and on the Setup tab, writes it
 into every recording's `.txt` file, and (if allowed on the Setup tab) tells you when a newer one is out.
 
-## 0.1.0 — unreleased
+## 0.1.0 — 2026-12-28
 
 The first release. For Windows (x64), Linux (x64) and Linux on ARM64 (Raspberry Pi 4 / 5 and similar).
 
