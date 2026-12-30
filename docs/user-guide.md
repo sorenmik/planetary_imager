@@ -864,6 +864,7 @@ The planets and the Sun are drawn as they really look at the **Date / time** set
 (the Great Red Spot comes round) and its moons move, with their shadows; Saturn's rings are tilted as on
 that date; the Sun shows today's sunspots once its image has been downloaded. The Moon is the real Moon
 (NASA maps), seen from your site. The object is assumed to be up. **Now** goes back to the real date and time.
+Recordings of the simulator get this date and time too, in their names, their files and their folder.
 
 **Filter**: the filter in front of the simulated camera: none, L, R, G, B, IR or CH4 (methane). With a mono
 camera (*Simulator ASI462MM*, *ASI174MM*, or *Custom* with *Mono* on the Setup tab) this is how a planet is

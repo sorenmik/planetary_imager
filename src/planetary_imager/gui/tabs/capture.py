@@ -884,9 +884,11 @@ class CapturePanel(Panel):
             return
         self.stacker_b.setEnabled(False)
         chosen, out_dir = self.ctx.settings.stacker_path, resolve_out_dir(self.out_dir.text())
+        eng = self.ctx.engine
+        last = eng.last_result.path if eng is not None and eng.last_result is not None else None
 
         def work() -> None:
-            folder, program = stacker.last_night(out_dir), stacker.find(chosen)
+            folder, program = stacker.last_night(out_dir, last), stacker.find(chosen)
             self.win.bridge.post(lambda: self._stacker_found(program, folder, out_dir))
 
         threading.Thread(target=work, name="stacker", daemon=True).start()

@@ -807,17 +807,23 @@ class MainWindow(QMainWindow):
         self.st_clock.setVisible(bool(txt))
 
     def time_correction(self) -> float:
-        """Seconds to add to the recordings' times: the clock's error with the sign turned, when asked for."""
+        """Seconds to add to the recordings' times: the clock's error with the sign turned, when asked for. For the simulated
+        camera, what leads to the simulated date too: the planet has the size and the turn that it has then."""
         c = self.ctx.clock
-        return -c.error_s if self.ctx.settings.clock_correct and c is not None else 0.0
+        return self._simulated_s() - (c.error_s if self.ctx.settings.clock_correct and c is not None else 0.0)
+
+    def _simulated_s(self) -> float:
+        """How far the simulated date is from now, in seconds; 0 with a real camera."""
+        off = self.ctx.sky.time_offset.total_seconds() if self.ctx.sky is not None else 0.0
+        return off if abs(off) > 1.0 else 0.0
 
     def clock_record_info(self) -> dict:
         """The clock's error for the recordings' .txt files."""
-        c = self.ctx.clock
+        c, simulated = self.ctx.clock, {"SimulatedDate": "yes"} if self._simulated_s() else {}
         if c is None:
-            return {"ClockError_s": "not checked"}
+            return {"ClockError_s": "not checked", **simulated}
         when = datetime.fromtimestamp(c.checked_at, timezone.utc).isoformat(timespec="seconds")
-        return {"ClockError_s": f"{c.error_s:+.3f}", "ClockChecked_UTC": when, "ClockServer": c.server}
+        return {**simulated, "ClockError_s": f"{c.error_s:+.3f}", "ClockChecked_UTC": when, "ClockServer": c.server}
 
     # ------------------------------------------------------------------ logging
     def log(self, msg: str) -> None:

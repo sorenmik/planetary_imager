@@ -124,6 +124,10 @@ def test_the_night_of_the_last_recording(tmp_path):
     assert stacker.last_night(tmp_path) == tmp_path
     last = recording("Moon/2026-12-27", "1931")  # the next evening: 18 hours later, on the same date as the night's end
     assert stacker.last_night(tmp_path) == last
+    # with a simulated date the last one can have an earlier name than others
+    assert stacker.last_night(tmp_path, first / "2026-12-26-2110_4-x.ser") == tmp_path
+    assert stacker.last_night(tmp_path, tmp_path / "Jupiter/2026-12-25/2026-12-25-2112_4-x.ser") == tmp_path / "Jupiter/2026-12-25"
+    assert stacker.last_night(tmp_path, tmp_path / "gone.ser") == last
     odd = tmp_path / "Mars" / "2026-12-28" / "2026-19-39-2561_4-Mars.ser"  # (a name without a time: the file's date)
     odd.parent.mkdir()
     odd.write_bytes(b"")

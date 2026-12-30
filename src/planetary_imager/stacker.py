@@ -7,6 +7,7 @@ started as a program of its own, never through a shell: it goes on when this one
 from __future__ import annotations
 
 import logging
+import math
 import os
 import re
 import shutil
@@ -105,22 +106,26 @@ def _newest_first(folder: Path) -> list[Path]:
 
 
 # ------------------------------------------------------------------ what to open
-def last_night(out_dir: Path) -> Path | None:
+def last_night(out_dir: Path, last: Path | None = None) -> Path | None:
     """The smallest folder with all recordings of the last night in it; None: there are none. (It asks the disk: not in the
     window's thread.)
 
     A night can lie in several folders <target>/<date>: it passes 0:00 UTC, has several objects, or the filter is in the target's
-    name. Then it is the target's folder, or the output folder. Planetary Stacker shows the last night in what it opens."""
+    name. Then it is the target's folder, or the output folder. Planetary Stacker shows the last night in what it opens.
+    last: the recording that was made last, when it is known. With a simulated date others can have later names."""
     try:
         days = [d for target in out_dir.iterdir() if target.is_dir() for d in target.iterdir()
                 if DATE.fullmatch(d.name) and d.is_dir()]
     except OSError:  # nothing recorded yet, or the drive is not connected
         return None
     night: set[Path] = set()
+    until = math.inf if last is None or not last.is_file() else _time_of(last) + NIGHT_GAP_S
     began = None  # its first recording, as far as was looked back
     for date in sorted({d.name for d in days}, reverse=True):
         for when, folder in sorted(((_time_of(f), d) for d in days if d.name == date
                                     for ends in ("*.ser", ".recording-*.ser*.part") for f in d.glob(ends)), reverse=True):
+            if when > until:
+                continue
             if began is not None and began - when > NIGHT_GAP_S:
                 return _around(night)
             night.add(folder)

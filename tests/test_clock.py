@@ -3,6 +3,7 @@ import socket
 import struct
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -164,6 +165,16 @@ def test_main_window_warns_and_corrects(tmp_path, monkeypatch, server):
         w.setup.clock_correct.setChecked(True)
         spec = w.capture.record_spec(10, None)
         assert abs(spec.time_correction_s + 3.0) < 0.05 and "corrected" in w.st_clock.text()
+        # the simulator's date is that of its recordings
+        from planetary_imager.hardware.sim.sky import SimSky
+        w.ctx.sky = SimSky("jupiter")
+        w.ctx.sky.set_time(None)
+        assert "SimulatedDate" not in w.capture.record_spec(10, None).extra
+        w.ctx.sky.set_time(datetime.now(timezone.utc) - timedelta(days=100))
+        spec = w.capture.record_spec(10, None)
+        assert abs(spec.time_correction_s + 100 * 86400 + 3.0) < 0.1 and spec.extra["SimulatedDate"] == "yes"
+        assert "ClockError_s" in spec.extra
+        w.ctx.sky = None
         w.setup.clock_check.setChecked(False)  # off: no warning
         assert w.st_clock.isHidden()
     finally:

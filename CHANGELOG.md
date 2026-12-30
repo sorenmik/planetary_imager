@@ -21,6 +21,8 @@ into every recording's `.txt` file, and (if allowed on the Setup tab) tells you 
   the recording it is for.
 - **Auto once on an empty sky** goes on by itself when the object comes into the picture. It used to stay at the highest gain, and the
   object came out white. A recording that is started before that gets a warning.
+- **A simulated date** is the date of the recordings too: in their names, their files and their folder. The planet had the size and the
+  turn of that date, but the recording said today.
 - **Flats and darks** says that Planetary Stacker can use a flat although the image area moved a little during the recording.
 - **The frame log tells when the planet is cut off** (`cut`: at which edges of the frame). Planetary Stacker judges a recording by it.
 
