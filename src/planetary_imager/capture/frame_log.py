@@ -21,12 +21,14 @@ half full) a row keeps its time and place and leaves the measurements empty rath
 from __future__ import annotations
 
 import csv
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 import cv2
 import numpy as np
 
+SAVE_EVERY_S = 1.0
 HEADER = ("frame", "utc", "t_s", "sharpness", "x", "y", "level", "roi_x", "roi_y")
 
 
@@ -63,6 +65,7 @@ class FrameLog:
         self._w = csv.writer(self._f)
         self._w.writerow(HEADER)
         self._t0: float | None = None
+        self._saved_t = time.monotonic()
         self.n = 0
 
     def add(self, ts: float, values: tuple | None, roi) -> None:
@@ -77,6 +80,9 @@ class FrameLog:
             sh, x, y, lv = values
             row += [f"{sh:.6g}", "" if x is None else f"{x:.1f}", "" if y is None else f"{y:.1f}", f"{lv:.1f}"]
         self._w.writerow([*row, roi.x, roi.y])
+        if time.monotonic() - self._saved_t > SAVE_EVERY_S:  # (what is still in the buffer is lost when the program dies)
+            self._saved_t = time.monotonic()
+            self._f.flush()
 
     def abort(self) -> None:
         """Close and delete the file. One that cannot be deleted stays: that is no reason to call a recording failed."""

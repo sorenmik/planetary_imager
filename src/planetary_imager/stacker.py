@@ -27,6 +27,7 @@ PAGE = "https://github.com/sorenmik/planetary_stacker"
 NAME = "planetary-stacker"
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")  # the folder of a day, UTC (capture.naming.capture_dir)
 TIME = re.compile(r"(\d{4}-\d{2}-\d{2}-\d{4})_\d-")  # how a recording's name begins (capture.naming.winjupos_stem)
+UNFINISHED = re.compile(r"\.recording-(\d+)\.ser")  # one that is being made, or was broken off (capture.recording)
 NIGHT_GAP_S = 6 * 3600.0  # a longer break between two recordings: another night (the same in Planetary Stacker)
 
 
@@ -118,7 +119,8 @@ def last_night(out_dir: Path) -> Path | None:
     night: set[Path] = set()
     began = None  # its first recording, as far as was looked back
     for date in sorted({d.name for d in days}, reverse=True):
-        for when, folder in sorted(((_time_of(f), d) for d in days if d.name == date for f in d.glob("*.ser")), reverse=True):
+        for when, folder in sorted(((_time_of(f), d) for d in days if d.name == date
+                                    for ends in ("*.ser", ".recording-*.ser*.part") for f in d.glob(ends)), reverse=True):
             if began is not None and began - when > NIGHT_GAP_S:
                 return _around(night)
             night.add(folder)
@@ -128,6 +130,8 @@ def last_night(out_dir: Path) -> Path | None:
 
 def _time_of(recording: Path) -> float:
     """When it was made, from its name (a copy has another date); else the file's date."""
+    if m := UNFINISHED.match(recording.name):
+        return float(m[1])
     if m := TIME.match(recording.name):
         try:
             return datetime.strptime(m[1], "%Y-%m-%d-%H%M").replace(tzinfo=timezone.utc).timestamp()

@@ -127,6 +127,43 @@ def test_a_finished_file(tmp_path):
     assert not {"Object", "FocalLength_mm", "ImageScale_arcsec_px"} & set(txt)  # (nobody told)
 
 
+def test_what_is_left_when_the_program_dies(tmp_path, monkeypatch):
+    """The settings are there from the first frame on, and the frames' times but for the last second."""
+    monkeypatch.setattr("planetary_imager.capture.frame_log.SAVE_EVERY_S", 0.0)
+    asked = []
+    spec = _spec(tmp_path, segment_s=60.0, telescope="C8", body="jupiter",
+                 setup=lambda *t: asked.append(t) or {"NorthFrom": "calibration", "NorthAtStart_deg": "12.00"})
+    rec = Recording(spec, Camera(), 1)
+    for t in (0, 0.5, 2.0):
+        rec._write_frame(frame(t), False)
+    file = rec._file
+    txt = _txt(file.path.with_suffix(".txt"))
+    assert file.path.with_suffix(".txt").name == ".recording-1766520000.ser.txt"  # (where Planetary Stacker looks for it)
+    assert txt["Unfinished"] == "True" and txt["Exposure_ms"] == "5.0" and txt["offset"] == "8" and txt["Object"] == "jupiter"
+    assert txt["Start_UTC"] == "2025-12-23T20:00:00.000+00:00" and txt["Segment"] == "1" and txt["NorthFrom"] == "calibration"
+    assert not {"Frames", "FPS", "Duration_s", "Mid_UTC", "End_UTC", "Dropped"} & set(txt) and asked == [(T0, T0)]
+    rows = (file.path.parent / ".recording-1766520000.csv.part").read_text(encoding="utf-8").splitlines()
+    assert len(rows) == 4 and rows[3].startswith("3,2025-12-23T20:00:02.000+00:00,2.0000,")
+    last, err = rec._finish_last(file, None)  # it did not die after all: only the finished files stay
+    assert err is None and sorted(p.name for p in last.path.parent.iterdir()) == [
+        f"2025-12-23-2000_0-Jupiter.{e}" for e in ("csv", "ser", "txt")]
+    assert "Unfinished" not in _txt(last.path) and _txt(last.path)["Frames"] == "3"
+    rec = Recording(spec, Camera(), 1)
+    rec._write_frame(frame(100), False)
+    rec._file.abort()
+    assert len(list(last.path.parent.iterdir())) == 3
+
+
+def test_settings_that_cannot_be_written_at_the_start_do_not_stop_it(tmp_path, monkeypatch):
+    def full(*_a):
+        raise OSError(28, "No space left on device")
+    rec = Recording(_spec(tmp_path), Camera(), 1)
+    monkeypatch.setattr("planetary_imager.capture.recording.write_sidecar", full)
+    rec._write_frame(frame(0), False)
+    monkeypatch.undo()
+    assert rec._finish_last(rec._file, None)[1] is None
+
+
 def test_the_image_scale_counts_the_binning(tmp_path):
     spec, f = _spec(tmp_path, focal_mm=6250.0, body="jupiter"), frame(0, roi=Roi(8, 4, 60, 40, 2))
     file = RecordingFile(spec, Camera(), f, f.data, f.timestamp, f.timestamp)
@@ -203,7 +240,9 @@ def test_each_file_is_asked_about_with_its_own_times(tmp_path):
     rec = _recording(_spec(tmp_path, segment_s=1.0, setup=setup, time_correction_s=-30.0), times=(0, 0.4, 0.8, 1.2, 1.6))
     rec.end()
     res = rec.write()
-    assert asked == [(0, 0.8), (1.2, 1.6)] and [_txt(p)["NorthAtStart_deg"] for p in res.segments] == ["1", "2"]
+    # (at the start of each file too: see what_is_left_when_the_program_dies)
+    assert asked == [(0, 0), (0, 0.8), (1.2, 1.2), (1.2, 1.6)]
+    assert [_txt(p)["NorthAtStart_deg"] for p in res.segments] == ["2", "4"]
 
 
 def test_a_recording_cut_into_files(tmp_path):

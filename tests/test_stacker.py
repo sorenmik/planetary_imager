@@ -130,6 +130,19 @@ def test_the_night_of_the_last_recording(tmp_path):
     assert stacker.last_night(tmp_path) == odd.parent
 
 
+def test_a_recording_that_was_broken_off_counts_too(tmp_path):
+    """It has no name yet, but the second it began in."""
+    folder = tmp_path / "Mars" / "2026-12-26"
+    folder.mkdir(parents=True)
+    (folder / ".recording-1798322400.csv.part").write_bytes(b"")  # (22:00 UTC)
+    (folder / ".recording-1798322400.ser.part").write_bytes(b"")
+    assert stacker.last_night(tmp_path) == folder
+    other = tmp_path / "Moon" / "2026-12-26" / "2026-12-26-2330_4-Moon.ser"
+    other.parent.mkdir(parents=True)
+    other.write_bytes(b"")
+    assert stacker.last_night(tmp_path) == tmp_path
+
+
 def test_the_filter_in_the_targets_name(tmp_path):
     for k, name in enumerate(("jup_R", "jup_G", "jup_B")):
         f = tmp_path / name / "2026-12-26" / f"2026-12-26-211{k}_4-{name}.ser"

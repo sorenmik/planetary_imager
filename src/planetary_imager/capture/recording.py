@@ -28,6 +28,8 @@ from .naming import capture_dir, unique, winjupos_stem, write_sidecar
 
 log = logging.getLogger(__name__)
 
+# lines of the .txt that nobody knows while it is still recording
+KNOWN_LATER = ("Frames", "Dropped", "Duration_s", "FPS", "Mid_UTC", "End_UTC", "ROIMoves", "TurnedOver_s", "FrameLog")
 RENAME_WAITS_S = (0.2, 0.5, 1.0, 2.0)  # a virus scanner or a sync program may hold a new file for a moment
 
 
@@ -188,6 +190,8 @@ class Recording:
             self._file = RecordingFile(self.spec, self.camera, f, data, ts, self._start)
             if not self._written and self.before_s:
                 self._file.settings["LookBack_s"] = f"{self.before_s:.2f}"
+            self._file.begin(self._asked(self.spec.setup, f.timestamp, f.timestamp),
+                             len(self.saved) + 1 if self.spec.segment_s else None)
         at = f.roi.x, f.roi.y
         if self._taken is None:
             self._taken = Taken(f.roi, f.exposure_us, f.gain, 16 if data.dtype == np.uint16 else 8, data.ndim == 3)
@@ -240,14 +244,16 @@ class Recording:
 
     def _add_measured(self, file: RecordingFile) -> None:
         spec, by_clock = self.spec, self.spec.time_correction_s
-        for ask, args in ((spec.setup, (file.first - by_clock, file.last - by_clock)),
-                          (spec.measured, (self.first_t, file.frames))):
-            if ask is None:
-                continue
-            try:
-                file.settings |= ask(*args)
-            except Exception:  # noqa: BLE001 (a line in the .txt is never worth losing the recording)
-                log.exception("lines for the .txt")
+        file.settings |= self._asked(spec.setup, file.first - by_clock, file.last - by_clock)
+        file.settings |= self._asked(spec.measured, self.first_t, file.frames)
+
+    @staticmethod
+    def _asked(ask: Callable[..., dict] | None, *args) -> dict:
+        try:
+            return ask(*args) if ask is not None else {}
+        except Exception:  # noqa: BLE001 (a line in the .txt is never worth losing the recording)
+            log.exception("lines for the .txt")
+            return {}
 
     def _summary(self, last: RecordResult | None, err: str | None) -> RecordResult:
         """The whole recording; last: its last file, if it could be finished."""
@@ -285,6 +291,7 @@ class RecordingFile:
         self._ser = SerWriter(self.path, data.shape[1], data.shape[0], "BGR" if data.ndim == 3 else (f.bayer or "MONO"),
                               16 if data.dtype == np.uint16 else 8, observer=spec.observer,
                               instrument=camera.info.name, telescope=spec.telescope)
+        self._early = self.path.with_suffix(".txt")  # see begin()
         self._log: FrameLog | None = None
         if spec.frame_log:
             try:
@@ -294,6 +301,15 @@ class RecordingFile:
                 with contextlib.suppress(OSError):
                     self._ser.abort()
                 raise
+
+    def begin(self, lines: dict, segment: int | None = None) -> None:
+        """Write what is known at the start beside it (.recording-….ser.txt): when the program dies before `finish`, this is all
+        that tells how the frames were taken. lines: more of them; segment: its number in the capture."""
+        try:
+            info = {k: v for k, v in (self._info(segment) | lines).items() if k not in KNOWN_LATER}
+            write_sidecar(self._early, info | {"Unfinished": True})
+        except Exception:  # noqa: BLE001 (never worth losing the recording: if that has the same trouble, it is told then)
+            log.warning("the settings at the start of %s", self.path, exc_info=True)
 
     def write(self, f: Frame, data: np.ndarray, ts: float, measure: bool = True) -> None:
         self._ser.write(data, ts)
@@ -312,6 +328,8 @@ class RecordingFile:
 
     def abort(self) -> None:
         """Close and delete it."""
+        with contextlib.suppress(OSError):
+            self._early.unlink(missing_ok=True)
         self._ser.abort()
         if self._log is not None:
             self._log.abort()
@@ -327,7 +345,9 @@ class RecordingFile:
         problem = self._rename()
         err = err or problem
         self._finish_log()
-        self._write_txt(self._info(segment), quiet=err is not None)
+        if self._write_txt(self._info(segment), quiet=err is not None) and self._early != self.path.with_suffix(".txt"):
+            with contextlib.suppress(OSError):
+                self._early.unlink(missing_ok=True)
         dur = max(1e-6, self.last - self.first)
         return RecordResult(self.path, self.frames, self.lost, dur, _fps(self.frames, dur), error=err)
 
@@ -384,15 +404,17 @@ class RecordingFile:
         self.controls = {k: info[k] for k in ("offset", "wb_r", "wb_b") if k in info}
         return info
 
-    def _write_txt(self, info: dict, quiet: bool) -> None:
-        """quiet: the recording has a fault that is told anyway."""
+    def _write_txt(self, info: dict, quiet: bool) -> bool:
+        """Was it written? quiet: the recording has a fault that is told anyway."""
         try:
             write_sidecar(self.path.with_suffix(".txt"), info)
+            return True
         except OSError as e:
             log.exception("sidecar")
             if not quiet:
                 tell(f"The recording {self.path.name} is fine, but its .txt file (the settings it was made with) could "
                      f"not be saved: {e}")
+            return False
 
 
 def _fps(frames: int, seconds: float) -> float:

@@ -903,7 +903,7 @@ flowchart LR
 * After the frames comes a trailer with one int64 UTC timestamp per frame, in .NET ticks (100 ns since
   0001-01-01). The frame count in the header is brought up to date once a second while recording
   (`HEADER_EVERY_S`) and when the file is closed, so a file the program never closed (a crash, a power cut)
-  can still be read, only without the frame times.
+  can still be read, only without the frame times. Those are in the frame log then.
 * The file is written unbuffered. When a write fails (a full disk), `close()` cuts off the half frame and
   writes the header first: that needs no new space, so the whole frames before it are kept.
 * The *LittleEndian* field is written as `0` with little-endian data. This is what FireCapture, SharpCap
@@ -1212,6 +1212,11 @@ frame was saved, no file is left behind. A finished file that another program ho
 scanner, a sync folder) is renamed again after `RENAME_WAITS_S`; if that never works it keeps its
 `.recording-….ser.part` name and the error says so. A ROI move the camera refuses is logged, and the
 recording goes on.
+
+**When the program dies** while it records, three files are left: `.recording-….ser.part` with the frames, `.recording-….csv.part`
+with their times (saved once a second, `SAVE_EVERY_S`; the longest row took 0.23 ms with it and 0.20 ms without) and
+`.recording-….ser.txt` with the settings, which `RecordingFile.begin` writes at the first frame, with the line `Unfinished=True`. Planetary
+Stacker finds them under these names. A file that is finished gets the usual `.txt` and this one is deleted.
 
 **Cutting a capture into files** (`RecordSpec.segment_s`, the Sequence tab's *Files*). The acquisition
 thread marks the first frame at or past `segment_s` after the current file's first frame (not the capture's last one,

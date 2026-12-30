@@ -1042,7 +1042,7 @@ the complete log, `app.log`.
 | "Planetary Stacker ended at once" / "could not be started" | The program file is not (or no longer) the right one: choose it with **…** beside *Open in Planetary Stacker* (Capture tab). |
 | The mosaic stops: "tile … could not be recorded" | The Output folder (Capture tab) cannot be written to, or its disk is full. |
 | "Refused a relative GoTo" / "the picture moved … of what the mount was told" | The mount's clutches are tight, and focal length, Barlow and pixel size are right (Setup tab); then calibrate again. |
-| A file named `.recording-….ser.part` | A recording that was cut short (the program or the computer stopped), or that another program held open. Rename it to end in `.ser`: the frames can be read, but may lack their times. |
+| A file named `.recording-….ser.part` | A recording that was cut short (the program or the computer stopped), or that another program held open. Planetary Stacker opens it as it is, with the `.txt` and `.csv.part` file of the same name. For other programs, rename it to end in `.ser`: the frames can be read, but lack their times. |
 | "… is cut off at the … edge", "… has left the picture" | The planet has drifted, or wind or a cable moved the telescope: bring it back, and take a larger region of interest, *Move ROI to follow planet* (Capture tab) or lock-on. "Not seen any more" can also be clouds. |
 | Frames dropped while recording | The disk is too slow: watch the queue % in the status bar; use a smaller ROI or 8 bit. |
 | "The spot was not found again after the GoTo" | The GoTo went too far or not far enough: measure the image scale (Setup → Image scale → Measure). Then click again. |
