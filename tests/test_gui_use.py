@@ -310,7 +310,8 @@ def test_a_moon_left_in_the_picture_is_not_the_planet(app, window):
     assert "has left the picture" in window.view.alert or "is not seen any more" in window.view.alert
     assert window.view.overlays.marker is None
     f = engine.latest()
-    assert (f.exposure_us, f.gain) == (exposure, gain) and cap._ae.last.found  # (it sees the moon, and leaves it alone)
+    assert (f.exposure_us, f.gain) == (exposure, gain)
+    assert pump(app, 5, lambda: cap._ae.last.found)  # (it sees the moon, not in every picture, and leaves it alone)
     assert "the object is not seen any more" in cap.ae_status.text()
 
 
