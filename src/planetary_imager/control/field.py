@@ -105,12 +105,13 @@ class Orientation:
 
     px_to_sky: np.ndarray  # image px -> sky (east, north); its scale does not matter
     source: str  # "plate solve" (the Moon's) | "calibration" (lock-on) | "by hand" | "assumed" (nobody told)
-    t: float  # when (UTC seconds, the computer's clock)
+    t: float  # when (UTC seconds, the computer's clock); 0: ever since the mount was connected
 
 
 def north_lines(o: Orientation, sky: SkyAngle | None, first: float, last: float) -> dict[str, str]:
     """Where north was in a recorded file, for its .txt; first, last: the times of its first and last frame (the
-    computer's clock). NorthAtEnd_deg is left out when nobody knows whether the sky turned meanwhile."""
+    computer's clock). NorthAtEnd_deg is left out when nobody knows whether the sky turned meanwhile. TurnedOver_s: a
+    meridian flip came so many seconds after the first frame."""
     lines = {} if sky is None else {"MountType": sky.mount_type}
     lines |= {"NorthFrom": o.source, "Mirrored": str(is_mirrored(o.px_to_sky))}
     then, at_first, at_last = (sky.at(t) if sky is not None else None for t in (o.t, first, last))
@@ -123,6 +124,9 @@ def north_lines(o: Orientation, sky: SkyAngle | None, first: float, last: float)
     lines["NorthAtStart_deg"] = north(at_first - then if known else 0.0)
     if known or sky is not None and sky.mount_type == "eq":  # (its camera turns with the sky, whatever it answers)
         lines["NorthAtEnd_deg"] = north(at_last - then if known else 0.0)
+    turned = sky.turned_over(first, last) if sky is not None else None
+    if turned is not None:
+        lines["TurnedOver_s"] = f"{turned - first:.1f}"
     return lines
 
 
@@ -149,6 +153,8 @@ class SkyAngle:
         self.dec_deg: float | None = None
         self.latitude_used: float | None = None
         self._read_t = 0.0  # when these were read (time.time())
+        #: equatorial: (since when, UTC seconds; the angle), a new one each time the telescope was found on the other side
+        self._sides: list[tuple[float, float]] = []
         #: turning in azimuth moves the telescope this much less on the sky (alt-az; the last known)
         self.cos_alt = 1.0
 
@@ -164,11 +170,22 @@ class SkyAngle:
         return self._within(self.max_age_s)
 
     def at(self, t: float) -> float | None:
-        """The angle at another time (UTC seconds, the computer's clock), the telescope following the object it is on now."""
+        """The angle at another time (UTC seconds, the computer's clock), the telescope following the object it is on now.
+        Equatorial: on the side of the pier where it was then, as far as it was asked (before that: where it was first)."""
         now = self.read()
-        if now is None or self.mount_type == "eq":
-            return now
+        if now is None:
+            return None
+        if self.mount_type == "eq":
+            sides = self._sides
+            return next((angle for since, angle in reversed(sides) if since <= t), sides[0][1]) if sides else now
         return parallactic_angle(self.hour_angle_h + (t - self._read_t) * SIDEREAL / 3600, self.dec_deg, self.latitude_used)
+
+    def turned_over(self, first: float, last: float) -> float | None:
+        """When the telescope went to the other side of the pier between these two times (a meridian flip); None: it did not,
+        or the mount does not tell."""
+        if self.mount_type != "eq":
+            return None
+        return next((since for since, _ in self._sides[1:] if first < since <= last), None)
 
     def refresh(self) -> None:
         """Ask again if the answers are getting old (for a background thread)."""
@@ -194,7 +211,10 @@ class SkyAngle:
             self.pier_side = side
             if side is not None:
                 self.meridian = None
-                return 180.0 if side == "W" else 0.0
+                angle = 180.0 if side == "W" else 0.0
+                if not self._sides or self._sides[-1][1] != angle:
+                    self._sides = [*self._sides, (time.time(), angle)]  # (a new list: others read it meanwhile)
+                return angle
             self.meridian = self._meridian()
             return None
         self.pier_side = self.meridian = None

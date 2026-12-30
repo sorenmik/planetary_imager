@@ -106,6 +106,28 @@ def test_where_north_was_in_a_file():
     assert "NorthAtStart_deg" in lines and not {"NorthAtEnd_deg", "MountType"} & set(lines)
 
 
+def test_a_meridian_flip_during_a_recording(monkeypatch):
+    """Both ends had the angle after the flip: a stacking program could not know that half the frames are upside down."""
+    from planetary_imager.control import field
+
+    clock = SimpleNamespace(now=1000.0)
+    monkeypatch.setattr(field, "time", SimpleNamespace(time=lambda: clock.now, monotonic=lambda: clock.now))
+    m = SimpleNamespace(side="E", get_pier_side=lambda: m.side)
+    sky = SkyAngle(m, "eq")
+    for clock.now, m.side in ((1000.0, "E"), (1100.0, "E"), (1160.0, "W"), (1300.0, "W")):
+        sky.read()
+    assert [sky.at(t) for t in (0.0, 1100.0, 1159.0, 1160.0, 1300.0)] == [0.0, 0.0, 0.0, 180.0, 180.0]
+    up, down = np.diag([-1.0, -1.0]), np.diag([1.0, 1.0])  # north is up on the picture before it, and down after it
+    for t, how in ((1300.0, down), (0.0, up)):
+        lines = north_lines(Orientation(how, "calibration", t), sky, 1100.0, 1250.0)
+        assert (lines["NorthAtStart_deg"], lines["NorthAtEnd_deg"], lines["TurnedOver_s"]) == ("0.00", "180.00", "60.0")
+    for first, last in ((1000.0, 1159.0), (1161.0, 1300.0)):  # before it, and after it
+        lines = north_lines(Orientation(down, "calibration", 1300.0), sky, first, last)
+        assert lines["NorthAtStart_deg"] == lines["NorthAtEnd_deg"] and "TurnedOver_s" not in lines
+    m.side = None  # (a mount that does not tell)
+    assert SkyAngle(m, "eq").turned_over(0.0, 2000.0) is None
+
+
 def test_onstep_reports_time_site_and_pier_side():
     sky = SimSky("jupiter", seed=1)
     srv = FakeOnStepServer(SimMount(sky)).start()

@@ -1246,6 +1246,25 @@ def test_stop_button_stops_a_calibration(app, window, with_mount):
     assert "Calibration failed: stopped" in window.logbox.toPlainText()
 
 
+def test_a_flip_during_a_recording_is_told_and_written_down(app, window, with_mount, monkeypatch, tmp_path):
+    sounds = []
+    monkeypatch.setattr(window, "end_sound", lambda: sounds.append(1))
+    window.ctx.sky_angle.max_age_s = 0.0
+    window.sequence.frames.setValue(0)
+    window.sequence.seconds.setValue(5.0)
+    window.sequence.start()
+    assert pump(app, 10, lambda: window.ctx.engine.recording)
+    pump(app, 1.5)
+    assert "turned over" not in window.logbox.toPlainText()
+    window.ctx.sky.flip()
+    assert pump(app, 10, lambda: "The telescope has turned over" in window.logbox.toPlainText()) and sounds
+    assert pump(app, 20, lambda: list((tmp_path / "out").rglob("*.txt")))
+    assert window.logbox.toPlainText().count("The telescope has turned over") == 1  # (once is enough)
+    lines = dict(x.split("=", 1) for x in next((tmp_path / "out").rglob("*.txt")).read_text("utf-8").splitlines() if "=" in x)
+    assert 0.5 < float(lines["TurnedOver_s"]) < 5.0
+    assert abs(float(lines["NorthAtEnd_deg"]) - float(lines["NorthAtStart_deg"])) == 180.0
+
+
 def test_a_flip_teaches_what_the_mount_does_with_dec(app, window, with_mount):
     """A mount of which it is not known whether its north stays north: asked for a new calibration once, never again."""
     from planetary_imager.control.guiding import Calibration

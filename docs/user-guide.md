@@ -1002,6 +1002,7 @@ afterwards:
 | `Object` | the object picked in the toolbar (`jupiter`), beside the name you gave it (`Target`). Not for *Generic* |
 | `ImageScale_arcsec_px` | arcseconds per pixel of the file, from `PixelSize_um`, `Binning` and `FocalLength_mm`. It is as good as the focal length on the Setup tab: measure that once |
 | `NorthAtStart_deg`, `NorthAtEnd_deg` | where celestial north is on the picture in the first and the last frame, in degrees clockwise from up. On an alt-az mount the picture turns meanwhile. The second one is missing when the program cannot know how far: no mount connected, or an alt-az mount that does not tell its time |
+| `TurnedOver_s` | only after a meridian flip during the recording: how many seconds after the first frame the telescope turned over. The picture is upside down from then on. The program warns when it happens, if the mount tells its side of the pier: stop, and start a new recording |
 | `Mirrored` | `True`: the picture is mirrored, as with a star diagonal |
 | `NorthFrom` | how that is known: `plate solve` (the Moon's labels), `calibration` (lock-on, Mount tab), `by hand` (Setup tab), or `assumed`: nobody told, so do not rely on it. Calibrate lock-on once to have it right |
 | `MountType` | `eq` or `altaz`, when a mount is connected |

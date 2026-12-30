@@ -1450,7 +1450,9 @@ alt-az mode refuse it (`nexstar.py`): the command sets one axis to a fixed speed
 `SkyAngle` reads how the sky is turned against the camera, in degrees:
 
 * **Equatorial**: 0, or 180 on the west side of the pier (`:Gm#`). Only a meridian flip changes it.
-  Nothing (`None`) when the mount does not say on which side it is.
+  Nothing (`None`) when the mount does not say on which side it is. It keeps when the telescope was found on the other side,
+  so `at` knows the angle of a recording's first frame when it is asked after the last one, and `turned_over` tells of a flip
+  in between: the window warns, and the `.txt` gets `TurnedOver_s`.
 * **Alt-az**: the parallactic angle q (the position angle of the zenith seen from the object), from the
   mount's sidereal time, RA/Dec and latitude: `tan q = sin H / (tan φ cos δ − sin δ cos H)`. The latitude
   setting is used when the mount does not report one. The field turns at 15°/h × cos φ cos A / cos h,

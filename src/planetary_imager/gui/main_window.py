@@ -501,6 +501,7 @@ class MainWindow(QMainWindow):
         self.stack_meter = StackMeter()
         self._meter_key: float | None = None  # the recording it measures (its start)
         self._orientation: Orientation | None = None  # how the sky lies on the picture (note_orientation)
+        self._flip_told: float | None = None  # the meridian flip during a recording that was told last
         self._meter_t = 0.0
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._frame_tick)
@@ -1610,6 +1611,8 @@ class MainWindow(QMainWindow):
                      f"{val.drift:+.2f}°/month ({val.source}).")
             self.object_view_changed()
 
+    _by_hand: tuple[tuple[float, bool], float] | None = None  # north as it was set by hand, and since when
+
     def orientation(self) -> Orientation:
         """How the sky lies on the picture (px_to_sky: unit scale): the Moon's plate solve, else the lock-on calibration
         turned with the sky since, else the Setup tab's angle and mirror."""
@@ -1627,8 +1630,12 @@ class MainWindow(QMainWindow):
         if m is not None:
             return Orientation(conformal(m, 1.0), "calibration", time.time())
         s = self.ctx.settings
-        return Orientation(manual_px_to_sky(s.view_north_angle, s.view_mirrored),
-                           "by hand" if s.view_north_angle or s.view_mirrored else "assumed", time.time())
+        hand = s.view_north_angle, s.view_mirrored
+        if self._by_hand is None or self._by_hand[0] != hand:
+            self._by_hand = hand, time.time() if self._by_hand is not None else 0.0
+        # (equatorial: it was right when it was set, and a meridian flip since then has turned the picture)
+        return Orientation(manual_px_to_sky(*hand), "by hand" if any(hand) else "assumed",
+                           self._by_hand[1] if s.mount_type == "eq" else time.time())
 
     def sky_orientation(self):
         """(unit-scale image px -> sky (east, north), where that comes from, set by hand?), see orientation."""
@@ -2108,6 +2115,15 @@ class MainWindow(QMainWindow):
             col, state = QColor(255, 80, 70), "lost: holding the last position"
         ov.add_legend("dot", col, f"Surface lock on the whole frame: match {state} ({r:.2f})")
 
+    def _watch_flip(self) -> None:
+        """Say when the telescope turns over during a recording."""
+        sky, start = self.ctx.sky_angle, self.ctx.engine.record_status().get("start")
+        when = sky.turned_over(start, time.time()) if sky is not None and start is not None else None
+        if when is not None and when != self._flip_told:
+            self._flip_told = when
+            self.warn("The telescope has turned over to the other side of the pier (meridian flip): from now on the picture "
+                      "is upside down. Stop, and start a new recording")
+
     def _slow_tick(self) -> None:
         ctx = self.ctx
         try:
@@ -2116,6 +2132,7 @@ class MainWindow(QMainWindow):
             self.view.arcsec_per_px = None
         if ctx.engine is not None and ctx.engine.recording:
             self.note_orientation()
+            self._watch_flip()
         self._show_update_bar()
         self._maybe_update_grs()
         self._maybe_check_clock()
