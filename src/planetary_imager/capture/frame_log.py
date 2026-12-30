@@ -2,7 +2,7 @@
 
 ``2026-12-21-2112_4-Jupiter.csv`` beside ``2026-12-21-2112_4-Jupiter.ser``, one row per frame in the same order:
 
-    frame,utc,t_s,sharpness,x,y,level,roi_x,roi_y
+    frame,utc,t_s,sharpness,x,y,level,roi_x,roi_y,cut
 
 * ``frame``: 1-based, as stacking programs number them;
 * ``utc``: the frame's time as written into the SER file; ``t_s``: seconds since the first frame;
@@ -12,7 +12,9 @@
 * ``x``, ``y``: the planet's centre in the frame, pixels (empty when no disk was found);
 * ``level``: mean brightness of the box (ADU): drops when cloud passes;
 * ``roi_x``, ``roi_y``: where the frame's top left corner was on the sensor (binned pixels). It moves when the
-  image area follows the planet: hot pixels and dust stay on the sensor, so this tells where they are in each frame.
+  image area follows the planet: hot pixels and dust stay on the sensor, so this tells where they are in each frame;
+* ``cut``: ``no`` when the whole planet is in the frame, else the edges that cut it off (``left``, ``left+top``). Empty when no
+  disk was found: with a ``sharpness`` in the same row the planet was not seen, without one nobody looked.
 
 It shows how the seeing went through the capture without opening the video, and lets a later tool pick its
 best part. The values are worked out in the writer thread; when it falls behind (the write buffer more than
@@ -28,8 +30,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .planet_watch import sides_cut
+
 SAVE_EVERY_S = 1.0
-HEADER = ("frame", "utc", "t_s", "sharpness", "x", "y", "level", "roi_x", "roi_y")
+HEADER = ("frame", "utc", "t_s", "sharpness", "x", "y", "level", "roi_x", "roi_y", "cut")
 
 
 def frame_values(data: np.ndarray, meta: dict, roi) -> tuple[float, float | None, float | None, float]:
@@ -56,6 +60,15 @@ def frame_values(data: np.ndarray, meta: dict, roi) -> tuple[float, float | None
     return float(lap.var()) / (mu * mu), x, y, mu
 
 
+def cut_text(meta: dict, roi) -> str:
+    """At which edges of the recorded frame the planet is cut off, "no" when it is whole, "" when none was found."""
+    if "disk_box" not in meta:
+        return ""
+    # (disk_cut: at the edges of what the camera read. A crop can cut it off, too)
+    sides = dict.fromkeys([*meta.get("disk_cut", ()), *sides_cut(meta["disk_box"], (roi.x, roi.y, roi.w, roi.h), -0.5)])
+    return "+".join(sides) or "no"
+
+
 class FrameLog:
     """Rows written as frames are written to the SER file; renamed with it."""
 
@@ -68,7 +81,7 @@ class FrameLog:
         self._saved_t = time.monotonic()
         self.n = 0
 
-    def add(self, ts: float, values: tuple | None, roi) -> None:
+    def add(self, ts: float, values: tuple | None, roi, cut: str = "") -> None:
         if self._t0 is None:
             self._t0 = ts
         self.n += 1
@@ -79,7 +92,7 @@ class FrameLog:
         else:
             sh, x, y, lv = values
             row += [f"{sh:.6g}", "" if x is None else f"{x:.1f}", "" if y is None else f"{y:.1f}", f"{lv:.1f}"]
-        self._w.writerow([*row, roi.x, roi.y])
+        self._w.writerow([*row, roi.x, roi.y, cut])
         if time.monotonic() - self._saved_t > SAVE_EVERY_S:  # (what is still in the buffer is lost when the program dies)
             self._saved_t = time.monotonic()
             self._f.flush()

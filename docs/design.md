@@ -1254,8 +1254,8 @@ ended at once, with nothing from after Record. `RecordResult.before_s` and the `
 **Frame log** (`capture/frame_log.py`, `RecordSpec.frame_log`). The writer thread writes a `.csv.part` beside
 each `.ser.part` and renames it with the SER file: per frame its number, time (as written to the SER file),
 seconds from the first frame, sharpness (variance of the Laplacian over the mean squared, on a half-size copy
-of the planet's box, or of the whole frame without a disk), the disk's centre, the box's mean level and the
-ROI's corner on the sensor. When the write queue is more than half full the row keeps its time and place and leaves the measurements empty, so the log
+of the planet's box, or of the whole frame without a disk), the disk's centre, the box's mean level, the
+ROI's corner on the sensor and at which edges the planet is cut off (`cut_text`: of what the camera read, or of the crop). When the write queue is more than half full the row keeps its time and place and leaves the measurements empty, so the log
 never slows the recording. The `.txt` names it (`FrameLog`).
 
 **Stack S/N** (`imaging/stack_meter.py`). While recording, the main window measures the preview frame (at most 10 a

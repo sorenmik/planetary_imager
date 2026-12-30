@@ -23,7 +23,7 @@ from ..hardware.camera import Camera, Frame, Roi
 from ..imaging.debayer import debayer
 from ..imaging.ser import SerWriter
 from ..notices import tell
-from .frame_log import FrameLog, frame_values
+from .frame_log import FrameLog, cut_text, frame_values
 from .naming import capture_dir, unique, winjupos_stem, write_sidecar
 
 log = logging.getLogger(__name__)
@@ -321,13 +321,14 @@ class RecordingFile:
     def write(self, f: Frame, data: np.ndarray, ts: float, measure: bool = True) -> None:
         self._ser.write(data, ts)
         if self._log is not None:
-            values = None
-            if measure:
-                try:
+            values, cut = None, ""
+            try:
+                cut = cut_text(f.meta, f.roi)
+                if measure:
                     values = frame_values(f.data, f.meta, f.roi)
-                except Exception:  # noqa: BLE001 (a log row is never worth losing the recording)
-                    log.debug("frame values", exc_info=True)
-            self._log.add(ts, values, f.roi)
+            except Exception:  # noqa: BLE001 (a log row is never worth losing the recording)
+                log.debug("frame values", exc_info=True)
+            self._log.add(ts, values, f.roi, cut)
         self.last = ts
         self.frames += 1
         if (f.roi.x, f.roi.y) != self._at:

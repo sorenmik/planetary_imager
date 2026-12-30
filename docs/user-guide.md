@@ -539,7 +539,8 @@ waiting. The Moon mosaic does not wait. The `.txt` file has the limit and the se
 **Frame log (.csv) beside each file** (on by default): one row per frame, in the order of the SER file,
 with its time (`utc`, and `t_s` from the first frame), its `sharpness` (high when the seeing was steady;
 compare it within one file only), the planet's position `x`, `y` in the frame, the brightness
-`level`, and where the image area was on the sensor (`roi_x`, `roi_y`: its top left corner). Open it in a spreadsheet to see how the seeing went through the capture, or to find its best
+`level`, where the image area was on the sensor (`roi_x`, `roi_y`: its top left corner), and whether the whole planet was in
+the frame: `cut` is `no`, or the edges that cut it off (`left`, `left+top`). It is empty when no planet was found. Open it in a spreadsheet to see how the seeing went through the capture, or to find its best
 stretch, without opening the video. If the computer falls behind while recording, a row keeps its time and place and
 leaves the measurements empty rather than slow the recording down.
 

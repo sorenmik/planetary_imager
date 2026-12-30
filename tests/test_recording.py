@@ -185,6 +185,27 @@ def test_the_frame_log_tells_where_the_image_area_was(tmp_path):
     assert _txt(res.path)["ROIMoves"] == "1"
 
 
+def test_the_frame_log_tells_when_the_planet_is_cut_off(tmp_path, monkeypatch):
+    from planetary_imager.capture.frame_log import cut_text
+
+    rec = Recording(_spec(tmp_path), Camera(), 1)
+    rec.begin()
+    seen = [{"object": (38, 24), "disk_r": 8, "disk_box": (30, 16, 16, 16), "disk_cut": []},  # whole
+            {"object": (12, 10), "disk_r": 8, "disk_box": (8, 4, 12, 14), "disk_cut": ["left", "top"]}, {}, {"object": (1, 1), "disk_box": 5}]
+    for i, meta in enumerate(seen):
+        f = frame(i, roi=Roi(8, 4, 60, 40, 1))
+        f.meta.update(meta)
+        rec.take(f)
+    rec.end()
+    res = rec.write()
+    with open(res.path.with_suffix(".csv"), encoding="utf-8", newline="") as f:
+        assert [r["cut"] for r in csv.DictReader(f)] == ["no", "left+top", "", ""]  # (the last: damaged, and still recorded)
+    assert res.frames == 4 and res.error is None
+    # whole on the sensor, but the crop is too small for it
+    assert cut_text({"disk_box": (30, 16, 16, 16), "disk_cut": []}, Roi(20, 10, 20, 40, 1)) == "right"
+    assert cut_text({"disk_box": (30, 16, 16, 16), "disk_cut": []}, Roi(30, 16, 16, 16, 1)) == "no"
+
+
 def test_a_mono_file_of_16_bits_without_frame_log(tmp_path):
     r = _file(tmp_path, bayer=None, dtype=np.uint16, frame_log=False).finish()
     txt = _txt(r.path)
