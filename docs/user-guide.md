@@ -812,8 +812,9 @@ to follow planet*, which is on at first. That is good for planets, and wrong her
    [Mount tab](#9-mount-lock-on-and-click-to-centre). Then the telescope follows the object, and the image area stays where
    it is.
 
-If the area did move during the last recording, the tab says so, with how many times. The recording is fine for stacking,
-but no flat or dark fits it. The `.txt` file beside each recording has the number too (`ROIMoves`).
+If the area did move during the last recording, the tab says so, with how many times. The recording is fine for stacking.
+Planetary Stacker can still use a flat or a dark for it, as long as the area moved by less than a tenth of its size: the
+`.csv` file tells where it was in each frame. Other programs cannot. The `.txt` file has the number too (`ROIMoves`).
 
 ### Record them
 

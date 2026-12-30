@@ -108,8 +108,8 @@ class FlatsPanel(Panel):
         self.stop_b.clicked.connect(self.stop)
         self.made_for.currentIndexChanged.connect(lambda _: self.on_tick())
         self.frames.valueChanged.connect(lambda _: self.on_tick())
-        tip(self.still, "The dust stays in one place on the sensor. A flat or a dark therefore only fits a recording whose "
-                        "pictures all come from the same part of the sensor. This turns off 'Software stabilise' and 'Move ROI "
+        tip(self.still, "The dust stays in one place on the sensor. A flat or a dark therefore fits best when all pictures of "
+                        "a recording come from the same part of the sensor. This turns off 'Software stabilise' and 'Move ROI "
                         "to follow planet' (Capture tab); untick it to have them back.")
         tip(self.made_for, "What the flat or dark has to fit. The last recording: the same part of the sensor, bit depth, gain "
                            "and white balance, and for a dark the same exposure, also when you have changed them since. The "
@@ -150,8 +150,8 @@ class FlatsPanel(Panel):
         else:
             what = " and ".join(f"<i>{n}</i>" for n, b in (("Software stabilise", cap.crop), ("Move ROI to follow planet",
                                                                                             cap.keeper)) if b.isChecked())
-            txt = (f"{what} (Capture tab) can move it while you record. Good for planets, but no flat or dark fits such a "
-                   f"recording. {lock}")
+            txt = (f"{what} (Capture tab) can move it while you record. Good for planets, but most stacking programs "
+                   f"cannot use a flat or dark then. Planetary Stacker can, if it moves only a little. {lock}")
         self._put(self.still_why, txt)
 
     # ------------------------------------------------------------------ what it is made for
@@ -185,8 +185,9 @@ class FlatsPanel(Panel):
         else:
             txt = (f"<b>{html.escape(name)}</b>: " if name else "") + taken_text(like) + "."
             if like.moves:
-                txt += (f"<br><span style='color:{theme.ORANGE}'>⚠ Its image area moved on the sensor ({like.moves} times), so no "
-                        "flat or dark fits it. Tick the box above and record the object again.</span>")
+                txt += (f"<br><span style='color:{theme.ORANGE}'>⚠ Its image area moved on the sensor ({like.moves} times). Planetary "
+                        "Stacker can still use a flat or dark, if it moved by less than a tenth of its size. Other programs cannot: "
+                        "for them, tick the box above and record the object again.</span>")
             n, r = int(self.frames.value()), like.roi
             size = fmt_bytes(n * r.w * r.h * (2 if like.bit_depth == 16 else 1) * (3 if like.debayered else 1))
             if eng.running and eng.fps > 0.5 and (eng.camera.roi.w, eng.camera.roi.h) == (r.w, r.h):

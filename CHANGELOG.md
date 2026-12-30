@@ -16,12 +16,12 @@ into every recording's `.txt` file, and (if allowed on the Setup tab) tells you 
   like any other. The button for Planetary Stacker opens it as it is, too.
 - **A meridian flip during a recording is told**: a warning with a sound, and in the `.txt` file where north was before and after
   it, and when it happened (`TurnedOver_s`). Both ends of the recording used to get the direction from after the flip.
-
 - **Filter** (Capture tab): choose or type the filter in front of the camera, and it goes into the file's name (`…-Jupiter-R.ser`)
   and into its `.txt` file. Planetary Stacker puts R, G and B together by it. A flat is not recorded through another filter than
   the recording it is for.
 - **Auto once on an empty sky** goes on by itself when the object comes into the picture. It used to stay at the highest gain, and the
   object came out white. A recording that is started before that gets a warning.
+- **Flats and darks** says that Planetary Stacker can use a flat although the image area moved a little during the recording.
 - **The frame log tells when the planet is cut off** (`cut`: at which edges of the frame). Planetary Stacker judges a recording by it.
 
 ## 0.1.0 — 2026-12-28
