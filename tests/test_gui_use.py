@@ -1258,9 +1258,11 @@ def test_a_flip_during_a_recording_is_told_and_written_down(app, window, with_mo
     assert "turned over" not in window.logbox.toPlainText()
     window.ctx.sky.flip()
     assert pump(app, 10, lambda: "The telescope has turned over" in window.logbox.toPlainText()) and sounds
-    assert pump(app, 20, lambda: list((tmp_path / "out").rglob("*.txt")))
+    # (not .recording-….ser.txt, which is there from the first frame on)
+    assert pump(app, 20, lambda: list((tmp_path / "out").rglob("*-Jupiter.txt")) and not window.busy())
     assert window.logbox.toPlainText().count("The telescope has turned over") == 1  # (once is enough)
-    lines = dict(x.split("=", 1) for x in next((tmp_path / "out").rglob("*.txt")).read_text("utf-8").splitlines() if "=" in x)
+    txt = next((tmp_path / "out").rglob("*-Jupiter.txt"))
+    lines = dict(x.split("=", 1) for x in txt.read_text("utf-8").splitlines() if "=" in x)
     assert 0.5 < float(lines["TurnedOver_s"]) < 5.0
     assert abs(float(lines["NorthAtEnd_deg"]) - float(lines["NorthAtStart_deg"])) == 180.0
 
