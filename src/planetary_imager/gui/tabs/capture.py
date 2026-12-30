@@ -422,7 +422,7 @@ class CapturePanel(Panel):
         tip(self.object_view, "Show the Object view in the top right corner of the preview (when a planet, the "
                               "Moon or the Sun is picked as the object, at the top left).")
         tip(self.out_dir, "Folder where the SER files and their capture logs are saved.")
-        tip(self.stacker_b, "Open the folder of the last recording in Planetary Stacker, the program for the next step: it "
+        tip(self.stacker_b, "Open the last night's recordings in Planetary Stacker, the program for the next step: it "
                             "aligns, stacks, derotates and sharpens your recordings. It is a program of its own and goes on "
                             "when this one is closed.\nNot while something records: reading the recordings could cost frames.")
         tip(self.stacker_file_b, "Choose the program file of Planetary Stacker. Only needed when it is not found by itself "
@@ -864,7 +864,7 @@ class CapturePanel(Panel):
 
     # -- the next step: Planetary Stacker (stacker.py)
     def _open_in_stacker(self) -> None:
-        """Start it with the folder of the last recording. The disk is asked in a thread: a network drive that is gone takes
+        """Start it with the folder of the last night. The disk is asked in a thread: a network drive that is gone takes
         its time."""
         if not self._stacker_may_start():
             return

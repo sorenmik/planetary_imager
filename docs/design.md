@@ -2537,8 +2537,10 @@ PYTHONPATH=<other checkout>/src python tools/perf/bench.py   # another version o
   recordings to `recordings_dir()`: the user's Videos folder, unless OneDrive synchronises it. Running from
   source, both are the repository. `PLANETARY_IMAGER_DIR` replaces `user_dir()` (the build's smoke test uses it).
 * **The next step** (`stacker.py`, Qt-free; the button is on the Capture tab): *Open in Planetary Stacker* starts it with the
-  folder of the last recording as its argument (`last_night`: the newest `<target>/<date>` that has a `.ser`). It is looked
-  for each time: the file the user chose (`stacker_path` in the settings), from source the `planetary_stacker` folder
+  smallest folder that has the whole last night in it as its argument (`last_night`). That is `<target>/<date>` most of the time,
+  the target's folder when the night passed 0:00 UTC, and the output folder when there were several targets (also "jup R",
+  "jup G", "jup B"). A night ends where nothing was recorded for more than 6 hours, as in Planetary Stacker, which shows the last
+  night of what it opens. The program is looked for each time: the file the user chose (`stacker_path` in the settings), from source the `planetary_stacker` folder
   beside this one, a download unpacked beside this program's folder (the newest version), then the `PATH`. It is started as
   a list of arguments, never through a shell, in a session (Linux) or process group (Windows) of its own and with no open files of
   this program, so it goes on when this one closes. The downloaded build puts its own folder into the search paths for

@@ -309,7 +309,7 @@ of its own and start it: it finds your settings by itself. The old folder can th
   Typing a body's name as the target (*Jupiter*, *jup IR*, *Moon*) also picks it as the object.
   Raw Bayer (the default) is the best input for stacking programs. A mono camera's frames are always saved
   as they are (there is nothing to debayer), so the choice is greyed out.
-* **Next step**: **Open in Planetary Stacker** opens the folder of your last recording in
+* **Next step**: **Open in Planetary Stacker** opens all recordings of your last night in
   [Planetary Stacker](https://github.com/sorenmik/planetary_stacker), the program that goes with this one: it aligns, stacks,
   derotates and sharpens your recordings. It is a free download of its own. Unpack it beside this program's folder and it
   is found by itself; otherwise you are asked once where it is, and **…** chooses another copy. It goes on when you close

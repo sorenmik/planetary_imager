@@ -9,6 +9,8 @@ into every recording's `.txt` file, and (if allowed on the Setup tab) tells you 
 
 ## 0.2.0 — unreleased
 
+- **Open in Planetary Stacker opens the whole night**: also when it passed 0:00 UTC, when there were several objects, and
+  with the filter in the target's name. It used to open the folder of the last recording only.
 - **A meridian flip during a recording is told**: a warning with a sound, and in the `.txt` file where north was before and after
   it, and when it happened (`TurnedOver_s`). Both ends of the recording used to get the direction from after the flip.
 

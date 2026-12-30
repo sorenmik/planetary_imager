@@ -14,6 +14,7 @@ import subprocess
 import sys
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator
 
@@ -24,7 +25,9 @@ log = logging.getLogger(__name__)
 
 PAGE = "https://github.com/sorenmik/planetary_stacker"
 NAME = "planetary-stacker"
-DATE = re.compile(r"\d{4}-\d{2}-\d{2}")  # the folder of a night (capture.naming.capture_dir)
+DATE = re.compile(r"\d{4}-\d{2}-\d{2}")  # the folder of a day, UTC (capture.naming.capture_dir)
+TIME = re.compile(r"(\d{4}-\d{2}-\d{2}-\d{4})_\d-")  # how a recording's name begins (capture.naming.winjupos_stem)
+NIGHT_GAP_S = 6 * 3600.0  # a longer break between two recordings: another night (the same in Planetary Stacker)
 
 
 @dataclass(frozen=True)
@@ -102,19 +105,39 @@ def _newest_first(folder: Path) -> list[Path]:
 
 # ------------------------------------------------------------------ what to open
 def last_night(out_dir: Path) -> Path | None:
-    """The folder of the last recording, <target>/<date> in the output folder; None: there are none. (It asks the disk: not in
-    the window's thread.)"""
+    """The smallest folder with all recordings of the last night in it; None: there are none. (It asks the disk: not in the
+    window's thread.)
+
+    A night can lie in several folders <target>/<date>: it passes 0:00 UTC, has several objects, or the filter is in the target's
+    name. Then it is the target's folder, or the output folder. Planetary Stacker shows the last night in what it opens."""
     try:
-        nights = [d for target in out_dir.iterdir() if target.is_dir() for d in target.iterdir()
-                  if DATE.fullmatch(d.name) and d.is_dir()]
+        days = [d for target in out_dir.iterdir() if target.is_dir() for d in target.iterdir()
+                if DATE.fullmatch(d.name) and d.is_dir()]
     except OSError:  # nothing recorded yet, or the drive is not connected
         return None
-    for date in sorted({d.name for d in nights}, reverse=True):
-        # several objects in one night: the one recorded last
-        last = [(max(times), d) for d in nights if d.name == date and (times := [f.stat().st_mtime for f in d.glob("*.ser")])]
-        if last:
-            return max(last)[1]
-    return None
+    night: set[Path] = set()
+    began = None  # its first recording, as far as was looked back
+    for date in sorted({d.name for d in days}, reverse=True):
+        for when, folder in sorted(((_time_of(f), d) for d in days if d.name == date for f in d.glob("*.ser")), reverse=True):
+            if began is not None and began - when > NIGHT_GAP_S:
+                return _around(night)
+            night.add(folder)
+            began = when if began is None else min(began, when)
+    return _around(night) if night else None
+
+
+def _time_of(recording: Path) -> float:
+    """When it was made, from its name (a copy has another date); else the file's date."""
+    if m := TIME.match(recording.name):
+        try:
+            return datetime.strptime(m[1], "%Y-%m-%d-%H%M").replace(tzinfo=timezone.utc).timestamp()
+        except ValueError:  # (no such day)
+            pass
+    return recording.stat().st_mtime
+
+
+def _around(folders: set[Path]) -> Path:
+    return Path(os.path.commonpath(folders))
 
 
 # ------------------------------------------------------------------ starting it

@@ -104,21 +104,38 @@ def test_the_night_of_the_last_recording(tmp_path):
     assert stacker.last_night(tmp_path / "nothing yet") is None
     assert stacker.last_night(tmp_path) is None
 
-    def recording(folder: str, at: float) -> Path:
-        f = tmp_path / folder / "2026-12-26-2112_4-x.ser"
-        f.parent.mkdir(parents=True)
+    def recording(folder: str, hm: str) -> Path:
+        f = tmp_path / folder / f"{Path(folder).name}-{hm}_4-x.ser"
+        f.parent.mkdir(parents=True, exist_ok=True)
         f.write_bytes(b"")
-        os.utime(f, (at, at))
+        os.utime(f, (9000.0, 9000.0))  # (a copy: the time in its name counts)
         return f.parent
 
-    recording("Jupiter/2026-12-25", 9000.0)  # (copied later: the date in its name counts)
-    first = recording("Moon/2026-12-26", 1000.0)
-    assert stacker.last_night(tmp_path) == first
-    second = recording("Jupiter/2026-12-26", 2000.0)
+    recording("Jupiter/2026-12-25", "2112")
+    first = recording("Moon/2026-12-26", "2050")
+    recording("Moon/2026-12-26", "2110")
     (tmp_path / "Mars" / "2026-12-27").mkdir(parents=True)  # (no recording in it)
-    recording("Jupiter/old ones", 9999.0)
+    recording("Jupiter/old ones", "2359")
     (tmp_path / "notes.txt").write_text("")
-    assert stacker.last_night(tmp_path) == second
+    assert stacker.last_night(tmp_path) == first
+    recording("Moon/2026-12-27", "0130")  # the same night, after 0:00 UTC
+    assert stacker.last_night(tmp_path) == tmp_path / "Moon"
+    recording("Saturn/2026-12-26", "1600")  # and an object before
+    assert stacker.last_night(tmp_path) == tmp_path
+    last = recording("Moon/2026-12-27", "1931")  # the next evening: 18 hours later, on the same date as the night's end
+    assert stacker.last_night(tmp_path) == last
+    odd = tmp_path / "Mars" / "2026-12-28" / "2026-19-39-2561_4-Mars.ser"  # (a name without a time: the file's date)
+    odd.parent.mkdir()
+    odd.write_bytes(b"")
+    assert stacker.last_night(tmp_path) == odd.parent
+
+
+def test_the_filter_in_the_targets_name(tmp_path):
+    for k, name in enumerate(("jup_R", "jup_G", "jup_B")):
+        f = tmp_path / name / "2026-12-26" / f"2026-12-26-211{k}_4-{name}.ser"
+        f.parent.mkdir(parents=True)
+        f.write_bytes(b"")
+    assert stacker.last_night(tmp_path) == tmp_path
 
 
 # ------------------------------------------------------------------ starting it
