@@ -842,6 +842,9 @@ def test_the_seeing_of_a_file(window):
     txt = window.setup_lines(1001.0, 1006.0)
     assert txt["Seeing_arcsec"] == "1.20" and txt["SeeingBest_arcsec"] == "1.10"
     assert "Seeing_arcsec" not in window.setup_lines(2000.0, 2010.0)  # (the Moon, or clouds)
+    # a flip makes the image jump: the readings with it in them are not used
+    window.sequence._seeing_hist = [(1000.0 + 2 * i, 1.0 if i < 10 or i > 12 else 9.0) for i in range(20)]
+    assert 9.0 in window.sequence.seeing_during(1000.0, 1040.0) and set(window.sequence.seeing_during(1000.0, 1040.0, 1020.5)) == {1.0}
 
 
 def _status(**kw):
@@ -1265,6 +1268,7 @@ def test_a_flip_during_a_recording_is_told_and_written_down(app, window, with_mo
     lines = dict(x.split("=", 1) for x in txt.read_text("utf-8").splitlines() if "=" in x)
     assert 0.5 < float(lines["TurnedOver_s"]) < 5.0
     assert abs(float(lines["NorthAtEnd_deg"]) - float(lines["NorthAtStart_deg"])) == 180.0
+    assert "Seeing_arcsec" not in lines  # (5 s: the flip is in all readings)
 
 
 def test_a_flip_teaches_what_the_mount_does_with_dec(app, window, with_mount):

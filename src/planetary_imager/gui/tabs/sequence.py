@@ -33,6 +33,7 @@ SEEING_EVERY_S = 2.0
 SEEING_KEPT_S = 900.0
 SEEING_SPANS = (2, 5, 15)
 SEEING_TOPS = (1, 2, 3, 5, 10, 20)
+FLIP_SEEN_S = 3.0  # the mount is asked every second or so: a flip was up to so long before it is noticed
 
 LOOKBACK_WHY = ("The newest pictures are always kept in memory. When you see good seeing and press ● Record, the file begins with "
                 "them, so that moment is saved too.")
@@ -755,10 +756,12 @@ class SequencePanel(Panel):
             self.win.st_seeing.setText(bar)
         self._draw_seeing(now, r.fwhm_arcsec if r is not None else None)
 
-    def seeing_during(self, first: float, last: float) -> list[float]:
+    def seeing_during(self, first: float, last: float, jump: float | None = None) -> list[float]:
         """The readings (arcsec FWHM) of what was recorded from first to last (the computer's clock), as far back as they are
-        kept. A reading is the mean of the WINDOW_S seconds before it. (From any thread.)"""
-        return [v for t, v in list(self._seeing_hist) if first <= t - WINDOW_S / 2 <= last]
+        kept. A reading is the mean of the WINDOW_S seconds before it. jump: when the telescope turned over: a reading with
+        that in it is no seeing. (From any thread.)"""
+        return [v for t, v in list(self._seeing_hist) if first <= t - WINDOW_S / 2 <= last
+                and (jump is None or not jump - FLIP_SEEN_S <= t <= jump + WINDOW_S)]
 
     def _seeing_axes(self, minutes: float, top: float) -> None:
         self._seeing_view = minutes, top

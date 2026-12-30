@@ -16,6 +16,7 @@ into every recording's `.txt` file, and (if allowed on the Setup tab) tells you 
   like any other. The button for Planetary Stacker opens it as it is, too.
 - **A meridian flip during a recording is told**: a warning with a sound, and in the `.txt` file where north was before and after
   it, and when it happened (`TurnedOver_s`). Both ends of the recording used to get the direction from after the flip.
+  The jump of the image no longer counts as bad seeing in the `.txt` file.
 - **Filter** (Capture tab): choose or type the filter in front of the camera, and it goes into the file's name (`…-Jupiter-R.ser`)
   and into its `.txt` file. Planetary Stacker puts R, G and B together by it. A flat is not recorded through another filter than
   the recording it is for.

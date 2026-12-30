@@ -2180,7 +2180,8 @@ class MainWindow(QMainWindow):
     def setup_lines(self, first: float, last: float) -> dict[str, str]:
         """For the .txt of a recorded file (RecordSpec.setup; in the writer's thread): where north was, and the seeing."""
         lines = north_lines(self._orientation, self.ctx.sky_angle, first, last) if self._orientation is not None else {}
-        seeing = self.sequence.seeing_during(first, last)
+        sky = self.ctx.sky_angle
+        seeing = self.sequence.seeing_during(first, last, sky.turned_over(first, last) if sky is not None else None)
         if seeing:
             lines |= {"Seeing_arcsec": f"{median(seeing):.2f}", "SeeingBest_arcsec": f"{min(seeing):.2f}"}
         return lines
