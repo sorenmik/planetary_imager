@@ -54,6 +54,14 @@ Version 0.1.0:
 * Flats and darks recorded for the stacking program, matched to the last recording
 * A button that opens the last recording's folder in Planetary Stacker
 
+Version 0.1.1:
+
+* The button for Planetary Stacker opens the whole night
+* A meridian flip during a recording: a warning, and where north was before and after it in the `.txt` file
+* Settings and frame times saved while recording, and an offer to finish a recording that was broken off
+* The filter, chosen by hand, in the file name and the `.txt` file
+* The frame log tells when the planet is cut off
+
 ## 2. Next: more equipment
 
 The program now drives the common planetary cameras and nearly every mount. All drivers are tested

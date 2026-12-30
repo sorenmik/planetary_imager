@@ -3,11 +3,11 @@
 What is new in each release, newest first. Downloads: [GitHub releases](https://github.com/sorenmik/planetary_imager/releases).
 
 Versions are `major.minor.patch` ([semantic versioning](https://semver.org)): a new minor version adds
-features, a new patch version only fixes bugs. Before 1.0.0 settings and file formats may still change
+features, a new patch version fixes bugs and adds small things. Before 1.0.0 settings and file formats may still change
 between minor versions. The program shows its version in the window title and on the Setup tab, writes it
 into every recording's `.txt` file, and (if allowed on the Setup tab) tells you when a newer one is out.
 
-## 0.2.0 — unreleased
+## 0.1.1 — unreleased
 
 - **Open in Planetary Stacker opens the whole night**: also when it passed 0:00 UTC, when there were several objects, and
   with the filter in the target's name. It used to open the folder of the last recording only. When that night is open in it
