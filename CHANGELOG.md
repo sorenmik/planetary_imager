@@ -10,7 +10,8 @@ into every recording's `.txt` file, and (if allowed on the Setup tab) tells you 
 ## 0.2.0 — unreleased
 
 - **Open in Planetary Stacker opens the whole night**: also when it passed 0:00 UTC, when there were several objects, and
-  with the filter in the target's name. It used to open the folder of the last recording only.
+  with the filter in the target's name. It used to open the folder of the last recording only. When that night is open in it
+  already, the program says so instead of opening a second window.
 - **A recording that is broken off** (the program or the computer stopped) keeps its settings and the times of its frames, but for
   the last second. Only the frames were left before. At the next start the program offers to finish it, and then it is a recording
   like any other. The button for Planetary Stacker opens it as it is, too.

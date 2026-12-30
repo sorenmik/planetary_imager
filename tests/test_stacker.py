@@ -262,7 +262,15 @@ def test_the_button_opens_the_last_night(win, tmp_path, monkeypatch):
     assert not b.isEnabled()  # (once is enough)
     assert win.until(lambda: "Opened in Planetary Stacker" in text() and b.isEnabled())
     assert started == [(("the stacker", ""), night)]
+    # it has that night open already: a second window only when that is wanted
+    b.click()
+    assert win.until(lambda: f"has {night} open already" in text() and b.isEnabled()) and len(started) == 1
+    b.click()
+    assert win.until(lambda: len(started) == 2 and b.isEnabled())
     ended.set()
+    assert win.until(lambda: not win.capture._stacker_has)
+    b.click()
+    assert win.until(lambda: len(started) == 3 and b.isEnabled()) and text().count("open already") == 1
 
     # it could not be started, or ended at once
     def refused(p, folder):

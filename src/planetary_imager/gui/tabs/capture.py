@@ -276,6 +276,7 @@ class CapturePanel(Panel):
         row.addWidget(b)
         row.addWidget(ob)
         self.stacker_b = QPushButton("Open in Planetary Stacker")
+        self._stacker_has: list[Path] = []  # the folders of the Planetary Stackers that were started here and still run
         self.stacker_file_b = QPushButton("…")
         self.stacker_file_b.setFixedWidth(28)
         self.stacker_file_b.setAccessibleName("Choose the program file of Planetary Stacker")
@@ -877,6 +878,8 @@ class CapturePanel(Panel):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(d.resolve())))
 
     # -- the next step: Planetary Stacker (stacker.py)
+    _stacker_told: Path | None = None  # the user knows that it has this folder open
+
     def _open_in_stacker(self) -> None:
         """Start it with the folder of the last night. The disk is asked in a thread: a network drive that is gone takes
         its time."""
@@ -906,7 +909,12 @@ class CapturePanel(Panel):
                 self._open_in_stacker()
         elif folder is None:
             self.win.log(f"Planetary Stacker: there are no recordings in {out_dir} yet")
+        elif folder in self._stacker_has and folder != self._stacker_told:
+            self._stacker_told = folder  # (pressed once more: a second window it is)
+            self.win.log(f"Planetary Stacker has {folder} open already: press ⟳ (F5) in its window to see new recordings there. "
+                         "Press the button again to open a second window")
         elif self._stacker_may_start():  # (Record may have been pressed meanwhile)
+            self._stacker_told = None
             self.stacker_b.setEnabled(False)  # (starting it can take a second: a virus scanner reads it first)
             threading.Thread(target=self._start_stacker, args=(program, folder), name="stacker", daemon=True).start()
 
@@ -923,7 +931,9 @@ class CapturePanel(Panel):
             self.win.bridge.post(lambda: self.stacker_b.setEnabled(True))
         self.win.log_threadsafe(f"Opened in Planetary Stacker: {folder}")
         began = time.monotonic()
+        self._stacker_has.append(folder)
         code = running.wait()
+        self._stacker_has.remove(folder)
         if code and time.monotonic() - began < STACKER_FAILED_S:
             self.win.log_threadsafe(f"⚠ Planetary Stacker ended at once (code {code}): {program.command[0]}. {other}")
 
