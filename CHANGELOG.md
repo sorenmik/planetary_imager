@@ -7,7 +7,7 @@ features, a new patch version fixes bugs and adds small things. Before 1.0.0 set
 between minor versions. The program shows its version in the window title and on the Setup tab, writes it
 into every recording's `.txt` file, and (if allowed on the Setup tab) tells you when a newer one is out.
 
-## 0.1.1 — unreleased
+## 0.1.1 — 2026-12-30
 
 - **Open in Planetary Stacker opens the whole night**: also when it passed 0:00 UTC, when there were several objects, and
   with the filter in the target's name. It used to open the folder of the last recording only. When that night is open in it

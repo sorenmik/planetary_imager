@@ -232,7 +232,7 @@ More detail (protocols, commands, what a new driver needs): [docs/design.md](doc
 
 | Version | Date | What is new |
 |---|---|---|
-| 0.1.1 | unreleased | Works better with Planetary Stacker: opens the whole night, the filter and a meridian flip are written down, a recording broken off by a crash keeps its settings and times; Auto once waits for the object |
+| 0.1.1 | 2026-12-30 | Works better with Planetary Stacker: opens the whole night, the filter and a meridian flip are written down, a recording broken off by a crash keeps its settings and times; Auto once waits for the object |
 | 0.1.0 | 2026-12-28 | First release: capture, auto exposure, centring and lock-on, focus / ADC / collimation helpers, Moon names and plate solving, Moon mosaics, mounts (OnStep, ZWO AM, Sky-Watcher, Celestron, iOptron, Meade built in; ASCOM, Alpaca, INDI; Find my mount), simulator, update check |
 
 Details: [CHANGELOG.md](CHANGELOG.md). To get it: [Download](#download).
