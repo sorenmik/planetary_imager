@@ -307,7 +307,8 @@ class RecordingFile:
         that tells how the frames were taken. lines: more of them; segment: its number in the capture."""
         try:
             info = {k: v for k, v in (self._info(segment) | lines).items() if k not in KNOWN_LATER}
-            write_sidecar(self._early, info | {"Unfinished": True})
+            tag = {"Tag": self.spec.tag} if self.spec.tag else {}  # (later it is in the file's name)
+            write_sidecar(self._early, info | tag | {"Unfinished": True})
         except Exception:  # noqa: BLE001 (never worth losing the recording: if that has the same trouble, it is told then)
             log.warning("the settings at the start of %s", self.path, exc_info=True)
 

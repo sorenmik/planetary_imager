@@ -260,6 +260,7 @@ src/planetary_imager/
   capture/
     engine.py             CaptureEngine: acquisition, taps, stabiliser hook, look-back, start and stop of a recording
     recording.py          Recording: its queue, limits and writer thread; RecordingFile: one SER file with .csv and .txt
+    unfinished.py         recordings that were broken off: found at the start, and finished
     flat_dark.py          a flat or a dark that matches a recording: the camera set for it, the exposure found, the cover awaited
     snapshot.py           one frame as a PNG file
     planet_watch.py       is the planet cut off at the edge of the picture, or gone? Is it the planet, or only a moon?
@@ -1217,6 +1218,11 @@ recording goes on.
 with their times (saved once a second, `SAVE_EVERY_S`; the longest row took 0.23 ms with it and 0.20 ms without) and
 `.recording-….ser.txt` with the settings, which `RecordingFile.begin` writes at the first frame, with the line `Unfinished=True`. Planetary
 Stacker finds them under these names. A file that is finished gets the usual `.txt` and this one is deleted.
+
+`capture/unfinished.py` finds such recordings three seconds after the start of the program, and a bar above the live view offers to finish
+them. Files that were written to in the last minute are left alone: another copy of the program may be recording. The frames' times
+come from the frame log; those of its last second follow in the usual step. The file is renamed last, so that it is found again when
+something goes wrong on the way. The `.txt` then has the line `BrokenOff=True`.
 
 **Cutting a capture into files** (`RecordSpec.segment_s`, the Sequence tab's *Files*). The acquisition
 thread marks the first frame at or past `segment_s` after the current file's first frame (not the capture's last one,
@@ -2604,6 +2610,7 @@ keeps them away from the real `config/settings.json`):
 | `test_exposure_bar.py` | the strip under the live view: the histogram's scale and every colour of a Bayer sensor; there on every tab; its boxes and the Capture tab's show and set the same; another camera's range; a number being typed; locked while recording; the wheel; the peak and the clipped pixels |
 | `test_snapshot.py` | a snapshot's pixels are the camera's (8 and 16 bits, mono, Bayer, colour), whatever the screen shows; name and folder; a full disk; while recording; closing waits for it |
 | `test_recording.py` | the pieces of a recording without a camera or an engine: limits, cuts and a full queue; one file's name, contents and clean-up; an error at any step |
+| `test_unfinished.py` | a recording that was broken off becomes one like any other: with a frame log that lacks its end, without its other files, when finishing is broken off too; what is left alone; the bar in the window |
 | `test_flat_dark.py` | flats and darks: how the light and a dark picture are judged; the exposure found, and the camera as it was afterwards; the same pixels and settings as the recording, and a warning when they moved; Stop, the camera or the preview stopped, closing; the tab and the simulated dust |
 | `test_recording_ends.py` | a recording ends with a readable file and a reason: a full disk, a file held by another program, a refused ROI move; what waiting frames keep in memory |
 | `test_engine.py`, `test_settings_persist.py` | capture engine, recording, sequencer, a capture cut into files (none lost between them, until stopped); each capture of a sequence waiting for good seeing, stopped or let go while it waits; settings saved and restored, and taken over from an older version; the downloaded program keeps nothing in its own folder |

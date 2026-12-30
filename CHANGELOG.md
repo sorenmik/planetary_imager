@@ -12,7 +12,8 @@ into every recording's `.txt` file, and (if allowed on the Setup tab) tells you 
 - **Open in Planetary Stacker opens the whole night**: also when it passed 0:00 UTC, when there were several objects, and
   with the filter in the target's name. It used to open the folder of the last recording only.
 - **A recording that is broken off** (the program or the computer stopped) keeps its settings and the times of its frames, but for
-  the last second. Only the frames were left before. The button for Planetary Stacker opens such a recording too.
+  the last second. Only the frames were left before. At the next start the program offers to finish it, and then it is a recording
+  like any other. The button for Planetary Stacker opens it as it is, too.
 - **A meridian flip during a recording is told**: a warning with a sound, and in the `.txt` file where north was before and after
   it, and when it happened (`TurnedOver_s`). Both ends of the recording used to get the direction from after the flip.
 

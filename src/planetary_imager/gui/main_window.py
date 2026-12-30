@@ -7,6 +7,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 from statistics import median
 
 from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
@@ -20,6 +21,7 @@ from ..bodies.catalog import BODIES
 from ..capture.engine import CaptureEngine
 from ..capture.planet_watch import PlanetWatch, sides_cut
 from ..capture.sequencer import Sequencer
+from ..capture import unfinished
 from ..capture.snapshot import save_snapshot
 from ..config import Settings
 from ..control.field import Orientation, manual_px_to_sky, north_lines
@@ -207,6 +209,38 @@ def _ask_stop(parent, title: str, what: str, doing: str, button: str) -> bool:
     box.setEscapeButton(no)
     box.exec()
     return box.clickedButton() is yes
+
+
+class UnfinishedBar(QFrame):
+    """A thin bar above the live view: a recording was broken off, and can be finished. Hidden while recording."""
+
+    def __init__(self, win) -> None:
+        super().__init__()
+        style(self, "unfinishedBar", f"background: {theme.ORANGE_TINT}; border-bottom: 1px solid {theme.ORANGE};")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(10, 3, 6, 3)
+        self.text = QLabel("")
+        self.finish_b = QPushButton("Finish it")
+        self.close_b = QToolButton()
+        self.close_b.setText("✕")
+        self.close_b.setAccessibleName("Close")
+        tip(self.text, "The program or the computer stopped while it recorded. The frames were saved.")
+        tip(self.finish_b, "Give the file its name, the times of its frames and its .txt file, so that every program can read it. "
+                           "No frame is changed.")
+        tip(self.close_b, "Hide until the program is started again.")
+        lay.addWidget(self.text, 1)
+        lay.addWidget(self.finish_b)
+        lay.addWidget(self.close_b)
+        self.finish_b.clicked.connect(win.finish_unfinished)
+        self.close_b.clicked.connect(win.dismiss_unfinished)
+        self.hide()
+
+    def show_found(self, found: list[unfinished.Unfinished]) -> None:
+        u, n = found[-1], len(found)
+        which = f"{u.target}, {datetime.fromtimestamp(u.start, timezone.utc):%Y-%m-%d %H:%M} UTC, {u.frames:,} frames"
+        self.text.setText(f"A recording was broken off: {which}" if n == 1 else
+                          f"{n} recordings were broken off, the last one: {which}")
+        self.finish_b.setText("Finish it" if n == 1 else "Finish them")
 
 
 class DetachedPanel(QWidget):
@@ -453,6 +487,8 @@ class MainWindow(QMainWindow):
         cl.setSpacing(0)
         self.update_bar = UpdateBar(self)
         cl.addWidget(self.update_bar)
+        self.unfinished_bar = UnfinishedBar(self)
+        cl.addWidget(self.unfinished_bar)
         cl.addWidget(split, 1)
         self.setCentralWidget(central)
         self._split = split
@@ -519,6 +555,8 @@ class MainWindow(QMainWindow):
                      "bottom right (the cause is filled in).")
         self._update_thread: threading.Thread | None = None
         self._update_dismissed = False
+        self._unfinished: list[unfinished.Unfinished] = []
+        QTimer.singleShot(3000, self.look_for_unfinished)
         self._grs_thread: threading.Thread | None = None
         from ..bodies.grs_online import RETRY_S
 
@@ -667,6 +705,51 @@ class MainWindow(QMainWindow):
         self._update_dismissed = True
         self._show_update_bar()
 
+    # ------------------------------------------------------------------ recordings that were broken off
+    def look_for_unfinished(self) -> None:
+        out_dir = config.resolve_out_dir(self.capture.out_dir.text())
+
+        def look() -> None:
+            try:
+                found, more = unfinished.find(out_dir)
+            except OSError:  # (the drive is not connected)
+                return
+            self.bridge.post(lambda: self._unfinished_found(found, more))
+
+        threading.Thread(target=look, name="unfinished", daemon=True).start()
+
+    def _unfinished_found(self, found: list[unfinished.Unfinished], more: bool) -> None:
+        self._unfinished = found
+        self._show_unfinished_bar()
+        if more:  # (perhaps from a moment ago: the program was started again at once)
+            QTimer.singleShot(int(1000 * unfinished.RESTED_S), self.look_for_unfinished)
+
+    def _show_unfinished_bar(self) -> None:
+        wanted = bool(self._unfinished) and not self.busy()
+        if wanted:
+            self.unfinished_bar.show_found(self._unfinished)
+        self.unfinished_bar.setVisible(wanted)
+
+    def dismiss_unfinished(self) -> None:
+        self._unfinished = []
+        self._show_unfinished_bar()
+
+    def finish_unfinished(self) -> None:
+        those, self._unfinished = self._unfinished, []
+        self._show_unfinished_bar()
+
+        def work() -> None:
+            for u in those:
+                try:
+                    done = unfinished.finish(u.path)
+                except (OSError, ValueError) as e:
+                    log.warning("finishing %s", u.path, exc_info=True)
+                    self.log_threadsafe(f"⚠ The recording {u.path.name} could not be finished: {e}")
+                else:
+                    self.log_threadsafe(f"Finished the recording that was broken off: {done} ({u.frames:,} frames)")
+
+        threading.Thread(target=work, name="unfinished", daemon=True).start()
+
     # ------------------------------------------------------------------ the computer's clock
     def _maybe_check_clock(self) -> None:
         s = self.ctx.settings
@@ -733,8 +816,6 @@ class MainWindow(QMainWindow):
         c = self.ctx.clock
         if c is None:
             return {"ClockError_s": "not checked"}
-        from datetime import datetime, timezone
-
         when = datetime.fromtimestamp(c.checked_at, timezone.utc).isoformat(timespec="seconds")
         return {"ClockError_s": f"{c.error_s:+.3f}", "ClockChecked_UTC": when, "ClockServer": c.server}
 
@@ -1491,8 +1572,6 @@ class MainWindow(QMainWindow):
 
     def body_now(self):
         """The time the Object view is for: the simulated time with the simulated camera, else now (UTC)."""
-        from datetime import datetime, timezone
-
         return self.ctx.sky.now() if self.ctx.sky is not None else datetime.now(timezone.utc)
 
     def body_view(self):
@@ -2134,6 +2213,7 @@ class MainWindow(QMainWindow):
             self.note_orientation()
             self._watch_flip()
         self._show_update_bar()
+        self._show_unfinished_bar()
         self._maybe_update_grs()
         self._maybe_check_clock()
         self._maybe_fetch_jet()
