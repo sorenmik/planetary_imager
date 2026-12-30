@@ -293,6 +293,7 @@ class SimulatorPanel(Panel):
         self.ctx.settings.sim_filter = key
         if self.ctx.sky is not None:
             self.ctx.sky.optics.filter = key
+            self.win.capture.simulated_filter(key)
             self.win.log(f"Simulator filter: {key}")
 
     def show_scene(self, name: str) -> None:

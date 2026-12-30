@@ -418,6 +418,7 @@ class SequencePanel(Panel):
                             interval_s=self.interval.value() * 60 or None, trigger=trigger)
         self._segments_logged = self._results_seen = 0
         before = round(self.before_s())
+        through = f" through the filter {spec.record.filter}" if spec.record.filter else ""
         try:
             self.ctx.sequencer.start(spec)
             self._was_active = True
@@ -425,7 +426,7 @@ class SequencePanel(Panel):
             if trigger.on:
                 self.win.log(f"Waiting for good seeing ({self.good_text()}). The recording then {self.ends_text()}")
             else:
-                self.win.log((f"{why}, so it does not wait. " if why else "") + f"Recording: {self.ends_text()}"
+                self.win.log((f"{why}, so it does not wait. " if why else "") + f"Recording{through}: {self.ends_text()}"
                              + (f". The first {before} s come from the buffer, from before you pressed Record" if before
                                 else ""))
             room, tight = self.room_text()

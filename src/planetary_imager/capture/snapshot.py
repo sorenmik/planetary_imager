@@ -20,7 +20,7 @@ def save_snapshot(f: Frame, spec: RecordSpec) -> Path:
     if not ok:
         raise ValueError("the picture could not be made into a PNG file")
     ts = f.timestamp + spec.time_correction_s
-    path = unique(capture_dir(spec.out_dir, spec.target, ts) / f"{winjupos_stem(spec.target, ts, spec.tag)}.png")
+    path = unique(capture_dir(spec.out_dir, spec.target, ts) / f"{winjupos_stem(spec.target, ts, spec.ending)}.png")
     try:
         path.write_bytes(png)  # (not cv2.imwrite: on Windows it cannot write to a folder like "Billeder æøå")
     except OSError:

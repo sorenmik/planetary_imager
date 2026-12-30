@@ -37,6 +37,10 @@ DARK = ("<p><b>Dark:</b> put the lid on the telescope (a cloth lets light throug
         "a high gain do, as with a methane filter.</p>")
 
 
+def _through(filter_name: str) -> str:
+    return f"through the filter {filter_name}" if filter_name else "without a filter"
+
+
 def taken_text(t: Taken) -> str:
     """"1280×960 at (912, 560), 8 bit, gain 120, 10 ms"."""
     return (f"{t.roi.w}×{t.roi.h} at ({t.roi.x}, {t.roi.y})" + (f" bin{t.roi.bin}" if t.roi.bin > 1 else "")
@@ -229,11 +233,15 @@ class FlatsPanel(Panel):
         like, name, for_spec = (None, "", None) if why else self._made_for()
         if not why and like is None:
             why = "Record the object first, or choose “The settings now”."
+        through = win.capture.filter_name()
+        if not why and kind == "flat" and for_spec is not None and for_spec.filter != through:
+            why = (f"{name} was recorded {_through(for_spec.filter)}, and now the Capture tab says {_through(through)}. A flat needs "
+                   "the same filter: the dust on it shows too.")
         if why:
             self._say(why, warn=True)
             return
         spec = replace(win.capture.record_spec(int(self.frames.value()), None, kind), kind=kind, debayer=like.debayered,
-                       lookback_s=0.0, frame_log=False, measured=None, setup=None)
+                       filter=through if kind == "flat" else "", lookback_s=0.0, frame_log=False, measured=None, setup=None)
         if for_spec is not None:  # (beside the recording, whatever is picked now)
             spec = replace(spec, target=for_spec.target, body=for_spec.body, out_dir=for_spec.out_dir,
                            extra={**spec.extra, "MadeFor": name})

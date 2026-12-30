@@ -457,6 +457,11 @@ Files are saved as `<Target>/YYYY-MM-DD/YYYY-MM-DD-HHMM_T-<Target>.ser`, where t
 gets a `.txt` file next to it with the camera, ROI, exposure, gain, frame rate, dropped frames,
 telescope and the program's version.
 
+**Filter** (Capture tab, under *Target*): with a filter in front of the camera, choose its name there, or type one. It goes into
+the file's name (`…-Jupiter-R.ser`) and the `.txt` file, and that is how Planetary Stacker and you know which recording is
+red, green or blue. Choose the next one each time you turn the filter wheel. The recordings through all filters lie in the
+same folder. It is empty after each start: a filter that is missing does less harm than a wrong one.
+
 While recording, the analysis tabs (Focus, ADC, Collimation) pause and the preview slows to about 10
 frames a second, so the camera and the disk get the computer's time.
 
@@ -860,7 +865,7 @@ that date; the Sun shows today's sunspots once its image has been downloaded. Th
 camera (*Simulator ASI462MM*, *ASI174MM*, or *Custom* with *Mono* on the Setup tab) this is how a planet is
 imaged in colour: one recording each through R, G and B. Infrared and methane pass little light (methane
 very little: raise the exposure and the gain), and the seeing is a little better at longer wavelengths. A
-filter also works on a colour camera: through R only its red pixels get light.
+filter also works on a colour camera: through R only its red pixels get light. *Filter* on the Capture tab follows it.
 
 What you can change:
 
@@ -1000,6 +1005,7 @@ afterwards:
 | Line | What it is |
 |---|---|
 | `Object` | the object picked in the toolbar (`jupiter`), beside the name you gave it (`Target`). Not for *Generic* |
+| `Filter` | the filter in front of the camera (Capture tab), when you chose one |
 | `ImageScale_arcsec_px` | arcseconds per pixel of the file, from `PixelSize_um`, `Binning` and `FocalLength_mm`. It is as good as the focal length on the Setup tab: measure that once |
 | `NorthAtStart_deg`, `NorthAtEnd_deg` | where celestial north is on the picture in the first and the last frame, in degrees clockwise from up. On an alt-az mount the picture turns meanwhile. The second one is missing when the program cannot know how far: no mount connected, or an alt-az mount that does not tell its time |
 | `TurnedOver_s` | only after a meridian flip during the recording: how many seconds after the first frame the telescope turned over. The picture is upside down from then on. The program warns when it happens, if the mount tells its side of the pier: stop, and start a new recording |

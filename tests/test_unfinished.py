@@ -29,10 +29,10 @@ class Camera:
         return {"offset": 8}[name]
 
 
-def broken_off(folder, frames: int = 20, logged: int | None = None, monkeypatch=None, tag: str = "R", extra: bytes = b""):
+def broken_off(folder, frames: int = 20, logged: int | None = None, monkeypatch=None, tag: str = "", extra: bytes = b""):
     """A recording as it is left when the program dies. logged: so many lines are in the frame log, and a piece of the next."""
     monkeypatch.setattr("planetary_imager.capture.frame_log.SAVE_EVERY_S", 0.0)
-    rec = Recording(RecordSpec(str(folder), "Jupiter", tag=tag, body="jupiter", telescope="C8"), Camera(), 1)
+    rec = Recording(RecordSpec(str(folder), "Jupiter", tag=tag, filter="R", body="jupiter", telescope="C8"), Camera(), 1)
     for i in range(frames):
         f = Frame(np.full((40, 60), i, np.uint8), Roi(8, 4, 60, 40, 1), "RGGB", T0 + 0.5 * i, i, 5000, 200)
         rec._write_frame(f, False)

@@ -1096,6 +1096,7 @@ class MainWindow(QMainWindow):
                 ctx.sky = SimSky(s.sim_scene)
                 ctx.sky.grs = (s.grs_l2, s.grs_date, s.grs_drift)
                 ctx.sky.optics.filter = s.sim_filter
+            self.capture.simulated_filter(None if ctx.sky is None else ctx.sky.optics.filter)
             cam = registry.open_camera(ref, self.ctx.settings, ctx.sky)
             cam.open()
         except Exception as e:  # noqa: BLE001

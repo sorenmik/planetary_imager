@@ -338,6 +338,35 @@ def test_a_flat_for_the_last_recording(app, window, tmp_path):
     assert w.ctx.engine.last_light[1] is light  # a dark can follow
 
 
+def test_the_filter_in_the_files_and_for_the_flat(app, window, tmp_path):
+    w, p, box = window, window.flats, window.capture.filter
+    assert box.currentText() == "" and w.capture.filter_name() == ""
+    sim = w.simulator.filter
+    sim.setCurrentIndex(sim.findData("R"))  # (the simulated camera knows its filter)
+    assert box.currentText() == "R"
+    record(app, w)
+    light = w.ctx.engine.last_light[1].path
+    assert light.name.endswith("-Jupiter-R.ser") and light.parent.parent.name == "Jupiter"
+    assert "\nFilter=R\n" in light.with_suffix(".txt").read_text(encoding="utf-8")
+    assert "Recording through the filter R: " in w.logbox.toPlainText()
+    w.simulator.front.setCurrentIndex(w.simulator.front.findData("cloth"))
+    box.setCurrentText(" G ")
+    p.flat_b.click()
+    assert w.ctx.flat_dark is None and "through the filter R, and now the Capture tab says through the filter G" in p.status.text()
+    box.setCurrentText("R")
+    p.flat_b.click()
+    assert not box.isEnabled() and pump(app, 40, lambda: w.ctx.flat_dark is None) and box.isEnabled()
+    path, = (tmp_path / "out").rglob("*-R-flat.ser")
+    assert "\nFilter=R\n" in path.with_suffix(".txt").read_text(encoding="utf-8")
+    w.capture.store_settings(w.ctx.settings)
+    assert "R" not in (w.ctx.settings.target, getattr(w.ctx.settings, "filter", ""))  # (empty after the next start)
+    w.capture.simulated_filter(None)  # a real camera is connected
+    assert w.capture.filter_name() == ""
+    box.setCurrentText("Baader 685")
+    w.capture.simulated_filter(None)  # ... again: what the user chose stays
+    assert w.capture.record_spec(10, None, "flat").ending == "Baader 685-flat"
+
+
 def test_an_uneven_flat_wants_a_second_press(app, window, monkeypatch):
     from planetary_imager.capture import flat_dark
 

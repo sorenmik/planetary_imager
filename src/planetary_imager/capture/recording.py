@@ -38,6 +38,7 @@ class RecordSpec:
     out_dir: str = "captures"
     target: str = "Jupiter"
     tag: str = ""
+    filter: str = ""  # in front of the camera, for the file's name and the .txt ("R"); "": none, or nobody told
     max_frames: int | None = 1000
     max_seconds: float | None = None
     debayer: bool = False
@@ -66,6 +67,11 @@ class RecordSpec:
     # computer's clock, not corrected) -> {name: value}
     setup: Callable[[float, float], dict] | None = None
     kind: str = "light"  # "light": pictures of the object; "flat" | "dark": frames to correct those with (flat_dark)
+
+    @property
+    def ending(self) -> str:
+        """What follows the target in the file's name: "R", "R-flat"."""
+        return "-".join(x for x in (self.filter, self.tag) if x)
 
 
 @dataclass(frozen=True)
@@ -307,7 +313,7 @@ class RecordingFile:
         that tells how the frames were taken. lines: more of them; segment: its number in the capture."""
         try:
             info = {k: v for k, v in (self._info(segment) | lines).items() if k not in KNOWN_LATER}
-            tag = {"Tag": self.spec.tag} if self.spec.tag else {}  # (later it is in the file's name)
+            tag = {"Tag": self.spec.ending} if self.spec.ending else {}  # (later it is in the file's name)
             write_sidecar(self._early, info | tag | {"Unfinished": True})
         except Exception:  # noqa: BLE001 (never worth losing the recording: if that has the same trouble, it is told then)
             log.warning("the settings at the start of %s", self.path, exc_info=True)
@@ -354,7 +360,7 @@ class RecordingFile:
 
     def _rename(self) -> str | None:
         """What went wrong, if the file must keep its first name."""
-        path = unique(self.path.parent / (winjupos_stem(self.spec.target, (self.first + self.last) / 2, self.spec.tag)
+        path = unique(self.path.parent / (winjupos_stem(self.spec.target, (self.first + self.last) / 2, self.spec.ending)
                                           + ".ser"))
         for wait in (*RENAME_WAITS_S, None):
             try:
@@ -382,7 +388,8 @@ class RecordingFile:
         """The .txt file's lines."""
         spec, dur = self.spec, max(1e-6, self.last - self.first)
         info = {"Camera": self.camera.info.name, "Target": spec.target,
-                **({"Object": spec.body} if spec.body else {}), "Frames": self.frames, "Dropped": self.lost,
+                **({"Object": spec.body} if spec.body else {}), **({"Filter": spec.filter} if spec.filter else {}),
+                "Frames": self.frames, "Dropped": self.lost,
                 "Duration_s": f"{dur:.2f}", "FPS": f"{_fps(self.frames, dur):.2f}" if self.frames > 1 else "0",
                 "Start_UTC": _iso(self.first), "Mid_UTC": _iso((self.first + self.last) / 2), "End_UTC": _iso(self.last),
                 **self.settings, "ROIMoves": self._moves, "BitDepth": self._ser.bit_depth, "Telescope": spec.telescope,

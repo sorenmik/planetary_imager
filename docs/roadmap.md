@@ -72,7 +72,7 @@ comes first: what to try is in [hardware-testing.md](hardware-testing.md).
 
 | Item | What | Why |
 |---|---|---|
-| **Filter wheels** | ZWO EFW natively; other wheels through ASCOM and INDI. A filter list with names. The filter goes into the file name and the `.txt` file (`2026-12-20-2112_4-Jupiter-R.ser`). | Needed for mono imaging, and to keep track of which capture is which when WinJUPOS combines R, G and B. |
+| **Filter wheels** | ZWO EFW natively; other wheels through ASCOM and INDI. A filter list with names. The wheel sets *Filter* on the Capture tab, which is chosen by hand now and goes into the file name and the `.txt` file (`2026-12-20-2112_4-Jupiter-R.ser`). | Needed for mono imaging: less to turn and to forget in the dark. |
 | **Settings per filter** | Exposure, gain and a focus offset for each filter, applied when the filter changes. Each object's own settings (already remembered per camera and telescope) then count per filter too. | Each filter passes a different amount of light and may focus at a different position. |
 | **Filter sequences** | Record through a list of filters in turn (R, G, B · IR, R, G, B · CH4 …) and repeat it every X minutes, on the Sequence tab. | The usual way to capture a planet in colour with a mono camera, and the input WinJUPOS derotation expects. |
 

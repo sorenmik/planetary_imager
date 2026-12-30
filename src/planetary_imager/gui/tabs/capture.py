@@ -36,6 +36,8 @@ GONE_AFTER_S, GONE_AGAIN_S = 3.0, 60.0  # Continuous sees nothing any more: told
 ADVICE_INTRO = ("Measures which exposure keeps the most detail in tonight's air. Takes about 5 seconds, longer on a slow "
                 "computer.")
 STACKER_FAILED_S = 10.0  # Planetary Stacker ended with an error within so long: it did not start at all
+# to choose from; any other can be typed (Planetary Stacker knows these and the usual other names for them)
+FILTER_NAMES = ("L", "R", "G", "B", "IR", "UV", "CH4", "Ha", "CaK")
 ROI_PRESETS = ["320x240", "480x480", "640x480", "800x600", "1024x768", "1280x960", "Full"]
 
 # the exposure advice graph's ticks (ms, on its log axis)
@@ -250,6 +252,13 @@ class CapturePanel(Panel):
         g = QGroupBox("Output")
         f = QFormLayout(g)
         self.target = QLineEdit(s.target)
+        # (not kept for the next start: a filter that nobody told is better than last week's)
+        self.filter = QComboBox()
+        self.filter.setEditable(True)
+        self.filter.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.filter.addItems(["", *FILTER_NAMES])
+        self.filter.lineEdit().setPlaceholderText("none")
+        self._simulated_filter = False  # it was set by the simulator
         self.out_dir = QLineEdit(s.out_dir)
         b = QPushButton("…")
         b.setFixedWidth(28)
@@ -297,6 +306,7 @@ class CapturePanel(Panel):
         orow.addStretch(1)
         f.addRow("Follow", orow)
         f.addRow("Target", self.target)
+        f.addRow("Filter", self.filter)
         f.addRow("Folder", row)
         f.addRow("Next step", nrow)
         f.addRow(self.debayer)
@@ -412,6 +422,10 @@ class CapturePanel(Panel):
                            "limited by the camera.")
         tip(self.target, "Name of the object, used in the file names (e.g. Jupiter).\n"
                          "A planet's, the Moon's or the Sun's name also picks it as the object (top left).")
+        tip(self.filter, "The filter in front of the camera. It goes into the file's name (…-Jupiter-R.ser) and into its .txt file, "
+                         "so that a stacking program knows which recording is which. Choose it again when you turn the "
+                         "filter wheel; pick one, or type any other name.\n"
+                         "It is empty after each start. With the simulated camera it follows the Simulator tab.")
         tip(self.body, "What you are imaging. A planet, the Moon or the Sun gets the Object view in the corner "
                        "of the preview: a simulation of it as it looks now (phase, axis, moons, the Great Red "
                        "Spot, today's sunspots), turned and mirrored like your camera shows it, with facts such "
@@ -480,7 +494,7 @@ class CapturePanel(Panel):
     def show_locked(self) -> None:
         """Grey out what may not change now (see locked())."""
         free = not self.locked()
-        for w in (self.body, self.target, self.win.simulator.scene):
+        for w in (self.body, self.target, self.filter, self.win.simulator.scene):
             w.setEnabled(not self._busy())
         for w in (self.exp, self.gain, self.offset, self.wb_r, self.wb_b, self.bw, self.hs):
             w.setEnabled(free and w not in self._missing)
@@ -1279,6 +1293,7 @@ class CapturePanel(Panel):
         s = self.ctx.settings
         self.win.note_orientation()
         return RecordSpec(out_dir=str(resolve_out_dir(self.out_dir.text())), target=self.target.text() or "Target", tag=tag,
+                          filter=self.filter_name(),
                           max_frames=max_frames or None, max_seconds=max_seconds or None,
                           debayer=self.debayer_on(), observer=s.observer,
                           telescope=telescope_text(s), aperture_mm=s.aperture_mm, focal_mm=s.effective_focal_mm,
@@ -1288,6 +1303,17 @@ class CapturePanel(Panel):
                           else s.frame_log,
                           lookback_s=self.win.sequence.lookback.value() if hasattr(self.win, "sequence")
                           else s.lookback_s, measured=self.win.measured_lines, setup=self.win.setup_lines)
+
+    def filter_name(self) -> str:
+        """The filter in front of the camera, "" when there is none (or nobody told)."""
+        name = self.filter.currentText().strip()
+        return "" if name.lower() in ("none", "-") else name
+
+    def simulated_filter(self, name: str | None) -> None:
+        """The filter in front of the simulated camera; None: the camera is a real one, whose filter only the user knows."""
+        if name is not None or self._simulated_filter:
+            self.filter.setCurrentText("" if name in (None, "None") else name)
+        self._simulated_filter = name is not None
 
     def debayer_on(self) -> bool:
         """Record debayered RGB: chosen, and the camera is a colour one (a mono camera has nothing to debayer)."""

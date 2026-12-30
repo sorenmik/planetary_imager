@@ -921,6 +921,10 @@ white balance, bit depth, frame count, frames per second, dropped frames and tel
 the sensor (`ROIMoves`). The [user guide](user-guide.md#what-the-txt-file-tells-a-stacking-program) lists the lines for
 stacking programs.
 
+**Filter.** `RecordSpec.filter` goes into the file's name (`RecordSpec.ending`) and the `.txt`. It is what the user chose on the Capture tab;
+the simulator sets it for its own camera (`CapturePanel.simulated_filter`), as a filter wheel will. It is not kept for the next
+start: no filter in the files is honest, last week's is wrong.
+
 **Scale and north.** `RecordSpec.focal_mm` with the camera's pixel size and the ROI's binning gives `ImageScale_arcsec_px`.
 The rest is asked for in the writer thread when a file is finished, with the times of its first and last frame by the computer's clock
 (`RecordSpec.setup`, `MainWindow.setup_lines`). The window's controls may not be read there, so the window keeps how the sky
@@ -2611,7 +2615,7 @@ keeps them away from the real `config/settings.json`):
 | `test_snapshot.py` | a snapshot's pixels are the camera's (8 and 16 bits, mono, Bayer, colour), whatever the screen shows; name and folder; a full disk; while recording; closing waits for it |
 | `test_recording.py` | the pieces of a recording without a camera or an engine: limits, cuts and a full queue; one file's name, contents and clean-up; an error at any step |
 | `test_unfinished.py` | a recording that was broken off becomes one like any other: with a frame log that lacks its end, without its other files, when finishing is broken off too; what is left alone; the bar in the window |
-| `test_flat_dark.py` | flats and darks: how the light and a dark picture are judged; the exposure found, and the camera as it was afterwards; the same pixels and settings as the recording, and a warning when they moved; Stop, the camera or the preview stopped, closing; the tab and the simulated dust |
+| `test_flat_dark.py` | flats and darks: how the light and a dark picture are judged; the exposure found, and the camera as it was afterwards; the same pixels, settings and filter as the recording, and a warning when they moved; Stop, the camera or the preview stopped, closing; the tab and the simulated dust |
 | `test_recording_ends.py` | a recording ends with a readable file and a reason: a full disk, a file held by another program, a refused ROI move; what waiting frames keep in memory |
 | `test_engine.py`, `test_settings_persist.py` | capture engine, recording, sequencer, a capture cut into files (none lost between them, until stopped); each capture of a sequence waiting for good seeing, stopped or let go while it waits; settings saved and restored, and taken over from an older version; the downloaded program keeps nothing in its own folder |
 | `test_object_memory.py` | each object's own settings: per camera and telescope, kept only from recordings, back after picking the object, connecting, restarting or changing the Barlow, not during a recording; each camera's own gain and offset |
