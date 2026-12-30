@@ -194,6 +194,25 @@ def test_an_empty_picture_changes_and_leaves_nothing(app, make):
     cp._ae_start_once()
     assert pump(app, lambda: not cp._ae_once)
     assert cp.gain.value() == cp.gain.maximum() and "nothing is seen in the picture" in cp.ae_status.text()
+    assert cp.nothing_seen() and pump(app, lambda: False, 1.0) is not True and not cp._ae_once  # (nothing: it waits)
+    n = w.logbox.toPlainText().count("what comes into it now is white")
+    record(app, w)
+    assert n == 0 and w.logbox.toPlainText().count("what comes into it now is white") == 1
+    # ... and goes on by itself when the planet is back
+    sky.optics.clouds_pct = 0.0
+    assert pump(app, lambda: "there is something in the picture now" in w.logbox.toPlainText())
+    assert pump(app, lambda: not cp._ae_once) and cp.gain.value() < cp.gain.maximum() and not cp.nothing_seen()
+    assert "converged" in cp.ae_status.text()
+    # not when the user has set something else meanwhile
+    sky.optics.clouds_pct = 100.0
+    assert pump(app, lambda: "object" not in w.ctx.engine.latest().meta)
+    cp._ae_start_once()
+    assert pump(app, lambda: not cp._ae_once) and cp.nothing_seen()
+    cp.gain.setValue(100)
+    sky.optics.clouds_pct = 0.0
+    assert not cp.nothing_seen()
+    pump(app, lambda: False, 1.0)
+    assert cp.gain.value() == 100 and not cp._ae_once
 
 
 def test_with_a_barlow_it_is_another_memory(app, make):

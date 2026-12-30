@@ -20,6 +20,8 @@ into every recording's `.txt` file, and (if allowed on the Setup tab) tells you 
 - **Filter** (Capture tab): choose or type the filter in front of the camera, and it goes into the file's name (`…-Jupiter-R.ser`)
   and into its `.txt` file. Planetary Stacker puts R, G and B together by it. A flat is not recorded through another filter than
   the recording it is for.
+- **Auto once on an empty sky** goes on by itself when the object comes into the picture. It used to stay at the highest gain, and the
+  object came out white. A recording that is started before that gets a warning.
 - **The frame log tells when the planet is cut off** (`cut`: at which edges of the frame). Planetary Stacker judges a recording by it.
 
 ## 0.1.0 — 2026-12-28

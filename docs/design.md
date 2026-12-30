@@ -1051,7 +1051,9 @@ it ends, and says that the picture stays too bright.
 **Nothing in the picture** (`ExposureLevel.found`): a dark picture in which nothing but lone pixels stands out. Continuous
 leaves the exposure and gain as they are when what it saw is gone (`AutoExposure.step(hold=True)`), and says so; it went
 to the highest gain before. It looks again when it is back, another object is picked, or a value is set by hand. Once does
-go up, as the object may only be too dark, and says so when it ends at the highest gain with nothing to see.
+go up, as the object may only be too dark, and says so when it ends at the highest gain with nothing to see. From then on it looks
+out (`CapturePanel._look_out`): something in three previews in a row starts it again, unless the exposure or gain was changed. A
+recording that is started meanwhile gets a warning, as its settings stay as they are.
 
 Modes: **Once** (converges, then stops; an exposure or gain set by hand stops it too) and **Continuous**
 (preview only, never while recording). The Moon mosaic sets one exposure for all tiles itself (section 14).

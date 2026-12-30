@@ -289,6 +289,8 @@ of its own and start it: it finds your settings by itself. The old folder can th
   * **Exposure: Auto** — **Auto once** sets the shortest exposure that reaches the target level and adds
     gain only when needed. *Continuous* keeps adjusting during the preview (never while recording). When nothing is seen
     any more (clouds, or the planet has left the picture) it leaves the exposure and gain as they are, and says so.
+    *Auto once* with nothing in the picture ends at the highest gain. It goes on by itself when the object comes into the picture,
+    unless you change the exposure or gain. Do not record before that: the object would be white.
   * **Exposure: Fixed** — the exposure stays as set; **Auto gain once** and *Continuous* change only the
     gain. *Max exposure* is not used. Picking another object goes back to Auto (the message log says so),
     because the best exposure depends on the object's brightness.

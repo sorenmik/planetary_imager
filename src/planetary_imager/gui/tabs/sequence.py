@@ -432,6 +432,9 @@ class SequencePanel(Panel):
             room, tight = self.room_text()
             if tight:
                 self.win.log(f"⚠ The disk may get full: {room}")
+            if self.win.capture.nothing_seen():
+                self.win.warn("Nothing is seen in the picture, and Auto went to the highest gain: what comes into it now is white in "
+                              "the recording. Record again when the object is in the picture")
         except Exception as e:  # noqa: BLE001
             self.win.log(f"Sequence: {e}")
         self.win.capture.show_locked()

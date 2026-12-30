@@ -1195,6 +1195,29 @@ class CapturePanel(Panel):
         self._ae = AutoExposure(self._ae_settings())
         self._ae_once = True
         self._ae_skip = 0
+        self._ae_waits = None
+
+    #: Auto once ended at the highest gain with nothing in the picture: (the exposure and gain it left, previews in a row that
+    #: showed something since). It goes on by itself when something comes into the picture, unless these were changed meanwhile
+    _ae_waits: tuple[tuple[int, int], int] | None = None
+
+    def nothing_seen(self) -> bool:
+        """Auto once found nothing in the picture and went to the highest gain. What comes into it now is white."""
+        cam = self.ctx.camera
+        return (self._ae_waits is not None and cam is not None
+                and self._ae_waits[0] == (cam.get_control("exposure"), cam.get_control("gain")))
+
+    def _look_out(self, f: Frame) -> None:
+        """Auto once goes on when something has come into the picture."""
+        setting, seen = self._ae_waits
+        if not self.nothing_seen():
+            self._ae_waits = None
+        elif (f.exposure_us, f.gain) == setting:
+            seen = seen + 1 if measure_level(f.data, f.bit_depth).found else 0
+            self._ae_waits = setting, seen
+            if seen >= 3:  # (one alone may be a satellite, or a hand that shook the telescope)
+                self.win.log("Auto once: there is something in the picture now. It goes on")
+                self._ae_start_once()
 
     _planet_with: tuple[int, int] | None = None  # the exposure and gain the planet was last seen with
 
@@ -1212,6 +1235,8 @@ class CapturePanel(Panel):
             return
         active = self._ae_once or self.ae_cont.isChecked()
         if not active:
+            if self._ae_waits is not None:
+                self._look_out(f)
             return
         if self._ae is None or (self.ae_cont.isChecked() and not self._ae_once):
             if self._ae is None:
@@ -1245,7 +1270,7 @@ class CapturePanel(Panel):
                    "Auto once searches again</span>")
         elif not lv.found and lim == "top":
             txt = (f"<span style='color:{theme.ORANGE}'>nothing is seen in the picture, also at the highest gain. Is the "
-                   "object in it, and the cap off?</span>")
+                   "object in it, and the cap off? Auto goes on by itself when it comes into the picture</span>")
         elif lim is not None:
             fixed = self._ae.s.fixed_exposure
             why = ("the gain is at its top: " + ("a longer exposure (or Auto) would make it brighter" if fixed
@@ -1259,6 +1284,8 @@ class CapturePanel(Panel):
         self.ae_status.setText(txt)
         if self._ae_once and self._ae.converged:
             self._ae_once = False
+            if not lv.found and lim == "top":
+                self._ae_waits = (cam.get_control("exposure"), cam.get_control("gain")), 0
 
     _gone_since: float | None = None  # when Continuous saw nothing any more
     _gone_told = -GONE_AGAIN_S
