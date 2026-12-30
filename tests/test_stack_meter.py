@@ -37,7 +37,7 @@ def test_frame_log_rows(tmp_path):
     rows = list(csv.reader(p.open(encoding="utf-8")))
     assert tuple(rows[0]) == HEADER and len(rows) == 3
     assert rows[1][0] == "1" and rows[1][1].endswith("+00:00") and rows[1][3] == "1.5"
-    assert rows[2][:3] == ["2", rows[2][1], "0.0040"] and rows[2][3:] == ["", "", "", "", "18", "8"]
+    assert rows[2][:3] == ["2", rows[2][1], "0.0040"] and rows[2][3:] == ["", "", "", "", "18", "8", ""]
     assert not (tmp_path / ".x.csv.part").exists()
 
 
