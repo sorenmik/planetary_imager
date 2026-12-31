@@ -833,8 +833,8 @@ flowchart TB
 * **The "focus knob"** (a slider) changes the defocus blur; it stands in for the user's hand on the
   focuser.
 * **The "ADC" slider** changes the residual dispersion and its direction.
-* **Collimation error** (magnitude and angle) adds a one-sided comatic flare to extended objects and
-  offsets the secondary-mirror shadow in a defocused star. Three hidden **collimation screws** (a
+* **Collimation error** (magnitude and angle) offsets the secondary-mirror shadow in a defocused star, and
+  adds a one-sided comatic flare to everything in focus, on the opposite side. Three hidden **collimation screws** (a
   direction and a gain per turn each) can be turned with buttons; turning one also moves the image
   (60″ per turn along the screw's direction), so the star has to be re-centred, as on a real telescope.
 * **Real Barlow off by** (a slider, `Optics.barlow_error_pct`): the scene is rendered at a scale this
@@ -2044,18 +2044,24 @@ focus b/a read 0.06 without an error and 0.2 with one of 15 %. The fit leaves ou
 | Error | 0 | 3 % | 6 % | 15 % |
 |---|---|---|---|---|
 | Jupiter at opposition | 0.01–0.03 | 0.14–0.36 | 0.40–0.77 | 0.68–1.23 |
-| Jupiter at a phase angle of 8° (its shadow side is softer) | 0.20 | 0.09–0.25 | 0.34–0.68 | 0.51–1.07 |
+| Jupiter at a phase angle of 8°, the flare on its shadow side (softer by itself) | 0.20 | 0.30–0.50 | 0.50–0.86 | 0.84–1.31 |
+| ... the flare on the other side | 0.20 | 0.08–0.25 | 0.34–0.68 | 0.51–1.07 |
 | Mars, phase angle 3° and 33° | 0.08–0.16 | 0.30–0.54 | 0.65–1.05 | 0.63–1.25 |
 | Saturn, phase angle 6° | 0.03–0.10 | 0.23–0.63 | 0.62–1.06 | 0.71–1.18 |
 
-So below 0.25 it says nothing, and from 0.45 "likely miscollimated". The direction is right to about 10° then. It is only a
+So below 0.25 it says nothing, and from 0.45 "likely miscollimated". The direction is right to about 15° then. It is only a
 hint: the tab asks to check it on a star, and never to turn a screw because of it. A planet lit from more than 50° to the
 side (Venus) is refused, as its shadow side reads 0.2 to 0.56 by itself.
 
 ### Display: target + history (all three methods)
 
 Each method gives an **error vector** in the image frame: donut shadow offset (fraction of R), star
-flare vector (FWHM units), limb strength × direction. The tab shows it in two ways:
+flare vector turned round (FWHM units), limb flare turned round (radii of the Airy disk). Turned round, because
+coma throws the light to one side and leaves the shadow behind: in units of its size C, the light from the zone r of
+the mirror (0 to 1) lies on a circle whose middle is 2 C r² off to the flare's side. So a defocused star's outer edge
+(r = 1) moves further that way than the shadow's (r = the obstruction), and the shadow is off to the **opposite side of
+the flare**, inside and outside of focus. All three methods therefore show the same error for the same telescope; the
+arrow in the live image shows the flare as it is seen. The tab shows the error in two ways:
 
 * **Target (bullseye)**, oriented like the live image: the averaged vector as a big dot, single
   measurements of the last 10 s as fading dots (their scatter shows whether the seeing allows a reliable

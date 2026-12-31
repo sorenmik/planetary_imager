@@ -7,6 +7,13 @@ features, a new patch version fixes bugs and adds small things. Before 1.0.0 set
 between minor versions. The program shows its version in the window title and on the Setup tab, writes it
 into every recording's `.txt` file, and (if allowed on the Setup tab) tells you when a newer one is out.
 
+## 0.1.2 — unreleased
+
+- **Collimation: the in-focus star and the planet's limb showed the error on the wrong side**, opposite to the defocused star,
+  because the flare of an error points away from the side the shadow is off to. Now all three methods put the dot on the same
+  side, and the text gives the direction of the flare too. The turns of the screws were right: they come from the defocused star.
+- **The simulator** drew that flare on the wrong side, on stars and on planets.
+
 ## 0.1.1 — 2026-12-30
 
 - **Open in Planetary Stacker opens the whole night**: also when it passed 0:00 UTC, when there were several objects, and

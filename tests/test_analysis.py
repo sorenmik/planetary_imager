@@ -257,7 +257,7 @@ def test_star_symmetry_direction(sky, cam):
     cam.set_control("gain", 100)
     angs = [analyze_star(bin2_luma(cam.read_frame().data)).angle_deg for _ in range(8)]
     m = math.degrees(np.angle(np.mean(np.exp(1j * np.radians(angs)))))
-    assert abs(((m + 60) + 180) % 360 - 180) < 25
+    assert abs(((m - 120) + 180) % 360 - 180) < 25  # the flare points away from the error
 
 
 def test_limb_hint_direction(sky, cam):
@@ -269,5 +269,5 @@ def test_limb_hint_direction(sky, cam):
         la.add(lum, sharpness(lum))
     h = la.result()
     assert h is not None
-    assert abs(((h.angle_deg - 150) + 180) % 360 - 180) < 30
+    assert abs(((h.angle_deg + 30) + 180) % 360 - 180) < 30  # the flare points away from the error
     assert h.confidence > 0.7

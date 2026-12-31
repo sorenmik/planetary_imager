@@ -108,7 +108,10 @@ class Optics:
     adc_dispersion: float = 1.2  # arcsec B-R separation (residual after ADC)
     adc_angle_deg: float = 90.0  # direction of B relative to R in sensor frame (90 = down)
     collimation_error: float = 0.0  # 0..0.3 (fraction of donut radius the secondary shadow is off)
-    collimation_angle_deg: float = 30.0  # sensor-frame direction of coma flare
+    # sensor-frame direction of the error: to this side the secondary's shadow is off in a defocused star, and the flare
+    # of anything in focus points to the other. (Coma of the size C throws the light of the zone r of the mirror 2 C r^2
+    # to the flare's side: the ring's outer edge goes further that way than the shadow, inside and outside of focus)
+    collimation_angle_deg: float = 30.0
     # hidden truth of the three secondary screws: sensor-frame direction in which one clockwise turn moves
     # the collimation error, and how far (fraction of the donut radius per turn). The app has to learn these.
     screw_angles_deg: tuple = (100.0, 220.0, 340.0)
@@ -591,7 +594,7 @@ class SimSky:
         return (0.8 + 2 * o.collimation_error) / scb + sigma_px if o.collimation_error > 0 else 0.0
 
     def _blurred(self, img: np.ndarray, sigma_px: float, scb: float, step: int = 1) -> np.ndarray:
-        """The picture through the seeing, the focus and the collimation (its error adds a flare to one side).
+        """The picture through the seeing, the focus and the collimation (its error adds a flare to the opposite side).
         step: the image has every step-th pixel only."""
         o = self.optics
         img = fast_blur(img, sigma_px / step)
@@ -599,7 +602,7 @@ class SimSky:
             k = min(0.6, 3.0 * o.collimation_error)
             ca = math.radians(o.collimation_angle_deg)
             L = self._flare_px(sigma_px, scb) / step
-            flare = shift_img(fast_blur(img, (sigma_px + 0.6 / scb) / step), L * math.cos(ca), L * math.sin(ca))
+            flare = shift_img(fast_blur(img, (sigma_px + 0.6 / scb) / step), -L * math.cos(ca), -L * math.sin(ca))
             img = cv2.addWeighted(img, 1 - k, flare, k, 0)
         return img
 
@@ -740,7 +743,7 @@ class SimSky:
                 pat = np.exp(-(X**2 + Y**2) / (2 * core**2))
                 if o.collimation_error > 0:
                     L = (1.5 + 8 * o.collimation_error) * core
-                    fx, fy = X - L * math.cos(ca), Y - L * math.sin(ca)
+                    fx, fy = X + L * math.cos(ca), Y + L * math.sin(ca)  # (away from where the shadow goes)
                     pat += 3 * o.collimation_error * np.exp(-(fx**2 + fy**2) / (2 * (2.2 * core) ** 2))
             s = pat.sum()
             if s > 0:

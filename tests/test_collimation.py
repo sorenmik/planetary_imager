@@ -10,7 +10,7 @@ import pytest
 from planetary_imager.hardware.camera import Roi
 from planetary_imager.hardware.sim.camera import SimCamera
 from planetary_imager.hardware.sim.sky import SimSky
-from planetary_imager.imaging.collimation import ScrewModel, analyze_donut, tilt_agreement
+from planetary_imager.imaging.collimation import ScrewModel, analyze_donut, analyze_star, tilt_agreement
 from planetary_imager.imaging.debayer import bin2_luma, luma
 
 
@@ -37,6 +37,31 @@ def test_donut_brightness_slope_agrees_with_offset(sky, cam):
     tv = np.mean([r.tilt for r in rs], axis=0)
     assert abs(((math.degrees(math.atan2(tv[1], tv[0])) - 200) + 180) % 360 - 180) < 15
     assert tilt_agreement(tuple(ov), tuple(tv)) == "agrees"
+
+
+def test_coma_throws_the_flare_away_from_the_shadow(sky, cam):
+    """Rays through a telescope with coma: which side the shadow and the flare go to. The simulator had both on one side."""
+    rng = np.random.default_rng(1)
+    r, phi = np.sqrt(rng.uniform(0.34 ** 2, 1, 200_000)), rng.uniform(0, 2 * np.pi, 200_000)
+    coma = np.array([2 + np.cos(2 * phi), np.sin(2 * phi)]) * r ** 2  # (the zone r: a circle of its own, off to +x)
+    assert np.median(coma[0]) > 0.5  # in focus: the light is thrown to +x, away from the bright tip at 0
+    for focus in (40.0, -40.0):  # outside and inside of focus
+        x, y = coma + focus * r * np.array([np.cos(phi), np.sin(phi)])
+        edge = [(x[(np.abs(r - at) < 0.01)].max() + x[(np.abs(r - at) < 0.01)].min()) / 2 for at in (0.99, 0.35)]
+        assert edge[1] < edge[0] - 1  # the shadow is off to -x
+    # the simulator does the same
+    sky.set_scene("star")
+    o = sky.optics
+    o.seeing_fwhm, o.collimation_error, o.collimation_angle_deg = 0.8, 0.12, 70.0
+    cam.set_control("exposure", 5000)
+    cam.set_control("gain", 100)
+    flare = np.mean([analyze_star(bin2_luma(cam.read_frame().data)).vector for _ in range(8)], axis=0)
+    o.focus_pos = o.best_focus + 500
+    cam.set_control("exposure", 30000)
+    cam.set_control("gain", 150)
+    shadow = donut_reading(sky, cam)
+    turn = math.degrees(math.atan2(flare[1], flare[0]) - math.atan2(shadow[1], shadow[0])) % 360
+    assert abs(turn - 180) < 20
 
 
 def donut_reading(sky, cam, frames: int = 8) -> np.ndarray:
@@ -113,7 +138,7 @@ def test_limb_hint_works_clipped_and_unclipped(gain, clipped):
                 assert h.strength < 0.10  # green: "no significant asymmetry"
             else:
                 assert h.strength > 0.18  # red
-                assert abs(((h.angle_deg - ang) + 180) % 360 - 180) < 15
+                assert abs(((h.angle_deg - ang) + 360) % 360 - 180) < 15  # the flare points away from the error
     finally:
         cam.close()
 
@@ -148,7 +173,8 @@ def test_what_kind_of_star_a_picture_shows():
     assert star_kind(noise, 20) is None and star_kind(np.zeros((400, 600), np.uint8), 20) is None
 
 def _flare(scene, day, err, angle=30.0, defocus=0.0, seeing=1.5):
-    """The limb's flare in radii of the Airy disk, as the Collimation tab gives it, and its direction."""
+    """The limb's flare in radii of the Airy disk, as the Collimation tab gives it, and the direction of the error (the flare
+    points away from it)."""
     from planetary_imager.imaging.collimation import LimbAnalyzer
     from planetary_imager.imaging.metrics import sharpness
 
@@ -169,7 +195,7 @@ def _flare(scene, day, err, angle=30.0, defocus=0.0, seeing=1.5):
             lum, (sx, _sy) = luma(cam.read_frame(3000).data, 900)
             la.add(lum, sharpness(lum))
         h = la.result()
-        return h.flare * cam.pixel_scale(o.focal_mm) / sx / (1.22 * 550e-9 / (o.aperture_mm / 1000) * 206265), h.angle_deg
+        return h.flare * cam.pixel_scale(o.focal_mm) / sx / (1.22 * 550e-9 / (o.aperture_mm / 1000) * 206265), h.angle_deg + 180
     finally:
         cam.close()
 
@@ -189,7 +215,7 @@ def test_the_limb_tells_an_error_from_none(scene, day, defocus, seeing):
     flare, _ = _flare(scene, day, 0.0, defocus=defocus, seeing=seeing)
     assert flare < c["good"]
     flare, angle = _flare(scene, day, 0.15, defocus=defocus, seeing=seeing)
-    assert flare > c["warn"] and abs((angle - 30 + 180) % 360 - 180) < 15
+    assert flare > c["warn"] and abs((angle - 30 + 180) % 360 - 180) < 20  # (Saturn, out of focus: up to 16)
 
 
 pytest.importorskip("PySide6")
@@ -230,6 +256,54 @@ def test_what_the_limb_says(tmp_path):
             assert pump(30, lambda: big in col.big.text() and action in col.action.text()), (col.big.text(), col.action.text())
         w.capture.set_body("venus")
         assert pump(30, lambda: "use a star" in col.big.text()) and "% lit" in col.info.text() and not col.action.text()
+    finally:
+        w.cam_btn.setChecked(False)
+        w.close()
+
+
+def test_every_method_shows_the_error_on_the_same_side(tmp_path):
+    """The in-focus star and the limb pointed to the flare, the donut to the shadow: opposite sides for the same telescope."""
+    from PySide6.QtWidgets import QApplication
+
+    from planetary_imager.config import Settings
+    from planetary_imager.gui.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow(Settings(out_dir=str(tmp_path), sim_scene="star", collimation_auto=False))
+    w.show()
+
+    def pump(sec, until=lambda: False):
+        t = time.time()
+        while time.time() - t < sec and not until():
+            app.processEvents()
+            time.sleep(0.01)
+        return until()
+
+    try:
+        w.cam_combo.setCurrentText("Simulator ASI178MC")
+        w.cam_btn.setChecked(True)
+        assert pump(30, lambda: w.ctx.engine.frames > 0 and not w.capture._ae_once)
+        col, sky, cam = w.collimation, w.ctx.sky, w.ctx.camera
+        w.tabs.setCurrentWidget(w._scroll[col])
+        o = sky.optics
+        o.seeing_fwhm, o.collimation_error, o.collimation_angle_deg = 1.0, 0.12, 70.0
+        for key, scene, focus, exposure, gain in (("donut", "star", 500, 30000, 150), ("star", "star", 0, 5000, 100),
+                                                  ("limb", "jupiter", 0, 10000, 110)):
+            if sky.scene_name != scene:
+                sky.set_scene(scene)
+            o.focus_pos = o.best_focus + focus
+            cam.set_control("exposure", exposure)
+            cam.set_control("gain", gain)
+            col._choose(key)
+            pump(0.5)
+            col.reset()
+            need = 10 if key != "limb" else 1
+            assert pump(30, lambda: col.current is not None and len(col._vecs) >= need), key
+            x, y = col.current
+            assert abs((math.degrees(math.atan2(y, x)) - 70 + 180) % 360 - 180) < 25, (key, x, y)
+            if key == "star":  # the arrow in the live image shows the flare as it is seen there
+                assert col.result[3] * x < 0 and col.result[4] * y < 0
+            assert ("flare toward" in col.info.text()) == (key != "donut")
     finally:
         w.cam_btn.setChecked(False)
         w.close()

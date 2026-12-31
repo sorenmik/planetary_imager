@@ -22,7 +22,7 @@ COLLIMATION_MODES = [
     # donut: shadow offset as a fraction of the donut radius (shown in %)
     {"name": "Defocused star (donut)", "key": "donut", "good": 0.02, "warn": 0.05, "span": 0.10, "unit": "%",
      "label": "offset", "avg": 15},
-    # in-focus star: flare vector (first ring centroid - core) in FWHM; thresholds tuned on the simulator
+    # in-focus star: against the flare (first ring centroid - core), in FWHM; thresholds tuned on the simulator
     {"name": "In-focus star", "key": "star", "good": 0.30, "warn": 0.45, "span": 0.80, "unit": "",
      "label": "asymmetry", "avg": 60},
     # planet limb: how much softer it is on one side, in radii of the Airy disk (seeing and focus do not change that).
@@ -164,8 +164,9 @@ class CollimationPanel(Panel):
         tip(self.big, "Main result, averaged over the last measurements. Green / yellow / red as on the target.")
         tip(self.action, "What to do next. With learned screws: which screws to turn, which way and how much "
                          "(⟳ clockwise, ⟲ counter-clockwise, seen from the front of the telescope).")
-        tip(self.info, "Details: direction of the error in the image, and for the donut the brightness "
-                       "cross-check (the ring is brighter on the side the shadow is offset toward).")
+        tip(self.info, "Details: direction of the error in the image, the same for all three methods: to where a defocused "
+                       "star's shadow is off. In focus the flare points to the opposite side.\nFor the donut also the "
+                       "brightness cross-check (the ring is brighter on the side the shadow is offset toward).")
         tip(self.target, "Collimation target, oriented like the live image (right = right, down = down).\n"
                          "Big dot: the averaged error now. Small dots: single measurements of the last 10 s; "
                          "a wide scatter means the seeing is too poor to trust the reading.\n"
@@ -258,9 +259,10 @@ class CollimationPanel(Panel):
                      "across. The target shows where the secondary's shadow sits; the ring is thinnest (and "
                      "brightest) on that side. Learn the screws once, then follow the instructions; re-centre "
                      "the star after each turn and repeat with less defocus. Goal: offset < 2 % of the radius.",
-            "star": "Fine tuning near focus (good seeing, high frame rate). The arrow is the average flare "
+            "star": "Fine tuning near focus (good seeing, high frame rate). The arrow in the live image is the average flare "
                     "direction of the first ring relative to the core; it should shrink to noise when "
-                    "collimated. Zones are approximate (tuned on the simulator).",
+                    "collimated. The target shows the error, on the opposite side: where the donut shows it too. "
+                    "Zones are approximate (tuned on the simulator).",
             "limb": "Image Jupiter/Mars/Saturn in focus. The sharpest frames are collected and the softness of the "
                     "limb is measured all around. A flare always to the same side indicates coma (miscollimation). "
                     "It is given in radii of the telescope's Airy disk. Under 0.25 it says nothing: the planet's own shadow "
@@ -312,7 +314,7 @@ class CollimationPanel(Panel):
             if r is None:
                 self._nothing("no star")
                 return
-            vec = r.vector
+            vec = (-r.vector[0], -r.vector[1])  # the flare points away from where the donut's shadow is off
             extra = f"FWHM {r.fwhm / sc:.1f} px"
         else:
             view = self.win.body_view() if self._planet() else None
@@ -329,7 +331,7 @@ class CollimationPanel(Panel):
             a, s = math.radians(h.angle_deg), self.ctx.settings
             airy = 1.22 * 550e-9 / (s.aperture_mm / 1000) * 206265  # arcsec
             flare = h.flare / sc * self.ctx.camera.pixel_scale(s.effective_focal_mm) / airy
-            vec = (flare * math.cos(a), flare * math.sin(a))
+            vec = (-flare * math.cos(a), -flare * math.sin(a))  # (against the flare, as for the star)
             extra = f"stability {h.confidence:.2f}, {h.frames} best of {self.limb.count} frames"
             self._vecs.clear()  # the limb result is already a running estimate
 
@@ -345,12 +347,14 @@ class CollimationPanel(Panel):
         for m in [m for m in self._exp_marks if t - m.value() > HISTORY_S]:
             self.plot.removeItem(m)
             self._exp_marks.remove(m)
+        if key != "donut":
+            extra += f" · flare toward {math.degrees(math.atan2(-cur[1], -cur[0])) % 360:.0f}°"
         self._readout(cur, extra)
         if key == "donut":
             self.result = ("donut", to_sensor(*r.outer), r.outer_r / sc, to_sensor(*r.inner), r.inner_r / sc,
                            (cur[0] * r.outer_r / sc * 5, cur[1] * r.outer_r / sc * 5))
         elif key == "star":
-            self.result = ("star", to_sensor(*r.peak), r.fwhm / sc, cur[0], cur[1])
+            self.result = ("star", to_sensor(*r.peak), r.fwhm / sc, -cur[0], -cur[1])  # (the flare, as it is seen)
         else:
             self.result = ("limb", h)
         if self.plot_due():

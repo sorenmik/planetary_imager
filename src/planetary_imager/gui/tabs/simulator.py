@@ -32,7 +32,8 @@ class SimulatorPanel(Panel):
         "adc_angle_deg": "Direction of the simulated dispersion in the image.",
         "collimation_error": "Simulated miscollimation (coma). 0 = perfectly collimated. "
                              "Practise with the Collimation tab.",
-        "collimation_angle_deg": "Direction of the simulated miscollimation.",
+        "collimation_angle_deg": "Direction of the simulated miscollimation: to this side the shadow is off in a defocused "
+                                 "star. In focus the flare points to the other side, as in a real telescope.",
         "drift_ra": "Simulated tracking error in RA. Lock-on (Mount tab) should cancel it.",
         "drift_dec": "Simulated tracking error in Dec. Lock-on (Mount tab) should cancel it.",
         "camera_angle_deg": "Rotation of the camera in the focuser: against north (equatorial, east side of the "

@@ -628,6 +628,8 @@ for a star the donut or the in-focus star, whichever is seen. Pick a method by h
 
 The **target** (oriented like the live image) shows the error now as a big dot and single measurements
 of the last 10 seconds as small dots; a wide scatter means the seeing is too poor to trust the reading.
+The dot is on the same side with all three methods: where the shadow of a defocused star is off to. In focus the
+flare points to the opposite side, and the text above the target gives both directions.
 The **graph** shows the error over time, with the same green / yellow / red zones.
 
 **Reset** clears the measurements and the graph, for example after a large correction.

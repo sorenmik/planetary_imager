@@ -2,6 +2,10 @@
 
 All functions take a float32 luminance image (e.g. ``debayer.bin2_luma``) and return
 vectors in that image's pixel frame (x right, y down; angles in degrees, atan2(y, x)).
+
+Coma shows on opposite sides: a defocused star's shadow is off to one side, and in focus the flare points to the
+other. The functions say what they see; the Collimation tab turns the flare round, so that every method gives the
+same error for the same telescope.
 """
 from __future__ import annotations
 
@@ -239,7 +243,7 @@ class ScrewModel:
 class StarSymmetry:
     peak: tuple[float, float]
     fwhm: float
-    vector: tuple[float, float]  # ring centroid - core, in units of FWHM
+    vector: tuple[float, float]  # ring centroid - core, in units of FWHM: where the flare points
 
     @property
     def magnitude(self) -> float:
