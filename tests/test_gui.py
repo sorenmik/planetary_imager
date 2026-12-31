@@ -375,6 +375,7 @@ def test_mosaic_map_overlap_area():
 
 def test_mosaic_map_is_saved_as_png(tmp_path):
     """At the end of a run the planner map is saved next to the run's files, as it looks on screen."""
+    from conftest import MOON_WHEN
     from PySide6.QtGui import QImage
     from PySide6.QtWidgets import QApplication
 
@@ -383,6 +384,7 @@ def test_mosaic_map_is_saved_as_png(tmp_path):
 
     app = QApplication.instance() or QApplication([])
     w = MainWindow(Settings(out_dir=str(tmp_path), sim_scene="moon"))
+    w.simulator._sim_when = MOON_WHEN
     try:
         w.cam_btn.setChecked(True)
         app.processEvents()

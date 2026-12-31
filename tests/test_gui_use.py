@@ -34,12 +34,14 @@ def pump(app, seconds, until=None, patience=40):
 @pytest.fixture
 def window(app, tmp_path):
     """The main window with the simulated camera connected and showing pictures."""
+    from conftest import MOON_WHEN
     from PySide6.QtCore import QCoreApplication, QEvent
 
     from planetary_imager.config import Settings
     from planetary_imager.gui.main_window import MainWindow
 
     w = MainWindow(Settings(out_dir=str(tmp_path / "out"), lookback_s=0.0))
+    w.simulator._sim_when = MOON_WHEN
     w.show()
     w.cam_combo.setCurrentText("Simulator ASI120MC")
     w.cam_btn.setChecked(True)

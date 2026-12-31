@@ -141,8 +141,12 @@ def _no_grs_download(_guard):
 
 
 # the simulated planets look as they do at the simulated moment: tests use one fixed moment, Jupiter at
-# opposition (no phase), its moons more than 5 radii out and no shadow on the disk (the Moon keeps the real time)
+# opposition (no phase), its moons more than 5 radii out and no shadow on the disk
 PLANET_WHEN = datetime(2027, 2, 11, 12, 0, tzinfo=timezone.utc)
+# The Moon two days before it is full. The pictures show the middle of its disk, and that is dark from the last
+# quarter to the first: with today's date such tests fail for two weeks of every month. (A window goes back to the real
+# time when it connects: give it this date with window.simulator._sim_when.)
+MOON_WHEN = datetime(2026, 12, 21, 20, 0, tzinfo=timezone.utc)
 
 
 @pytest.fixture(autouse=True)
@@ -156,6 +160,8 @@ def _fixed_planet_time(_guard):
         init(self, scene, *a, **k)
         if scene in BODIES:
             self.set_time(PLANET_WHEN)
+        elif scene == "moon":
+            self.set_time(MOON_WHEN)
 
     _guard.setattr(sim_sky.SimSky, "__init__", fixed)
 
