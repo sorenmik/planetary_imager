@@ -1326,9 +1326,13 @@ def test_the_picked_object_tells_the_mount_where_it_points(app, window, with_mou
 def test_the_position_from_the_object_when_pulses_turn_the_axes(app, window, with_mount, monkeypatch):
     """An AZ-GTi that did not stand level or to the north. The calibration measured what its pulses do, and they go on
     doing that. How the sky lies in the picture is worked out from its position, so that changes."""
+    from datetime import datetime, timezone
+
     from planetary_imager.control.guiding import Calibration
 
     p, ctx, m = window.mount_panel, window.ctx, with_mount
+    # two hours past the meridian the sky is turned by 45 degrees between the two places (at some hours by hardly any)
+    ctx.sky.set_time(datetime(2026, 12, 22, 1, tzinfo=timezone.utc))
     p.mount_type.setCurrentIndex(p.mount_type.findData("altaz"))
     right = m.get_radec()
     place = [((right[0] + 4.0) % 24, right[1] - 15.0)]
