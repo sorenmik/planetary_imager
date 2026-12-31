@@ -253,21 +253,58 @@ def test_nothing_turns_after_a_disconnect(rig):
     _holds(rig)
 
 
-def test_the_connection_is_lost(rig, monkeypatch):
-    said = []
+def _until(what, seconds=20.0):
+    t0 = time.monotonic()
+    while not what():
+        assert time.monotonic() - t0 < seconds
+        time.sleep(0.05)
+
+
+def _breaks(rig, monkeypatch, cuts):
+    """No answer to anything any more, from the first command on for which cuts(command) is true, until the warning came."""
+    said, gone = [], []
     monkeypatch.setattr("planetary_imager.hardware.synscan_altaz.tell", lambda text, **kw: said.append(text))
-    real = rig.srv.handle
-    command = rig.m.command
-    monkeypatch.setattr(rig.m, "command", lambda cmd, axis, data="", timeout=1.5: command(cmd, axis, data, 0.1))
-    rig.srv.handle = lambda raw: None
-    for _ in range(100):
-        if said:
-            break
-        time.sleep(0.1)
+    real, command = rig.srv.handle, rig.m.command
+
+    def handle(raw):
+        if gone or cuts(raw):
+            gone.append(raw)
+            return None
+        return real(raw)
+
+    monkeypatch.setattr(rig.m, "command", lambda cmd, axis, data="", timeout=1.5: command(
+        cmd, axis, data, 0.1 if gone or cuts(f":{cmd}{axis}") else timeout))
+    rig.srv.handle = handle
+    if rig.m._t is None:
+        rig.m.connect()
+        said.clear()  # (what it says about the type of the mount)
+    at = rig.radec()
+    _until(lambda: said)
     assert len(said) == 1 and "does not follow the sky exactly any more" in said[0]
-    rig.srv.handle = real  # it answers again
-    time.sleep(3.0)
+    return at, lambda: setattr(rig.srv, "handle", real)
+
+
+def test_the_connection_is_lost(rig, monkeypatch):
+    """The axes go on as they were told last, and nothing is lost."""
+    _until(lambda: all(a.running for a in rig.srv.axes.values()))  # (it follows the sky)
+    at, answers_again = _breaks(rig, monkeypatch, lambda raw: True)
+    answers_again()
+    time.sleep(1.5)
     _holds(rig)
+    assert max(map(abs, rig.moved(at))) < 3
+
+
+def test_the_connection_is_lost_while_an_axis_stands(monkeypatch):
+    """It breaks before the axes were started: the sky goes on without them. Then the telescope goes back to its place."""
+    r = Rig(connect=False)
+    try:
+        at, answers_again = _breaks(r, monkeypatch, lambda raw: raw.startswith(":J1"))
+        assert not any(a.running for a in r.srv.axes.values()) and max(map(abs, r.moved(at))) > 10
+        answers_again()
+        _until(lambda: max(map(abs, r.moved(at))) < 3)  # (some 7 s: CATCH_UP_S)
+        _holds(r)
+    finally:
+        r.close()
 
 
 def test_the_site_is_corrected(rig):
